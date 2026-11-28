@@ -21,13 +21,17 @@ python .claude/skills/verify-konden/run.py start
 
 One run owns the directory, port and process it reports; never reuse them, and never start on `~/.konden`. It prints JSON: `url`, `run_dir`, `evidence_dir`, `home`, `workspace`, `pid`, `ok`, and Doctor's report. `ok: true` is the only readiness signal — that is `doctor.py` exiting 0, not the uvicorn log line. If the log stops first, read `log` and do not drive the port.
 
-`live_model_ready: false` means no usable provider for the default model. Skip chat send, the 测试 button, and coding tool rounds; say so in the note and do not type anyway. `start --require-model` makes that a blocker instead.
+`live_model_ready: false` means the default model or its required connection settings are missing. Skip chat send, the 测试 button, and coding tool rounds; say so in the note and do not type anyway. `start --require-model` makes that a blocker instead.
+
+`live_model_ready: true` checks configuration, not a successful provider call. Choose a reasoning tier from the current account catalog and prove it with the model test.
 
 Rerun the same check with `run.py status --run-dir <dir>`. A non-zero exit means do not click: a wrong home, a dead pid, or a page that is not konden is a different instance.
 
 Missing `konden-env` or `web/dist`? Run `scripts/setup.sh` (`scripts\setup.ps1` on Windows) once; if only the bundle is stale, `( cd web && npm ci && npm run build )` is enough.
 
 ## Drive
+
+For a user-visible Bot reply, ask it to call `send_message` with `recipient=user`; ask it to `rest` when it should stop working. Ordinary work text proves neither message delivery nor rest.
 
 UI copy is Chinese; match accessible names exactly. Viewport at least 1280×800 — below the `sm` breakpoint the sidebar hides behind `打开 Agent 名册`.
 
@@ -43,6 +47,8 @@ Start from `features/README.md`, then the feature file, and drive the entry poin
 
 `run.py evidence --run-dir <dir> --feature <id>` creates the directory; cleanup never deletes it. Per driven entry point save `snapshot.txt` (accessibility snapshot with the resulting state on screen), `page.png` (that same state, `新建 Bot` visible on desktop, `打开 Agent 名册` on mobile), `state.json` (the read-only HTTP body the feature file names), and `note.txt` (feature id, entry point, `passed` or `skipped` plus the Doctor field that blocked it).
 
+Keep screenshots in their actual encoding. If the browser returns JPEG, retain `page.jpg` and convert a copy to the required `page.png`; do not rename JPEG bytes.
+
 A skipped live-model step is neither a pass nor a pass via pytest. Name the result: sidebar control plus `GET /api/workspaces`; transcript plus `GET /api/sessions/<id>`; for a coding round, the files in the Agent's worktree.
 
 ## Stop
@@ -51,7 +57,7 @@ A skipped live-model step is neither a pass nor a pass via pytest. Name the resu
 python .claude/skills/verify-konden/run.py stop --run-dir <dir>
 ```
 
-Stops only the recorded process — session workers sit in its kill-on-close job — and deletes the run directory. Evidence survives; reopen the screenshot and `state.json` before claiming anything.
+Stops the recorded process and the processes it started, then deletes the run directory. Evidence survives; reopen the screenshot and `state.json` before claiming anything.
 
 ## Maintenance
 

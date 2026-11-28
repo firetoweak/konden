@@ -30,7 +30,7 @@ Agent 用 `send_message` 按全局名册中同事的名字发私信。参数是 
   - (a) 结果仍是 `DELIVERED`；`Lin` 自动处理新私信并产生新步骤，无需人点继续。
   - (b) `GET /api/inbox` 不产生会话停止通知；原有当前轮取消事实保留。
 - **拒绝**：分别请 `Ada` 发给自己、发给名册不存在的名字，以及用一个不属于这两人的 `reply_to`。关联不同代码项目的 Bot 可以正常互发私信。
-  - (a) 三次结果依次为 `SELF_MESSAGE` / `RECIPIENT_NOT_FOUND` / `INVALID_REPLY`，错误依次为 `不能给自己发私信。`、`没有这位同事。`、`引用的消息必须是你与这位同事之间的私信。`。收件人 journal 不新增 `bot.private_message`。
+  - (a) 三次结果依次为 `SELF_MESSAGE` / `RECIPIENT_NOT_FOUND` / `INVALID_REPLY`，错误依次为 `不能给自己发私信。`、`没有这位同事，请用 list_colleagues 查看当前名字。`、`引用的消息必须是你与这位同事之间的私信。`。收件人 journal 不新增 `bot.private_message`。
   - (b) 工具卡仍是 `send_message`，徽标 `完成`；不会为被拒绝的发送新增发出箭头标识。
   - (c) 已有私信不变。
   - (d) 空白 `recipient` 或 `text` → `INVALID_ARGUMENT`，同样不投递。

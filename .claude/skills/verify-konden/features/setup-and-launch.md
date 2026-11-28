@@ -1,6 +1,6 @@
 # 安装、初始化与启动
 
-从源码准备环境、初始化个人目录与模型、日常启动与开发模式启动。来源：`scripts/setup.sh`、`setup.ps1`、`setup.py`、`scripts/runtime_tools.py`、`runtime_tools.json`、`konden/initialize.py`、`scripts/dev.sh`、`dev.ps1`、`scripts/start.sh`、`start.ps1`、`scripts/launch.py`，文档 `docs/运行指南.md`、`docs/开发指南.md`。
+从源码准备环境、初始化个人目录与模型、日常启动与开发模式启动。来源：`scripts/setup.sh`、`setup.ps1`、`setup.py`、`scripts/runtime_tools.py`、`runtime_tools.json`、`konden/initialize.py`、`scripts/dev.sh`、`dev.ps1`、`scripts/start.sh`、`start.ps1`、`scripts/launch.py`，文档 `docs/运行指南.md`、`docs/开发流程.md`。
 
 需求依据：[运行环境、日常启动与更新](../../../../docs/运行指南.md#运行环境)、[安装与执行内核分开](../../../../docs/架构/总览.md#设计原则)、[内置能力准备](../../../../docs/架构/能力/工具与能力.md#mcp-的加载与恢复)。准备安装依赖，日常启动只复用；不覆盖项目环境或既有配置。
 
@@ -26,13 +26,14 @@
 - **setup**：
   - (a) `konden-env/bin/python --version`（Windows `konden-env\Scripts\python.exe`）的主次版本与 `.python-version` 一致；`$KONDEN_HOME` 下有 `config.json`、`connections.json`；空 home 初始化后没有 `workspaces.json`，首次登记工作区后才产生；PATH 缺工具时 `.tools/runtime/` 下出现对应版本。
   - (b) 依次打印 `[1/4]`…`[4/4]` 与成功末行，退出码 0。
-  - (c) 已有的 `config.json`、`connections.json` 不被覆盖（先写入标记内容再跑一次，逐字节比较）。
+  - (c) 有效的现行 `config.json`、`connections.json` 不被覆盖（先保存原字节再跑一次比较）；旧 `openai-codex` 设置按下方升级判据处理。
   - (d) 从 PATH 去掉 `rg` 再跑 **不会**报错：`[1/4]` 把 rg `14.1.1` 装进 `.tools/runtime/` 后继续。要看到失败路径，用下载失败（断网且 `.tools/runtime/` 缺工具）→ `[1/4]` 失败并以 `准备未完成…` 结束，不进入 `[2/4]`。
 - **setup.py --check**：
   - (a) 直接用已有解释器跑 `python -m scripts.setup --check` 不装 Python 依赖、不跑 `npm`、不改 `.tools/runtime/`。
   - (b) 依赖齐全时 `系统依赖检查通过。` 退出 0。
   - (c) `.tools/runtime/` 里已有的工具算作可用（被加到 PATH 前面），不要求它们在系统 PATH 上。
   - (d) 系统 PATH 只有 Node 20 且 `.tools/runtime/` 没有 Node → `系统依赖未就绪：` + `Node.js 版本不支持…` 退出 1。注意 `sh scripts/setup.sh --check` 会先装 uv/Python 并创建 `konden-env`，再执行检查。
+- **旧 Codex 配置升级**：在独立 home 准备有效的现行候选和旧 `openai-codex` 候选／连接，运行 `python -m konden.initialize`。(a) 旧候选与连接被移除，保留已有 `openai-chatgpt` 连接；只有旧候选时默认清空，不自动换供应商。(b) 提示已移除停用的 Codex 订阅设置；再次执行不重复改写文件。(c) 旧默认旁还有其他候选时，要求人先选择仍受支持的默认，配置与连接原字节保留。(d) 损坏或重复配置仍失败，不按升级例外吞掉。该例外见[模型配置](../../../../docs/模型配置.md)。
 - **initialize**：
   - (b) `--if-needed` 已配置时打印 `默认模型与连接设置已填写，保留现有配置。` 退出 0。
   - (c) 已配置时 `--if-needed` 不进入向导、文件不变。

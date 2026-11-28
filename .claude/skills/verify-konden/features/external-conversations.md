@@ -26,7 +26,7 @@
 
 ## Driving it with the browser
 
-先按主技能启动独立 home、端口并通过 Doctor。配置、登记与历史查看不需要模型；真实 Bot 收发和主动联系需要 live_model_ready。
+先按主技能启动独立 home、端口并通过 Doctor。配置、登记与历史查看不需要模型；真实 Bot 收发和主动联系需要 live_model_ready。原生 Codex 的首条发送与续聊还要求本机 Codex 已安装，并在所用 `CODEX_HOME` 中完成登录且可使用目标模型；Konden 的 Doctor 通过或 `live_model_ready=true` 不能证明这一条件。启动前给本轮设置独立 `CODEX_HOME`，不要安装到日常 Codex 配置或复用日常会话。缺少登录时记录尝试的原生发送入口及该前置，草稿恢复不能替代模型回复验收。
 
 安装由 Web 页面操作。外部身份登记和发言走 MCP 真实入口，HTTP GET 只核对界面结果。
 
