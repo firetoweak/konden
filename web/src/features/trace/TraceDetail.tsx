@@ -74,7 +74,8 @@ function ModelInput({ detail, scope }: { detail: Extract<Detail, { kind: "input"
   while (head < messages.length && ["system", "developer"].includes(messages[head].role)) head++;
   const tail = Math.max(head, messages.length - 6);
   return <>
-    <h4>模型请求 <small>{model} · {messages.length} 条消息</small></h4>
+    <h4>模型请求 <small>{model} · {messages.length} 条消息
+      {request.tool_choice && tools?.length ? ` · tool_choice=${request.tool_choice}` : ""}</small></h4>
     {messages.slice(0, head).map((message, index) => <PromptMessage key={index} message={message} index={index} scope={scope} />)}
     {head < tail && <Disclosure title="历史消息" count={`${tail - head} 条`}>
       <PromptHistory messages={messages} start={head} end={tail} scope={scope} />

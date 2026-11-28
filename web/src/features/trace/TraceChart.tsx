@@ -237,7 +237,8 @@ export function TraceChart({ axis, window: viewport, setWindow, range, setRange,
   }
 
   const ticks = useMemo(() => {
-    const model = visible.filter(({ entry, anchor }) => entry.kind === "model" && anchor >= bounds[0] && anchor <= bounds[1]);
+    const model = visible.filter(({ entry, anchor }) =>
+      entry.kind === "model" && entry.step !== undefined && anchor >= bounds[0] && anchor <= bounds[1]);
     if (!model.length) return [];
     const fractions = width < 550 ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1];
     return [...new Set(fractions.map((fraction) => {
