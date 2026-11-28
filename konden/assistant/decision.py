@@ -69,8 +69,9 @@ from thinllm import supports_required_tool_choice
 
 _LOGGER = logging.getLogger(__name__)
 _TOOL_CALL_CORRECTION = (
-    "<system_notice>上一次只输出了正文。请用工具表达下一步。"
-    "需要回复时用 send_message 发给相应收件人，眼下无事可做时调用 rest。</system_notice>"
+    "<system_notice>上一次只输出了正文，这些内容没有作为消息发送给任何收件人，也不表示结束或休息。"
+    "需要交付的答复请通过相应的消息工具发送。"
+    "请用工具表达下一步，眼下无事可做时调用 rest。</system_notice>"
 )
 
 
