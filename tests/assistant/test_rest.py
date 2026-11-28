@@ -88,7 +88,8 @@ def test_bot_corrects_text_only_once_with_the_same_prefix_and_records_both_calls
             first, second = llm.chat.await_args_list
             assert first.kwargs.get("tool_choice", "auto") == second.kwargs.get("tool_choice", "auto") == "auto"
             assert first.kwargs["tools"] == second.kwargs["tools"]
-            assert first.args[0] == second.args[0][:-1]
+            assert first.args[0] == second.args[0][:-2]
+            assert second.args[0][-2] == {"role": "assistant", "content": "正文草稿"}
             assert "上一次只输出了正文" in second.args[0][-1]["content"]
             events, state = await store.projected("ada")
             view = project_conversation("ada", events, state.steps, session=await assembly.sessions.view("ada"))

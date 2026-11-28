@@ -81,11 +81,12 @@ function TraceWorkspace({ index, scope, openBranch, back }: {
   const rangeEntries = useMemo(() => range ? inDates.filter((entry) => overlaps(interval(entry), range)) : inDates, [inDates, range]);
   const calls = useMemo(() => inDates.filter((entry) => entry.kind === "tool"), [inDates]);
   const names = useMemo(() => [...new Set(calls.map((entry) => entry.title))].sort(), [calls]);
+  const invocations = useMemo(() => inDates.filter((entry) => entry.kind === "model" || entry.kind === "tool"), [inDates]);
   const counts = useMemo(() => ({
-    all: calls.length,
-    failed: inDates.filter((entry) => entry.status === "failed").length,
+    all: invocations.length,
+    failed: invocations.filter((entry) => entry.status === "failed").length,
     unknown: calls.filter((entry) => entry.status === "unknown").length,
-  }), [calls, inDates]);
+  }), [calls, invocations]);
   const summary = useMemo(() => {
     if (!inDates.length) return null;
     let first = Infinity;

@@ -460,8 +460,8 @@ class JournalBackedLlmDecisionMaker:
         if show_preview:
             options.update(on_content_delta=on_content_delta, on_reasoning_delta=on_reasoning_delta)
         messages = prepared.messages
-        allow_correction = requires_call and not native_required
-        while True:
+        max_attempts = 2 if requires_call and not native_required else 1
+        for attempt in range(max_attempts):
             if show_preview:
                 await self._preview.start(session_id, output_id)
             try:
@@ -482,13 +482,17 @@ class JournalBackedLlmDecisionMaker:
             if not requires_call or result.response.calls:
                 break
             await self._preview.abort(session_id)
+            will_correct = attempt + 1 < max_attempts
             await record_rejected_response(
-                self._journal, self._projector.gateway, frame, manifest, correcting=allow_correction,
+                self._journal, self._projector.gateway, frame, manifest, correcting=will_correct,
             )
-            if not allow_correction:
+            if not will_correct:
                 raise InvalidLLMResponse("missing_tool_call", "Bot step returned no tool call")
-            allow_correction = False
-            messages = [*messages, {"role": "user", "content": _TOOL_CALL_CORRECTION}]
+            messages = [
+                *messages,
+                {"role": "assistant", "content": result.response.content},
+                {"role": "user", "content": _TOOL_CALL_CORRECTION},
+            ]
 
         usage = result.usage
         if self._context_usage_sink is not None:
