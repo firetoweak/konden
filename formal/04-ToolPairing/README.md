@@ -1,5 +1,9 @@
 # 并行结果收口与调用配对
 
+## 维护基线
+
+源码同步提交：尚未建立。首次维护起点：`2727da792ccc38c72929dfff272528ec686bd7b7`（最后一次 `.tla`／`.cfg` 变更，仅用于追踪增量，不代表已确认当前源码对应）。本次接入不推进源码同步；复核方法见[项目验证技能](../../.agents/skills/verify-konden-formal/SKILL.md)。
+
 ## 实现与范围
 
 `Receive` 按到达顺序接纳结果并判断相关命令是否收齐，`Output` 单独保留部分输出。`ProtocolPairs` 用调用身份配对已知结果，为尚未返回的调用生成等待占位。续步选择见 [StateProjector](../../konden/runtime/state.py)，提供给模型的协议消息见 [上下文投影](../../konden/assistant/context/projection.py)。

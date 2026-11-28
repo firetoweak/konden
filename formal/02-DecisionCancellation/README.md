@@ -1,5 +1,9 @@
 # 冻结批次、提交与取消
 
+## 维护基线
+
+源码同步提交：尚未建立。首次维护起点：`2727da792ccc38c72929dfff272528ec686bd7b7`（最后一次 `.tla`／`.cfg` 变更，仅用于追踪增量，不代表已确认当前源码对应）。本次接入不推进源码同步；复核方法见[项目验证技能](../../.agents/skills/verify-konden-formal/SKILL.md)。
+
 ## 实现与范围
 
 `Prepare` 读取推进位置，`Acquire` 在该位置取得冻结批次。`Commit` 原子消费整批。取消请求保存目标，若目标已经提交，`CloseContinuation` 只关闭对应 Step 的续步。实现在 [SessionScheduler](../../konden/assistant/runner.py)、[AgentRuntime](../../konden/runtime/runtime.py) 和 [Journal 的 claim 与消费事务](../../konden/runtime/journal/sqlite.py)。

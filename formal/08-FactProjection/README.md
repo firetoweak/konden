@@ -1,5 +1,9 @@
 # 事实重放、缓存与投影版本
 
+## 维护基线
+
+源码同步提交：尚未建立。首次维护起点：`0162e65ef8f3b7a89e72eb71964dc3821ce7ffd5`（最后一次 `.tla`／`.cfg` 变更，仅用于追踪增量，不代表已确认当前源码对应）。本次接入不推进源码同步；复核方法见[项目验证技能](../../.agents/skills/verify-konden-formal/SKILL.md)。
+
 ## 实现与范围
 
 `Commit` 以增量归约推进状态，`Replay` 独立查询上次重置之后的增量及最后一次观察。`Capture` 产生有版本的响应，`Deliver` 可按任意顺序接纳。记忆当前值由独立写入动作拥有。对应 [Journal 的追加、快照及 Checkpoint](../../konden/runtime/journal/sqlite.py)、[运行态读取与重放](../../konden/runtime/runtime.py)、[状态归约](../../konden/runtime/state.py)、[Web 会话投影合并](../../web/src/api/kondenApi.ts) 和 [当前记忆存储](../../konden/assistant/memory.py)。

@@ -1,5 +1,9 @@
 # 命令执行与接管
 
+## 维护基线
+
+源码同步提交：尚未建立。首次维护起点：`dc7bdd6544f9dabda836bdccf8a880ad64ebefab`（最后一次 `.tla`／`.cfg` 变更，仅用于追踪增量，不代表已确认当前源码对应）。本次接入不推进源码同步；复核方法见[项目验证技能](../../.agents/skills/verify-konden-formal/SKILL.md)。
+
 ## 实现与范围
 
 一个会话提交一组命令。`Dispatch` 追加尝试，`Observe` 表示执行者取得可核对的成功或失败证据，`Complete` 尝试把证据写入 Journal。接管与旧结果竞争，`MarkOrphan` 为旧执行者留下的尝试登记未知。事件种类与写入入口见 [Dispatcher](../../konden/runtime/dispatcher.py)、[SQLite Journal](../../konden/runtime/journal/sqlite.py) 和 [Worker 恢复入口](../../konden/assistant/host/worker.py)。
