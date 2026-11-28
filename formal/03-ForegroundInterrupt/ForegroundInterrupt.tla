@@ -11,7 +11,7 @@ Record(c, source, value) ==
 Init == /\ closed = FALSE /\ launches = <<>> /\ alive = {} /\ exited = {}
         /\ stops = {} /\ stopErrors = {} /\ records = <<>>
 Launch(c) ==
-    /\ ~closed /\ Starts(c) = {}
+    /\ c \notin stops /\ Starts(c) = {}
     /\ launches' = Append(launches, [cmd |-> c, closed |-> closed]) /\ alive' = alive \cup {c}
     /\ UNCHANGED <<closed, exited, stops, stopErrors, records>>
 CloseContinuation ==
