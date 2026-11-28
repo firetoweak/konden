@@ -1,5 +1,9 @@
 # MCP 连接所有者、失效与清理
 
+## 维护基线
+
+源码同步提交：尚未建立。首次维护起点：`a27fd67d2cc0faa70a8a9beb1c05c5be90ac56ed`（最后一次 `.tla`／`.cfg` 变更，仅用于追踪增量，不代表已确认当前源码对应）。本次接入不推进源码同步；复核方法见[项目验证技能](../../.agents/skills/verify-konden-formal/SKILL.md)。
+
 ## 实现与范围
 
 `Open` 建立物理连接及其 owner，`Started` 与 `Adopt` 分开，允许失效、关闭或另一候选先到。管理器选中可复用连接以后，迟到的连接进入清理。`StartFailed` 和 `Cleanup` 分别保留启动与整理错误。对应 [McpClientManager 和 _SdkConnectionOwner](../../konden/mcp/client_manager.py) 和 [生命周期错误用例](../../tests/mcp/test_lifecycle_errors.py)。

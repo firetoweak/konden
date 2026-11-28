@@ -1,5 +1,9 @@
 # 前台打断与终态竞争
 
+## 维护基线
+
+源码同步提交：尚未建立。首次维护起点：`2727da792ccc38c72929dfff272528ec686bd7b7`（最后一次 `.tla`／`.cfg` 变更，仅用于追踪增量，不代表已确认当前源码对应）。本次接入不推进源码同步；复核方法见[项目验证技能](../../.agents/skills/verify-konden-formal/SKILL.md)。
+
 ## 实现与范围
 
 `CloseContinuation` 关闭续步，`Terminate` 对已退出、正在运行或尚未启动的同一命令完成终止核对，`RecordInterrupted` 才记录语义上的未知。`Exit` 与 `RecordNatural` 分开，允许自然退出证据与中断回执争同一终态。对应 [SessionScheduler.cancel_turn](../../konden/assistant/runner.py)、[CommandInterrupts](../../konden/tools/builtin/command_interrupts.py) 和 [CommandManager](../../konden/execution/processes.py)。

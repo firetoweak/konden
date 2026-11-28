@@ -1,5 +1,9 @@
 # 父子委派、回传与回收
 
+## 维护基线
+
+源码同步提交：尚未建立。首次维护起点：`7d03e3aeaa92e51d3c7500582ec78bea15e8965e`（最后一次 `.tla`／`.cfg` 变更，仅用于追踪增量，不代表已确认当前源码对应）。本次接入不推进源码同步；复核方法见[项目验证技能](../../.agents/skills/verify-konden-formal/SKILL.md)。
+
 ## 实现与范围
 
 `Delegate` 表示父 Step 已提交带稳定身份的委派命令，`CreateChild` 和 `Start` 分别建立子任务和启动执行。子回复命令或结束事实先留在子时间线，`Deliver` 与父的 `Accept` 可以隔着父进程故障。普通回复和结束通知使用不同投递身份。对应 [委派投影、回传身份与 rehydrate](../../konden/assistant/subagent/subagent.py)、[Host 的进程与消息路由](../../konden/assistant/host/supervisor.py) 和 [Worker 的中断恢复](../../konden/assistant/host/worker.py)。

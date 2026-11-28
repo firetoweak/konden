@@ -23,7 +23,7 @@ def is_doc_path(path: str) -> bool:
         return True
     if normalized.startswith(("docs/", ".github/ISSUE_TEMPLATE/")):
         return True
-    return normalized.startswith((".claude/skills/", "formal/")) and normalized.endswith(".md")
+    return normalized.startswith((".claude/skills/", ".agents/skills/", "formal/")) and normalized.endswith(".md")
 
 
 def classify_paths(paths: Iterable[str]) -> str:
@@ -41,6 +41,8 @@ def _git(arguments: list[str], *, cwd: Path) -> subprocess.CompletedProcess[str]
         text=True,
         encoding="utf-8",
         check=False,
+        # Preserve valid empty Git config values after Python restores the Windows environment.
+        env=os.environ.copy(),
     )
 
 

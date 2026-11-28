@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import itertools
+import os
 from pathlib import Path
 import subprocess
 
@@ -17,6 +18,7 @@ def _git(repo: Path, *args: str) -> str:
         capture_output=True,
         text=True,
         encoding="utf-8",
+        env=os.environ.copy(),
     )
     return completed.stdout.strip()
 
@@ -42,9 +44,11 @@ def _init_repo(repo: Path) -> str:
     ("docs/架构/图.svg", True),
     (".github/ISSUE_TEMPLATE/缺陷.md", True),
     (".claude/skills/verify-konden/features/setup-and-launch.md", True),
+    (".agents/skills/verify-konden-formal/SKILL.md", True),
     ("formal/01-CommandRecovery/README.md", True),
     (".claude/skills/watch-pull-requests/scripts/watch_prs.py", False),
     ("formal/01-CommandRecovery/CommandRecovery.tla", False),
+    (".agents/skills/verify-konden-formal/scripts/check.py", False),
     ("formal/toolchain.json", False),
     (".github/workflows/ci.yml", False),
     ("konden/skills/bundled/independent-verification/SKILL.md", False),
@@ -65,8 +69,11 @@ def test_classify_paths_defaults_empty_or_mixed_changes_to_full():
     assert ci_scope.classify_paths(["docs/开发流程.md", "scripts/ci.py"]) == "full"
 
 
-def test_pull_request_merge_commit_classifies_chinese_doc_changes_and_blocks_rename_escape(tmp_path):
-    """PR classification inspects the actual merge diff and catches renaming code into docs/."""
+def test_pull_request_merge_commit_classifies_chinese_doc_changes_and_blocks_rename_escape(tmp_path, monkeypatch):
+    """Chinese PR diffs and code renames stay correct with a valid empty Git setting."""
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "credential.helper")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "")
     base = _init_repo(tmp_path)
 
     # Pure docs PR merge commit with a Chinese filename.

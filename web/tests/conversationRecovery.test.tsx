@@ -63,7 +63,7 @@ it("逐项裁决多个提案，慢请求不禁用其他项，迟到响应不恢�
     middleware: (getDefaultMiddleware) => getDefaultMiddleware().concat(kondenApi.middleware),
   });
   store.dispatch(connected("connection"));
-  render(<Provider store={store}><MantineProvider>
+  render(<Provider store={store}><MantineProvider env="test">
     <MemoryRouter initialEntries={["/sessions/session"]}>
       <Routes><Route path="/sessions/:sessionId" element={<Conversation />} /></Routes>
     </MemoryRouter>
@@ -138,7 +138,7 @@ it("recovers a model failure from the conversation after refresh and retries wit
     middleware: (getDefaultMiddleware) => getDefaultMiddleware().concat(kondenApi.middleware),
   });
   store.dispatch(connected("refreshed-connection"));
-  render(<Provider store={store}><MantineProvider>
+  render(<Provider store={store}><MantineProvider env="test">
     <MemoryRouter initialEntries={["/sessions/session"]}>
       <Routes><Route path="/sessions/:sessionId" element={<Conversation />} /></Routes>
     </MemoryRouter>
@@ -187,7 +187,7 @@ it("关闭操作结果只影响当前提示，同文案的新结果仍可关闭"
     middleware: (getDefaultMiddleware) => getDefaultMiddleware().concat(kondenApi.middleware),
   });
   store.dispatch(connected("connection"));
-  render(<Provider store={store}><MantineProvider>
+  render(<Provider store={store}><MantineProvider env="test">
     <MemoryRouter initialEntries={["/sessions/session"]}>
       <Routes><Route path="/sessions/:sessionId" element={<Conversation />} /></Routes>
     </MemoryRouter>

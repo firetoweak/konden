@@ -1,5 +1,9 @@
 # 群聊投递、回应消费与接管
 
+## 维护基线
+
+源码同步提交：尚未建立。首次维护起点：`7d03e3aeaa92e51d3c7500582ec78bea15e8965e`（最后一次 `.tla`／`.cfg` 变更，仅用于追踪增量，不代表已确认当前源码对应）。本次接入不推进源码同步；复核方法见[项目验证技能](../../.agents/skills/verify-konden-formal/SKILL.md)。
+
 ## 实现与范围
 
 `Send` 在一条群事实里确定发言身份、消费的回应关系、讨论深度和下一批收件人。成员副本和回应请求可晚到。Host 丢失队列后，`Recover` 从群端保留的发言与派单记录恢复；人的新发言替换仍待推进的安排。对应 [AgentGroups 的发送、落账与恢复](../../konden/assistant/host/agent_groups.py) 和 [发送身份与源头计数](../../konden/assistant/host/agent_messages.py)。
