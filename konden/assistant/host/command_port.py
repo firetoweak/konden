@@ -26,6 +26,14 @@ class WorkerCommandPort:
     def __init__(self, request, session_id: str):
         self.request, self.session_id = request, session_id
 
+    async def pause_launches(self) -> None:
+        await self.request("command_pause", self.session_id, {})
+
+    async def resume_launches(self, command_ids: tuple[str, ...]) -> None:
+        await self.request("command_resume", self.session_id, {
+            "command_ids": [command_identity(self.session_id, identity) for identity in command_ids],
+        })
+
     async def run(self, command: str, cwd: Path, wait_seconds: int, *, interrupt=None) -> CommandResult:
         initiating_id = current_command_id()
         identity = command_identity(self.session_id, initiating_id)

@@ -173,15 +173,17 @@ async def build_assistant_assembly(
     colleague_schemas = [s for s in MESSAGE_SCHEMAS if s["function"]["name"] in colleague_bindings]
     attachment_gateway = AttachmentGateway(sessions_root)
     attachments = attachment_gateway.for_session(session_id)
+    commands = (WorkerCommandPort(session_transport, session_id)
+                if sys.platform in {"win32", "linux", "darwin"} and session_transport is not None else None)
     builtin_tools = await build_builtin_tools(
         workspace, materials_root=attachments.files.materials,
         personal_root=(shared_root if file_owner is None else file_owner.directory),
         colleague_roots=(home.agent_directories_root, home.agent_worktrees_root) if file_owner is not None else (),
         command_environment=command_environment,
-        commands=(WorkerCommandPort(session_transport, session_id)
-                   if sys.platform in {"win32", "linux", "darwin"} and session_transport is not None else None),
+        commands=commands,
     )
     command_interrupts = builtin_tools.command_interrupts
+    command_interrupts.launch_control = commands
 
     settings = ModelContextSettings()
     gateway = FileArtifactGateway(sessions_root)

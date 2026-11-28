@@ -12,6 +12,11 @@ class CommandControl(CommandExecutor, Protocol):
     async def list(self) -> list[dict]: ...
 
 
+class CommandLaunchControl(Protocol):
+    async def pause_launches(self) -> None: ...
+    async def resume_launches(self, command_ids: tuple[str, ...]) -> None: ...
+
+
 @dataclass(frozen=True)
 class CommandEnvironment:
     command_executor: CommandExecutor

@@ -147,9 +147,14 @@ class AgentMessages:
         origin = await self._origin(session_id, arguments["command_id"])
         identity = message_identity(session_id, arguments["command_id"])
         async with self._sending:
-            result = await self.host.agent_groups.send(
-                session_id, {**arguments, "message_id": identity},
-                origin, self._admission(origin))
+            try:
+                result = await self.host.agent_groups.send(
+                    session_id, {**arguments, "message_id": identity},
+                    origin, self._admission(origin))
+            except BaseException:
+                # The group may have committed before a member's delivery failed.
+                self.origins.invalidate()
+                raise
             if result["code"] == "DELIVERED":
                 await self.origins.record(origin, identity)
             return result

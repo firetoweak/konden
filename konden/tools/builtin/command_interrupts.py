@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from contextvars import ContextVar
 
+from konden.execution.api import CommandLaunchControl
 from konden.tools.builtin.command_execution import COMMAND_INTERRUPTED
 
 _current: ContextVar[asyncio.Event | None] = ContextVar(
@@ -38,6 +40,26 @@ class LiveCommand:
 class CommandInterrupts:
     def __init__(self) -> None:
         self._live: dict[str, LiveCommand] = {}
+        self.launch_control: CommandLaunchControl | None = None
+
+    @asynccontextmanager
+    async def block_launches(self) -> AsyncIterator[None]:
+        control = self.launch_control
+        if control is None:
+            yield
+            return
+        try:
+            # The acknowledgement includes any spawn already in flight.
+            await control.pause_launches()
+            yield
+        except BaseException as error:
+            try:
+                await control.resume_launches(tuple(live.command_id for live in self._live.values()))
+            except BaseException as release_error:
+                raise BaseExceptionGroup("关闭命令启动屏障失败", [error, release_error]) from None
+            raise
+        else:
+            await control.resume_launches(tuple(live.command_id for live in self._live.values()))
 
     def current(self) -> asyncio.Event | None:
         """交给 execute_command 的显式取值口；`run_interruptible` 之外恒为 None。"""

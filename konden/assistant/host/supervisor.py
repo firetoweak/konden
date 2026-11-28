@@ -394,7 +394,8 @@ class HostSupervisor:
                 return await finish_on_cancel(self._project_operation(operation, session_id, arguments))
             except ProjectLinkRefused as refused:
                 return refused.result()
-        if operation in {"command_execute", "command_query", "command_read", "command_stop", "command_list", "command_interrupt"}:
+        if operation in {"command_execute", "command_query", "command_read", "command_stop", "command_list",
+                         "command_interrupt", "command_pause", "command_resume"}:
             if self.commands is None:
                 raise RuntimeError("Background commands require Windows, Linux or macOS")
             return await self.commands.route(operation, session_id, arguments)
@@ -928,6 +929,8 @@ class HostSupervisor:
             await self._close_generation_display(session_id, worker)
             error = AgentDeletedError(session_id) if await self.lifecycle.is_deleted(session_id) else RuntimeError("Worker exited")
             await worker.peer.close(worker.failure or error)
+            if self.commands is not None:
+                await self.commands.manager.resume_launches(session_id)
             worker.peer.connection.close()
             worker.process.close()
             if self.workers.get(session_id) is worker:

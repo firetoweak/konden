@@ -41,6 +41,12 @@ class CommandHost:
     async def route(self, operation, session_id, arguments):
         self.host.store.require(session_id)
         identity = arguments.get("command_id")
+        if operation == "command_pause":
+            await self.manager.pause_launches(session_id)
+            return None
+        if operation == "command_resume":
+            await self.manager.resume_launches(session_id, arguments["command_ids"])
+            return None
         if operation == "command_execute":
             workspace = await self.host._git_workspace(session_id)
             try:

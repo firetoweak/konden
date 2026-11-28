@@ -594,6 +594,53 @@ class AgentGroupsTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "conflicts"):
             await send(text="改了")
 
+    async def test_failed_group_delivery_still_consumes_origin_budget(self):
+        group = await self.group(("Ada", "Lin"))
+        deliver = self.host.request.side_effect
+        for lost_ack in (False, True):
+            with self.subTest(lost_ack=lost_ack):
+                runtime = AgentRuntime(self.journal("Ada"), ScriptedDecisionMaker((lambda _: ModelDecision(
+                    command_requests=tuple(InvokeTool(SEND_GROUP_MESSAGE, (
+                        ("group", "开发组"), ("text", str(index)),
+                    )) for index in range(3)),
+                ),)), {SEND_GROUP_MESSAGE: ToolBinding(AsyncMock())})
+                await runtime.receive_user_message("Ada", "发言", delivery_id=f"budget-{lost_ack}")
+                commands = (await runtime.advance("Ada")).step.commands
+                failed = False
+
+                async def fail_once(operation, session_id, arguments):
+                    nonlocal failed
+                    if not failed and session_id == "Lin" and arguments["fact_type"] == GROUP_MESSAGE:
+                        failed = True
+                        if lost_ack:
+                            await deliver(operation, session_id, arguments)
+                        raise EOFError("delivery acknowledgement lost")
+                    return await deliver(operation, session_id, arguments)
+
+                async def send(index):
+                    return await self.host._route(SEND_GROUP_MESSAGE, "Ada", {
+                        "command_id": commands[index].command_id, "group": "开发组",
+                        "text": str(index), "mention": [], "reply_to": None,
+                    })
+
+                with patch("konden.assistant.host.agent_messages.MAX_MESSAGES_PER_ORIGIN", 2), \
+                        patch.object(self.host, "request", AsyncMock(side_effect=fail_once)):
+                    with self.assertRaisesRegex(EOFError, "acknowledgement lost"):
+                        await send(0)
+                    self.assertEqual((await send(1))["code"], "DELIVERED")
+                    self.assertEqual((await send(2))["code"], "ORIGIN_LIMIT_REACHED")
+                    replay = await send(0)
+                    self.assertEqual(replay["code"], "DELIVERED")
+                    message = next(message for message in await self.host.agent_groups.messages(group.group_id)
+                                   if message.message_id == replay["data"]["message_id"])
+                    self.assertEqual(await self.host.agent_messages.origins.count(message.origin), 2)
+                    self.host.agent_messages.origins.invalidate()
+                    self.assertEqual(await self.host.agent_messages.origins.count(message.origin), 2)
+                await self.settled(group)
+        # A failed delivery and its replay have only one durable message per identity.
+        self.assertEqual(len(await self.host.agent_groups.messages(group.group_id)), 4)
+        self.assertEqual(len(await self.facts("Lin", GROUP_MESSAGE)), 4)
+
     async def test_group_receipt_replays_after_speaker_and_mentioned_member_rename(self):
         group = await self.group(("Ada", "Lin"))
         first = await self.say("Ada", "请核对", origin="human", mention=["Lin"])
