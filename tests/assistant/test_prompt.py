@@ -178,11 +178,7 @@ class PromptVocabularyTests(unittest.IsolatedAsyncioTestCase):
             *decision._skill_tools.schemas(),
             *decision._cli_tools.schemas(),
             *decision._management.schemas(session_id),
-            *assembly.control.schemas(
-                session_id,
-                (),
-                decision._management.control_names(session_id),
-            ),
+            *assembly.control.schemas(decision._management.control_names(session_id)),
             *assembly.subagents.schemas(session_id),
         ]
 

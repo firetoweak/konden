@@ -4,7 +4,6 @@ import asyncio
 from collections.abc import Awaitable, Callable
 import unittest
 
-from konden.assistant.control import AssistantControlPlane
 from konden.assistant.runner import SessionScheduler
 from konden.llm.api import InvalidLLMResponse, LLMProviderError, LLMResponse, ToolCall
 from konden.runtime import (
@@ -54,7 +53,7 @@ class SessionSchedulerTest(unittest.IsolatedAsyncioTestCase):
     async def test_fact_arriving_after_boundary_check_requires_another_check(self):
         model = ScriptedDecisionMaker(())
         runtime = AgentRuntime(MemoryJournal(), model, {})
-        scheduler = SessionScheduler(runtime, "session", control=AssistantControlPlane(()))
+        scheduler = SessionScheduler(runtime, "session")
         await runtime.receive_user_message("session", "small input", delivery_id="first")
         checks = 0
 
@@ -87,7 +86,7 @@ class SessionSchedulerTest(unittest.IsolatedAsyncioTestCase):
             raise failure
 
         runtime = AgentRuntime(MemoryJournal(), ScriptedDecisionMaker((fail,)), {}, SequentialIds())
-        scheduler = SessionScheduler(runtime, "session", control=AssistantControlPlane(()))
+        scheduler = SessionScheduler(runtime, "session")
         await runtime.create_session("session")
         await runtime.receive_user_message("session", "hello", delivery_id="user-1")
 
@@ -104,7 +103,7 @@ class SessionSchedulerTest(unittest.IsolatedAsyncioTestCase):
         failure = ValueError("host bug")
         runtime = AgentRuntime(MemoryJournal(), ScriptedDecisionMaker(()), {})
         scheduler = SessionScheduler(
-            runtime, "session", control=AssistantControlPlane(())
+            runtime, "session"
         )
 
         pending = []
@@ -300,7 +299,7 @@ class SessionSchedulerTest(unittest.IsolatedAsyncioTestCase):
             raise failure
 
         runtime = AgentRuntime(MemoryJournal(), ScriptedDecisionMaker(()), {})
-        scheduler = SessionScheduler(runtime, "session", control=AssistantControlPlane(()))
+        scheduler = SessionScheduler(runtime, "session")
         scheduler.background_work = background
         await runtime.create_session("session")
         try:

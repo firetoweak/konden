@@ -46,7 +46,7 @@ from konden.assistant.clarification import (
 )
 from konden.assistant.compact.host import CompactHost
 from konden.assistant.control import (
-    pending_approval_view,
+    pending_approval_views,
     project_control,
     project_control_message,
 )
@@ -282,9 +282,9 @@ class HostSupervisor:
             if agent is not None and ((path.parent / "agent-creation.json").exists() or not state.steps):
                 joining.append(agent)
                 continue
-            control = project_control(events).active
+            controls = project_control(events).states
             if (session_view(state).should_wake or project_pending(events)
-                    or (control is not None and control.phase in {"requested", "approved"})):
+                    or any(control.phase == "approved" for control in controls)):
                 unfinished.append(session_id)
         await self.lifecycle.recover()
         if self.commands is not None:
@@ -1369,7 +1369,7 @@ class HostSupervisor:
         return self._with_host_metadata(
             session_view(
                 state,
-                control_approval=pending_approval_view(events),
+                control_approvals=pending_approval_views(events),
                 control_message=project_control_message(events),
                 has_open_subagents=bool(project_pending(events)),
             ),

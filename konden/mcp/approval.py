@@ -205,12 +205,10 @@ def create_mcp_install_proposal_spec(
             "streamable_http：填 url，鉴权信息填 headers 或 bearer，"
             "也可把密钥直接写在 url 的 query 里。"
             "禁止用 user:pass@host 的形式在 url 里带凭据。"
-            "本工具必须单独调用。"
         ),
         parameters=PydanticParameters(McpInstallProposalInput),
         handler=propose,
         control_boundary=True,
-        exclusive_batch=True,
     )
 
 
@@ -315,12 +313,11 @@ def create_mcp_update_proposal_spec(
         description=(
             "在诊断证明已登记 MCP Server 的配置需要变化时，"
             "提交新配置的更新审批。"
-            "不得用于单纯重连；本工具必须单独调用。"
+            "不得用于单纯重连。"
         ),
         parameters=PydanticParameters(McpInstallProposalInput),
         handler=propose,
         control_boundary=True,
-        exclusive_batch=True,
     )
 
 
@@ -423,12 +420,10 @@ def create_mcp_recovery_proposal_spec(
         description=(
             "用已登记配置重新连接测试 MCP Server，成功后启用；"
             "配置本身有误时改用 propose_mcp_update。"
-            "本工具必须单独调用。"
         ),
         parameters=PydanticParameters(McpRecoveryProposalInput),
         handler=propose,
         control_boundary=True,
-        exclusive_batch=True,
     )
 
 
@@ -532,12 +527,10 @@ def create_mcp_remove_proposal_spec(
         description=(
             "移除一个已登记 MCP Server 的登记与本地 Secret。"
             "应先用 list_mcp_servers 核对精确 ID。"
-            "本工具必须单独调用。"
         ),
         parameters=PydanticParameters(McpRemoveProposalInput),
         handler=propose,
         control_boundary=True,
-        exclusive_batch=True,
     )
 
 

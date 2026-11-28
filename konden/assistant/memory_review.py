@@ -6,7 +6,6 @@ import json
 from uuid import uuid4
 
 from konden.assistant.agents import GROUP_MESSAGE, PRIVATE_MESSAGE, parse_agent_fact
-from konden.assistant.control import pending_approval_view
 from konden.assistant.external_messages import EXTERNAL_MESSAGE, parse_external
 from konden.assistant.personal_memory import (
     PERSONAL_MEMORY_SCHEMAS,
@@ -145,8 +144,6 @@ class MemoryReview:
                 or self.runtime.dispatcher.active_count):
             return
         events = await self.runtime.snapshot(self.session_id)
-        if pending_approval_view(events) is not None:
-            return
         reviews = [event.payload.data for event in events
                    if isinstance(event.payload, DomainFactCommitted)
                    and event.payload.fact_type == REVIEW_FACT]

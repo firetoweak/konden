@@ -242,13 +242,12 @@ class SkillToolCatalog:
                 name=LOAD_SKILL,
                 description=(
                     "读取一个适合当前任务的可复用详细指令包，按 ID 返回完整指令。"
-                    "必须单独调用，不能与依赖其结果的工具同批执行。\n"
+                    "依赖其结果的调用请放到下一步。\n"
                     "当前技能目录由上下文消息提供。"
                     "结果中的 skill_dir 是 Skill 包所在目录的绝对路径，供命令中引用包内脚本。"
                 ),
                 parameters=PydanticParameters(LoadSkillInput),
                 handler=load_skill,
-                exclusive_batch=True,
             ),
             ToolSpec(
                 name=READ_SKILL_RESOURCE,

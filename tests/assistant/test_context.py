@@ -588,19 +588,9 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("failed-on-purpose", tool["content"])
         self.assertEqual(prepared.age_dehydrated_command_ids, ())
 
-    async def test_control_results_and_agent_creation_open_new_protection_windows(self):
-        from konden.assistant.control import (
-            CONTROL_CONCLUDED,
-            CONTROL_FAILED,
-            CONTROL_PREPARATION_FAILED,
-            CONTROL_REJECTED,
-            CONTROL_SUCCEEDED,
-        )
-        facts = [{"fact_type": kind, "data": {
-            "request_id": "request", "action": "test", "message": "done", "data": {},
-        }, "source": "assistant.control", "delivery_id": "control", "requests_decision": True}
-            for kind in (CONTROL_CONCLUDED, CONTROL_REJECTED, CONTROL_SUCCEEDED, CONTROL_FAILED,
-                         CONTROL_PREPARATION_FAILED)]
+    async def test_external_facts_and_agent_creation_open_new_protection_windows(self):
+        facts = [{"fact_type": "test.result", "data": {"message": "done"},
+                  "source": "test", "delivery_id": "result", "requests_decision": True}]
         facts.append(fact_arguments(AgentCreated(name="Ada", directory=str(Path.cwd())), delivery_id="created"))
         for fact in facts:
             with self.subTest(fact=fact["fact_type"]):

@@ -269,7 +269,7 @@ class WindowTest(unittest.IsolatedAsyncioTestCase):
                 material = save_document(gateway, sid, {"messages": [{
                     "role": "user", "content": HANDOFF_PREFIX + json.dumps({"source": sid}) + f" handoff {index}",
                 }]})
-                boundary = CompactBoundary(runtime, None, context, None, None, None)
+                boundary = CompactBoundary(runtime, None, context, None, None)
                 await boundary.publish({
                     "handoff": {"artifact": material, "request": request},
                     "window": {
@@ -345,7 +345,7 @@ class WindowTest(unittest.IsolatedAsyncioTestCase):
             context = CompactContext("b", events, projector, None)
             boundary = CompactBoundary(
                 runtime, None, context,
-                SimpleNamespace(compact_threshold_tokens=200000), None, transport,
+                SimpleNamespace(compact_threshold_tokens=200000), transport,
             )
             self.assertTrue(await boundary.before_advance())
             transport.assert_awaited_with("compact_boundary", "b", {"pressure": expected})
@@ -491,7 +491,7 @@ class WindowTest(unittest.IsolatedAsyncioTestCase):
         await surface.load("b", "demo")
         schemas = surface.schemas("b")
         context = CompactContext("b", await runtime.snapshot("b"), projector, None)
-        boundary = CompactBoundary(runtime, None, context, None, None, None)
+        boundary = CompactBoundary(runtime, None, context, None, None)
         initial = await runtime.snapshot("b")
         for index in range(2):
             material = save_document(gateway, "b", {"messages": [{"role": "user", "content": f"handoff {index}"}]})

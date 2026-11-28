@@ -12,6 +12,7 @@ from konden.assistant.agent_messages import recover_message_attempts
 from konden.assistant.assembly import build_assistant_assembly
 from konden.assistant.clarification import recover_clarification_attempts
 from konden.assistant.commands import recover_command_attempts
+from konden.assistant.control import recover_control_attempts
 from konden.assistant.host.ipc import PipePeer, ProcessFailure
 from konden.assistant.host.llm_port import WorkerLlmPort
 from konden.assistant.subagent.subagent import (
@@ -211,6 +212,7 @@ async def _run_session(connection, session_id, journal, config_factory, home_roo
 
             await recover_command_attempts(journal, session_id, peer.request)
             await recover_schedule_attempts(journal, session_id, peer.request)
+            await recover_control_attempts(journal, session_id)
             await recover_clarification_attempts(journal, session_id, peer.request, sink)
             await recover_routine_attempts(journal, session_id, peer.request)
             await resume_session(

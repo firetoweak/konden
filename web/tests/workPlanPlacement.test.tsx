@@ -46,7 +46,7 @@ it("已完成计划留在对应回复之后，新计划固定在输入区域且�
     session: {
       status: "waiting", waiting_for: ["external_fact"],
  should_wake: false, has_open_subagents: false,
-      control_approval: null, control_message: null, last_error: null,
+      control_approvals: [], control_message: null, last_error: null,
     },
     items: [
       { kind: "user", message_id: "first", text: "第一轮请求", occurred_at: "2026-10-03T00:00:00Z", images: [], files: [] },

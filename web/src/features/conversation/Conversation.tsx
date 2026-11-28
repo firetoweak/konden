@@ -149,7 +149,7 @@ export function Conversation({ agentName, agentNames = [], ref }: {
   const [restoredDraft, setRestoredDraft] = useState<RestoredComposerDraft | null>(null);
   const [selectSession] = useSelectSessionMutation();
   const [sendInput] = useSendInputMutation();
-  const [resolveControl, resolvingControl] = useResolveControlMutation();
+  const [resolveControl] = useResolveControlMutation();
   const [cancelTurn, stopping] = useCancelTurnMutation();
   const [retryTurn, retrying] = useRetryTurnMutation();
   const hydratedSessionRef = useRef<string | null>(null);
@@ -281,7 +281,7 @@ export function Conversation({ agentName, agentNames = [], ref }: {
   const compactPhase =
     runtime?.conversationStatus?.compactPhase ?? conversation.compact_phase;
   const lastTurnKey = turns.at(-1)?.key;
-  const awaitingControl = conversation.session.control_approval !== null;
+  const awaitingControl = conversation.session.control_approvals.length > 0;
   const subagentsOpen = conversation.session.has_open_subagents;
   const activePlan = conversation.work_plan !== null && !isPlanCompleted(conversation.work_plan)
     ? conversation.work_plan : null;
@@ -359,9 +359,8 @@ export function Conversation({ agentName, agentNames = [], ref }: {
     removeFailedUserMessage(sessionId, deliveryId);
   }
 
-  async function decideControl(approved: boolean) {
-    const requestId = conversation?.session.control_approval?.request_id;
-    if (connectionId === null || requestId === undefined) {
+  async function decideControl(requestId: string, approved: boolean) {
+    if (connectionId === null) {
       return;
     }
     await resolveControl({ connectionId, sessionId, requestId, approved }).unwrap();
@@ -535,9 +534,9 @@ export function Conversation({ agentName, agentNames = [], ref }: {
           <Box className="composer-column">
             {agentName === undefined || conversation.deleted ? null : <SessionAttention key={sessionId} sessionId={sessionId} connectionId={connectionId} />}
             <ControlConfirmation
-              control={conversation.session.control_approval}
-              disabled={conversation.deleted || connectionId === null || resolvingControl.isLoading}
-              onDecide={(approved) => void decideControl(approved)}
+              controls={conversation.session.control_approvals}
+              disabled={conversation.deleted || connectionId === null}
+              onDecide={decideControl}
             />
           </Box>
           {activePlan === null ? null : (

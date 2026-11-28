@@ -4,7 +4,6 @@ import asyncio
 from collections.abc import Awaitable, Callable
 
 from konden.assistant.catalog import CapabilityCatalog
-from konden.assistant.control import CONTROL_SOURCE, AssistantControlPlane
 from konden.assistant.delivery import PreviewEmitter
 from konden.assistant.failures import assistant_failure_message
 from konden.assistant.management import ManagementSurface
@@ -54,7 +53,6 @@ class SessionScheduler:
         runtime: AgentRuntime,
         session_id: str,
         *,
-        control: AssistantControlPlane,
         on_quiesced: (
             Callable[[str, CanonicalState], Awaitable[None] | None] | None
         ) = None,
@@ -64,7 +62,6 @@ class SessionScheduler:
     ) -> None:
         self._runtime = runtime
         self._session_id = session_id
-        self._control = control
         self._on_quiesced = on_quiesced
         self._on_failed = on_failed
         self._session_failed = session_failed
@@ -141,20 +138,6 @@ class SessionScheduler:
             await self._preview.abort(session_id)
             await self._preview.abort_thinking(session_id)
         runnable = advance.status is RuntimeStatus.RUNNABLE
-        # Control 请求随 Step 提交；这里从 Journal 恢复，而不是依赖本轮内存。
-        outcome = await self._control.prepare_pending(
-            await self._runtime.snapshot(session_id)
-        )
-        if outcome is not None:
-            await self._runtime.receive_domain_fact(
-                session_id,
-                outcome.fact_type,
-                dict(outcome.data),
-                delivery_id=outcome.delivery_id,
-                source=CONTROL_SOURCE,
-                requests_decision=outcome.requests_decision,
-            )
-            runnable = runnable or outcome.requests_decision
         if not runnable:
             await self._quiesced(session_id)
         return runnable

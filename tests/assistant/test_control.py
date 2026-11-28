@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from functools import partial
 import json
 from pathlib import Path
@@ -14,20 +15,19 @@ import pytest
 from konden.assistant.context.projection import ModelContextProjector
 from konden.assistant.control import (
     CONTROL_APPROVED,
-    CONTROL_CONCLUDED,
     CONTROL_EXECUTION_STARTED,
     CONTROL_FAILED,
-    CONTROL_PREPARATION_FAILED,
     CONTROL_PROPOSED,
     CONTROL_REJECTED,
-    CONTROL_REQUEST_METADATA,
     CONTROL_SOURCE,
     CONTROL_SUCCEEDED,
     AssistantControlPlane,
     ControlDecisionConflict,
     project_control,
     project_control_message,
-    project_pending_approval,
+    project_pending_approvals,
+    recover_control_attempts,
+    request_id_for,
 )
 from konden.assistant.decision import JournalBackedLlmDecisionMaker
 from konden.assistant.delivery import PreviewEmitter, deliver_binding
@@ -37,9 +37,10 @@ from konden.assistant.toolsets import ToolSurface
 from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
 from konden.runtime import (
     AgentRuntime,
+    CommandOutcomeReceived,
+    CommandPhase,
     DomainFactCommitted,
-    LeaseLostError,
-    RuntimeStatus,
+    SqliteJournal,
     StepCommitted,
     UserMessageReceived,
 )
@@ -51,10 +52,10 @@ from konden.tools.control import (
     ControlPreparationFailure,
 )
 from konden.tools.spec import PydanticParameters, ToolSpec
-from tests.fixtures.artifacts import MemoryArtifactGateway, MemoryArtifactStore
+from tests.fixtures.artifacts import MemoryArtifactGateway
 from tests.fixtures.memory_journal import MemoryJournal
 from tests.fixtures.projection import project_chat_messages
-from tests.session_scheduler import settle_session
+from tests.session_scheduler import SettlingScheduler, settle_session
 
 SESSION_ID = "control-session"
 PROPOSAL_NAME = "propose_test_control"
@@ -81,20 +82,26 @@ class ApprovalHandler:
 
 
 class ControlLlm:
-    def __init__(self, *, control_calls: int = 1) -> None:
-        self.control_calls = control_calls
+    def __init__(self, *, values=("frozen",), read=False) -> None:
+        self.values = values
+        self.read = read
         self.calls = 0
+        self.messages = []
+        self.schemas = []
 
     async def chat(self, _messages, _model, *, tools=None):
         self.calls += 1
+        self.messages.append(_messages)
+        self.schemas.append(tools)
         calls = ()
-        if self.calls <= self.control_calls:
+        if self.calls == 1:
             names = {tool["function"]["name"] for tool in tools}
             if PROPOSAL_NAME not in names:
                 raise AssertionError("control schema missing")
-            calls = (
-                ToolCall("control-1", PROPOSAL_NAME, '{"value":"frozen"}'),
-            )
+            calls = tuple(ToolCall(f"control-{i}", PROPOSAL_NAME, json.dumps({"value": value}))
+                          for i, value in enumerate(self.values))
+            if self.read:
+                calls = (*calls, ToolCall("read", "read_file", "{}"))
         return LLMCallResult(
             LLMResponse(content="done", calls=calls),
             LLMUsage(input_tokens=1, output_tokens=1),
@@ -117,40 +124,6 @@ class OpenControlManagement:
         return "test management"
 
 
-class FailOnceJournal(MemoryJournal):
-    def __init__(self, mode: str) -> None:
-        super().__init__()
-        self.mode = mode
-
-    async def commit_step(self, lease, draft):
-        if self.mode:
-            mode, self.mode = self.mode, ""
-            if mode == "lease":
-                raise LeaseLostError(lease.token)
-            raise RuntimeError("commit failed")
-        return await super().commit_step(lease, draft)
-
-
-class SaveFailingStore(MemoryArtifactStore):
-    def __init__(self) -> None:
-        super().__init__()
-        self.fail = True
-
-    def save(self, content):
-        if self.fail:
-            self.fail = False
-            raise RuntimeError("decision evidence save failed")
-        return super().save(content)
-
-
-class SaveFailingGateway:
-    def __init__(self) -> None:
-        self.store = SaveFailingStore()
-
-    def for_session(self, _session_id):
-        return self.store
-
-
 class WakeRecorder:
     def __init__(self) -> None:
         self.woken: list[str] = []
@@ -167,6 +140,19 @@ class EmptyCatalog:
         return None
 
 
+class LostControlResultJournal(SqliteJournal):
+    def __init__(self, path):
+        super().__init__(path)
+        self.result_reached = asyncio.Event()
+
+    async def record_attempt_fact(self, draft):
+        if (isinstance(draft.payload, CommandOutcomeReceived)
+                and draft.payload.outcome.value["code"] == "CONTROL_SUBMITTED"):
+            self.result_reached.set()
+            await asyncio.Event().wait()
+        return await super().record_attempt_fact(draft)
+
+
 def _operation(propose, handler: ApprovalHandler | None = None) -> ControlOperation:
     return ControlOperation(
         "test",
@@ -176,7 +162,6 @@ def _operation(propose, handler: ApprovalHandler | None = None) -> ControlOperat
             PydanticParameters(ProposalInput),
             propose,
             control_boundary=True,
-            exclusive_batch=True,
         ),
         ApprovalHandler() if handler is None else handler,
     )
@@ -189,7 +174,9 @@ def _decision_maker(journal, llm, control, *, projector=None):
         "test-model",
         compact_threshold_tokens=200000,
         environment="<environment />",
-        surface=ToolSurface(),
+        surface=ToolSurface(base_schemas=[{"type": "function", "function": {
+            "name": "read_file", "description": "读取文件", "parameters": {"type": "object"},
+        }}]),
         skill_tools=EmptyTools(),
         cli_tools=EmptyTools(),
         control=control,
@@ -204,7 +191,7 @@ def _decision_maker(journal, llm, control, *, projector=None):
     )
 
 
-def _runtime(journal, control, *, llm=None, projector=None):
+def _runtime(journal, control, *, llm=None, projector=None, extra_bindings=None):
     return AgentRuntime(
         journal,
         _decision_maker(
@@ -213,7 +200,8 @@ def _runtime(journal, control, *, llm=None, projector=None):
             control,
             projector=projector,
         ),
-        deliver_binding(lambda _session_id, _output_id, _text: None),
+        {**control.bindings(journal), **deliver_binding(lambda _session_id, _output_id, _text: None),
+         **(extra_bindings or {})},
     )
 
 
@@ -230,7 +218,7 @@ async def _proposal(_input: ProposalInput):
     return ControlApprovalProposal(
         "test.install",
         {"value": _input.value},
-        "安装 frozen",
+        f"安装 {_input.value}",
         "测试风险",
     )
 
@@ -240,8 +228,8 @@ async def _build_pending(*, handler=None):
     control = AssistantControlPlane((_operation(_proposal, handler),))
     runtime = _runtime(journal, control)
     await runtime.receive_user_message(SESSION_ID, "安装它", delivery_id="user-1")
-    await settle_session(runtime, SESSION_ID, control=control)
-    request = project_pending_approval(await journal.snapshot(SESSION_ID))
+    await settle_session(runtime, SESSION_ID)
+    request = project_pending_approvals(await journal.snapshot(SESSION_ID))[0]
     assert request is not None
     return journal, runtime, control, request
 
@@ -302,14 +290,19 @@ class StartupControlRecoveryTest(unittest.IsolatedAsyncioTestCase):
             owner = host()
             before = {}
             try:
-                for phase in ("requested", "proposed", "approved", "execution_started"):
+                for phase in ("proposed", "approved", "execution_started", "submission"):
                     await store.create(phase, directory=root)
-                    journal = SqliteJournal(store.require(phase))
+                    journal = (LostControlResultJournal(store.require(phase)) if phase == "submission"
+                               else SqliteJournal(store.require(phase)))
                     control = AssistantControlPlane((_operation(_proposal),))
                     runtime = _runtime(journal, control)
                     await runtime.receive_user_message(phase, "安装它", delivery_id="input")
-                    await runtime.advance(phase)
-                    await asyncio.gather(*runtime.dispatcher._tasks.values())
+                    if phase == "submission":
+                        await runtime.advance(phase)
+                        await asyncio.wait_for(journal.result_reached.wait(), 2)
+                        await runtime.dispatcher.close()
+                    else:
+                        await settle_session(runtime, phase)
 
                     async def commit(outcome):
                         await runtime.receive_domain_fact(
@@ -317,15 +310,14 @@ class StartupControlRecoveryTest(unittest.IsolatedAsyncioTestCase):
                             delivery_id=outcome.delivery_id, requests_decision=outcome.requests_decision,
                         )
 
-                    if phase != "requested":
-                        await commit(await control.prepare_pending(await journal.snapshot(phase)))
                     if phase in {"approved", "execution_started"}:
-                        request = project_pending_approval(await journal.snapshot(phase))
+                        request = project_pending_approvals(await journal.snapshot(phase))[0]
                         await commit(control.decision_outcome(request, approved=True))
                         if phase == "execution_started":
                             await commit(control.execution_started_outcome(request))
                     before[phase] = await journal.snapshot(phase)
-                    self.assertFalse(session_view(replay(phase, before[phase]).state).should_wake)
+                    if phase != "submission":
+                        self.assertFalse(session_view(replay(phase, before[phase]).state).should_wake)
                     await runtime.dispatcher.close()
             finally:
                 await owner.close()
@@ -344,9 +336,12 @@ class StartupControlRecoveryTest(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual(state.states[-1].phase, "succeeded")
                             self.assertEqual(len(_facts(events, CONTROL_EXECUTION_STARTED)), 1)
                             self.assertEqual(len(_facts(events, CONTROL_SUCCEEDED)), 1)
-                        elif phase == "requested":
-                            self.assertEqual(state.active.phase, "proposed")
+                        elif phase == "submission":
                             self.assertEqual(len(_facts(events, CONTROL_PROPOSED)), 1)
+                            command = next(c for c in replay(phase, events).state.commands
+                                           if c.command.effect.name == PROPOSAL_NAME)
+                            self.assertIs(command.phase, CommandPhase.TERMINAL)
+                            self.assertEqual(command.outcome.value["code"], "CONTROL_SUBMITTED")
                         else:
                             self.assertEqual(events, before[phase])
                 finally:
@@ -354,6 +349,188 @@ class StartupControlRecoveryTest(unittest.IsolatedAsyncioTestCase):
 
 
 class ConversationalControlTest(unittest.IsolatedAsyncioTestCase):
+    async def test_old_step_metadata_is_rejected_without_migration(self):
+        journal, _runtime, _control, _request = await _build_pending()
+        events = tuple(
+            replace(event, payload=replace(event.payload, decision_metadata={"control_request": {}}))
+            if isinstance(event.payload, StepCommitted) else event
+            for event in await journal.snapshot(SESSION_ID)
+        )
+        with self.assertRaisesRegex(ValueError, "旧格式控制请求"):
+            project_control(events)
+
+    async def test_control_and_file_read_share_one_followup_after_both_results(self):
+        from konden.runtime import ToolBinding
+
+        journal = MemoryJournal()
+        control = AssistantControlPlane((_operation(_proposal),))
+        read_started, release_read = asyncio.Event(), asyncio.Event()
+
+        async def read(_context, _arguments):
+            read_started.set()
+            await release_read.wait()
+            return {"ok": True, "code": "FILE_READ", "data": {"content": "文件正文"}}
+
+        llm = ControlLlm(read=True)
+        runtime = _runtime(journal, control, llm=llm, extra_bindings={"read_file": ToolBinding(read)})
+        scheduler = SettlingScheduler(runtime, SESSION_ID)
+        try:
+            await runtime.receive_user_message(SESSION_ID, "提案并读文件", delivery_id="input")
+            await scheduler.wake(SESSION_ID)
+            await asyncio.wait_for(read_started.wait(), 2)
+            while not project_pending_approvals(await journal.snapshot(SESSION_ID)):
+                await asyncio.sleep(0)
+            self.assertEqual(llm.calls, 1)
+            release_read.set()
+            await scheduler.join()
+            self.assertEqual(llm.calls, 2)
+            results = [json.loads(m["content"]) for m in llm.messages[-1] if m["role"] == "tool"]
+            self.assertEqual({r["code"] for r in results}, {"CONTROL_SUBMITTED", "FILE_READ"})
+            self.assertIn("已提交给用户决定", json.dumps(results, ensure_ascii=False))
+            self.assertIn("文件正文", json.dumps(results, ensure_ascii=False))
+            request = project_pending_approvals(await journal.snapshot(SESSION_ID))[0]
+            self.assertEqual(request.id, request_id_for(request.command_id))
+        finally:
+            await scheduler.close()
+
+    async def test_two_pending_requests_resolve_in_reverse_order_and_each_continue_once(self):
+        journal = MemoryJournal()
+        handler = ApprovalHandler()
+        control = AssistantControlPlane((_operation(_proposal, handler),))
+        llm = ControlLlm(values=("first", "second"))
+        runtime = _runtime(journal, control, llm=llm)
+        scheduler = SettlingScheduler(runtime, SESSION_ID)
+        sessions = _sessions(runtime, control, scheduler)
+        try:
+            await runtime.receive_user_message(SESSION_ID, "提交两个", delivery_id="input")
+            await scheduler.wake(SESSION_ID)
+            await scheduler.join()
+            first, second = project_pending_approvals(await journal.snapshot(SESSION_ID))
+            self.assertEqual(llm.calls, 2)
+            self.assertIn(PROPOSAL_NAME, {t["function"]["name"] for t in llm.schemas[-1]})
+            await sessions.resolve_control(SESSION_ID, second.id, approved=True)
+            await scheduler.join()
+            self.assertEqual(llm.calls, 3)
+            self.assertEqual(handler.payloads, [{"value": "second"}])
+            self.assertEqual(project_pending_approvals(await journal.snapshot(SESSION_ID)), (first,))
+            await sessions.resolve_control(SESSION_ID, first.id, approved=False)
+            await scheduler.join()
+            self.assertEqual(llm.calls, 4)
+            self.assertEqual(project_pending_approvals(await journal.snapshot(SESSION_ID)), ())
+            shown = json.dumps(llm.messages[-1], ensure_ascii=False)
+            self.assertIn("安装 first", shown)
+            self.assertIn("用户已拒绝", shown)
+            self.assertNotIn("request_id", shown)
+            self.assertNotIn('"action"', shown)
+        finally:
+            await scheduler.close()
+
+    async def test_slow_execution_does_not_block_another_request(self):
+        started, release = asyncio.Event(), asyncio.Event()
+
+        class SlowHandler(ApprovalHandler):
+            async def execute(self, payload):
+                if payload["value"] == "first":
+                    started.set()
+                    await release.wait()
+                return await super().execute(payload)
+
+        journal = MemoryJournal()
+        handler = SlowHandler()
+        control = AssistantControlPlane((_operation(_proposal, handler),))
+        runtime = _runtime(journal, control, llm=ControlLlm(values=("first", "second")))
+        await runtime.receive_user_message(SESSION_ID, "提交两个", delivery_id="input")
+        await settle_session(runtime, SESSION_ID)
+        first, second = project_pending_approvals(await journal.snapshot(SESSION_ID))
+        sessions = _sessions(runtime, control)
+        running = asyncio.create_task(sessions.resolve_control(SESSION_ID, first.id, approved=True))
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            await asyncio.wait_for(sessions.resolve_control(SESSION_ID, second.id, approved=True), 2)
+            self.assertEqual(handler.payloads, [{"value": "second"}])
+            self.assertFalse(running.done())
+        finally:
+            release.set()
+            await running
+
+    async def test_committed_proposal_recovers_missing_command_result_without_preparing_again(self):
+        # Kill at the reachable gap between proposal commit and command result commit.
+        prepared = []
+
+        async def propose(input_data):
+            prepared.append(input_data.value)
+            return await _proposal(input_data)
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "journal.sqlite"
+            journal = LostControlResultJournal(path)
+            control = AssistantControlPlane((_operation(propose),))
+            runtime = _runtime(journal, control)
+            await runtime.receive_user_message(SESSION_ID, "安装它", delivery_id="input")
+            await runtime.advance(SESSION_ID)
+            await asyncio.wait_for(journal.result_reached.wait(), 2)
+            await runtime.dispatcher.close()
+            restarted = SqliteJournal(path)
+            await restarted.prepare_recovery(SESSION_ID)
+            await recover_control_attempts(restarted, SESSION_ID)
+            await recover_control_attempts(restarted, SESSION_ID)
+            events = await restarted.snapshot(SESSION_ID)
+            self.assertEqual(prepared, ["frozen"])
+            self.assertEqual(len(_facts(events, CONTROL_PROPOSED)), 1)
+            state = runtime.projector.project(SESSION_ID, events).state
+            command = next(c for c in state.commands if c.command.effect.name == PROPOSAL_NAME)
+            self.assertIs(command.phase, CommandPhase.TERMINAL)
+            self.assertTrue(command.outcome.value["ok"])
+            self.assertEqual(command.outcome.value["code"], "CONTROL_SUBMITTED")
+
+    async def test_pending_proposals_survive_compaction_and_do_not_defer_it(self):
+        from konden.assistant.artifacts import FileArtifactGateway
+        from konden.assistant.compact.core import CompactBoundary, CompactContext
+        from konden.assistant.compact.host import CompactHost
+
+        journal = MemoryJournal()
+        control = AssistantControlPlane((_operation(_proposal),))
+        llm = ControlLlm(values=("first", "second"))
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            projector = ModelContextProjector(gateway=FileArtifactGateway(root))
+            decision = _decision_maker(journal, llm, control, projector=projector)
+            runtime = AgentRuntime(journal, decision, {
+                **control.bindings(journal), **deliver_binding(lambda *_: None),
+            })
+            await runtime.receive_user_message(SESSION_ID, "提交两个", delivery_id="input")
+            await settle_session(runtime, SESSION_ID)
+            context = CompactContext(SESSION_ID, await journal.snapshot(SESSION_ID), projector, None)
+            decision._compact = context
+            config = SimpleNamespace(model_name="test-model", reasoning_effort=None, compact_threshold_tokens=1)
+            boundary_calls = []
+
+            async def transport(operation, _sid, arguments):
+                boundary_calls.append((operation, arguments))
+                return "continue"
+
+            boundary = CompactBoundary(runtime, decision, context, config, transport)
+            self.assertTrue(await boundary.before_advance())
+            self.assertEqual(boundary_calls, [("compact_boundary", {"pressure": True})])
+            snapshot = await boundary.snapshot()
+            self.assertTrue(snapshot["safe"])
+            host = CompactHost(SimpleNamespace(store=SimpleNamespace(root=root)))
+            job = host.store.start(SESSION_ID, snapshot)
+            host.store.finish(job["reader"], "较早对话的摘要。")
+            job = host.store.job(SESSION_ID)
+            host.prepare_window(job, snapshot)
+            publication = json.loads(host.store.job(SESSION_ID)["prepared"])
+            self.assertTrue(await boundary.publish(publication))
+            await runtime.receive_user_message(SESSION_ID, "压缩后继续", delivery_id="after")
+            await settle_session(runtime, SESSION_ID)
+            shown = json.dumps(llm.messages[-1], ensure_ascii=False)
+            self.assertIn("assistant.control.outstanding", shown)
+            self.assertIn("安装 first", shown)
+            self.assertIn("安装 second", shown)
+            self.assertIn("不用重复提交", shown)
+            self.assertNotIn("request_id", shown)
+            self.assertEqual(len(project_pending_approvals(await journal.snapshot(SESSION_ID))), 2)
+
     async def test_model_sees_proposal_status_without_internal_payload(self):
         journal, runtime, _control, request = await _build_pending()
         events = await journal.snapshot(SESSION_ID)
@@ -372,88 +549,39 @@ class ConversationalControlTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fact["summary"], request.summary)
         self.assertIn("尚未执行", fact["status"])
 
-    async def test_request_is_committed_with_step_before_preparation(self):
-        observed_step = []
-        journal = MemoryJournal()
+    async def test_preparation_runs_after_command_commit_and_known_results_need_no_proposal(self):
+        # A rejected preparation must still close its own tool call and continue the batch.
+        for result in (ControlPreparationFailure({"ok": False, "code": "SOURCE_UNAVAILABLE"}),
+                       {"ok": False, "code": "ALREADY_INSTALLED"}):
+            journal = MemoryJournal()
+            observed_commands = []
 
-        async def propose(input_data: ProposalInput):
-            events = await journal.snapshot(SESSION_ID)
-            observed_step.append(any(isinstance(e.payload, StepCommitted) for e in events))
-            return await _proposal(input_data)
+            async def propose(_input):
+                events = await journal.snapshot(SESSION_ID)
+                observed_commands.extend(c for e in events if isinstance(e.payload, StepCommitted)
+                                         for c in e.payload.step.commands if c.effect.name == PROPOSAL_NAME)
+                return result
 
-        control = AssistantControlPlane((_operation(propose),))
-        runtime = _runtime(journal, control)
-        await runtime.receive_user_message(SESSION_ID, "安装它", delivery_id="user-1")
-        await settle_session(runtime, SESSION_ID, control=control)
+            control = AssistantControlPlane((_operation(propose),))
+            llm = ControlLlm()
+            runtime = _runtime(journal, control, llm=llm)
+            await runtime.receive_user_message(SESSION_ID, "安装它", delivery_id="input")
+            await settle_session(runtime, SESSION_ID)
+            self.assertEqual(len(observed_commands), 1)
+            self.assertEqual(project_control(await journal.snapshot(SESSION_ID)).states, ())
+            self.assertEqual(llm.calls, 2)
 
-        events = await journal.snapshot(SESSION_ID)
-        step = next(
-            event.payload for event in events if isinstance(event.payload, StepCommitted)
-        )
-        metadata = thaw_value(step.decision_metadata)
-        intent = metadata[CONTROL_REQUEST_METADATA]
-        request = project_pending_approval(events)
-        self.assertEqual(observed_step, [True])
-        self.assertEqual(request.id, intent["request_id"])
-        self.assertEqual(intent["arguments"], {"value": "frozen"})
-        self.assertEqual([c.effect.name for c in step.step.commands], ["deliver"])
-
-    async def test_fresh_control_plane_recovers_preparation_from_step(self):
-        journal = MemoryJournal()
-        operation = _operation(_proposal)
-        original = AssistantControlPlane((operation,))
-        runtime = _runtime(journal, original)
-        await runtime.receive_user_message(SESSION_ID, "安装它", delivery_id="user-1")
-
-        advanced = await runtime.advance(SESSION_ID)
-        self.assertIsNotNone(advanced.step)
-        events = await journal.snapshot(SESSION_ID)
-        self.assertIsNone(project_pending_approval(events))
-
-        restarted = AssistantControlPlane((operation,))
-        outcome = await restarted.prepare_pending(events)
-        self.assertEqual(outcome.fact_type, CONTROL_PROPOSED)
-        intent = project_control(events).active.intent
-        self.assertEqual(outcome.data["request_id"], intent.request_id)
-
-    async def test_unknown_preparation_error_bubbles_without_fact(self):
-        async def broken(_input: ProposalInput):
+    async def test_unknown_preparation_error_bubbles_without_proposal(self):
+        async def broken(_input):
             raise RuntimeError("probe bug")
 
         journal = MemoryJournal()
         control = AssistantControlPlane((_operation(broken),))
         runtime = _runtime(journal, control)
-        await runtime.receive_user_message(SESSION_ID, "安装它", delivery_id="user-1")
-        await runtime.advance(SESSION_ID)
-
+        await runtime.receive_user_message(SESSION_ID, "安装它", delivery_id="input")
         with self.assertRaisesRegex(RuntimeError, "probe bug"):
-            await control.prepare_pending(await journal.snapshot(SESSION_ID))
-        self.assertEqual(
-            _facts(await journal.snapshot(SESSION_ID), CONTROL_PREPARATION_FAILED),
-            [],
-        )
-
-    async def test_known_preparation_outcomes_are_distinct_facts(self):
-        async def unavailable(_input: ProposalInput):
-            return ControlPreparationFailure({"ok": False, "code": "SOURCE_UNAVAILABLE"})
-
-        async def concluded(_input: ProposalInput):
-            return {"ok": False, "code": "ALREADY_INSTALLED"}
-
-        for propose, fact_type in (
-            (unavailable, CONTROL_PREPARATION_FAILED),
-            (concluded, CONTROL_CONCLUDED),
-        ):
-            with self.subTest(fact_type=fact_type):
-                journal = MemoryJournal()
-                control = AssistantControlPlane((_operation(propose),))
-                runtime = _runtime(journal, control)
-                await runtime.receive_user_message(SESSION_ID, "安装它", delivery_id="user-1")
-                await settle_session(runtime, SESSION_ID, control=control)
-
-                facts = _facts(await journal.snapshot(SESSION_ID), fact_type)
-                self.assertEqual(len(facts), 1)
-                self.assertTrue(facts[0].requests_decision)
+            await settle_session(runtime, SESSION_ID)
+        self.assertEqual(project_control(await journal.snapshot(SESSION_ID)).states, ())
 
     async def test_chat_text_leaves_a_pending_proposal_for_explicit_resolution(self):
         handler = ApprovalHandler()
@@ -465,7 +593,7 @@ class ConversationalControlTest(unittest.IsolatedAsyncioTestCase):
                 view = await sessions.accept_input(
                     SESSION_ID, answer, delivery_id=f"chat-{answer}", source="web",
                 )
-                self.assertEqual(view.control_approval.request_id, request.id)
+                self.assertEqual(view.control_approvals[0].request_id, request.id)
         events = await journal.snapshot(SESSION_ID)
         self.assertEqual(
             [event.payload.content for event in events
@@ -488,6 +616,7 @@ class ConversationalControlTest(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(message, "安装完成")
+        self.assertEqual(await sessions.resolve_control(SESSION_ID, request.id, approved=True), message)
         self.assertEqual(len(handler.payloads), 1)
         events = await journal.snapshot(SESSION_ID)
         phases = [
@@ -525,7 +654,7 @@ class ConversationalControlTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(first, second)
         self.assertEqual(len(_facts(await journal.snapshot(SESSION_ID), CONTROL_REJECTED)), 1)
-        self.assertIsNone(project_pending_approval(await journal.snapshot(SESSION_ID)))
+        self.assertEqual(project_pending_approvals(await journal.snapshot(SESSION_ID)), ())
         self.assertEqual(scheduler.woken, [SESSION_ID])
 
     async def test_unknown_execution_error_leaves_started_and_never_retries(self):
@@ -537,7 +666,7 @@ class ConversationalControlTest(unittest.IsolatedAsyncioTestCase):
             await sessions.resolve_control(SESSION_ID, request.id, approved=True)
 
         events = await journal.snapshot(SESSION_ID)
-        self.assertEqual(project_control(events).active.phase, "execution_started")
+        self.assertEqual(project_control(events).states[0].phase, "execution_started")
         self.assertEqual(_facts(events, CONTROL_FAILED), [])
         self.assertIn("执行结果未知", project_control_message(events))
 
@@ -591,41 +720,3 @@ class ConversationalControlTest(unittest.IsolatedAsyncioTestCase):
             project_control(await journal.snapshot(SESSION_ID)).states[-1].phase,
             "succeeded",
         )
-
-    async def _assert_retry_clears_uncommitted_stage(
-        self,
-        journal,
-        *,
-        projector=None,
-        expected_error=None,
-    ):
-        control = AssistantControlPlane((_operation(_proposal),))
-        llm = ControlLlm(control_calls=2)
-        runtime = _runtime(journal, control, llm=llm, projector=projector)
-        await runtime.receive_user_message(SESSION_ID, "安装它", delivery_id="user-1")
-        if expected_error is None:
-            first = await runtime.advance(SESSION_ID)
-            self.assertIsNone(first.step)
-            self.assertIs(first.status, RuntimeStatus.RUNNABLE)
-        else:
-            with self.assertRaisesRegex(RuntimeError, expected_error):
-                await runtime.advance(SESSION_ID)
-        await settle_session(runtime, SESSION_ID, control=control)
-        self.assertIsNotNone(project_pending_approval(await journal.snapshot(SESSION_ID)))
-        self.assertGreaterEqual(llm.calls, 2)
-
-    async def test_artifact_failure_does_not_leak_stage_into_retry(self):
-        await self._assert_retry_clears_uncommitted_stage(
-            MemoryJournal(),
-            projector=ModelContextProjector(gateway=SaveFailingGateway()),
-            expected_error="evidence save failed",
-        )
-
-    async def test_commit_failure_does_not_leak_stage_into_retry(self):
-        await self._assert_retry_clears_uncommitted_stage(
-            FailOnceJournal("commit"),
-            expected_error="commit failed",
-        )
-
-    async def test_lease_loss_does_not_leak_stage_into_retry(self):
-        await self._assert_retry_clears_uncommitted_stage(FailOnceJournal("lease"))

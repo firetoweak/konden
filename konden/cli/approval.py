@@ -153,12 +153,11 @@ def create_cli_install_proposal_spec(
         description=(
             "当用户要求登记本机已安装的 CLI，或要求 konden 自备某个 CLI 时使用："
             "给 locator 解析本机路径并预跑体检，给 repo 则从 GitHub Release 下载安装；"
-            "随后提交用户审批。信息不足时先询问；本工具必须单独调用。"
+            "随后提交用户审批。信息不足时先询问。"
         ),
         parameters=PydanticParameters(CliInstallProposalInput),
         handler=propose,
         control_boundary=True,
-        exclusive_batch=True,
     )
 
 
@@ -241,12 +240,11 @@ def create_cli_uninstall_proposal_spec(
         name=PROPOSE_CLI_UNINSTALL,
         description=(
             "移除 CLI 的登记；由 konden 从 GitHub Release 下载的 CLI 会同时删除程序与安装目录，"
-            "本机手工安装的 CLI 保留软件。本工具必须单独调用。"
+            "本机手工安装的 CLI 保留软件。"
         ),
         parameters=PydanticParameters(CliIdProposalInput),
         handler=propose,
         control_boundary=True,
-        exclusive_batch=True,
     )
 
 
@@ -281,12 +279,10 @@ def create_cli_update_proposal_spec(
         description=(
             "用户自行升级某 CLI 后，重跑体检刷新登记的 version/health。"
             "登记路径失效时不要调用，应改用 propose_cli_repair。"
-            "本工具必须单独调用。"
         ),
         parameters=PydanticParameters(CliIdProposalInput),
         handler=propose,
         control_boundary=True,
-        exclusive_batch=True,
     )
 
 
@@ -324,12 +320,11 @@ def create_cli_repair_proposal_spec(
         name=PROPOSE_CLI_REPAIR,
         description=(
             "在 inspect/test 已证明登记路径失效后，提交修复审批：本机已安装的 CLI 重新解析路径，"
-            "GitHub Release 来源重新下载同一版本并体检。本工具必须单独调用。"
+            "GitHub Release 来源重新下载同一版本并体检。"
         ),
         parameters=PydanticParameters(CliIdProposalInput),
         handler=propose,
         control_boundary=True,
-        exclusive_batch=True,
     )
 
 

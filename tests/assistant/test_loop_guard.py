@@ -103,14 +103,11 @@ class LoopGuardTest(unittest.TestCase):
     def test_control_results_and_agent_creation_restart_continuous_action_count(self):
         from konden.assistant.agents import AGENT_CREATED
         from konden.assistant.control import (
-            CONTROL_CONCLUDED,
             CONTROL_FAILED,
-            CONTROL_PREPARATION_FAILED,
             CONTROL_REJECTED,
             CONTROL_SUCCEEDED,
         )
-        for kind in (CONTROL_CONCLUDED, CONTROL_REJECTED, CONTROL_SUCCEEDED, CONTROL_FAILED,
-                     CONTROL_PREPARATION_FAILED, AGENT_CREATED):
+        for kind in (CONTROL_FAILED, CONTROL_REJECTED, CONTROL_SUCCEEDED, AGENT_CREATED):
             with self.subTest(fact=kind):
                 trigger = replace(event(4), payload=DomainFactCommitted(kind, {}, requests_decision=True))
                 before = (event(1), event(2))
@@ -162,7 +159,7 @@ class LoopGuardIntegrationTest(unittest.IsolatedAsyncioTestCase):
             )
             try:
                 await assembly.runtime.receive_user_message("s", "read", delivery_id="u")
-                await settle_session(assembly.runtime, "s", control=assembly.control)
+                await settle_session(assembly.runtime, "s")
                 events = await SqliteJournal(root / "journal.sqlite").snapshot("s")
                 steps = [e for e in events if isinstance(e.payload, StepCommitted)]
                 notices = [(i, committed_notice(e.payload)) for i, e in enumerate(steps)
@@ -206,7 +203,7 @@ class LoopGuardIntegrationTest(unittest.IsolatedAsyncioTestCase):
                 material = save_document(maker._projector.gateway, "s", {
                     "messages": [{"role": "user", "content": "handoff"}],
                 })
-                boundary = CompactBoundary(assembly.runtime, maker, maker._compact, None, None, None)
+                boundary = CompactBoundary(assembly.runtime, maker, maker._compact, None, None)
                 await boundary.publish({
                     "handoff": {"artifact": material, "request": material},
                     "window": {

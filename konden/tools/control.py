@@ -74,8 +74,6 @@ class ControlOperation:
             raise ValueError("control operation domain must be a non-empty str")
         if not self.proposal_spec.control_boundary:
             raise ValueError("对话控制工具必须声明 control_boundary")
-        if not self.proposal_spec.exclusive_batch:
-            raise ValueError("对话控制工具必须声明 exclusive_batch")
         if (
             type(self.approval_handler.action) is not str
             or not self.approval_handler.action

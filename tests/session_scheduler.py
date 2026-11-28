@@ -3,24 +3,12 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 
-from konden.assistant.control import AssistantControlPlane
 from konden.assistant.runner import SessionScheduler
 from konden.runtime import AgentRuntime
 from konden.runtime.model import CanonicalState
 
 
 class SettlingScheduler(SessionScheduler):
-    def __init__(self, *args, control=None, **kwargs) -> None:
-        super().__init__(
-            *args,
-            control=(
-                AssistantControlPlane(())
-                if control is None
-                else control
-            ),
-            **kwargs,
-        )
-
     async def join(self) -> None:
         while True:
             await asyncio.sleep(0)
@@ -71,13 +59,10 @@ async def build_settling_assistant(config, sink, journal, session_id, workspace)
 async def settle_session(
     runtime: AgentRuntime,
     session_id: str,
-    *,
-    control: AssistantControlPlane | None = None,
 ) -> SettledSession:
     scheduler = SettlingScheduler(
         runtime,
         session_id,
-        control=control,
     )
     try:
         await scheduler.wake(session_id)

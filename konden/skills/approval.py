@@ -128,12 +128,11 @@ def create_skill_install_proposal_spec(
         description=(
             "从指定 local/GitHub/URL 来源安装 Skill。"
             "工具自行获取并校验，批准后安装并启用，无需先调用 test_installed_skill。"
-            "只接受未安装的技能；已有技能用 propose_skill_update。本工具必须单独调用。"
+            "只接受未安装的技能；已有技能用 propose_skill_update。"
         ),
         parameters=PydanticParameters(SkillInstallProposalInput),
         handler=propose,
         control_boundary=True,
-        exclusive_batch=True,
     )
 
 
@@ -226,11 +225,10 @@ def create_skill_set_enabled_proposal_spec(service: SkillApplicationService) -> 
     return ToolSpec(
         PROPOSE_SKILL_SET_ENABLED,
         "启用或停用已安装 Skill，提交审批；状态相同时直接返回。无需先调用 test_installed_skill。"
-        "启用允许后续按需加载，停用保留完整包。本工具必须单独调用。",
+        "启用允许后续按需加载，停用保留完整包。",
         PydanticParameters(SkillSetEnabledProposalInput),
         propose,
         control_boundary=True,
-        exclusive_batch=True,
     )
 
 
@@ -310,11 +308,10 @@ def create_skill_uninstall_proposal_spec(service: SkillApplicationService) -> To
     return ToolSpec(
         PROPOSE_SKILL_UNINSTALL,
         "卸载指定 Skill 的完整安装包与登记，提交审批；不删除原始来源。"
-        "包损坏或丢失时仍可卸载登记。本工具必须单独调用。",
+        "包损坏或丢失时仍可卸载登记。",
         PydanticParameters(SkillUninstallProposalInput),
         propose,
         control_boundary=True,
-        exclusive_batch=True,
     )
 
 
@@ -426,12 +423,10 @@ def create_skill_update_proposal_spec(
             "为健康的已安装 Skill 检查来源更新，有变化时提交更新审批。"
             "已安装的 Skill 是独立副本，来源改动后要用本工具同步。"
             "省略来源时使用登记来源；保持启用状态。包损坏时不能更新，可卸载后重新安装。"
-            "本工具必须单独调用。"
         ),
         parameters=PydanticParameters(SkillUpdateProposalInput),
         handler=propose,
         control_boundary=True,
-        exclusive_batch=True,
     )
 
 

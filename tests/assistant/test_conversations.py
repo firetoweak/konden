@@ -397,8 +397,8 @@ class QueriesTest(unittest.IsolatedAsyncioTestCase):
         from konden.assistant.compact.core import MODEL_USAGE
         from konden.assistant.control import (
             CONTROL_PROPOSED,
-            CONTROL_REQUEST_METADATA,
             CONTROL_SOURCE,
+            request_id_for,
         )
         from konden.assistant.conversations import AssistantQueries
         from konden.assistant.host.session_store import SessionStore
@@ -471,6 +471,7 @@ class QueriesTest(unittest.IsolatedAsyncioTestCase):
             )
 
         async def propose(store, session_id: str, request_id: str) -> None:
+            request_id = request_id_for(f"cmd-{session_id}")
             await SqliteJournal(store.require(session_id)).accept_delivery(
                 EventDraft(
                     event_id=f"proposed-{request_id}",
@@ -479,6 +480,8 @@ class QueriesTest(unittest.IsolatedAsyncioTestCase):
                         CONTROL_PROPOSED,
                         {
                             "request_id": request_id,
+                            "command_id": f"cmd-{session_id}",
+                            "tool": "propose_workspace_remove",
                             "action": "workspace.remove",
                             "payload": {"workspace_id": "workspace-1"},
                             "summary": "删除工作区",
@@ -523,32 +526,14 @@ class QueriesTest(unittest.IsolatedAsyncioTestCase):
                 ),
                 "coding_bot",
             )
-            await commit(store, "named", metadata={
-                CONTROL_REQUEST_METADATA: {
-                    "request_id": "req-named",
-                    "tool": "propose_workspace_remove",
-                    "action": "workspace.remove",
-                    "arguments": {"workspace_id": "workspace-1"},
-                },
-                MODEL_USAGE: {
-                    "window": None, "input_tokens": 1,
-                    "output_tokens": 1, "cached_input_tokens": 0,
-                },
-            })
+            await commit(store, "named", commands=(
+                Command("cmd-named", InvokeTool("propose_workspace_remove", (("workspace_id", "workspace-1"),))),
+            ))
             await propose(store, "named", "req-named")
             await wake(store, "old", DomainFactCommitted("test.wake", {}, requests_decision=True), "test")
-            await commit(store, "old", metadata={
-                CONTROL_REQUEST_METADATA: {
-                    "request_id": "req-old",
-                    "tool": "propose_workspace_remove",
-                    "action": "workspace.remove",
-                    "arguments": {"workspace_id": "workspace-1"},
-                },
-                MODEL_USAGE: {
-                    "window": None, "input_tokens": 1,
-                    "output_tokens": 1, "cached_input_tokens": 0,
-                },
-            })
+            await commit(store, "old", commands=(
+                Command("cmd-old", InvokeTool("propose_workspace_remove", (("workspace_id", "workspace-1"),))),
+            ))
             await propose(store, "old", "req-old")
             inbox = await queries.list_inbox()
             conversation = await queries.conversation("quiet")
@@ -621,12 +606,18 @@ class QueriesTest(unittest.IsolatedAsyncioTestCase):
 
         from konden.assistant.control import (
             CONTROL_PROPOSED,
-            CONTROL_REQUEST_METADATA,
             CONTROL_SOURCE,
+            request_id_for,
         )
         from konden.assistant.conversations import AssistantQueries
         from konden.assistant.host.session_store import SessionStore
-        from konden.runtime import DomainFactCommitted, SqliteJournal, StepClaimRequest
+        from konden.runtime import (
+            Command,
+            DomainFactCommitted,
+            InvokeTool,
+            SqliteJournal,
+            StepClaimRequest,
+        )
         from konden.runtime.events import DeliveryIdentity, EventDraft
 
         class Host:
@@ -689,16 +680,10 @@ class QueriesTest(unittest.IsolatedAsyncioTestCase):
                             frame.decision_cursor,
                             frame.basis_state_version,
                             frame.observed_journal_position,
-                            ModelDecision("准备控制提案"),
-                            (),
+                            ModelDecision("准备控制提案", (InvokeTool("propose_workspace_remove", ()),)),
+                            (Command("control-call", InvokeTool("propose_workspace_remove", ())),),
                         ),
                         {
-                            CONTROL_REQUEST_METADATA: {
-                                "request_id": "req-1",
-                                "tool": "propose_workspace_remove",
-                                "action": "workspace.remove",
-                                "arguments": {"workspace_id": "workspace-1"},
-                            },
                             MODEL_USAGE: {"window": None, "input_tokens": 1500,
                                           "output_tokens": 10, "cached_input_tokens": 1000},
                         },
@@ -714,7 +699,9 @@ class QueriesTest(unittest.IsolatedAsyncioTestCase):
                     payload=DomainFactCommitted(
                         CONTROL_PROPOSED,
                         {
-                            "request_id": "req-1",
+                            "request_id": request_id_for("control-call"),
+                            "command_id": "control-call",
+                            "tool": "propose_workspace_remove",
                             "action": "workspace.remove",
                             "payload": {"workspace_id": "workspace-1"},
                             "summary": "删除工作区",
@@ -727,8 +714,8 @@ class QueriesTest(unittest.IsolatedAsyncioTestCase):
             )
             conversation = await queries.conversation("spoken")
 
-        self.assertEqual(conversation.session.control_approval.request_id, "req-1")
-        self.assertEqual(conversation.session.control_approval.risk, "high")
+        self.assertEqual(conversation.session.control_approvals[0].request_id, request_id_for("control-call"))
+        self.assertEqual(conversation.session.control_approvals[0].risk, "high")
         self.assertEqual(conversation.compact_count, 2)
         self.assertEqual(conversation.compact_phase, "failed")
         self.assertEqual(conversation.context_input_tokens, 1500)
