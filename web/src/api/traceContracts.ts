@@ -28,7 +28,10 @@ export const traceIndexSchema = z.object({
 });
 
 export const traceMessageSchema = z.object({ role: z.string(), content: z.unknown() }).loose();
-const request = z.object({ model: z.string(), messages: traceMessageSchema.array(), tools: z.unknown().array().nullable() });
+const request = z.object({
+  model: z.string(), messages: traceMessageSchema.array(), tools: z.unknown().array().nullable(),
+  tool_choice: z.string().optional(),
+});
 const toolset = z.object({ id: z.string(), description: z.string() });
 export const traceDetailSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("input"), request: request.nullable(),

@@ -36,6 +36,11 @@ from konden.assistant.delivery import (
 )
 from konden.assistant.loop_guard import NOTICE, LoopGuard
 from konden.assistant.management import ManagementSurface
+from konden.assistant.model_trace import (
+    model_manifest,
+    record_rejected_response,
+    save_model_manifest,
+)
 from konden.assistant.rest import REST
 from konden.assistant.skills import SkillToolAdapter
 from konden.assistant.subagent.subagent import SubAgentHost
@@ -60,8 +65,13 @@ from konden.runtime.model import (
 )
 from konden.runtime.state import DecisionFrame
 from konden.tools.builtin import CommandInterrupts, run_interruptible
+from thinllm import supports_required_tool_choice
 
 _LOGGER = logging.getLogger(__name__)
+_TOOL_CALL_CORRECTION = (
+    "<system_notice>上一次只输出了正文。请用工具表达下一步。"
+    "需要回复时用 send_message 发给相应收件人，眼下无事可做时调用 rest。</system_notice>"
+)
 
 
 class ToolRunner(Protocol):
@@ -430,16 +440,13 @@ class JournalBackedLlmDecisionMaker:
         )
         options = {} if effort is None else {"reasoning_effort": effort}
         reading = self._compact is not None and self._compact.is_reader
-        explicit_end = REST in allowed_tool_names and not reading
-        if explicit_end:
+        requires_call = REST in allowed_tool_names and not reading
+        native_required = requires_call and supports_required_tool_choice(model, effort)
+        if native_required:
             options["tool_choice"] = "required"
         output_id = frame.trigger_event.event_id
-        show_preview = (
-            self._preview.enabled
-            and not (self._compact is not None and self._compact.is_reader)
-        )
-        if show_preview:
-            await self._preview.start(frame.state.session_id, output_id)
+        session_id = frame.state.session_id
+        show_preview = self._preview.enabled and not reading
 
         async def on_content_delta(text: str) -> None:
             await self._preview.append(frame.state.session_id, output_id, text)
@@ -450,38 +457,39 @@ class JournalBackedLlmDecisionMaker:
                 frame.state.session_id, output_id, text
             )
 
-        try:
+        if show_preview:
+            options.update(on_content_delta=on_content_delta, on_reasoning_delta=on_reasoning_delta)
+        messages = prepared.messages
+        allow_correction = requires_call and not native_required
+        while True:
             if show_preview:
-                result = await self._llm.chat(
-                    prepared.messages,
-                    model,
-                    tools=schemas or None,
-                    on_content_delta=on_content_delta,
-                    on_reasoning_delta=on_reasoning_delta,
-                    **options,
-                )
-            else:
-                result = await self._llm.chat(
-                    prepared.messages,
-                    model,
-                    tools=schemas or None,
-                    **options,
-                )
-        except BaseException as error:
+                await self._preview.start(session_id, output_id)
             try:
-                await self._preview.abort(frame.state.session_id)
-                await self._preview.abort_thinking(frame.state.session_id)
-            except BaseException as preview_error:
-                raise BaseExceptionGroup(
-                    "model call and preview cleanup failed",
-                    [error, preview_error],
-                ) from None
-            raise
-        await self._preview.finish_thinking(frame.state.session_id, output_id)
-        if explicit_end and not result.response.calls:
-            raise InvalidLLMResponse(
-                "missing_tool_call", "tool_choice=required but the model returned no tool call",
+                result = await self._llm.chat(messages, model, tools=schemas or None, **options)
+            except BaseException as error:
+                try:
+                    await self._preview.abort(session_id)
+                    await self._preview.abort_thinking(session_id)
+                except BaseException as preview_error:
+                    raise BaseExceptionGroup(
+                        "model call and preview cleanup failed", [error, preview_error],
+                    ) from None
+                raise
+            manifest = model_manifest(
+                frame, model, messages, schemas or None, options.get("tool_choice", "auto"), result,
             )
+            await self._preview.finish_thinking(session_id, output_id)
+            if not requires_call or result.response.calls:
+                break
+            await self._preview.abort(session_id)
+            await record_rejected_response(
+                self._journal, self._projector.gateway, frame, manifest, correcting=allow_correction,
+            )
+            if not allow_correction:
+                raise InvalidLLMResponse("missing_tool_call", "Bot step returned no tool call")
+            allow_correction = False
+            messages = [*messages, {"role": "user", "content": _TOOL_CALL_CORRECTION}]
+
         usage = result.usage
         if self._context_usage_sink is not None:
             self._context_usage_sink(
@@ -520,43 +528,7 @@ class JournalBackedLlmDecisionMaker:
                 decision = ensure_deliver(decision, output_id)
             if show_preview and not decision.content.strip():
                 await self._preview.abort(frame.state.session_id)
-        manifest = {
-            "schema": "decision-replay-manifest/v2",
-            "decision_basis": {
-                "trigger_event_ids": list(frame.trigger_event_ids),
-                "decision_cursor": frame.decision_cursor,
-                "basis_state_version": frame.basis_state_version,
-                "observed_journal_position": frame.observed_journal_position,
-                "visible_event_ids": list(frame.state.visible_event_ids),
-            },
-            "request": {
-                "projector": "model-context/v1",
-                "model": model,
-                "messages": prepared.messages,
-                "tools": schemas or None,
-            },
-            "response": {
-                "content": result.response.content,
-                "calls": [
-                    {
-                        "id": call.id,
-                        "name": call.name,
-                        "arguments": call.arguments,
-                    }
-                    for call in result.response.calls
-                ],
-                "message_extensions": result.response.message_extensions,
-            },
-            "usage": {
-                "input_tokens": usage.input_tokens,
-                "output_tokens": usage.output_tokens,
-                "cache_read_input_tokens": usage.cached_input_tokens,
-                "cache_write_input_tokens": usage.cache_write_input_tokens,
-            },
-        }
-        artifact = self._projector.gateway.for_session(frame.state.session_id).save(
-            json.dumps(manifest, ensure_ascii=False, sort_keys=True)
-        )
+        artifact_ref = save_model_manifest(self._projector.gateway, session_id, manifest)
         metadata = {MODEL_USAGE: {"window": window, **manifest["usage"]}}
         control_request = self._control.take_staged_metadata(frame)
         if control_request is not None:
@@ -569,6 +541,6 @@ class JournalBackedLlmDecisionMaker:
             metadata[WORK_PLAN_CONTEXT] = prepared.work_plan_context
         return RecordedDecision(
             decision,
-            (artifact.artifact_id,),
+            (artifact_ref,),
             metadata,
         )

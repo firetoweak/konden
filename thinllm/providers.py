@@ -29,6 +29,15 @@ PROVIDERS = {
 }
 
 
+def supports_required_tool_choice(model: str, reasoning_effort: str | None) -> bool:
+    provider, _, name = model.partition("/")
+    if provider in {"openai", "openai-chatgpt"}:
+        return True
+    # DeepSeek's hosted API uses none to disable thinking. Thinking mode rejects required.
+    return (provider == "deepseek" and name in {"deepseek-flash", "deepseek-v4-pro"}
+            and reasoning_effort == "none")
+
+
 # Only models whose hosted API documents preserved thinking are listed here.
 # https://docs.z.ai/guides/capabilities/thinking-mode
 _GLM_PRESERVED_THINKING_MODELS = frozenset({

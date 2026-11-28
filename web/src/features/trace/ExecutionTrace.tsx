@@ -81,8 +81,11 @@ function TraceWorkspace({ index, scope, openBranch, back }: {
   const rangeEntries = useMemo(() => range ? inDates.filter((entry) => overlaps(interval(entry), range)) : inDates, [inDates, range]);
   const calls = useMemo(() => inDates.filter((entry) => entry.kind === "tool"), [inDates]);
   const names = useMemo(() => [...new Set(calls.map((entry) => entry.title))].sort(), [calls]);
-  const counts = useMemo(() => ({ all: calls.length, failed: calls.filter((entry) => entry.status === "failed").length,
-    unknown: calls.filter((entry) => entry.status === "unknown").length }), [calls]);
+  const counts = useMemo(() => ({
+    all: calls.length,
+    failed: inDates.filter((entry) => entry.status === "failed").length,
+    unknown: calls.filter((entry) => entry.status === "unknown").length,
+  }), [calls, inDates]);
   const summary = useMemo(() => {
     if (!inDates.length) return null;
     let first = Infinity;
@@ -105,6 +108,7 @@ function TraceWorkspace({ index, scope, openBranch, back }: {
     const rows = rangeEntries.filter((entry) => {
       if (entry.kind === "input" || entry.kind === "subagent") return false;
       if (entry.kind === "tool") return toolMatches(entry, tool, status);
+      if (entry.kind === "model" && entry.status === "failed" && status === "failed" && tool === "") return true;
       return !filtered || (entry.kind === "model" && visibleSteps.has(entry.step));
     });
     const durations = tool === "" ? [] : visibleCalls.flatMap((entry) => entry.end == null ? [] : [Math.max(0, entry.end - entry.start)]).sort((a, b) => a - b);
@@ -135,7 +139,7 @@ function TraceWorkspace({ index, scope, openBranch, back }: {
         <div className="trace-summary">
           {scope.branch.length > 0 && <button type="button" className="trace-link trace-back" onClick={back}><IconChevronLeft size={14} />返回上级轨迹</button>}
           {summary && <><span>{dated(summary.first, true)} – {dated(summary.last, true)}</span>
-            <span>{summary.users} 条用户消息 · {summary.models} 次模型决策</span></>}
+            <span>{summary.users} 条用户消息 · {summary.models} 次模型调用</span></>}
         </div>
         <DateFilter apply={applyDates} />
         <div className="trace-counts" role="group" aria-label="调用状态筛选">

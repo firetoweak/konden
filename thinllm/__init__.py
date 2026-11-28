@@ -20,6 +20,7 @@ from thinllm.providers import (
     PROVIDERS,
     Endpoint,
     resolve_endpoint,
+    supports_required_tool_choice,
 )
 from thinllm.responses import ResponsesClient
 from thinllm.types import (
@@ -50,6 +51,7 @@ __all__ = [
     "describe_transport_error",
     "list_models",
     "resolve_endpoint",
+    "supports_required_tool_choice",
 ]
 
 

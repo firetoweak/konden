@@ -13,6 +13,7 @@ from konden.assistant.catalog import CATALOG
 from konden.assistant.compact.core import CREATED, MODEL_USAGE, WINDOW, compact_seed
 from konden.assistant.context.projection import MESSAGE_EXTENSIONS
 from konden.assistant.host.session_store import SessionStore
+from konden.assistant.model_trace import MODEL_RESPONSE_REJECTED
 from konden.assistant.runner import SessionNotFoundError
 from konden.assistant.subagent.subagent import project_delegate_intents, project_task
 from konden.runtime.events import (
@@ -72,9 +73,7 @@ def _entry(kind, event, title, *, start=None, **fields):
             "title": title, **fields}
 
 
-def _usage(payload):
-    metadata = payload.decision_metadata
-    usage = metadata.get(MODEL_USAGE) if isinstance(metadata, Mapping) else None
+def _usage(usage):
     if not isinstance(usage, Mapping):
         return {}
     result = {key: usage[key] for key in _USAGE_KEYS if type(usage.get(key)) is int and usage[key] >= 0}
@@ -83,6 +82,11 @@ def _usage(payload):
     if type(cached) is int and cached >= 0:
         result["cached_input_tokens"] = cached
     return result
+
+
+def _model_detail(response, reasoning, source="recorded"):
+    return {"kind": "model", "output": {"content": response["content"], "calls": response["calls"]},
+            "output_source": source, "reasoning": reasoning if isinstance(reasoning, str) else None}
 
 
 def _command_events(command: CommandState, by_id):
@@ -137,7 +141,9 @@ def _index(events, state, compacts):
             consumed_user_ids.update(user.event_id for user in users)
             title = f"第 {ordinal} 步"
             entries.append(_entry("input", event, title, start=max(map(_at, triggers)), user=bool(users), step=ordinal))
-            entries.append(_entry("model", event, title, step=ordinal, usage=_usage(payload),
+            metadata = payload.decision_metadata
+            usage = metadata.get(MODEL_USAGE) if isinstance(metadata, Mapping) else None
+            entries.append(_entry("model", event, title, step=ordinal, usage=_usage(usage),
                                   preview=_preview(step.decision.content) or ("仅工具调用" if step.commands else "无文本内容")))
             for index, request in enumerate(step.commands):
                 command = commands[request.command_id]
@@ -153,6 +159,11 @@ def _index(events, state, compacts):
                     entries.append(_entry("subagent", event, "子 Agent", start=_at(anchor), step=ordinal,
                                           preview=_preview(intent.task), branch=intent.command_id) |
                                    {"id": f"subagent:{event.sequence}:{index}"})
+        elif isinstance(payload, DomainFactCommitted) and payload.fact_type == MODEL_RESPONSE_REJECTED:
+            title = "缺少工具调用 · 将纠正一次" if payload.data["correcting"] else "缺少工具调用"
+            entries.append(_entry("input", event, title))
+            entries.append(_entry("model", event, title, status="failed", preview="模型只返回正文",
+                                  usage=_usage(payload.data["usage"])))
         elif isinstance(payload, DomainFactCommitted) and payload.fact_type == CATALOG:
             title = "工具注册" if first_catalog else "工具目录更新"
             entries.append(_entry("catalog", event, title, preview=f"{len(payload.data['toolsets'])} 个工具集"))
@@ -253,21 +264,13 @@ class ExecutionTraceQueries:
             extensions = metadata.get(MESSAGE_EXTENSIONS) if isinstance(metadata, Mapping) else None
             reasoning = extensions.get("reasoning_content") if isinstance(extensions, Mapping) else None
             manifest = self._replay_manifest(event)
-            if manifest is None:
-                output = {
-                    "content": step.decision.content,
-                    "calls": [
-                        {"name": effect.name, "arguments": effect.argument_dict()}
-                        for effect in step.decision.command_requests
-                    ],
-                }
-                source = "committed"
-            else:
-                response = manifest["response"]
-                output = {"content": response["content"], "calls": response["calls"]}
-                source = "recorded"
-            return {"kind": kind, "output": output, "output_source": source,
-                    "reasoning": reasoning if isinstance(reasoning, str) else None}
+            if manifest is not None:
+                return _model_detail(manifest["response"], reasoning)
+            return _model_detail({
+                "content": step.decision.content,
+                "calls": [{"name": effect.name, "arguments": effect.argument_dict()}
+                          for effect in step.decision.command_requests],
+            }, reasoning, "committed")
         if part is None or not 0 <= part < len(step.commands):
             raise SessionNotFoundError("调用不存在")
         command = state.command(step.commands[part].command_id)
@@ -305,6 +308,15 @@ class ExecutionTraceQueries:
         if isinstance(payload, UserMessageReceived) and kind == "user":
             return {"kind": kind, "text": payload.content,
                     "images": [ref for ref in event.artifact_refs if is_image_attachment_id(ref)]}
+        if (kind in ("input", "model") and isinstance(payload, DomainFactCommitted)
+                and payload.fact_type == MODEL_RESPONSE_REJECTED):
+            manifest = await asyncio.to_thread(self._replay_manifest, event)
+            if manifest is None:
+                raise ValueError("rejected model response is missing its replay manifest")
+            if kind == "input":
+                return {"kind": kind, "request": manifest["request"], "triggers": []}
+            response = manifest["response"]
+            return _model_detail(response, response["message_extensions"].get("reasoning_content"))
         if isinstance(payload, DomainFactCommitted) and kind == "catalog" and payload.fact_type == CATALOG:
             first_catalog = next(item for item in events if isinstance(item.payload, DomainFactCommitted)
                                  and item.payload.fact_type == CATALOG)
