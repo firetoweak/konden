@@ -2,9 +2,11 @@
 
 ## 维护基线
 
-源码同步提交：`34981acdeb69db2483ffb0f332ef114f318b7813`。首次维护起点：`dc7bdd6544f9dabda836bdccf8a880ad64ebefab`。2026-11-29 按[项目验证技能](../../.agents/skills/verify-konden-formal/SKILL.md)复核，结论为 `in sync`。已读 `3fae2f87`、`5cbfef9f`：前者删除终端活动通知，后者新增控制提案的领域恢复入口；未改变通用尝试唯一性、接管和未知语义。模型与配置未改。
+源码同步提交：`d64d2849bb1827d39103562ec2339b8f35effb5c`。首次维护起点：`dc7bdd6544f9dabda836bdccf8a880ad64ebefab`。2026-11-29 按[项目验证技能](../../.agents/skills/verify-konden-formal/SKILL.md)复核，结论为 `in sync`。已读 `3fae2f87`、`5cbfef9f`：前者删除终端活动通知，后者新增控制提案的领域恢复入口；未改变通用尝试唯一性、接管和未知语义。模型与配置未改。
 
 原始及恢复后统一 TLC、`$statechart` 均通过，1,366 个去重状态。重复尝试、失权写入和把未知改成失败三条模型变异分别命中指定性质；隔离源码移除 SQL Step 提交的持有者核对后，现有接管回归捕获旧 lease 仍能提交。无变异恢复后 Worker 接管、持久化与终局竞争三个测试文件共 12 项、4 个子测试通过。原始记录在任务 `.tools/formal-source-sync/01/`。
+
+本轮修复 #323 后复核：Host 启动暂停和旧身份禁启不改变唯一尝试、确定证据补交及 Worker 独占接管；退出清理仍先等待旧 IPC 收口再释放 Worker。原模型与配置保持不变，统一 TLC、`$statechart` 及真实 Worker 丢失接管回归通过。启动先后另由 [03 前台打断](../03-ForegroundInterrupt/README.md) 验证。
 
 ## 实现与范围
 

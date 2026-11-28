@@ -2,9 +2,11 @@
 
 ## 维护基线
 
-源码同步提交：`34981acdeb69db2483ffb0f332ef114f318b7813`。首次维护起点：`2727da792ccc38c72929dfff272528ec686bd7b7`。2026-11-29 按[项目验证技能](../../.agents/skills/verify-konden-formal/SKILL.md)复核，结论为 `in sync`（已提交后台交接的声明范围）。原覆盖三文件从起点起未变；补查 Worker 端口、中断登记与包装函数，`dc7bdd65` 仅删除包装返回值的通用授权字段，未改交接和取消行为。
+源码同步提交：`d64d2849bb1827d39103562ec2339b8f35effb5c`。首次维护起点：`2727da792ccc38c72929dfff272528ec686bd7b7`。2026-11-29 按[项目验证技能](../../.agents/skills/verify-konden-formal/SKILL.md)复核，结论为 `in sync`（已提交后台交接的声明范围）。原覆盖三文件从起点起未变；补查 Worker 端口、中断登记与包装函数，`dc7bdd65` 仅删除包装返回值的通用授权字段，未改交接和取消行为。
 
 原模型及 `$statechart` 均通过，64 个去重状态。指定模型变异命中 `InterruptIsForegroundOnly`；隔离源码把 Worker 端口“请求尚未完成才转发前台打断”的条件反转后，真实 Host／Worker 进程回归明确看到后台已 `stopped`，而预期仍 `running`。恢复后的显式停止、自然结束两条进程回归通过，原模型与图再次通过。原始记录在任务 `.tools/formal-source-sync/05/`；未确认启动的前台排队窗口由 03 模型另查，不从本条后台交接结论外推。
+
+本轮修复 #323 后复核：启动屏障只持有当前前台身份，已提交的后台交接不重新进入中断集合；后台命令归属、稳定身份补报和显式停止均未改变。原模型与配置保持不变，统一 TLC、`$statechart` 与真实后台跨 Worker 退出回归通过；旧前台身份禁启另见 [03 前台打断](../03-ForegroundInterrupt/README.md)。
 
 ## 实现与范围
 

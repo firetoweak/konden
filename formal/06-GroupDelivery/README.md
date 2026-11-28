@@ -2,37 +2,33 @@
 
 ## 维护基线
 
-源码同步提交：`34981acdeb69db2483ffb0f332ef114f318b7813`。首次维护起点：`7d03e3aeaa92e51d3c7500582ec78bea15e8965e`。2026-11-29 按[项目验证技能](../../.agents/skills/verify-konden-formal/SKILL.md)复核，结论为 **`updated + bug`**。已读区间内唯一覆盖变更 `dc7bdd65`：只改同事状态呈现，不改群协议。另追踪全部 drive 写入、Host 发送串行锁与源头缓存。漏记路径可追溯到 `ccc2dd12cc3f2e5935900f7e91714785274d67cc` 引入内存源头索引，早于首次维护起点。
+源码同步提交：`d64d2849bb1827d39103562ec2339b8f35effb5c`。首次维护起点：`7d03e3aeaa92e51d3c7500582ec78bea15e8965e`。2026-11-29 按[项目验证技能](../../.agents/skills/verify-konden-formal/SKILL.md)复核，结论为 **`updated`**。修复 [#322](https://github.com/firetoweak/konden/issues/322) 后，模型保留缓存准入和传输失败窗口，新增失效与重建步骤，全部原性质通过；配置、额度、崩溃次数及公平性假设均未削弱。
 
-旧模型直接用群日志计数准入，因而通过却遗漏源码的内存计数和投递失败窗口。现新增 `recorded`、`sending`、`needsFlush`，按实际缓存准入，将发言接纳、投递确认后记数、成员传输失败分开；Host 恢复才重建索引。保留全部原性质和边界后，`BudgetNeverExceeded` 失败，没有降低额度保证。
-
-缺陷及完成条件跟踪于 [#322](https://github.com/firetoweak/konden/issues/322)，本条源码同步记录不表示额度保证已通过。
+此前在 `34981acdeb69db2483ffb0f332ef114f318b7813` 复现默认额度 20 仍接纳 21 条，源于 `ccc2dd12cc3f2e5935900f7e91714785274d67cc` 引入内存索引后，成员投递失败没有使源头缓存失效。旧模型直接用权威日志计数准入，遗漏该窗口；按源码拆分后，原 `BudgetNeverExceeded` 给出 17 步反例。区间内 `dc7bdd65` 只改同事状态呈现，不是该缺陷的引入点。原审计与复现保留在任务 `.tools/formal-source-sync/06/`。
 
 ## 实现与范围
 
-`Send` 对应 `_save` 的 `group.drive` 事实，原子接纳 outbox 发言、消费的回应关系、讨论深度和下一批收件人；成员副本和回应请求可晚到。`CompleteSend` 对应 `AgentMessages.send_group` 正常返回后的 `origins.record`，`DeliveryFailure` 对应成员投递抛错并释放发送锁，却没有刷新缓存。Host 丢失队列后，`Recover` 从群端保留的发言与派单记录恢复；`prepare_recovery` 先发布已接纳 outbox，再让源头索引重建。人的新发言替换仍待推进的安排。对应 [AgentGroups 的发送、落账与恢复](../../konden/assistant/host/agent_groups.py) 和 [发送身份与源头计数](../../konden/assistant/host/agent_messages.py)。
+`Send` 对应 [AgentGroups.send](../../konden/assistant/host/agent_groups.py) 的 `group.drive` 落账，原子接纳 outbox 发言、消费的回应关系、讨论深度和下一批收件人；成员副本和回应请求可晚到。`CompleteSend` 对应 [AgentMessages.send_group](../../konden/assistant/host/agent_messages.py) 正常返回后按稳定身份记入源头索引。`DeliveryFailure` 对应成员投递异常：已接纳事实不回滚，缓存失效且原始异常继续上抛。
 
-模型 `log` 包括已接纳而未完成成员投递的 outbox；`copies` 表示成员已落账，不保证发送者收到确认。`needsFlush` 保留失败后未完成的确认，`FlushPending` 对应成员恢复后按原身份补送旧 outbox，再准入新发言；补送不补记漏掉的源头缓存。`sending` 期间不进入同群的插话或派单写入，对应群锁的顺序。`issued` 是已持久登记的派单，`queue` 是尚未开始派单的集合，不逐字等同源码的 pending/batch/active 容器；已开始而确认丢失的调用仍可用稳定 attention 身份重投。源码的 `_load` 恢复完整安排和 answering，避免从成员副本猜测群权威状态。
+`recorded` 是缓存计数，`usageValid` 是其有效性；失败时保留旧缓存内容但禁止再用它准入。`FlushPending` 补送旧 outbox；`ReindexUsage` 在补送后从权威记录重建索引，再允许新发言。这个顺序对应发送串行锁、群锁，以及下一次准入读取 `OriginUsage` 的实际调用顺序。缓存不是第二事实源，沿原身份重试不会重复计数。
 
-配置包含两个成员、一个活动讨论、一条替换讨论的人的插话，以及 Host 或成员合计最多两次崩溃。三个候选发送身份竞争同一源头的两个名额，轮数上限为二，每次检查的回复上限可为一或二。模型把每次派单登记与成员实际收到请求分开，保留已收到的请求。为控制状态空间，同一发言只有一个下一回应者，正文用身份标记，重试必须匹配原正文。实际多成员批次合并、跨群源头和 IPC 时序需要另验。
+模型 `log` 包括已接纳而未完成成员投递的 outbox，`copies` 表示成员已落账，不保证发送者收到确认。`needsFlush` 保留未完成的确认，`sending` 期间不进入同群插话或派单写入。Host 丢失队列后，`Recover` 从群端发言与派单记录恢复；源码 `prepare_recovery` 先发布已接纳 outbox，再重建源头索引。`issued` 是已持久登记的派单，`queue` 是尚未开始派单的集合，不逐字等同源码的 pending/batch/active 容器；确认丢失仍按稳定 attention 身份重投。人的新发言替换尚待推进的安排，不撤回已经收到的请求。
+
+范围保持为两个成员、一个活动讨论、一条人的替换插话、Host 或成员合计最多两次崩溃。三个候选发送身份竞争同一源头的两个名额，轮数上限二，回复上限一或二。每条发言只有一个下一回应者，正文用身份标记，重试必须匹配原正文。这里验证安全性，不要求成员一定回应，没有公平性假设；多成员批次合并、跨群源头竞争和全部 IPC 时序不在本有限模型中。
 
 ## 检查的性质
 
-`AtMostOnceConsume` 核对两次发言使用的回应关系互不重叠，`IdempotentSend` 核对一条发送身份只产生一条发言，`BudgetNeverExceeded` 分别检查轮数、回复量和源头量。`RecoveryFromGroupLog` 对照权威安排与重建队列，`InterjectionDoesNotRevoke` 检查每次转换后成员已经收到的消息和请求仍然存在。这里检验恢复与重投的安全性，成员可以不回应。
+`AtMostOnceConsume` 核对回应关系只消费一次；`IdempotentSend` 要求同一身份只有一条发言；`BudgetNeverExceeded` 约束轮数、回复量与源头量；`RecoveryFromGroupLog` 对照权威安排与重建队列；`InterjectionDoesNotRevoke` 保证已经收到的消息和回应请求不被撤回。全部保持原定义。
 
 ## 实测与变异复核
 
-在仓库根目录运行 `python scripts/ci.py formal --model 6`。维护前原模型与 `$statechart` 通过，465,524 个生成状态、50,544 个去重状态。修正后统一 TLC 命中 `BudgetNeverExceeded`，`$statechart` 给出 17 步最短反例，包含成员恢复和旧 outbox 补送；其余四条规则的检查触及工具首错后的 100,000 状态限制，报告为 `Rules not checked`，不能声称同时证明通过。图仅画反例路径，未缩小模型范围换图。
+统一命令 `python scripts/ci.py formal --model 6` 通过：1,038,672 个生成状态、106,194 个去重状态。`$statechart` 确认全部五项性质，状态数超过 500 的出图预算，故不生成正向全图；没有缩小范围换图。
 
-源码重放：同一真实 Runtime Step 的三个发送共享一个源头，上限 2 时，第一条群事实已接纳但成员投递失败；随后两次新发送都成功，共 3 条。使用产品默认上限 20、不改配置又复现 21 条，缓存仍计 20，从 Journal 重建为 21。成员已提交但确认丢失的路径也复现。后续 `_flush` 补送旧 outbox 不补记该条缓存用量，可能突破源头额度、扩大协作消息量。这是实现缺陷，产品修复另行处理。
+在独立副本让 `DeliveryFailure` 错误保留缓存有效性，`BudgetNeverExceeded` 在 17 步后失败。指定变异删除新发送的身份去重，`IdempotentSend` 在 10 步后失败，并可进一步破坏恢复队列；另一变异从成员副本推断恢复队列，`RecoveryFromGroupLog` 在 2 步后失败。每项均运行相同统一入口，并取得 `$statechart` 反例路径。群模型首错后逐性质搜索可能触及工具的 100,000 状态限制，这些负对照报告里的 `Rules not checked` 如实保留，不表示其他性质通过；恢复原模型后的正向运行完整通过。
 
-按最短路径另作实现重放：群已向 Ada 派单，第一次引用开场发言并成功，第二次成员已提交但确认丢失；传输恢复后补送旧身份，第三次新发言仍获接纳。共 3 条、缓存 2、Journal 重建 3，与上述有限反例的回应消费、失败、恢复和新准入相符。
+[实现回归](../../tests/assistant/test_agent_groups.py) 使用真实 Runtime 命令身份、Host 路由与 SQLite，只替代成员传输：覆盖提交前投递失败、接收方提交后确认丢失，新发送受限，原身份重试不多占，缓存重建前后计数一致。隔离源码移除异常后的缓存失效，这个回归再次接纳超额消息并失败；恢复后通过。另按产品默认额度 20 实跑两种失败窗口，均只接纳 20 条，第 21 个身份返回 `ORIGIN_LIMIT_REACHED`，缓存与 Journal 重建均计 20。
 
-在维护前模型的临时副本中，删除 `Send` 的 `id \notin Ids` 条件，允许重试重新进入新发言提交。用同一条命令运行，TLC 报告 `IdempotentSend`。先发布一条回应并分发副本，再用同一发送身份提交，最短轨迹共 9 个状态。清除该变异后旧描述通过；按源码修正后的正式模型仍保留上述额度失败。
-
-另将 `Recover` 的群端待派范围换为成员副本集合。Host 在首条消息送达成员前崩溃，恢复后遗漏回应安排，`RecoveryFromGroupLog` 在第 3 个状态报错。
-
-上述两项模型变异在修正后也分别命中指定性质并取得图。实现负对照分别把稳定发送身份改为每次新建、以及忽略持久 drive：现有回归捕获重试回执身份改变、恢复后遗漏 Lin 和 Third 的派单。移除单一去重分支仍被 Journal 身份约束兜住，不能把异常字符串差异算成独立负对照。恢复原源码后群聊 22 项回归通过；最终模型仍保留额度反例。原始日志、补丁与额度复现留任务 `.tools/formal-source-sync/06/`。成员传输由受控测试替代，SQLite、Runtime 和 Host 路由真实运行；未实跑浏览器、多群共同竞争或跨平台进程。
+原始日志、补丁、默认额度复现与图在任务 `.tools/fix322-323/06/`。未用这些受控传输回归声称浏览器、真实供应商、多群共同竞争或跨平台进程通过。
 
 ## 日落条件
 

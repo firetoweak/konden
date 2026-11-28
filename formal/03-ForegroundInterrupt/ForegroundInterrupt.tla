@@ -1,42 +1,45 @@
 ---- MODULE ForegroundInterrupt ----
 EXTENDS Naturals, Sequences, FiniteSets
 CONSTANT Commands
-VARIABLES closed, launches, alive, exited, stops, stopErrors, records
-vars == <<closed, launches, alive, exited, stops, stopErrors, records>>
+VARIABLES sealed, closed, launches, alive, exited, stops, stopErrors, records
+vars == <<sealed, closed, launches, alive, exited, stops, stopErrors, records>>
 Starts(c) == {i \in 1..Len(launches) : launches[i].cmd = c}
 Results(c) == {i \in 1..Len(records) : records[i].cmd = c}
 Record(c, source, value) ==
     [cmd |-> c, source |-> source, value |-> value, closed |-> closed, stopped |-> c \in stops]
 
-Init == /\ closed = FALSE /\ launches = <<>> /\ alive = {} /\ exited = {}
+Init == /\ sealed = FALSE /\ closed = FALSE /\ launches = <<>> /\ alive = {} /\ exited = {}
         /\ stops = {} /\ stopErrors = {} /\ records = <<>>
 Launch(c) ==
-    /\ c \notin stops /\ Starts(c) = {}
+    /\ ~sealed /\ c \notin stops /\ Starts(c) = {}
     /\ launches' = Append(launches, [cmd |-> c, closed |-> closed]) /\ alive' = alive \cup {c}
-    /\ UNCHANGED <<closed, exited, stops, stopErrors, records>>
+    /\ UNCHANGED <<sealed, closed, exited, stops, stopErrors, records>>
+SealLaunches ==
+    /\ ~sealed /\ sealed' = TRUE
+    /\ UNCHANGED <<closed, launches, alive, exited, stops, stopErrors, records>>
 CloseContinuation ==
-    /\ ~closed /\ closed' = TRUE
-    /\ UNCHANGED <<launches, alive, exited, stops, stopErrors, records>>
+    /\ sealed /\ ~closed /\ closed' = TRUE
+    /\ UNCHANGED <<sealed, launches, alive, exited, stops, stopErrors, records>>
 Exit(c) ==
     /\ c \in alive /\ alive' = alive \ {c} /\ exited' = exited \cup {c}
-    /\ UNCHANGED <<closed, launches, stops, stopErrors, records>>
+    /\ UNCHANGED <<sealed, closed, launches, stops, stopErrors, records>>
 Terminate(c) ==
     /\ closed /\ Results(c) = {} /\ c \notin (stops \cup stopErrors)
     /\ alive' = alive \ {c} /\ stops' = stops \cup {c}
-    /\ UNCHANGED <<closed, launches, exited, stopErrors, records>>
+    /\ UNCHANGED <<sealed, closed, launches, exited, stopErrors, records>>
 StopFailure(c) ==
     /\ closed /\ c \in alive /\ c \notin stopErrors /\ stopErrors' = stopErrors \cup {c}
-    /\ UNCHANGED <<closed, launches, alive, exited, stops, records>>
+    /\ UNCHANGED <<sealed, closed, launches, alive, exited, stops, records>>
 RecordInterrupted(c) ==
     /\ c \in stops /\ Results(c) = {}
     /\ records' = Append(records, Record(c, "interrupt", "unknown"))
-    /\ UNCHANGED <<closed, launches, alive, exited, stops, stopErrors>>
+    /\ UNCHANGED <<sealed, closed, launches, alive, exited, stops, stopErrors>>
 RecordNatural(c) ==
     /\ c \in exited /\ Results(c) = {}
     /\ records' = Append(records, Record(c, "exit", "observed"))
-    /\ UNCHANGED <<closed, launches, alive, exited, stops, stopErrors>>
+    /\ UNCHANGED <<sealed, closed, launches, alive, exited, stops, stopErrors>>
 
-Next == CloseContinuation \/ \E c \in Commands :
+Next == SealLaunches \/ CloseContinuation \/ \E c \in Commands :
     Launch(c) \/ Exit(c) \/ Terminate(c) \/ StopFailure(c) \/ RecordInterrupted(c) \/ RecordNatural(c)
 Spec == Init /\ [][Next]_vars
 InterruptOrdering ==
