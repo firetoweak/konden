@@ -149,7 +149,6 @@ class ToolSpec:
         ],
     ]
     control_boundary: bool = False
-    exclusive_batch: bool = False
 
     def __post_init__(self) -> None:
         if type(self.name) is not str or not self.name:
@@ -160,8 +159,6 @@ class ToolSpec:
             raise TypeError("tool handler must be callable")
         if type(self.control_boundary) is not bool:
             raise TypeError("control_boundary must be bool")
-        if type(self.exclusive_batch) is not bool:
-            raise TypeError("exclusive_batch must be bool")
 
     def to_openai_tool(self) -> dict[str, Any]:
         """导出当前 OpenAI-compatible 模型接口所需的工具格式。"""
@@ -191,7 +188,6 @@ def pydantic_tool_spec(
         ],
     ],
     control_boundary: bool = False,
-    exclusive_batch: bool = False,
 ) -> ToolSpec:
     return ToolSpec(
         name=name,
@@ -199,5 +195,4 @@ def pydantic_tool_spec(
         parameters=PydanticParameters(input_model),
         handler=handler,
         control_boundary=control_boundary,
-        exclusive_batch=exclusive_batch,
     )

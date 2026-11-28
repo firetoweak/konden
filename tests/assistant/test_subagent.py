@@ -490,7 +490,7 @@ class SubAgentPolicyTest(unittest.IsolatedAsyncioTestCase):
         host._parents["child"] = "parent"
         maker = _decision_maker(runtime, None, host)
         maker._surface = surface
-        schemas, _ = maker.schemas_for(SimpleNamespace(session_id="child"), ())
+        schemas = maker.schemas_for(SimpleNamespace(session_id="child"))
         names = {schema["function"]["name"] for schema in schemas}
         self.assertIn("demo_ping", names)
         self.assertIn("load_toolset", names)

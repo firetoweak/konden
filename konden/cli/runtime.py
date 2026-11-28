@@ -129,12 +129,11 @@ class CliToolCatalog:
                 name=LOAD_CLI,
                 description=(
                     "按 ID 读取一个已登记 CLI 的事实（版本、路径、体检结果），不执行该 CLI。"
-                    "必须单独调用，不能与依赖其结果的工具同批执行。\n"
+                    "依赖其结果的调用请放到下一步。\n"
                     "当前 CLI 目录由上下文消息提供。"
                 ),
                 parameters=PydanticParameters(LoadCliInput),
                 handler=load_cli,
-                exclusive_batch=True,
             ),
         ]
 

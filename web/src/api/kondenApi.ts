@@ -778,8 +778,10 @@ export const kondenApi = createApi({
       transformResponse: (value: unknown) => conversationViewSchema.parse(value),
       invalidatesTags: ["Agents", "Inbox"],
       async onQueryStarted(arg, { dispatch, queryFulfilled }) {
-        const { data } = await queryFulfilled;
-        putConversation(dispatch, arg.sessionId, data);
+        const result = await queryFulfilled.catch(() => null);
+        if (result === null) return;
+        const { data } = result;
+        await putConversation(dispatch, arg.sessionId, data);
         dispatch(
           controlNotice({
             sessionId: arg.sessionId,

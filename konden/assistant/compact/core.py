@@ -20,7 +20,7 @@ from konden.assistant.context.projection import (
     _translate_visible_events,
     catalog_for_model,
 )
-from konden.assistant.control import project_pending_approval
+from konden.assistant.control import project_control
 from konden.assistant.subagent.subagent import project_parent, project_returned
 from konden.assistant.workspaces import SESSION_DIRECTORY_FACT, SESSION_WORKSPACE_FACT
 from konden.llm.api import InvalidLLMResponse
@@ -473,8 +473,10 @@ def frozen_bundle(projector, events, session_id, context, prepared=None):
         message = record["message"]
         if message["role"] == "tool":
             artifacts.update(content_references(json.loads(message["content"])))
+    controls = [state.for_model() for state in project_control(events).states
+                if state.phase in {"proposed", "approved", "execution_started"}]
     return {"records": records, **bundle, "artifacts": sorted(artifacts),
-            "memories": memory_observations(events)}
+            "memories": memory_observations(events), "controls": controls}
 
 
 def content_references(value):
@@ -523,7 +525,7 @@ def history_bundle(projector, events, session_id):
     return {"raw": raw, "timestamps": timestamps, "artifacts": sorted(artifacts)}
 
 
-def window_preamble(summary, upto, catalog, identity, memories):
+def window_preamble(summary, upto, catalog, identity, memories, controls):
     """A new window restates what earlier facts established before the handoff text."""
     before = []
     if identity is not None:
@@ -542,6 +544,9 @@ def window_preamble(summary, upto, catalog, identity, memories):
             + "\n</capability_catalog>",
         })
     before.extend(memory_message(kind, data) for kind, data in memories.items())
+    if controls:
+        before.append({"role": "user", "content": json.dumps(
+            {"fact": "assistant.control.outstanding", "data": controls}, ensure_ascii=False)})
     return before
 
 
@@ -550,9 +555,9 @@ def projected_tail(records, p, q):
 
 
 class CompactBoundary:
-    def __init__(self, runtime, decision, context, config, control, transport, *, model_selection_source=None):
+    def __init__(self, runtime, decision, context, config, transport, *, model_selection_source=None):
         self.runtime, self.decision, self.context = runtime, decision, context
-        self.config, self.control, self.transport = config, control, transport
+        self.config, self.transport = config, transport
         self.scheduler = None
         self.model_selection_source = model_selection_source
 
@@ -560,16 +565,13 @@ class CompactBoundary:
         sid = self.context.session_id
         events = await self.runtime.snapshot(sid)
         state = self.runtime.projector.project(sid, events).state
-        if (
-            state.waiting_command_ids
-            or project_pending_approval(events) is not None
-        ):
+        if state.waiting_command_ids:
             return {"safe": False}
         visible = self.context.visible(
             events, StateProjector().project_visible(sid, events)
         )
         prompt = self.decision.prompt_for(state)
-        tools = self.decision.schemas_for(state, events)[0]
+        tools = self.decision.schemas_for(state)
         prepared = self.context.projector.prepare(
             events,
             visible,
@@ -653,7 +655,7 @@ class CompactBoundary:
         if parent is not None and project_returned(events):
             return False
         state = self.runtime.projector.project(sid, events).state
-        if state.waiting_command_ids or project_pending_approval(events) is not None:
+        if state.waiting_command_ids:
             return True
         if self.model_selection_source is not None:
             profile = await self.model_selection_source(state.status is RuntimeStatus.RUNNABLE)

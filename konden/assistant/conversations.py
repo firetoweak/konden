@@ -21,7 +21,7 @@ from konden.assistant.clarification import (
     ClarificationView,
 )
 from konden.assistant.compact.core import latest_input_tokens
-from konden.assistant.control import pending_approval_view, project_control_message
+from konden.assistant.control import pending_approval_views, project_control_message
 from konden.assistant.delivery import DELIVER_TOOL_NAME, USER_MESSAGE_SENT
 from konden.assistant.execution_trace import ExecutionTraceQueries
 from konden.assistant.external_messages import (
@@ -286,12 +286,10 @@ class AssistantQueries:
             agent = project_agent(events)
             if agent is None or agent.deleted:
                 continue
-            control = pending_approval_view(events)
-            if control is not None:
-                items.append(ControlInboxItem(
-                    "control", session_id, None, agent.name,
-                    control.request_id, control.summary, control.risk,
-                ))
+            items.extend(ControlInboxItem(
+                "control", session_id, None, agent.name,
+                control.request_id, control.summary, control.risk,
+            ) for control in pending_approval_views(events))
             items.extend(project_limit_items(
                 session_id=session_id, workspace_id=None, label=agent.name, events=events,
             ))
@@ -341,7 +339,7 @@ class AssistantQueries:
             view = session_view(
                 state,
                 has_open_subagents=still_open,
-                control_approval=pending_approval_view(events),
+                control_approvals=pending_approval_views(events),
                 control_message=project_control_message(events),
                 last_error=self._sessions.current_failure(session_id),
             )
@@ -427,7 +425,7 @@ def project_agent_roster_entry(
         activity=activity,
         status=project_agent_status(
             activity=activity,
-            control_approval=pending_approval_view(events) is not None,
+            control_approval=bool(pending_approval_views(events)),
             waiting_for=state.waiting_for,
             last_error=last_error,
         ),

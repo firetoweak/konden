@@ -346,6 +346,7 @@ async def build_assistant_assembly(
         **skill_tools.bindings(),
         **cli_tools.bindings(),
         **management.bindings(),
+        **control.bindings(journal),
         **subagents.bindings(),
         **compact_context.bindings(),
     }
@@ -390,7 +391,6 @@ async def build_assistant_assembly(
     scheduler = scheduler_factory(
         runtime,
         session_id,
-        control=control,
         # 子 Session 失败提示不外露：用户该看到的是父转述后的判断。
         on_failed=subagents.on_failed,
         session_failed=report_session_failed,
@@ -400,7 +400,7 @@ async def build_assistant_assembly(
     compact = None
     if session_transport is not None:
         compact = CompactBoundary(
-            runtime, decision, compact_context, config, control, session_transport,
+            runtime, decision, compact_context, config, session_transport,
             model_selection_source=model_selection_source,
         )
         compact.scheduler = scheduler

@@ -125,6 +125,31 @@ class MemoryReviewTest(unittest.IsolatedAsyncioTestCase):
             "version": 0, "content": content,
         }, ensure_ascii=False)),))
 
+    async def test_pending_control_does_not_defer_due_memory_review(self):
+        from konden.assistant.control import (
+            AssistantControlPlane,
+            project_pending_approvals,
+        )
+        from konden.runtime import InvokeTool
+        from tests.assistant.test_control import PROPOSAL_NAME, _operation, _proposal
+
+        class SubmitOnce(ForegroundModel):
+            async def decide(self, frame):
+                if not frame.state.steps:
+                    return ModelDecision(command_requests=(InvokeTool(PROPOSAL_NAME, (("value", "frozen"),)),))
+                return await super().decide(frame)
+
+        control = AssistantControlPlane((_operation(_proposal),))
+        self.runtime = AgentRuntime(self.journal, SubmitOnce(), control.bindings(self.journal))
+        review = self.review()
+        await review.initialize()
+        for _ in range(5):
+            await self.turn()
+        self.assertEqual(len(project_pending_approvals(await self.journal.snapshot(self.session_id))), 1)
+        await review.run_if_due()
+        self.assertEqual(len(self.llm.requests), 1)
+        self.assertEqual((await self.finished())[-1]["status"], "unchanged")
+
     async def test_fifth_exchange_writes_existing_memory_and_next_observation_sees_it(self):
         # Prevent a review that merely claims to save, changes another scope, or never reaches context.
         review = self.review()

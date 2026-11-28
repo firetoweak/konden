@@ -2,17 +2,18 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from weakref import WeakValueDictionary
 
 from konden.assistant.catalog import CapabilityCatalog
 from konden.assistant.clarification import ANSWER_SOURCE, questions_by_id
 from konden.assistant.control import (
     CONTROL_SOURCE,
     AssistantControlPlane,
+    ControlApprovalRequest,
     ControlApprovalView,
     ControlDecisionConflict,
     ControlOutcome,
-    NoPendingControlApproval,
-    pending_approval_view,
+    pending_approval_views,
     project_control,
     project_control_message,
 )
@@ -34,7 +35,7 @@ class SessionView:
     waiting_for: tuple[str, ...]
     should_wake: bool
     has_open_subagents: bool = False
-    control_approval: ControlApprovalView | None = None
+    control_approvals: tuple[ControlApprovalView, ...] = ()
     control_message: str | None = None
     last_error: str | None = None
 
@@ -42,7 +43,7 @@ class SessionView:
 def session_view(
     state: CanonicalState,
     *,
-    control_approval: ControlApprovalView | None = None,
+    control_approvals: tuple[ControlApprovalView, ...] = (),
     control_message: str | None = None,
     has_open_subagents: bool = False,
     last_error: str | None = None,
@@ -57,7 +58,7 @@ def session_view(
             )
         ),
         has_open_subagents=has_open_subagents,
-        control_approval=control_approval,
+        control_approvals=control_approvals,
         control_message=control_message,
         last_error=last_error,
     )
@@ -84,7 +85,7 @@ class AssistantSessions:
         self._management = management
         self._catalog = catalog
         self._subagents = subagents
-        self._control_locks: dict[str, asyncio.Lock] = {}
+        self._control_locks: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
 
     def _view(
         self,
@@ -95,7 +96,7 @@ class AssistantSessions:
     ) -> SessionView:
         return session_view(
             state,
-            control_approval=pending_approval_view(events),
+            control_approvals=pending_approval_views(events),
             control_message=project_control_message(events),
             has_open_subagents=has_open_subagents,
         )
@@ -149,7 +150,7 @@ class AssistantSessions:
         *,
         approved: bool,
     ) -> str:
-        async with self._control_locks.setdefault(session_id, asyncio.Lock()):
+        async with self._control_locks.setdefault((session_id, request_id), asyncio.Lock()):
             events = await self._runtime.snapshot(session_id)
             projection = project_control(events)
             state = projection.get(request_id)
@@ -168,15 +169,12 @@ class AssistantSessions:
             if state.phase == "execution_started":
                 if not approved:
                     raise ControlDecisionConflict("控制请求已经开始执行")
-                assert projection.message is not None
-                return projection.message
+                return state.unknown_message
             if state.phase == "approved":
                 if not approved:
                     raise ControlDecisionConflict("控制请求已经被批准")
-                return await self._execute_approved(session_id)
-            if state.phase != "proposed" or projection.active is not state:
-                raise NoPendingControlApproval(session_id)
-            assert state.request is not None
+                return await self._execute_approved(session_id, state.request)
+            assert state.phase == "proposed"
             decision = self._control.decision_outcome(
                 state.request,
                 approved=approved,
@@ -185,7 +183,7 @@ class AssistantSessions:
             if not approved:
                 await self._scheduler.wake(session_id)
                 return decision.data["message"]
-            return await self._execute_approved(session_id)
+            return await self._execute_approved(session_id, state.request)
 
     async def _commit_control(
         self,
@@ -201,12 +199,7 @@ class AssistantSessions:
             requests_decision=outcome.requests_decision,
         )
 
-    async def _execute_approved(self, session_id: str) -> str:
-        projection = project_control(await self._runtime.snapshot(session_id))
-        state = projection.active
-        if state is None or state.phase != "approved" or state.request is None:
-            raise RuntimeError("控制执行没有已批准请求")
-        request = state.request
+    async def _execute_approved(self, session_id: str, request: ControlApprovalRequest) -> str:
         await self._commit_control(
             session_id,
             self._control.execution_started_outcome(request),
@@ -218,19 +211,11 @@ class AssistantSessions:
         return execution.message
 
     async def recover_control(self, session_id: str) -> None:
-        async with self._control_locks.setdefault(session_id, asyncio.Lock()):
-            outcome = await self._control.prepare_pending(
-                await self._runtime.snapshot(session_id)
-            )
-            if outcome is not None:
-                await self._commit_control(session_id, outcome)
-                if outcome.requests_decision:
-                    await self._scheduler.wake(session_id)
-            active = project_control(
-                await self._runtime.snapshot(session_id)
-            ).active
-            if active is not None and active.phase == "approved":
-                await self._execute_approved(session_id)
+        states = project_control(await self._runtime.snapshot(session_id)).states
+        async with asyncio.TaskGroup() as tasks:
+            for state in states:
+                if state.phase == "approved":
+                    tasks.create_task(self.resolve_control(session_id, state.request.id, approved=True))
 
     async def receive_user_message(
         self,

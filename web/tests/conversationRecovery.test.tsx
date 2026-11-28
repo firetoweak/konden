@@ -1,6 +1,6 @@
 import { MantineProvider } from "@mantine/core";
 import { configureStore } from "@reduxjs/toolkit";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Provider } from "react-redux";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
@@ -28,6 +28,68 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("逐项裁决多个提案，慢请求不禁用其他项，迟到响应不恢复已裁决项", async () => {
+  prepareBrowser();
+  const first = { request_id: "first", summary: "安装第一个 Skill", risk: "执行外部脚本" };
+  const second = { request_id: "second", summary: "安装第二个 Skill", risk: "执行外部脚本" };
+  const view: ConversationView = {
+    session_id: "session", workspace_id: null, revision: 1,
+    compact_count: 0, compact_phase: null, waiting_until: null, work_plan: null, work_plan_updates: [], context_input_tokens: null,
+    deleted: false, agent_name: null,
+    session: { status: "waiting", waiting_for: ["external_fact"], should_wake: false,
+      has_open_subagents: false, control_approvals: [first, second], control_message: null, last_error: null },
+    items: [],
+  };
+  let release: (() => void) | undefined;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const decisions: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (request: Request) => {
+    if (!new URL(request.url).pathname.endsWith("/control")) return Response.json(view);
+    const body = await request.json();
+    decisions.push(body);
+    const result = structuredClone(view);
+    if (body.request_id === "second") {
+      result.revision = 2;
+      result.session.control_approvals = [first];
+      await gate;
+    } else {
+      result.revision = 3;
+      result.session.control_approvals = [];
+    }
+    return Response.json(result);
+  }));
+  const store = configureStore({
+    reducer: { runtime: runtimeReducer, [kondenApi.reducerPath]: kondenApi.reducer },
+    middleware: (getDefaultMiddleware) => getDefaultMiddleware().concat(kondenApi.middleware),
+  });
+  store.dispatch(connected("connection"));
+  render(<Provider store={store}><MantineProvider>
+    <MemoryRouter initialEntries={["/sessions/session"]}>
+      <Routes><Route path="/sessions/:sessionId" element={<Conversation />} /></Routes>
+    </MemoryRouter>
+  </MantineProvider></Provider>);
+  await screen.findByText("待处理 · 2 项");
+  const firstItem = screen.getByRole("region", { name: first.summary });
+  const secondItem = screen.getByRole("region", { name: second.summary });
+  fireEvent.click(within(secondItem).getByRole("button", { name: "确认" }));
+  await waitFor(() => expect(decisions).toHaveLength(1));
+  expect(within(secondItem).getByRole("button", { name: "取消" })).toBeDisabled();
+  expect(within(firstItem).getByRole("button", { name: "取消" })).toBeEnabled();
+  fireEvent.click(within(firstItem).getByRole("button", { name: "取消" }));
+  await waitFor(() => expect(screen.queryByRole("region", { name: "待处理" })).toBeNull());
+  await act(async () => { release?.(); await gate; });
+  await waitFor(() => expect(store.getState()[kondenApi.reducerPath].queries['getConversation("session")']?.data).toMatchObject({
+    revision: 3, session: { control_approvals: [] },
+  }));
+  expect(decisions).toEqual([
+    { connection_id: "connection", request_id: "second", approved: true },
+    { connection_id: "connection", request_id: "first", approved: false },
+  ]);
+  expect(screen.queryByRole("region", { name: "待处理" })).toBeNull();
+  cleanup();
+  store.dispatch(kondenApi.util.resetApiState());
+});
+
 function prepareBrowser() {
   vi.stubGlobal("ResizeObserver", class {
     observe() {}
@@ -53,7 +115,7 @@ it("recovers a model failure from the conversation after refresh and retries wit
     deleted: false, agent_name: null,
     session: {
       status: "runnable", waiting_for: [],
-      should_wake: true, has_open_subagents: false, control_approval: null, control_message: null,
+      should_wake: true, has_open_subagents: false, control_approvals: [], control_message: null,
  last_error: "供应商暂时不可用，请稍后再试。",
     },
     items: [{ kind: "user", message_id: "user", text: "原始请求", occurred_at: "2026-10-12T00:00:00Z", images: [], files: [] }],
@@ -113,7 +175,7 @@ it("关闭操作结果只影响当前提示，同文案的新结果仍可关闭"
     deleted: false, agent_name: null,
     session: {
       status: "waiting", waiting_for: ["external_fact"],
-      should_wake: false, has_open_subagents: false, control_approval: null, control_message: message,
+      should_wake: false, has_open_subagents: false, control_approvals: [], control_message: message,
  last_error: null,
     },
     items: [{ kind: "user", message_id: "user", text: "安装 Skill", occurred_at: "2026-10-12T00:00:00Z", images: [], files: [] }],
@@ -143,7 +205,7 @@ it("关闭操作结果只影响当前提示，同文案的新结果仍可关闭"
   act(() => {
     store.dispatch(kondenApi.util.updateQueryData("getConversation", "session", (draft) => {
       draft.session.control_message = null;
-      draft.session.control_approval = { request_id: "next", summary: "再次安装", risk: "需要确认" };
+      draft.session.control_approvals = [{ request_id: "next", summary: "再次安装", risk: "需要确认" }];
     }));
   });
   fireEvent.click(await screen.findByRole("button", { name: "确认" }));

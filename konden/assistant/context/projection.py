@@ -32,12 +32,7 @@ from konden.assistant.commands import COMMAND_FINISHED
 from konden.assistant.content import CONTENT_HINT, READ_CONTENT
 from konden.assistant.context.memory import MEMORY_FACTS, memory_message
 from konden.assistant.context.prompt import DEFAULT_ASSISTANT_PROMPT
-from konden.assistant.control import (
-    CONTROL_EXECUTION_STARTED,
-    CONTROL_FAILED,
-    CONTROL_PROPOSED,
-    CONTROL_SUCCEEDED,
-)
+from konden.assistant.control import CONTROL_FACTS, project_control
 from konden.assistant.delivery import DELIVER_TOOL_NAME, USER_MESSAGE_SENT
 from konden.assistant.external_messages import (
     EXTERNAL_MESSAGE,
@@ -69,7 +64,7 @@ from konden.runtime.model import (
     argument_rejection,
 )
 
-PROJECTOR_VERSION = 28
+PROJECTOR_VERSION = 29
 MESSAGE_EXTENSIONS = "message_extensions"
 DEFAULT_SIZE_EXTERNALIZE_CHARS = 32_000
 DEFAULT_PREVIEW_CHARS = 2_000
@@ -249,6 +244,7 @@ def _translate_visible_events(
     bot = any(isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == AGENT_CREATED for e in events)
     visible = set(state.visible_event_ids)
     questions = questions_by_id(events)
+    controls = {state.request.id: state for state in project_control(events).states}
     steps = {step.committed_event_id: step for step in state.steps}
     items: list[_Projected] = [
         _Projected(
@@ -346,22 +342,13 @@ def _translate_visible_events(
             elif payload.fact_type == REPLY_FACT:
                 shown_data = {"child_session_id": shown_data["child_session_id"], "text": shown_data["text"],
                               "notice": "子智能体发来的回复。用 instruct_subagent 发送后续指示，或用 reclaim 结束协作。"}
-            elif payload.fact_type == CONTROL_PROPOSED:
-                shown_data = {
-                    key: shown_data[key]
-                    for key in ("request_id", "action", "summary", "risk")
-                }
-                shown_data["status"] = "正在等待用户批准；该操作尚未执行。"
-            elif payload.fact_type == CONTROL_EXECUTION_STARTED:
-                shown_data = {
-                    key: shown_data[key] for key in ("request_id", "action")
-                }
-                shown_data["status"] = "该操作已开始。如果缺少结果，重试前先读回实际状态。"
-            elif payload.fact_type in {CONTROL_SUCCEEDED, CONTROL_FAILED}:
-                shown_data = {
-                    key: shown_data[key]
-                    for key in ("request_id", "action", "message", "data")
-                }
+            elif payload.fact_type in CONTROL_FACTS:
+                shown_data = replace(
+                    controls[shown_data["request_id"]],
+                    phase=payload.fact_type.removeprefix("assistant.control."),
+                    message=shown_data.get("message"),
+                    data=shown_data.get("data"),
+                ).for_model()
             content = json.dumps(
                 {"fact": payload.fact_type, "data": shown_data},
                 ensure_ascii=False,

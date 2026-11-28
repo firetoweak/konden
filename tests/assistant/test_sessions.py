@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import unittest
 
 from konden.assistant.context.projection import ModelContextSettings
+from konden.assistant.control import AssistantControlPlane
 from konden.assistant.delivery import DELIVER_TOOL_NAME, deliver_binding
 from konden.assistant.management import ManagementSurface
 from konden.assistant.runner import SessionNotFoundError
@@ -90,7 +91,7 @@ class AssistantSessionResumeTest(unittest.IsolatedAsyncioTestCase):
                 runtime,
                 surface,
                 scheduler,
-                control=scheduler._control,
+                control=AssistantControlPlane(()),
                 management=ManagementSurface(
                     (),
                     MemoryArtifactGateway(),

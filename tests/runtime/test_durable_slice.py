@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 from konden.assistant.context.projection import ModelContextSettings
+from konden.assistant.control import AssistantControlPlane
 from konden.assistant.management import ManagementSurface
 from konden.assistant.sessions import AssistantSessions
 from konden.assistant.toolsets import ToolSurface
@@ -238,7 +239,7 @@ class DurableRuntimeSliceTest(unittest.IsolatedAsyncioTestCase):
                 restored,
                 surface,
                 restored_scheduler,
-                control=restored_scheduler._control,
+                control=AssistantControlPlane(()),
                 management=ManagementSurface(
                     (),
                     MemoryArtifactGateway(),

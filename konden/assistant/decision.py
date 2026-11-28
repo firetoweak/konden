@@ -24,11 +24,7 @@ from konden.assistant.context.projection import (
     externalize_tool_result,
 )
 from konden.assistant.context.prompt import DEFAULT_ASSISTANT_PROMPT
-from konden.assistant.control import (
-    CONTROL_REQUEST_METADATA,
-    AssistantControlPlane,
-    ControlArgumentsError,
-)
+from konden.assistant.control import AssistantControlPlane
 from konden.assistant.delivery import (
     DELIVER_TOOL_NAME,
     PreviewEmitter,
@@ -60,7 +56,6 @@ from konden.runtime import (
 )
 from konden.runtime.dispatcher import AttemptContext
 from konden.runtime.model import (
-    argument_rejection,
     rejected_tool_arguments,
 )
 from konden.runtime.state import DecisionFrame
@@ -272,11 +267,9 @@ class JournalBackedLlmDecisionMaker:
     def reasoning_effort(self) -> str | None:
         return self._reasoning_effort
 
-    def schemas_for(
-        self, state, events
-    ) -> tuple[list[dict[str, object]], frozenset[str]]:
+    def schemas_for(self, state) -> list[dict[str, object]]:
         if self._compact is not None and self._compact.is_reader:
-            return deepcopy(self._compact.schemas()), frozenset()
+            return deepcopy(self._compact.schemas())
         schemas = self._surface.base_schemas()
         schemas = [*schemas, *self._skill_tools.schemas()]
         schemas = [*schemas, *self._cli_tools.schemas()]
@@ -289,11 +282,8 @@ class JournalBackedLlmDecisionMaker:
             state,
         )
         control_schemas = self._control.schemas(
-            state.session_id,
-            events,
             allowed_control_names,
         )
-        offered_control_names = _tool_names(control_schemas)
         schemas = [*schemas, *control_schemas]
         if self._compact is not None:
             schemas = [*schemas, *self._compact.schemas()]
@@ -305,9 +295,8 @@ class JournalBackedLlmDecisionMaker:
                 schemas = [
                     schema for schema in schemas if _schema_name(schema) in allowed
                 ]
-                offered_control_names = offered_control_names & allowed
         schemas = [*schemas, *self._surface.toolset_schemas(state.session_id, state)]
-        return deepcopy(sorted(schemas, key=_schema_name)), offered_control_names
+        return deepcopy(sorted(schemas, key=_schema_name))
 
     def _prompt_for(self, frame: DecisionFrame) -> str:
         return self.prompt_for(frame.state)
@@ -326,51 +315,9 @@ class JournalBackedLlmDecisionMaker:
 
     def _decision_from_response(
         self,
-        frame: DecisionFrame,
         response: LLMResponse,
         allowed_tool_names: Set[str],
-        control_names: Set[str],
     ) -> ModelDecision:
-        control_calls = tuple(
-            call for call in response.calls if call.name in control_names
-        )
-        if control_calls and sum(call.name != REST for call in response.calls) != 1:
-            raise InvalidLLMResponse(
-                "invalid_control_batch",
-                "a host control tool must be the only tool call besides rest",
-            )
-        if control_calls:
-            call = control_calls[0]
-            tool = _invoke_tool(call)
-            resting = tuple(_invoke_tool(c) for c in response.calls if c.name == REST)
-            if argument_rejection(tool) is not None:
-                return ModelDecision(
-                    content=response.content,
-                    command_requests=(tool, *resting),
-                )
-            try:
-                self._control.stage(frame, call.name, tool.argument_dict())
-            except ControlArgumentsError as exc:
-                details = exc.details
-                error = (
-                    details if type(details) is str
-                    else json.dumps(details, ensure_ascii=False)
-                )
-                return ModelDecision(
-                    content=response.content,
-                    command_requests=(InvokeTool(call.name, rejected_tool_arguments(
-                        call.arguments,
-                        code="VALIDATION_ERROR",
-                        error=error,
-                        hint="按工具 schema 修正参数后重试。",
-                    )), *resting),
-                )
-            return ModelDecision(
-                content=(
-                    response.content or "已提交需要用户确认的操作，等待用户确认。"
-                ),
-            )
-
         return ModelDecision(
             content=response.content,
             command_requests=_invoke_requests(response.calls, allowed_tool_names),
@@ -387,12 +334,9 @@ class JournalBackedLlmDecisionMaker:
         return prepared, notice
 
     async def decide(self, frame: DecisionFrame) -> RecordedDecision:
-        # Journal facts are bounded by the frame position, freezing this Step's
-        # visible world. Schemas read the same bounded events: a control proposal
-        # still awaiting the user must not offer another control tool.
+        # Journal facts are bounded by the frame position, freezing this Step's visible world.
         started = perf_counter()
         try:
-            self._control.begin_decision(frame.state.session_id)
             journal_tail = await self._journal.snapshot(frame.state.session_id)
             events = tuple(
                 event
@@ -400,7 +344,7 @@ class JournalBackedLlmDecisionMaker:
                 if event.sequence <= frame.observed_journal_position
             )
             prompt = self._prompt_for(frame)
-            schemas, control_names = self.schemas_for(frame.state, events)
+            schemas = self.schemas_for(frame.state)
             allowed_tool_names = _tool_names(schemas)
             visible = frame.state
             if self._compact is not None and self._compact.is_reader:
@@ -505,10 +449,8 @@ class JournalBackedLlmDecisionMaker:
             calls = result.response.calls
             if calls:
                 decision = self._decision_from_response(
-                    frame,
                     result.response,
                     {FIND_HISTORY, READ_CONTENT} & allowed_tool_names,
-                    frozenset(),
                 )
             else:
                 if not result.response.content.strip():
@@ -523,10 +465,8 @@ class JournalBackedLlmDecisionMaker:
                 )
         else:
             decision = self._decision_from_response(
-                frame,
                 result.response,
                 allowed_tool_names,
-                control_names,
             )
             if not self._explicit_messages:
                 decision = ensure_deliver(decision, output_id)
@@ -534,9 +474,6 @@ class JournalBackedLlmDecisionMaker:
                 await self._preview.abort(frame.state.session_id)
         artifact_ref = save_model_manifest(self._projector.gateway, session_id, manifest)
         metadata = {MODEL_USAGE: {"window": window, **manifest["usage"]}}
-        control_request = self._control.take_staged_metadata(frame)
-        if control_request is not None:
-            metadata[CONTROL_REQUEST_METADATA] = control_request
         if result.response.message_extensions:
             metadata[MESSAGE_EXTENSIONS] = result.response.message_extensions
         if notice is not None:

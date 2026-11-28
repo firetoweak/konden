@@ -49,7 +49,7 @@ function snapshot(id: string, revision = 1): ConversationView {
     session: {
       status: "waiting", waiting_for: ["external_fact"],
  should_wake: false, has_open_subagents: false,
-      control_approval: null, control_message: null, last_error: null,
+      control_approvals: [], control_message: null, last_error: null,
     },
     items: [{
       kind: "user", message_id: `user-${id}`, text: `来自 ${id} 的消息`,

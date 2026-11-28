@@ -218,6 +218,7 @@ class LayerImportBoundaryTest(unittest.TestCase):
             },
             "control.py": {
                 "konden.tools.control",
+                "konden.tools.executor",
                 "konden.tools.spec",
             },
             "management.py": {

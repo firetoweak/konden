@@ -42,7 +42,6 @@ class SkillRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(set(specs), {LOAD_SKILL, READ_SKILL_RESOURCE})
         self.assertNotIn("demo: Demo workflow", specs[LOAD_SKILL].description)
-        self.assertTrue(specs[LOAD_SKILL].exclusive_batch)
 
         result = await specs[LOAD_SKILL].handler(LoadSkillInput(skill_id="demo"))
 

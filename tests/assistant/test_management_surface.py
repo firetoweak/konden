@@ -57,7 +57,6 @@ def _operation(domain: str, name: str) -> ControlOperation:
             PydanticParameters(EmptyInput),
             _diagnose,
             control_boundary=True,
-            exclusive_batch=True,
         ),
         _ApprovalHandler(f"{domain}.{name}"),
     )

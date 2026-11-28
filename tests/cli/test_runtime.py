@@ -45,7 +45,6 @@ class CliRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(specs), {LOAD_CLI})
         # 目录通过上下文事实（catalog 同步）提供，不拼进工具描述。
         self.assertNotIn("- rg: rg CLI", specs[LOAD_CLI].description)
-        self.assertTrue(specs[LOAD_CLI].exclusive_batch)
 
         result = await specs[LOAD_CLI].handler(LoadCliInput(cli_id="rg"))
 

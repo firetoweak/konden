@@ -29,7 +29,7 @@ function conversation(items: unknown[] = [user, step]) {
       status: "waiting", waiting_for: ["external_fact"],
 
       should_wake: false, has_open_subagents: false,
-      control_approval: null, control_message: null, last_error: null,
+      control_approvals: [], control_message: null, last_error: null,
     },
   };
 }

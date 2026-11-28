@@ -84,7 +84,7 @@ async def setup(case, variant, old):
         prepared = projector.prepare(events, StateProjector().project_visible("experiment", events), "experiment", "你是助手。")
         bundle = c.save_document(gateway, "experiment", c.frozen_bundle(projector, events, "experiment", context, prepared))
         material = c.save_document(gateway, "experiment", {"messages": [{"role": "user", "content": c.HANDOFF_PREFIX + "此前已检索 request_timeout 配置资料，尚未核对实际值和来源。"}]})
-        await c.CompactBoundary(runtime, None, context, None, None, None).publish({
+        await c.CompactBoundary(runtime, None, context, None, None).publish({
             "handoff": {"artifact": material, "request": material},
             "window": {"id": "experiment-window", "parent": None, "upto": events[-1].sequence,
                        "cutover": events[-1].sequence, "context": material, "bundle": bundle},

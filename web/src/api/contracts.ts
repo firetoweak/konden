@@ -63,7 +63,7 @@ const sessionViewSchema = z
     waiting_for: z.array(z.string().min(1)),
     should_wake: z.boolean(),
     has_open_subagents: z.boolean(),
-    control_approval: controlApprovalSchema.nullable(),
+    control_approvals: z.array(controlApprovalSchema),
     control_message: z.string().nullable(),
     last_error: z.string().nullable(),
   })

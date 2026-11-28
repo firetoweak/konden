@@ -147,7 +147,6 @@ class SkillInstallApprovalTest(unittest.IsolatedAsyncioTestCase):
             self.assertIsInstance(request, ControlApprovalProposal)
             frozen_hash = request.payload["content_hash"]
             self.assertTrue(spec.control_boundary)
-            self.assertTrue(spec.exclusive_batch)
 
             write_skill(
                 source,
@@ -226,7 +225,6 @@ class SkillInstallApprovalTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn("请重新提交", result.message)
 
             self.assertTrue(spec.control_boundary)
-            self.assertTrue(spec.exclusive_batch)
 
     async def test_uninstall_rejects_changed_revision_then_removes_current_package(self):
         with tempfile.TemporaryDirectory() as directory:

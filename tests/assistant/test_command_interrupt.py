@@ -7,7 +7,6 @@ import tempfile
 import unittest
 
 from konden.assistant.context.projection import ModelContextProjector, outcome_text
-from konden.assistant.control import AssistantControlPlane
 from konden.assistant.decision import with_command_interrupts
 from konden.assistant.runner import SessionScheduler
 from konden.execution.api import CommandEnvironment
@@ -179,7 +178,6 @@ class CancelCommandTest(unittest.IsolatedAsyncioTestCase):
         scheduler = SessionScheduler(
             runtime,
             "session",
-            control=AssistantControlPlane(()),
         )
         scheduler.command_interrupts = interrupts
         await runtime.receive_user_message("session", "run", delivery_id="delivery")
@@ -276,7 +274,7 @@ class CancelCommandTest(unittest.IsolatedAsyncioTestCase):
             {"execute_command": with_command_interrupts(ToolBinding(queued), interrupts)},
             SequentialIds(),
         )
-        scheduler = SessionScheduler(runtime, "session", control=AssistantControlPlane(()))
+        scheduler = SessionScheduler(runtime, "session")
         scheduler.command_interrupts = interrupts
         await runtime.receive_user_message("session", "run", delivery_id="delivery")
         advancing = asyncio.create_task(runtime.advance("session"))
@@ -340,7 +338,6 @@ class CancelCommandTest(unittest.IsolatedAsyncioTestCase):
         scheduler = SessionScheduler(
             runtime,
             "session",
-            control=AssistantControlPlane(()),
         )
         scheduler.command_interrupts = interrupts
         await runtime.receive_user_message("session", "run", delivery_id="delivery")
