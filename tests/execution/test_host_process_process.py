@@ -143,6 +143,49 @@ def test_cancelled_worker_leaves_created_command_queryable(tmp_path):
     asyncio.run(scenario())
 
 
+def test_paused_launches_do_not_block_other_sessions_and_retire_with_worker(tmp_path):
+    async def scenario():
+        root = tmp_path / "project"
+        root.mkdir()
+        home = KondenHome(tmp_path / "home")
+        store = SessionStore(home.runtime_sessions_root)
+        workspace = WorkspaceRegistry.load(home.workspaces_path).register_path(root)
+        host = HostSupervisor(store, partial(config_for, root), home, None, llm=ProcessLlm(root))
+        pending = None
+        try:
+            await store.create("a", workspace_id=workspace.workspace_id)
+            await host.accept_input("a", "BLOCK_PROCESS", delivery_id="one")
+
+            async def started():
+                return bool(list(root.glob("blocked-*")))
+
+            await until(started)
+            await host._route("command_pause", "a", {})
+            pending = asyncio.create_task(host.commands.manager.execute(
+                "a", "queued", "echo queued", root, 0))
+            # A pause belongs to one Worker; another session can still create a process.
+            other = await asyncio.wait_for(host.commands.manager.execute(
+                "b", "other", "echo other", root, 0), 10)
+            assert other["pid"] is not None
+            assert not pending.done()
+            pending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await pending
+            worker = host.workers["a"]
+            worker.process.terminate()
+            await asyncio.wait_for(worker.exited.wait(), 15)
+            resumed = await asyncio.wait_for(host.commands.manager.execute(
+                "a", "after-worker-exit", "echo resumed", root, 0), 10)
+            assert resumed["pid"] is not None
+        finally:
+            if pending is not None and not pending.done():
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
+            await host.close()
+
+    asyncio.run(scenario())
+
+
 def test_human_input_is_answered_while_the_started_command_keeps_running(tmp_path):
     from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
     from konden.runtime import (

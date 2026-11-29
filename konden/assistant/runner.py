@@ -228,9 +228,13 @@ class SessionScheduler:
         assert session_id == self._session_id
         await self._cancel_background()
         interrupts = self.command_interrupts
-        await self._runtime.cancel_turn(session_id)
-        if interrupts is not None:
-            interrupted, errors = await interrupts.wait(interrupts.signal())
+        if interrupts is None:
+            await self._runtime.cancel_turn(session_id)
+        else:
+            async with interrupts.block_launches():
+                await self._runtime.cancel_turn(session_id)
+                lives = interrupts.signal()
+            interrupted, errors = await interrupts.wait(lives)
             for live, result in interrupted:
                 await self._record_command_interrupt(live, result)
             if len(errors) == 1:

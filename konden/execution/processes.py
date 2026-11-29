@@ -83,6 +83,20 @@ class CommandManager:
         self._closed = False
         self._closed_sessions: set[str] = set()
         self._interrupts: set[str] = set()
+        self._launch_pauses: dict[str, asyncio.Event] = {}
+
+    async def pause_launches(self, session_id: str) -> None:
+        async with self._lock:
+            if session_id in self._launch_pauses:
+                raise ValueError("command launches already paused")
+            self._launch_pauses[session_id] = asyncio.Event()
+
+    async def resume_launches(self, session_id: str, command_ids=()) -> None:
+        async with self._lock:
+            self._interrupts.update(command_ids)
+            paused = self._launch_pauses.pop(session_id, None)
+            if paused is not None:
+                paused.set()
 
     async def execute(self, session_id: str, command_id: str, command: str, cwd: Path,
                       wait_seconds: int, *, environment_overlay=None) -> dict:
@@ -93,42 +107,47 @@ class CommandManager:
         else:
             raise RuntimeError("Background commands require Windows, Linux or macOS")
         # Recovery queries share this lock; an in-flight spawn is never "not started".
-        async with self._lock:
-            if self._closed:
-                raise RuntimeError("Command owner is closed")
-            if session_id in self._closed_sessions:
-                raise CommandStartError("该会话的命令执行已结束。")
-            if command_id in self._commands:
-                raise ValueError("command already started")
-            overlay = environment_overlay or {}
-            environment = {key: value for key, value in self.environment.items() if key.upper() not in overlay}
-            runner = create_host_command_runner(environment | overlay)
-            argv, environment = runner.prepare(command)
-            directory = self.root / command_id
-            directory.mkdir(parents=True)
-            entry = OwnedCommand(session_id, command_id, command, str(cwd),
-                                 datetime.now(UTC).isoformat(), directory,
-                                 finished=asyncio.get_running_loop().create_future())
-            if command_id in self._interrupts:
-                for name in ("stdout", "stderr"):
-                    (directory / f"{name}.bin").touch()
-                self._commands[command_id] = entry
-                await self._finish(entry, "stopped", None)
-                return await self.result(entry)
-            spawn = asyncio.create_task(asyncio.to_thread(Running, argv, cwd, environment, directory))
-            cancelled = False
-            try:
-                running = await asyncio.shield(spawn)
-            except asyncio.CancelledError:
-                running = await spawn
-                cancelled = True
-            except OSError as exc:
-                raise CommandStartError(str(exc)) from exc
-            entry.running, entry.pid = running, running.pid
-            self._commands[command_id] = entry
-            entry.monitor = asyncio.create_task(self._monitor(entry))
-            if cancelled:
-                raise asyncio.CancelledError
+        while True:
+            async with self._lock:
+                if self._closed:
+                    raise RuntimeError("Command owner is closed")
+                if session_id in self._closed_sessions:
+                    raise CommandStartError("该会话的命令执行已结束。")
+                paused = self._launch_pauses.get(session_id)
+                if paused is None:
+                    if command_id in self._commands:
+                        raise ValueError("command already started")
+                    overlay = environment_overlay or {}
+                    environment = {key: value for key, value in self.environment.items() if key.upper() not in overlay}
+                    runner = create_host_command_runner(environment | overlay)
+                    argv, environment = runner.prepare(command)
+                    directory = self.root / command_id
+                    directory.mkdir(parents=True)
+                    entry = OwnedCommand(session_id, command_id, command, str(cwd),
+                                         datetime.now(UTC).isoformat(), directory,
+                                         finished=asyncio.get_running_loop().create_future())
+                    if command_id in self._interrupts:
+                        for name in ("stdout", "stderr"):
+                            (directory / f"{name}.bin").touch()
+                        self._commands[command_id] = entry
+                        await self._finish(entry, "stopped", None)
+                        return await self.result(entry)
+                    spawn = asyncio.create_task(asyncio.to_thread(Running, argv, cwd, environment, directory))
+                    cancelled = False
+                    try:
+                        running = await asyncio.shield(spawn)
+                    except asyncio.CancelledError:
+                        running = await spawn
+                        cancelled = True
+                    except OSError as exc:
+                        raise CommandStartError(str(exc)) from exc
+                    entry.running, entry.pid = running, running.pid
+                    self._commands[command_id] = entry
+                    entry.monitor = asyncio.create_task(self._monitor(entry))
+                    if cancelled:
+                        raise asyncio.CancelledError
+                    break
+            await paused.wait()
         try:
             await asyncio.wait_for(asyncio.shield(entry.finished), timeout=wait_seconds)
         except TimeoutError:
