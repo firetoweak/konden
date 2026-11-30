@@ -170,7 +170,7 @@ class McpRegistrySecretTest(unittest.IsolatedAsyncioTestCase):
                     incomplete = dict(record)
                     del incomplete[field]
                     registry.path.write_text(
-                        json.dumps({"version": 1, "servers": [incomplete]}),
+                        json.dumps({"version": 2, "servers": [incomplete]}),
                         encoding="utf-8",
                     )
                     with self.assertRaisesRegex(ValueError, field):
@@ -187,7 +187,7 @@ class McpRegistrySecretTest(unittest.IsolatedAsyncioTestCase):
             ).to_dict()
             del http_record["transport_config"]["query_refs"]
             registry.path.write_text(
-                json.dumps({"version": 1, "servers": [http_record]}),
+                json.dumps({"version": 2, "servers": [http_record]}),
                 encoding="utf-8",
             )
             with self.assertRaisesRegex(ValueError, "query_refs"):
@@ -1018,6 +1018,36 @@ class McpProviderTest(unittest.IsolatedAsyncioTestCase):
 
 @pytest.mark.process
 class McpRealStdioIntegrationTest(unittest.IsolatedAsyncioTestCase):
+    async def test_stdio_timeout_reports_unknown_and_reconnects_without_retry(self):
+        # An externally committed write must not be reported as failed or repeated after timeout.
+        with TemporaryDirectory() as directory:
+            home = KondenHome(Path(directory) / "home")
+            home.initialize()
+            manager = McpClientManager(McpSecretStore.from_home(home), runtime_root=_runtime_root(home))
+            service = McpApplicationService(McpRegistry.from_home(home), McpSecretStore.from_home(home), manager)
+            record = await service.upsert_server(
+                server_id="slow", display_name="Slow", transport="stdio", enabled=True,
+                transport_config={"command": sys.executable,
+                                  "args": [str(Path(__file__).parents[1] / "fixtures/mcp_stdio_server.py")],
+                                  "timeout_seconds": 2},
+            )
+            marker = Path(directory) / "effect.txt"
+            async with manager:
+                tools = await service.toolset_provider.tool_specs("mcp:slow")
+                slow = next(tool for tool in tools if tool.name.endswith("wait_after_effect"))
+                async with asyncio.timeout(12):
+                    result = await slow.handler({"path": str(marker)})
+                self.assertIsNone(result["ok"])
+                self.assertIn("调用超时", result["error"])
+                self.assertIn("结果未知", result["error"])
+                self.assertIn("先查询", result["hint"])
+                self.assertEqual(marker.read_text(), "called\n")
+                self.assertEqual(manager.runtime_state(record.id).status, RuntimeAvailability.UNAVAILABLE)
+                # The next explicit operation gets a new connection; the old write is never replayed.
+                result = await manager.call_tool(record, "increment_counter", {})
+                self.assertEqual(result.structured_content, {"count": 1})
+                self.assertEqual(marker.read_text(), "called\n")
+
     async def test_client_declares_its_task_root_to_the_server(self):
         with TemporaryDirectory() as directory:
             home = KondenHome(Path(directory) / "home")

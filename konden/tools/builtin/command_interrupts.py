@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 
 from konden.execution.api import CommandLaunchControl
@@ -19,6 +19,15 @@ _identity: ContextVar[str] = ContextVar("command_identity")
 
 def current_command_id() -> str:
     return _identity.get()
+
+
+@contextmanager
+def command_identity_scope(command_id: str):
+    token = _identity.set(command_id)
+    try:
+        yield
+    finally:
+        _identity.reset(token)
 
 
 class LiveCommand:
@@ -131,15 +140,14 @@ async def run_interruptible(
         attempt_id=attempt_id,
     )
     token = _current.set(event)
-    identity_token = _identity.set(command_id)
-    try:
-        result = await execute()
-    except BaseException as exc:
-        interrupts.fail(attempt_id, exc)
-        raise
-    else:
-        interrupts.finish(attempt_id, result)
-        return result
-    finally:
-        _current.reset(token)
-        _identity.reset(identity_token)
+    with command_identity_scope(command_id):
+        try:
+            result = await execute()
+        except BaseException as exc:
+            interrupts.fail(attempt_id, exc)
+            raise
+        else:
+            interrupts.finish(attempt_id, result)
+            return result
+        finally:
+            _current.reset(token)

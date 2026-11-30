@@ -10,6 +10,7 @@ from konden.tools.builtin.command_execution import (
 from konden.tools.builtin.command_interrupts import (
     CommandInterrupts,
     LiveCommand,
+    command_identity_scope,
     current_command_id,
     run_interruptible,
 )
@@ -21,6 +22,7 @@ from konden.tools.spec import ToolSpec
 __all__ = [
     "CommandInterrupts",
     "LiveCommand",
+    "command_identity_scope",
     "command_result",
     "create_command_specs",
     "create_workspace_tool_specs",

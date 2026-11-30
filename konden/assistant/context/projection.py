@@ -7,6 +7,12 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 import json
 
+from konden.assistant.a2a_facts import (
+    A2A_DISPATCHED,
+    A2A_FINISHED,
+    A2A_PREPARED,
+    A2A_STARTED,
+)
 from konden.assistant.agents import (
     AGENT_CREATED,
     AGENT_FACT_TYPES,
@@ -64,13 +70,14 @@ from konden.runtime.model import (
     argument_rejection,
 )
 
-PROJECTOR_VERSION = 29
+PROJECTOR_VERSION = 30
 MESSAGE_EXTENSIONS = "message_extensions"
 DEFAULT_SIZE_EXTERNALIZE_CHARS = 32_000
 DEFAULT_PREVIEW_CHARS = 2_000
 DEFAULT_MAX_TOOL_IMAGES = 5
 
 _INTERNAL_FACT_TYPES = frozenset({
+    A2A_DISPATCHED, A2A_PREPARED, A2A_STARTED,
     SESSION_WORKSPACE_FACT,
     SESSION_DIRECTORY_FACT,
     "compact.task", "compact.handoff_created", "compact.window_rolled_over",
@@ -332,6 +339,8 @@ def _translate_visible_events(
                     "仅有例行状态且没有需要通知的变化时，直接结束。")
             elif payload.fact_type == COMMAND_FINISHED:
                 shown_data["notice"] = "你的后台命令已结束。用 read_command 查看完整输出。"
+            elif payload.fact_type == A2A_FINISHED:
+                shown_data["notice"] = "这是之前交给 Codex 的任务结果。先核对报告与文件，再决定下一步；结果未确认时避免重复派单。"
             elif payload.fact_type == TASK_FACT:
                 shown_data = {
                     key: shown_data[key] for key in ("task", "cwd")

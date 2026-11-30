@@ -24,6 +24,7 @@ from konden.tools.builtin import (
     create_workspace_tool_specs,
     current_command_id,
 )
+from konden.tools.builtin import command_identity_scope as command_identity_scope
 from konden.tools.executor import ToolsExecutor
 from konden.tools.registry import BUILTIN_TOOL_REGISTRY
 

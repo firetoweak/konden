@@ -215,7 +215,7 @@ class McpRegistry:
             not isinstance(payload, dict)
             or set(payload) != {"version", "servers"}
             or type(payload["version"]) is not int
-            or payload["version"] != 1
+            or payload["version"] != 2
         ):
             raise ValueError("servers.json envelope 格式无效")
         servers = payload["servers"]
@@ -232,7 +232,7 @@ class McpRegistry:
     def _write_unlocked(self, records: tuple[McpServerRecord, ...]) -> None:
         self._root.mkdir(parents=True, exist_ok=True)
         payload = {
-            "version": 1,
+            "version": 2,
             "servers": [record.to_dict() for record in records],
         }
         temporary = self._path.with_suffix(".tmp")

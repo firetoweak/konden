@@ -97,7 +97,7 @@ class CodexAppServer:
             started = await self.request("turn/start", {"threadId": thread_id, **params})
             turn_id = started["turn"]["id"]
             if on_accepted is not None:
-                await on_accepted()
+                await on_accepted(turn_id)
             async with asyncio.timeout(timeout):
                 terminal = await done
             if terminal["id"] != turn_id:

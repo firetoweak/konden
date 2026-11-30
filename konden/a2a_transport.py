@@ -61,12 +61,12 @@ class ResultUnknown(RuntimeError):
         super().__init__("暂未确认这次 A2A 委派的结果。请先核对，避免重复派单。")
 
 
-async def _send_task(url: str, token: str, message) -> Task:
+async def _send_task(url: str, token: str, message, *, timeout_seconds: float) -> Task:
     task_id = None
     try:
-        async with asyncio.timeout(600):
+        async with asyncio.timeout(timeout_seconds):
             async with httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"},
-                                         timeout=httpx.Timeout(15, read=600), trust_env=False) as http:
+                                         timeout=httpx.Timeout(15, read=timeout_seconds), trust_env=False) as http:
                 async with await create_client(url, ClientConfig(httpx_client=http)) as client:
                     async for event in client.send_message(SendMessageRequest(message=message)):
                         if event.HasField("task"):
@@ -182,11 +182,11 @@ async def _endpoint(name, executor):
                 await serving
 
 
-async def run_loopback_task(name: str, work, execute) -> Task:
+async def run_loopback_task(name: str, work, execute, *, timeout_seconds: float = 600) -> Task:
     message = new_text_message(work.brief, role=Role.ROLE_USER)
     message.metadata.update(work.model_dump(exclude={"brief"}, exclude_none=True))
     async with _endpoint(name, _TaskExecutor(type(work), execute)) as (url, token):
-        task = await _send_task(url, token, message)
+        task = await _send_task(url, token, message, timeout_seconds=timeout_seconds)
     if task.status.state == TaskState.TASK_STATE_FAILED:
         raise WorkFailed(get_message_text(task.status.message))
     if task.status.state != TaskState.TASK_STATE_COMPLETED:

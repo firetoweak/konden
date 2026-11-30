@@ -2,11 +2,15 @@
 
 ## 维护基线
 
-源码同步提交：`34981acdeb69db2483ffb0f332ef114f318b7813`。首次维护起点：`a27fd67d2cc0faa70a8a9beb1c05c5be90ac56ed`。2026-11-29 按[项目验证技能](../../.claude/skills/verify-konden-formal/SKILL.md)复核，结论为 `in sync`（本模型声明范围）。已读后续覆盖源码提交 `3fae2f87`：删除终端专属资源／提示词接口，没有改变连接建立、接纳、失效或错误归还。
+源码同步提交：`e3d65dfd6e6babaec3c7b6740a2772c68e135e9d`。首次维护起点：`a27fd67d2cc0faa70a8a9beb1c05c5be90ac56ed`。2026-11-29 按[项目验证技能](../../.claude/skills/verify-konden-formal/SKILL.md)复核，结论为 `in sync`（本模型声明范围）。已读后续覆盖源码提交 `3fae2f87`：删除终端专属资源／提示词接口，没有改变连接建立、接纳、失效或错误归还。
 
 原模型及 `$statechart` 均通过，去重 1,000 状态，超出完整图预算；指定模型变异命中 `FailuresBothReported`，最短为建立连接、启动失败、清理再次失败三步。隔离源码去掉清理错误的归还后，既有回归明确因缺少 `close TLS` 失败；恢复后 44 项实现回归通过。未把模型变异当作实现证明。原始记录在任务 `.tools/formal-source-sync/09/`。
 
 ## 实现与范围
+
+2026-11-30 随 #326 复核为 `in sync`。stdio 新增请求时限，与 HTTP 共用配置；SDK 超时仍走既有已知传输错误、标记不可用及失效回收路径，不改变 owner、接纳、代次或清理动作，因此模型和配置不变。请求计时、服务端副作用与调用是否完成不在本模型内，由真实 stdio 回归核对结果未知、会话不挂起、不自动重试及后续显式调用重连。
+
+统一 TLC 与 `$statechart` 均通过，仍为 1,000 个去重状态，超过完整图的 500 状态预算；正向未生成图，没有未检查性质。指定模型变异命中 `FailuresBothReported`，最短路径为建立连接、启动失败、清理再失败，共 4 个状态。隔离源码吞掉清理错误时，既有回归因缺少 `close TLS` 失败；另移除 SDK 的请求时限，真实 stdio 用例被外层验证时限中止而失败。还原后两类实现回归及原模型、视图均通过。原始证据在本任务 `.tools/issue-326/formal/`。
 
 `Open` 建立物理连接及其 owner，`Started` 与 `Adopt` 分开，允许失效、关闭或另一候选先到。管理器选中可复用连接以后，迟到的连接进入清理。`StartFailed` 和 `Cleanup` 分别保留启动与整理错误。对应 [McpClientManager 和 _SdkConnectionOwner](../../konden/mcp/client_manager.py) 和 [生命周期错误用例](../../tests/mcp/test_lifecycle_errors.py)。
 

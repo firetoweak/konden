@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 from pathlib import Path
 
@@ -27,6 +28,15 @@ def increment_counter() -> dict[str, int]:
 def read_working_directory() -> dict[str, str]:
     """返回 MCP Server 进程的当前工作目录。"""
     return {"cwd": str(Path.cwd())}
+
+
+@server.tool()
+async def wait_after_effect(path: str) -> str:
+    """提交副作用后不回执，用于验证超时不会误报失败或重试。"""
+    with Path(path).open("a", encoding="utf-8") as stream:
+        stream.write("called\n")
+    await asyncio.Event().wait()
+    return "done"
 
 
 if __name__ == "__main__":

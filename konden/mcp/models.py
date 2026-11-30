@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
+from math import isfinite
 import re
 from typing import Any
 from urllib.parse import urlparse
@@ -44,8 +45,10 @@ class StdioTransportConfig:
     args: tuple[str, ...] = ()
     cwd: str | None = None
     env_refs: Mapping[str, str] = field(default_factory=dict)
+    timeout_seconds: float = 30.0
 
     def __post_init__(self) -> None:
+        _validate_timeout(self.timeout_seconds)
         if type(self.command) is not str:
             raise TypeError("stdio command 必须是 string")
         if not self.command.strip():
@@ -83,12 +86,7 @@ class StreamableHttpTransportConfig:
                 raise ValueError("非本机 HTTP MCP 地址必须使用 HTTPS")
         elif parsed.scheme != "https":
             raise ValueError("streamable_http url 必须是 http(s)")
-        if (
-            isinstance(self.timeout_seconds, bool)
-            or not isinstance(self.timeout_seconds, (int, float))
-            or self.timeout_seconds <= 0
-        ):
-            raise ValueError("timeout_seconds 必须大于 0")
+        _validate_timeout(self.timeout_seconds)
         if not isinstance(self.header_refs, Mapping) or any(
             type(key) is not str or type(value) is not str
             for key, value in self.header_refs.items()
@@ -104,6 +102,11 @@ class StreamableHttpTransportConfig:
 
 
 TransportConfig = StdioTransportConfig | StreamableHttpTransportConfig
+
+
+def _validate_timeout(value: float) -> None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value) or value <= 0:
+        raise ValueError("timeout_seconds 必须是大于 0 的有限秒数")
 
 
 @dataclass(frozen=True)
@@ -182,6 +185,7 @@ class McpServerRecord:
                 "args": list(config.args),
                 "cwd": config.cwd,
                 "env_refs": dict(config.env_refs),
+                "timeout_seconds": config.timeout_seconds,
             }
         else:
             transport_config = {
@@ -238,7 +242,7 @@ class McpServerRecord:
         if transport is TransportKind.STDIO:
             _require_exact_keys(
                 raw_config,
-                {"command", "args", "cwd", "env_refs"},
+                {"command", "args", "cwd", "env_refs", "timeout_seconds"},
                 "stdio transport_config",
             )
             transport_config: TransportConfig = StdioTransportConfig(
@@ -246,6 +250,7 @@ class McpServerRecord:
                 args=_require_string_tuple(raw_config["args"], "args"),
                 cwd=_require_optional_str(raw_config["cwd"], "cwd"),
                 env_refs=_require_string_map(raw_config["env_refs"], "env_refs"),
+                timeout_seconds=raw_config["timeout_seconds"],
             )
         else:
             _require_exact_keys(

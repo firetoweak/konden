@@ -2,7 +2,7 @@
 
 进程被杀、断网、模型 API 出错之后，会话能否正确续上：journal 状态、执行一半的工具、控制提案、重连后的界面、再试不重复。
 
-需求依据：[Runtime：副作用与恢复](../../../../docs/架构/运行/Runtime.md#副作用与恢复)、[会话进程与恢复](../../../../docs/架构/运行/多活跃会话.md)、[运行语义规约](../../../../docs/架构/运行语义规约.md#四条约束)。原操作身份用于核对，未知保持未知，不能因进程死亡猜结果或重跑副作用。
+需求依据：[Runtime：副作用与恢复](../../../../docs/架构/运行/Runtime.md#副作用与恢复)、[会话进程与恢复](../../../../docs/架构/运行/多活跃会话.md)、[运行语义规约](../../../../docs/架构/运行语义规约.md#五条约束)。原操作身份用于核对，未知保持未知，不能因进程死亡猜结果或重跑副作用。
 
 入口与观测说明（2026-10-18 核对；验收预期以需求依据为准）：
 - **进程结构**：Web 进程内的 `HostSupervisor`（`konden/assistant/host/supervisor.py`）为每个会话用 `multiprocessing` spawn 起 Worker 子进程（命令行含 `spawn_main`）；Worker 在父进程退出后自行退出（`worker.py` 的 `parent_process().join()`）。Worker 失败经 `report_worker_failures`（`konden/channels/web/app.py`）发 SSE `session_failed`，文案 `Session 进程失败：...`，同一文案也记为该会话的 `last_error`。

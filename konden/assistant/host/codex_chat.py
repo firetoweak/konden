@@ -18,7 +18,7 @@ from konden.assistant.host.codex_projects import (
 )
 from konden.assistant.host.codex_titles import ThreadSummary
 
-_GUI_PERMISSIONS = {"approvalPolicy": "never", "sandbox": "workspace-write"}
+_GUI_PERMISSIONS = {"approvalPolicy": "on-request", "approvalsReviewer": "auto_review"}
 _BUSY = "Codex Desktop 或另一个窗口正在使用这段会话。请先结束当前操作，再在原会话继续。"
 
 
@@ -182,8 +182,11 @@ async def send_codex_chat(link, identity: str, text: str, *, accept_first=None):
                 if any(message["role"] in {"user", "delegation"} for message in history["messages"]):
                     await accept_first()
                     return history
+            async def accepted(_turn_id):
+                await accept_first()
+
             await server.run_turn(thread.id, {"input": [{"type": "text", "text": text}]},
-                                  timeout=900, on_accepted=accept_first)
+                                  timeout=900, on_accepted=accepted if accept_first is not None else None)
             return await _history(server, thread)
     except (CodexDisconnected, TimeoutError) as error:
         raise CodexChatUnavailable("未收到 Codex 的确认。请重新连接并查看原会话后，再决定是否重发。") from error

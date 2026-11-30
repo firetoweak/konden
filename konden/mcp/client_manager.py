@@ -148,11 +148,26 @@ def _external_details(
 
 
 def _transport_failure_text(server_name: str, exc: BaseException) -> str:
-    text = f"与 {server_name} 的连接中断，未取得最终结果"
+    text = (f"对 {server_name} 的调用超时，未取得最终结果" if _is_timeout(exc)
+            else f"与 {server_name} 的连接中断，未取得最终结果")
     details = _external_details(exc)
     if details:
         text = f"{text}：{'；'.join(details)}"
     return text
+
+
+def _is_timeout(exc: BaseException) -> bool:
+    import httpx2
+    from mcp import MCPError
+    from mcp_types import REQUEST_TIMEOUT
+
+    if isinstance(exc, (TimeoutError, httpx2.TimeoutException)):
+        return True
+    if isinstance(exc, MCPError) and exc.code == REQUEST_TIMEOUT:
+        return True
+    if isinstance(exc, BaseExceptionGroup):
+        return any(_is_timeout(item) for item in exc.exceptions)
+    return exc.__cause__ is not None and _is_timeout(exc.__cause__)
 
 
 async def _finish_cleanup(cleanup: Awaitable[None]) -> None:
@@ -473,7 +488,7 @@ class _SdkConnectionOwner:
             assert self._task_root is not None
             return ListRootsResult(roots=[Root(uri=self._task_root.as_uri())])
 
-        read_timeout: float | None = None
+        read_timeout = self._record.transport_config.timeout_seconds
         if self._record.transport is TransportKind.STDIO:
             config = cast(StdioTransportConfig, self._record.transport_config)
             params = StdioServerParameters(
@@ -488,7 +503,6 @@ class _SdkConnectionOwner:
                 StreamableHttpTransportConfig,
                 self._record.transport_config,
             )
-            read_timeout = config.timeout_seconds
             secrets = dict(self._secrets)
             query = secrets.pop(QUERY_SECRET_KEY, None)
             url = config.url + (f"?{query}" if query else "")
@@ -826,6 +840,7 @@ class McpClientManager:
                     args=config.args,
                     cwd=cwd,
                     env_refs=config.env_refs,
+                    timeout_seconds=config.timeout_seconds,
                 ),
             )
         try:

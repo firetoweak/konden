@@ -349,7 +349,7 @@ class McpApplicationService:
         else:
             raise TypeError("MCP secrets 必须是字符串映射")
         if kind is TransportKind.STDIO:
-            unknown = set(transport_config) - {"command", "args", "cwd", "env"}
+            unknown = set(transport_config) - {"command", "args", "cwd", "env", "timeout_seconds"}
             if unknown:
                 raise ValueError(
                     f"stdio transport_config 包含未知字段: {sorted(unknown)}"
@@ -392,6 +392,7 @@ class McpApplicationService:
                     args=tuple(args),
                     cwd=cwd,
                     env_refs=refs,
+                    timeout_seconds=transport_config.get("timeout_seconds", 30.0),
                 )
             )
         else:
