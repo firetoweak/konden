@@ -54,7 +54,8 @@ class McpInstallProposalInput(BaseModel):
     url: str | None = None
     headers: dict[str, str] = Field(default_factory=dict)
     bearer: str | None = None
-    timeout_seconds: float = Field(default=30.0, description="仅 streamable_http：单次请求的超时秒数。")
+    timeout_seconds: float = Field(default=30.0, gt=0, allow_inf_nan=False,
+                                  description="stdio 和 streamable_http：单次请求的超时秒数，默认 30 秒。超时后结果可能未知，重试前先核对。")
     source: Literal["user_input", "official_documentation", "registry"] = Field(
         description="配置信息的来源：user_input 为用户直接提供，official_documentation 为官方文档，registry 为 MCP 注册表。"
     )
@@ -103,6 +104,7 @@ class McpInstallProposalInput(BaseModel):
                 "command": self.command,
                 "args": list(self.args),
                 "cwd": self.cwd,
+                "timeout_seconds": self.timeout_seconds,
             }
             if self.env:
                 config["env"] = self.env
@@ -159,7 +161,7 @@ class McpInstallProposalInput(BaseModel):
                 )
             if self.bearer is not None:
                 lines.append("Bearer：***")
-            lines.append(f"超时：{self.timeout_seconds}s")
+        lines.append(f"超时：{self.timeout_seconds}s")
         return "\n".join(lines)
 
     def _display_url(self) -> str:

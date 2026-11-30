@@ -238,7 +238,7 @@ class HostSupervisor:
         self.agent_messages = AgentMessages(self)
         self.agent_groups = AgentGroups(self)
         self.external_messages = ExternalMessages(self)
-        self.codex_delegation = CodexDelegation(home, store.root, self.external_messages)
+        self.codex_delegation = CodexDelegation(self)
         self.agent_worktrees = AgentWorktrees(home, self.command_environment)
         self.agent_projects = AgentProjects(self)
         self._agent_creation_lock = asyncio.Lock()
@@ -287,6 +287,9 @@ class HostSupervisor:
                     or any(control.phase == "approved" for control in controls)):
                 unfinished.append(session_id)
         await self.lifecycle.recover()
+        for session_id, events in command_sessions:
+            if not await self.lifecycle.is_deleted(session_id):
+                await self.codex_delegation.restore(session_id, events)
         if self.commands is not None:
             for session_id, events in command_sessions:
                 if not await self.lifecycle.is_deleted(session_id):
@@ -1547,6 +1550,7 @@ class HostSupervisor:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
         self.closed = True
+        await self.codex_delegation.close()
         await self.external_messages.codex_link.close()
         workers = tuple(self.workers.values())
         for worker in workers:

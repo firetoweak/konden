@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from konden.assistant.artifacts import ArtifactGateway
+from konden.assistant.builtin_tools import command_identity_scope
 from konden.assistant.context.projection import (
     ModelContextSettings,
     externalize_tool_result,
@@ -526,7 +527,8 @@ def _loaded_handler(
         context: AttemptContext,
         arguments: Mapping[str, object],
     ) -> object:
-        result = await tool.execute(arguments)
+        with command_identity_scope(context.command_id):
+            result = await tool.execute(arguments)
         if gateway is None:
             return result
         return externalize_tool_result(

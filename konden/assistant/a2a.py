@@ -13,8 +13,9 @@ from konden.assistant.toolsets import LoadedTool, ToolsetDescriptor
 A2A_LIST = "list_codex_sessions"
 A2A_DELEGATE = "delegate_a2a_task"
 A2A_COMPLETED = "A2A_TASK_COMPLETED"
+A2A_ACCEPTED = "A2A_TASK_ACCEPTED"
 A2A_CODEX_INPUT = "a2a_delegation"
-A2A_TOOLSET = ToolsetDescriptor("a2a:codex", "查询已接入的 Codex 会话，沿用或新建会话委派任务并接收成果。", revision=2)
+A2A_TOOLSET = ToolsetDescriptor("a2a:codex", "查询已接入的 Codex 会话，沿用或新建会话委派任务并接收成果。", revision=3)
 
 
 class A2AWork(BaseModel):
@@ -72,8 +73,8 @@ class A2AToolset:
                        partial(self._call, A2A_LIST)),
             LoadedTool(A2A_DELEGATE,
                        "通过 A2A 把用户交办的任务交给 Codex。可沿用已关联的会话，也可为本次任务开启新会话。"
-                       "报告、附件和用于打开原生 Codex 会话的链接会显示在当前对话。"
-                       "若结果未确认，先告诉用户，避免重复派单。",
+                       "Codex 接受后立即返回，完成后的报告、附件和原生会话链接会单独送到当前对话。"
+                       "不用等待，也不要重复派单；结果未确认时先核对实际进展。",
                        CodexWork.model_json_schema(), partial(self._call, A2A_DELEGATE)),
         )
 
@@ -89,6 +90,9 @@ class A2AToolset:
                 arguments = CodexWork.model_validate(dict(arguments)).model_dump()
             except ValidationError as error:
                 return {"ok": False, "code": "INVALID_ARGUMENT", "error": str(error)}
+            from konden.assistant.builtin_tools import current_command_id
+
+            arguments["command_id"] = current_command_id()
         elif arguments:
             return {"ok": False, "code": "INVALID_ARGUMENT", "error": "list_codex_sessions 不接受参数。"}
         return await self.transport(operation, self.session_id, arguments)

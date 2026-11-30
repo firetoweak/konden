@@ -5,7 +5,8 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Literal
 
-from konden.assistant.a2a import A2A_COMPLETED, A2A_DELEGATE
+from konden.assistant.a2a import A2A_COMPLETED
+from konden.assistant.a2a_facts import A2A_FINISHED
 from konden.assistant.agent_messages import SEND_FILE, SEND_MESSAGE
 from konden.assistant.agents import (
     COMMUNICATION_LIMIT_REACHED,
@@ -469,21 +470,17 @@ def _delivered_files(command_state, attachments: AttachmentStore | None) -> tupl
     return (attachments.files.describe(attachment_id),)
 
 
-def _a2a_delivery(command_state, attachments, step_id, occurred_at) -> StepItem | None:
-    outcome = command_state.outcome
-    if outcome is None or outcome.status is not OutcomeStatus.SUCCEEDED:
-        return None
-    result = thaw_value(outcome.value)
+def _a2a_delivery(event, attachments) -> StepItem | None:
+    result = thaw_value(event.payload.data)
     if result.get("code") != A2A_COMPLETED:
         return None
     if attachments is None:
         raise ValueError("A2A 交付必须装配 Session 附件存储")
-    command_id = command_state.command.command_id
     delivery = result["data"]
     files = tuple(attachments.files.describe(file["attachment_id"]) for file in delivery["files"])
-    title = f"{delivery.get('codex_session_name') or delivery['bot_name']} · A2A 交付"
-    return StepItem("step", f"{step_id}:{command_id}", command_id,
-                    "\n\n".join(filter(None, (title, delivery["report"]))), (), occurred_at, files=files,
+    title = f"{delivery['codex_session_name']} · A2A 交付"
+    return StepItem("step", event.event_id, event.causation_id,
+                    "\n\n".join(filter(None, (title, delivery["report"]))), (), event.occurred_at, files=files,
                     codex_thread_id=delivery.get("codex_thread_id"))
 
 
@@ -533,6 +530,15 @@ def project_conversation(
     items: list[ConversationItem] = []
     for event in events:
         payload = event.payload
+        if isinstance(payload, DomainFactCommitted) and payload.fact_type == A2A_FINISHED:
+            delivery = _a2a_delivery(event, attachments)
+            if delivery is not None:
+                items.append(delivery)
+            elif (result := thaw_value(payload.data)).get("error"):
+                items.append(StepItem("step", event.event_id, event.causation_id,
+                                      f"Codex · {result['error']}", (), event.occurred_at,
+                                      codex_thread_id=result.get("data", {}).get("codex_thread_id")))
+            continue
         if isinstance(payload, DomainFactCommitted) and payload.fact_type == USER_MESSAGE_SENT:
             identity = event.delivery.delivery_id
             items.append(StepItem("step", identity, identity, payload.data["text"], (), event.occurred_at))
@@ -611,10 +617,6 @@ def project_conversation(
                     command_state.command.command_id, effect.argument_dict().get("text") or None, (),
                     event.occurred_at, files=_delivered_files(command_state, attachments)))
                 continue
-            if effect.name == A2A_DELEGATE:
-                delivery = _a2a_delivery(command_state, attachments, payload.step.step_id, event.occurred_at)
-                if delivery is not None:
-                    messages.append(delivery)
             status, error = _tool_status(command_state)
             tools.append(
                 ToolItem(

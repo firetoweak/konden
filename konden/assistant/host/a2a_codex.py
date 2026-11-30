@@ -11,6 +11,7 @@ from a2a.types import Part, Task
 
 from konden.a2a_transport import (
     MAX_ARTIFACT_BYTES,
+    ResultUnknown,
     TaskDelivery,
     WorkFailed,
     run_loopback_task,
@@ -57,43 +58,58 @@ def _output_directory(task_id, thread, work):
     return directory
 
 
-async def execute_codex(server, workspace, on_accepted, task_id, work: CodexWork) -> TaskDelivery:
+async def execute_codex(server, workspace, on_prepared, on_accepted, task_id, work: CodexWork) -> TaskDelivery:
     try:
         async with edit_codex_chat(server, identity=work.codex_session_id, workspace=workspace,
                                    instructions=_INSTRUCTIONS) as thread:
             output = _output_directory(task_id, thread, work)
+            await on_prepared(task_id, thread.id, thread.name, str(output))
             brief = work.brief
             if work.output_files:
                 paths = [(output / name).relative_to(Path(thread.cwd).resolve()).as_posix() for name in work.output_files]
                 brief += "\n\n请用当前工作目录下这些相对路径交付文件：" + "、".join(paths)
             terminal = await server.run_turn(thread.id, {
                 "input": [], "toolOutput": {"name": A2A_CODEX_INPUT, "output": brief},
-            }, timeout=570, on_accepted=partial(on_accepted, thread.id))
+            }, timeout=570, on_accepted=on_accepted)
             if terminal["status"] != "completed":
                 raise WorkFailed("Codex 未完成任务，未交付成果。")
-            history = await server.request("thread/turns/list", {
-                "threadId": thread.id, "limit": 1, "sortDirection": "desc", "itemsView": "full",
-            })
-            (completed,) = history["data"]
-            if completed["id"] != terminal["id"]:
-                raise ValueError("Codex returned a different turn")
-            report = "\n\n".join(item["text"] for item in completed["items"]
-                                 if item["type"] == "agentMessage" and item.get("phase") in (None, "final_answer"))
-            name = thread.name
-            if work.codex_session_id is None and name is None:
-                heading, _, body = report.strip().partition("\n")
-                if heading.startswith("# ") and 0 < len(title := heading[2:].strip()) <= 80:
-                    await server.request("thread/name/set", {"threadId": thread.id, "name": title})
-                    name = title
-                    report = body.strip() or title
-            parts = await asyncio.to_thread(_artifact_parts, output, work.output_files)
-            metadata = {CODEX_THREAD_ID: thread.id}
-            if name:
-                metadata[CODEX_SESSION_NAME] = name
-            return TaskDelivery(report, parts, metadata)
+            return await read_codex_delivery(server, task_id, thread.id, terminal["id"], thread.name, output, work)
     except CodexChatUnavailable as error:
         raise WorkFailed(str(error)) from error
 
 
-async def run_a2a_task(server, workspace: Path | None, work: CodexWork, on_accepted) -> Task:
-    return await run_loopback_task("Codex", work, partial(execute_codex, server, workspace, on_accepted))
+async def run_a2a_task(server, workspace: Path | None, work: CodexWork, on_prepared, on_accepted) -> Task:
+    return await run_loopback_task("Codex", work, partial(execute_codex, server, workspace, on_prepared, on_accepted),
+                                   timeout_seconds=600)
+
+
+async def read_codex_delivery(server, task_id, thread_id, turn_id, name, output, work) -> TaskDelivery:
+    cursor = None
+    while True:
+        history = await server.request("thread/turns/list", {
+            "threadId": thread_id, "limit": 100, "sortDirection": "desc", "itemsView": "full",
+            **({"cursor": cursor} if cursor is not None else {}),
+        })
+        completed = next((turn for turn in history["data"] if turn["id"] == turn_id), None)
+        if completed is not None:
+            break
+        cursor = history["nextCursor"]
+        if cursor is None:
+            raise ResultUnknown(task_id)
+    if completed["status"] in {"failed", "interrupted"}:
+        raise WorkFailed("Codex 未完成任务，未交付成果。")
+    if completed["status"] != "completed":
+        raise ResultUnknown(task_id)
+    report = "\n\n".join(item["text"] for item in completed["items"]
+                         if item["type"] == "agentMessage" and item.get("phase") in (None, "final_answer"))
+    if work.codex_session_id is None and name is None:
+        heading, _, body = report.strip().partition("\n")
+        if heading.startswith("# ") and 0 < len(title := heading[2:].strip()) <= 80:
+            await server.request("thread/name/set", {"threadId": thread_id, "name": title})
+            name = title
+            report = body.strip() or title
+    parts = await asyncio.to_thread(_artifact_parts, Path(output), work.output_files)
+    metadata = {CODEX_THREAD_ID: thread_id}
+    if name:
+        metadata[CODEX_SESSION_NAME] = name
+    return TaskDelivery(report, parts, metadata)
