@@ -2,7 +2,7 @@
 
 ## 维护基线
 
-源码同步提交：`34981acdeb69db2483ffb0f332ef114f318b7813`。首次维护起点：`a27fd67d2cc0faa70a8a9beb1c05c5be90ac56ed`。2026-11-29 按[项目验证技能](../../.agents/skills/verify-konden-formal/SKILL.md)复核，结论为 `in sync`（本模型声明范围）。已读后续覆盖源码提交 `3fae2f87`：删除终端专属资源／提示词接口，没有改变连接建立、接纳、失效或错误归还。
+源码同步提交：`34981acdeb69db2483ffb0f332ef114f318b7813`。首次维护起点：`a27fd67d2cc0faa70a8a9beb1c05c5be90ac56ed`。2026-11-29 按[项目验证技能](../../.claude/skills/verify-konden-formal/SKILL.md)复核，结论为 `in sync`（本模型声明范围）。已读后续覆盖源码提交 `3fae2f87`：删除终端专属资源／提示词接口，没有改变连接建立、接纳、失效或错误归还。
 
 原模型及 `$statechart` 均通过，去重 1,000 状态，超出完整图预算；指定模型变异命中 `FailuresBothReported`，最短为建立连接、启动失败、清理再次失败三步。隔离源码去掉清理错误的归还后，既有回归明确因缺少 `close TLS` 失败；恢复后 44 项实现回归通过。未把模型变异当作实现证明。原始记录在任务 `.tools/formal-source-sync/09/`。
 

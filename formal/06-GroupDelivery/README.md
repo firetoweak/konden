@@ -2,7 +2,7 @@
 
 ## 维护基线
 
-源码同步提交：`d64d2849bb1827d39103562ec2339b8f35effb5c`。首次维护起点：`7d03e3aeaa92e51d3c7500582ec78bea15e8965e`。2026-11-29 按[项目验证技能](../../.agents/skills/verify-konden-formal/SKILL.md)复核，结论为 **`updated`**。修复 [#322](https://github.com/firetoweak/konden/issues/322) 后，模型保留缓存准入和传输失败窗口，新增失效与重建步骤，全部原性质通过；配置、额度、崩溃次数及公平性假设均未削弱。
+源码同步提交：`d64d2849bb1827d39103562ec2339b8f35effb5c`。首次维护起点：`7d03e3aeaa92e51d3c7500582ec78bea15e8965e`。2026-11-29 按[项目验证技能](../../.claude/skills/verify-konden-formal/SKILL.md)复核，结论为 **`updated`**。修复 [#322](https://github.com/firetoweak/konden/issues/322) 后，模型保留缓存准入和传输失败窗口，新增失效与重建步骤，全部原性质通过；配置、额度、崩溃次数及公平性假设均未削弱。
 
 此前在 `34981acdeb69db2483ffb0f332ef114f318b7813` 复现默认额度 20 仍接纳 21 条，源于 `ccc2dd12cc3f2e5935900f7e91714785274d67cc` 引入内存索引后，成员投递失败没有使源头缓存失效。旧模型直接用权威日志计数准入，遗漏该窗口；按源码拆分后，原 `BudgetNeverExceeded` 给出 17 步反例。区间内 `dc7bdd65` 只改同事状态呈现，不是该缺陷的引入点。原审计与复现保留在任务 `.tools/formal-source-sync/06/`。
 

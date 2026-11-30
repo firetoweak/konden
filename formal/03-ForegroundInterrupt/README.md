@@ -2,7 +2,7 @@
 
 ## 维护基线
 
-源码同步提交：`d64d2849bb1827d39103562ec2339b8f35effb5c`。首次维护起点：`2727da792ccc38c72929dfff272528ec686bd7b7`。2026-11-29 按[项目验证技能](../../.agents/skills/verify-konden-formal/SKILL.md)复核，结论为 **`updated`**。修复 [#323](https://github.com/firetoweak/konden/issues/323) 后，模型描述实际启动屏障，全部原性质通过；命令范围、配置和公平性假设保持不变。
+源码同步提交：`d64d2849bb1827d39103562ec2339b8f35effb5c`。首次维护起点：`2727da792ccc38c72929dfff272528ec686bd7b7`。2026-11-29 按[项目验证技能](../../.claude/skills/verify-konden-formal/SKILL.md)复核，结论为 **`updated`**。修复 [#323](https://github.com/firetoweak/konden/issues/323) 后，模型描述实际启动屏障，全部原性质通过；命令范围、配置和公平性假设保持不变。
 
 此前在 `34981acdeb69db2483ffb0f332ef114f318b7813` 发现：Runtime 关闭续步不等于 Host 禁止启动，排队命令仍可在停止 IPC 到达前获得 PID。旧模型的 `~closed` 启动条件遗漏了这一交错。Host／Port 路径由 `0ccef5d8f215ed1ec1e43f8ebfa0672039f42dcd` 引入，更早的本地路径 `6562440cf82f057c717b3576514cd0e4d4a74893` 也先启动再观察中断；不是最近呈现改动造成的回归。原审计证据保留在任务 `.tools/formal-source-sync/03/`。
 

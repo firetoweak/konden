@@ -2,7 +2,7 @@
 
 ## 维护基线
 
-源码同步提交：`f46880c894c33b0953a8710f0e2d9fe988014a26`。首次维护起点：`2f897d13cac3e906e96c4f76b3484858640b5c7e`。按[项目验证技能](../../.agents/skills/verify-konden-formal/SKILL.md)于 2026-11-29 独立复核，结论为 `in sync`（本模型声明范围）。
+源码同步提交：`f46880c894c33b0953a8710f0e2d9fe988014a26`。首次维护起点：`2f897d13cac3e906e96c4f76b3484858640b5c7e`。按[项目验证技能](../../.claude/skills/verify-konden-formal/SKILL.md)于 2026-11-29 独立复核，结论为 `in sync`（本模型声明范围）。
 
 已读起点至该提交的相关改动：`d746253e`、`7e0093e8`、`d36ff2cf`、`dc7bdd65`；会话／工作区接入变化未改变这里的共享快照协议。原模型 261／116 状态，两项模型变异准确命中性质，所选四条既有实现回归与两项实现负对照均取得预期结果，清理后的正向复跑通过。单改 Python 时 TLC 仍通过，未把它当作实现证明。额外整文件运行有一项夹具 `WinError 5`，没有宣称整文件通过；原始证据留在任务 `.tools/formal-skill-integration/forward-test.md`。
 

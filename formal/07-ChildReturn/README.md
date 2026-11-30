@@ -2,7 +2,7 @@
 
 ## 维护基线
 
-源码同步提交：`34981acdeb69db2483ffb0f332ef114f318b7813`。首次维护起点：`7d03e3aeaa92e51d3c7500582ec78bea15e8965e`。2026-11-29 按[项目验证技能](../../.agents/skills/verify-konden-formal/SKILL.md)复核，结论为 `in sync`。已读覆盖增量 `2f897d13`、`d746253e`、`0aa7eb3b`、`ac0aee08`、`dcd8ebe0`、`dc7bdd65`、`3fae2f87`、`5cbfef9f`：附件取消收口、外部 A2A、Bot 模型选择、供应商会话身份、澄清、授权删除、终端活动缓存删除及控制恢复，未改变本条父子事实协议。模型与配置未改。
+源码同步提交：`34981acdeb69db2483ffb0f332ef114f318b7813`。首次维护起点：`7d03e3aeaa92e51d3c7500582ec78bea15e8965e`。2026-11-29 按[项目验证技能](../../.claude/skills/verify-konden-formal/SKILL.md)复核，结论为 `in sync`。已读覆盖增量 `2f897d13`、`d746253e`、`0aa7eb3b`、`ac0aee08`、`dcd8ebe0`、`dc7bdd65`、`3fae2f87`、`5cbfef9f`：附件取消收口、外部 A2A、Bot 模型选择、供应商会话身份、澄清、授权删除、终端活动缓存删除及控制恢复，未改变本条父子事实协议。模型与配置未改。
 
 原始与恢复后的统一 TLC、`$statechart` 均通过，127 个去重状态，图合并为 8 个状态、22 条箭头，省略同标签内的 192 步。两项指定模型变异分别命中 `AtMostOnceAccept`、`InterruptionStaysUnknown`；重复接纳变异使记录无界，图工具对其他五条规则触及首错后 100,000 状态限制，未算通过。隔离源码令普通回复每次重建投递身份，真实 Host／Worker 恢复回归看到父收到两条相同进度。恢复后 14 项协议与中断测试、3 个子测试及同一真实进程回归均通过。原始记录在任务 `.tools/formal-source-sync/07/`。
 
