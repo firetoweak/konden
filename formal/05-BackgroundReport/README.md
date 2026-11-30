@@ -2,13 +2,17 @@
 
 ## 维护基线
 
-源码同步提交：`d64d2849bb1827d39103562ec2339b8f35effb5c`。首次维护起点：`2727da792ccc38c72929dfff272528ec686bd7b7`。2026-11-29 按[项目验证技能](../../.claude/skills/verify-konden-formal/SKILL.md)复核，结论为 `in sync`（已提交后台交接的声明范围）。原覆盖三文件从起点起未变；补查 Worker 端口、中断登记与包装函数，`dc7bdd65` 仅删除包装返回值的通用授权字段，未改交接和取消行为。
+源码同步提交：`e3d65dfd6e6babaec3c7b6740a2772c68e135e9d`。首次维护起点：`2727da792ccc38c72929dfff272528ec686bd7b7`。2026-11-29 按[项目验证技能](../../.claude/skills/verify-konden-formal/SKILL.md)复核，结论为 `in sync`（已提交后台交接的声明范围）。原覆盖三文件从起点起未变；补查 Worker 端口、中断登记与包装函数，`dc7bdd65` 仅删除包装返回值的通用授权字段，未改交接和取消行为。
 
 原模型及 `$statechart` 均通过，64 个去重状态。指定模型变异命中 `InterruptIsForegroundOnly`；隔离源码把 Worker 端口“请求尚未完成才转发前台打断”的条件反转后，真实 Host／Worker 进程回归明确看到后台已 `stopped`，而预期仍 `running`。恢复后的显式停止、自然结束两条进程回归通过，原模型与图再次通过。原始记录在任务 `.tools/formal-source-sync/05/`；未确认启动的前台排队窗口由 03 模型另查，不从本条后台交接结论外推。
 
 本轮修复 #323 后复核：启动屏障只持有当前前台身份，已提交的后台交接不重新进入中断集合；后台命令归属、稳定身份补报和显式停止均未改变。原模型与配置保持不变，统一 TLC、`$statechart` 与真实后台跨 Worker 退出回归通过；旧前台身份禁启另见 [03 前台打断](../03-ForegroundInterrupt/README.md)。
 
 ## 实现与范围
+
+2026-11-30 随 #326 复核为 `in sync`。原覆盖的命令所有权、已提交交接、独立补报和前台打断范围未变；公共调用身份作用域的提取不改变中断登记或释放顺序。Codex 委派沿用 Journal 按原调用身份接纳独立结果的契约，由 [CodexDelegation](../../konden/assistant/host/codex_delegation.py) 持有跟进；接纳前后、快速完成先于原工具结果提交、原生执行核对和 Host 重启均不在本模型的声明范围，用领域回归和真实 Host／Worker 进程回归保护，不将 05 的通过外推为 Codex 协议的穷尽证明。
+
+统一 TLC 与 `$statechart` 通过，仍为 64 个去重状态，视图合并为 9 个状态、18 条箭头，省略同一展示状态内部的 62 步。指定模型变异命中 `InterruptIsForegroundOnly`，最短路径为关闭本轮、后台交接、误发前台打断，共 4 个状态。另在隔离源码中去掉 Codex 交付事实的决策请求，进程回归因交付后没有续步失败；还原后，私信先处理、Worker 退出后交付、重复交付不再续步及 Host 重启报未知均通过。Codex 端使用可控替身，未实测已登录 Codex。原始证据在本任务 `.tools/issue-326/formal/`。
 
 `Handoff` 提交原调用的后台身份，`Follow` 处理原 Step 的续步。后续 `Report` 使用后台命令身份单独投递完成事实；`Interrupt` 与 `StopBackground` 拥有不同的目标。对应 [CommandHost](../../konden/assistant/host/commands.py)、[命令事实投影](../../konden/assistant/commands.py) 和 [进程管理](../../konden/execution/processes.py)。
 
