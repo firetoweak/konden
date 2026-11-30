@@ -2,7 +2,7 @@
 
 ## 维护基线
 
-源码同步提交：`d64d2849bb1827d39103562ec2339b8f35effb5c`。首次维护起点：`2727da792ccc38c72929dfff272528ec686bd7b7`。2026-11-29 按[项目验证技能](../../.agents/skills/verify-konden-formal/SKILL.md)复核，结论为 `updated`。逐项阅读 `675fe12f`（显式休息）、`dc7bdd65`（删除通用授权）、`5cbfef9f`（控制提案）对覆盖路径的改动；它们未改变冻结批次的消费和取消事务。补查 `StepRunner.commit` 及 claim 的全部写入入口。
+源码同步提交：`d64d2849bb1827d39103562ec2339b8f35effb5c`。首次维护起点：`2727da792ccc38c72929dfff272528ec686bd7b7`。2026-11-29 按[项目验证技能](../../.claude/skills/verify-konden-formal/SKILL.md)复核，结论为 `updated`。逐项阅读 `675fe12f`（显式休息）、`dc7bdd65`（删除通用授权）、`5cbfef9f`（控制提案）对覆盖路径的改动；它们未改变冻结批次的消费和取消事务。补查 `StepRunner.commit` 及 claim 的全部写入入口。
 
 源码复现确认旧模型把两个可交错的步骤合并了：Runtime 先检查预检位置并冻结 `DecisionFrame`，随后才等待 SQLite 领取。二者之间到达的新输入应留给下一步。现拆出 `Validate`，保留真正领取时的 `atClaim`，不缩小输入、Worker、取消、回滚范围或公平性前提。原模型通过不能说明这段原子性假设正确。
 

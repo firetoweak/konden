@@ -2,7 +2,7 @@
 
 ## 维护基线
 
-源码同步提交：`d64d2849bb1827d39103562ec2339b8f35effb5c`。首次维护起点：`2727da792ccc38c72929dfff272528ec686bd7b7`。2026-11-29 按[项目验证技能](../../.agents/skills/verify-konden-formal/SKILL.md)复核，结论为 `in sync`（已提交后台交接的声明范围）。原覆盖三文件从起点起未变；补查 Worker 端口、中断登记与包装函数，`dc7bdd65` 仅删除包装返回值的通用授权字段，未改交接和取消行为。
+源码同步提交：`d64d2849bb1827d39103562ec2339b8f35effb5c`。首次维护起点：`2727da792ccc38c72929dfff272528ec686bd7b7`。2026-11-29 按[项目验证技能](../../.claude/skills/verify-konden-formal/SKILL.md)复核，结论为 `in sync`（已提交后台交接的声明范围）。原覆盖三文件从起点起未变；补查 Worker 端口、中断登记与包装函数，`dc7bdd65` 仅删除包装返回值的通用授权字段，未改交接和取消行为。
 
 原模型及 `$statechart` 均通过，64 个去重状态。指定模型变异命中 `InterruptIsForegroundOnly`；隔离源码把 Worker 端口“请求尚未完成才转发前台打断”的条件反转后，真实 Host／Worker 进程回归明确看到后台已 `stopped`，而预期仍 `running`。恢复后的显式停止、自然结束两条进程回归通过，原模型与图再次通过。原始记录在任务 `.tools/formal-source-sync/05/`；未确认启动的前台排队窗口由 03 模型另查，不从本条后台交接结论外推。
 

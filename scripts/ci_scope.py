@@ -23,7 +23,7 @@ def is_doc_path(path: str) -> bool:
         return True
     if normalized.startswith(("docs/", ".github/ISSUE_TEMPLATE/")):
         return True
-    return normalized.startswith((".claude/skills/", ".agents/skills/", "formal/")) and normalized.endswith(".md")
+    return normalized.startswith((".claude/skills/", "formal/")) and normalized.endswith(".md")
 
 
 def classify_paths(paths: Iterable[str]) -> str:
