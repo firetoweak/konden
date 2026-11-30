@@ -36,7 +36,7 @@ DISPATCH_TIMEOUT_SECONDS = 30
 def _unknown(started=None):
     return {"ok": None, "code": "A2A_RESULT_UNKNOWN",
             "error": "结果未确认，请先核对原任务，避免重复派单。",
-            "data": {} if started is None else {key: started[key] for key in ("task_id", "codex_thread_id") if key in started}}
+            "data": {} if started is None else {key: started[key] for key in ("codex_thread_id",) if key in started}}
 
 
 class CodexDelegation:
@@ -116,7 +116,7 @@ class CodexDelegation:
             if work.codex_session_id is None:
                 await self.external.bind_local_codex(UUID(reference["codex_thread_id"]).hex)
             ready.set_result({"ok": True, "code": A2A_ACCEPTED, "data": {
-                "task_id": reference["task_id"], "codex_thread_id": reference["codex_thread_id"],
+                "codex_thread_id": reference["codex_thread_id"],
                 "message": f"已交给 Codex：{reference['codex_session_name'] or '新会话'}。完成后报告和文件会送到这里，不用等待，也不要重复派单。",
             }})
             await self.external.notify_changed()
@@ -143,7 +143,7 @@ class CodexDelegation:
     async def _result(self, session_id, work, task, accepted_thread):
         files, report, name = await asyncio.to_thread(self._receive_delivery, session_id, work, task, accepted_thread)
         return {"ok": True, "code": A2A_COMPLETED, "data": {
-            "codex_session_name": name, "task_id": task.id, "report": report, "files": files,
+            "codex_session_name": name, "report": report, "files": files,
             "codex_thread_id": accepted_thread,
         }}
 

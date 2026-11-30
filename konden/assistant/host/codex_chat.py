@@ -18,7 +18,7 @@ from konden.assistant.host.codex_projects import (
 )
 from konden.assistant.host.codex_titles import ThreadSummary
 
-_GUI_PERMISSIONS = {"approvalPolicy": "never", "sandbox": "workspace-write"}
+_GUI_PERMISSIONS = {"approvalPolicy": "on-request", "approvalsReviewer": "auto_review"}
 _BUSY = "Codex Desktop 或另一个窗口正在使用这段会话。请先结束当前操作，再在原会话继续。"
 
 

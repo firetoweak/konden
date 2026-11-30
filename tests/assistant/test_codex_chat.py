@@ -90,7 +90,9 @@ def test_direct_send_uses_native_user_input_and_returns_saved_history(tmp_path: 
         async def request(self, method, params):
             assert params["threadId"] == THREAD_ID
             if method == "thread/resume":
-                assert params["approvalPolicy"] == "never" and params["sandbox"] == "workspace-write"
+                assert params["approvalPolicy"] == "on-request"
+                assert params["approvalsReviewer"] == "auto_review"
+                assert "sandbox" not in params
                 return {"thread": {"id": THREAD_ID, "cwd": str(tmp_path)}}
             if method == "thread/unsubscribe":
                 return {}

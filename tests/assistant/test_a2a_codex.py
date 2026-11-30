@@ -43,6 +43,9 @@ class NativeCodex:
         self.methods.append(method)
         if method == "thread/start":
             assert "developerInstructions" in params
+            assert params["approvalPolicy"] == "on-request"
+            assert params["approvalsReviewer"] == "auto_review"
+            assert "sandbox" not in params
             self.writer = Path(params["cwd"])
             return {"thread": {"id": THREAD_ID, "cwd": str(self.writer)}}
         assert params["threadId"] == THREAD_ID
@@ -50,6 +53,9 @@ class NativeCodex:
             return {"thread": {"id": THREAD_ID, "cwd": str(self.writer)}}
         if method == "thread/resume":
             assert params["excludeTurns"]
+            assert params["approvalPolicy"] == "on-request"
+            assert params["approvalsReviewer"] == "auto_review"
+            assert "sandbox" not in params
             self.writer = self.workspace
             return {"thread": {"id": THREAD_ID, "cwd": str(self.writer), "name": "原生标题"}}
         if method == "thread/name/set":
@@ -101,12 +107,15 @@ async def completed_delegation(codex, arguments):
     await codex.host.store.create("coordinator")
     accepted = await codex.delegate("coordinator", {"command_id": "delegate", **arguments})
     assert accepted["code"] == A2A_ACCEPTED
+    assert "task_id" not in accepted["data"]
     await asyncio.gather(*tuple(codex.tasks.values()))
     events = await codex.host.store.journal("coordinator").snapshot("coordinator")
     (finished,) = (event for event in events if isinstance(event.payload, DomainFactCommitted)
                    and event.payload.fact_type == A2A_FINISHED)
     assert finished.payload.requests_decision
-    return thaw_value(finished.payload.data)
+    result = thaw_value(finished.payload.data)
+    assert "task_id" not in result.get("data", {})
+    return result
 
 
 @pytest.mark.parametrize("use_existing_chat", [False, True])
@@ -233,6 +242,7 @@ def test_dispatch_timeout_is_bounded_and_does_not_resend(tmp_path, monkeypatch):
             result = await codex.delegate("coordinator", {"command_id": "delegate", "brief": "核对稿件"})
             await asyncio.gather(*tuple(codex.tasks.values()))
         assert result["code"] == "A2A_RESULT_UNKNOWN"
+        assert "task_id" not in result["data"]
         if server.run_turn.await_count:
             assert result["data"]["codex_thread_id"] == THREAD_ID
         events = await codex.host.store.journal("coordinator").snapshot("coordinator")
