@@ -9,7 +9,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import sys
 from tempfile import NamedTemporaryFile
 
 from .command import (
@@ -19,6 +18,7 @@ from .command import (
     strip_terminal_control,
 )
 from .local.provider import create_host_command_runner
+from .owned_process import start_owned_process
 
 
 def command_identity(session_id: str, command_id: str) -> str:
@@ -100,12 +100,6 @@ class CommandManager:
 
     async def execute(self, session_id: str, command_id: str, command: str, cwd: Path,
                       wait_seconds: int, *, environment_overlay=None) -> dict:
-        if sys.platform == "win32":
-            from .process_win import Running
-        elif sys.platform in {"linux", "darwin"}:
-            from .process_owner import Running
-        else:
-            raise RuntimeError("Background commands require Windows, Linux or macOS")
         # Recovery queries share this lock; an in-flight spawn is never "not started".
         while True:
             async with self._lock:
@@ -132,7 +126,9 @@ class CommandManager:
                         self._commands[command_id] = entry
                         await self._finish(entry, "stopped", None)
                         return await self.result(entry)
-                    spawn = asyncio.create_task(asyncio.to_thread(Running, argv, cwd, environment, directory))
+                    spawn = asyncio.create_task(asyncio.to_thread(
+                        start_owned_process, argv, cwd, environment, directory,
+                    ))
                     cancelled = False
                     try:
                         running = await asyncio.shield(spawn)

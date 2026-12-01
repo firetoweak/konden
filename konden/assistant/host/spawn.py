@@ -4,8 +4,45 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import os
+import signal
+import sys
 
 from konden.assistant.host.process_env import install_host_environment
+
+
+def enter_worker_process_group() -> None:
+    """Make POSIX Worker descendants addressable as one Host-owned group."""
+    if os.name != "nt":
+        os.setsid()
+    if sys.platform == "linux":
+        from konden.execution.process_posix import enable_subreaper
+
+        enable_subreaper()
+
+
+def terminate_worker(process) -> None:
+    """Terminate a Worker together with ordinary descendants it started."""
+    if os.name == "nt":
+        process.terminate()
+        return
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        if process.is_alive():
+            process.terminate()
+
+
+def exit_worker_tree_with_parent(parent) -> None:
+    parent.join()
+    if os.name == "nt":
+        os._exit(1)
+    if sys.platform == "linux":
+        from konden.execution.process_posix import drain_child_processes
+
+        drain_child_processes()
+        os._exit(1)
+    os.killpg(os.getpgrp(), signal.SIGKILL)
+    os._exit(1)
 
 
 def start_worker(process, extra_handles=()) -> None:

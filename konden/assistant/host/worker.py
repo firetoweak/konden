@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 import multiprocessing
-import os
 from pathlib import Path
 import threading
 
@@ -15,6 +14,10 @@ from konden.assistant.commands import recover_command_attempts
 from konden.assistant.control import recover_control_attempts
 from konden.assistant.host.ipc import PipePeer, ProcessFailure
 from konden.assistant.host.llm_port import WorkerLlmPort
+from konden.assistant.host.spawn import (
+    enter_worker_process_group,
+    exit_worker_tree_with_parent,
+)
 from konden.assistant.subagent.subagent import (
     project_parent,
     project_task,
@@ -285,11 +288,10 @@ async def _run_session(connection, session_id, journal, config_factory, home_roo
 
 
 def worker_main(connection, session_id, path, config_factory, home_root, admitted, command_environment, git_workspace=None):
-    def exit_with_parent():
-        multiprocessing.parent_process().join()
-        os._exit(1)
-
-    threading.Thread(target=exit_with_parent, daemon=True).start()
+    enter_worker_process_group()
+    parent = multiprocessing.parent_process()
+    assert parent is not None
+    threading.Thread(target=exit_worker_tree_with_parent, args=(parent,), daemon=True).start()
     try:
         # admitted is a one-shot Pipe end from the Host (was Event; SemLock
         # rebuild breaks under some Linux sandbox /dev/shm setups).

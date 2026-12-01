@@ -73,7 +73,7 @@ from konden.assistant.host.ipc import (
 )
 from konden.assistant.host.llm_port import complete_llm_chat
 from konden.assistant.host.session_store import SessionStore
-from konden.assistant.host.spawn import start_worker
+from konden.assistant.host.spawn import start_worker, terminate_worker
 from konden.assistant.host.worker import worker_main
 from konden.assistant.sessions import session_view
 from konden.assistant.subagent.subagent import (
@@ -863,7 +863,7 @@ class HostSupervisor:
             admit_send.send(None)
             admit_send.close()
         except BaseException:
-            process.terminate()
+            terminate_worker(process)
             await asyncio.to_thread(process.join)
             process.close()
             local.close()
@@ -910,7 +910,7 @@ class HostSupervisor:
             except Exception as error:
                 # Host-side IPC or routing failure belongs to this Worker boundary.
                 worker.failure = WorkerFailed(session_id, ProcessFailure.capture(error))
-                worker.process.terminate()
+                terminate_worker(worker.process)
             await asyncio.to_thread(worker.process.join)
             if (
                 worker.failure is None
@@ -1555,7 +1555,7 @@ class HostSupervisor:
         workers = tuple(self.workers.values())
         for worker in workers:
             if worker.process.is_alive():
-                worker.process.terminate()
+                terminate_worker(worker.process)
         if self.commands is not None:
             await self.commands.close()
         await asyncio.gather(*self.watchers, return_exceptions=True)
