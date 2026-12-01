@@ -47,6 +47,22 @@ def gone(pid: int) -> bool:
         _kernel32.CloseHandle(process)
 
 
+def describe(pid: int) -> str:
+    if sys.platform != "linux":
+        return str(pid)
+    stat = Path("/proc", str(pid), "stat")
+    try:
+        text = stat.read_text(encoding="utf-8")
+        fields = text.rsplit(")", 1)[1].split()
+        command = Path("/proc", str(pid), "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+    except FileNotFoundError:
+        return f"{pid}: gone"
+    return (
+        f"{pid}: state={fields[0]} ppid={fields[1]} pgrp={fields[2]} "
+        f"session={fields[3]} command={command!r}"
+    )
+
+
 def until(predicate) -> None:
     deadline = time.monotonic() + 30
     while not predicate():
@@ -69,17 +85,26 @@ def test_killed_host_reclaims_worker_owned_process_tree(tmp_path):
         pids = []
         try:
             until(lambda: (tmp_path / "ready").exists())
-            pids = [
-                int((tmp_path / name).read_text())
+            processes = {
+                name: int((tmp_path / name).read_text())
                 for name in (
                     "worker-pid",
                     "worker-child-pid",
                     "worker-detached-child-pid",
                 )
-            ]
+            }
+            pids = list(processes.values())
             host.kill()
             host.wait(timeout=15)
-            until(lambda: all(gone(pid) for pid in pids))
+            try:
+                until(lambda: all(gone(pid) for pid in pids))
+            except TimeoutError:
+                live = {
+                    name: describe(pid)
+                    for name, pid in processes.items()
+                    if not gone(pid)
+                }
+                raise TimeoutError(f"Worker process tree remained alive: {live}") from None
         finally:
             if host.poll() is None:
                 host.kill()
