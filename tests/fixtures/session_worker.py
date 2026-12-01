@@ -209,7 +209,7 @@ def worker_child_config(workspace: Path):
             "import os,subprocess,sys,time;from pathlib import Path;"
             "Path('worker-child-pid').write_text(str(os.getpid()));"
             f"subprocess.Popen([sys.executable,'-c',{detached!r}],"
-            "start_new_session=os.name!='nt');"
+            "start_new_session=sys.platform=='linux');"
             "time.sleep(120)"
         )
         process = await asyncio.create_subprocess_exec(

@@ -26,8 +26,12 @@ def terminate_worker(process) -> None:
         process.terminate()
         return
     try:
+        if os.getpgid(process.pid) != process.pid:
+            if process.is_alive():
+                process.terminate()
+            return
         os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
+    except (PermissionError, ProcessLookupError):
         if process.is_alive():
             process.terminate()
 

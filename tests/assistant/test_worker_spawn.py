@@ -7,7 +7,9 @@ import subprocess
 import sys
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -66,6 +68,25 @@ if process.is_alive():
 
 
 class WorkerSpawnTest(unittest.TestCase):
+    def test_worker_termination_falls_back_when_its_group_cannot_be_signaled(self) -> None:
+        from konden.assistant.host.spawn import terminate_worker
+
+        process = Mock(pid=39)
+        process.is_alive.return_value = True
+        platform = SimpleNamespace(
+            name="posix",
+            getpgid=Mock(return_value=39),
+            killpg=Mock(side_effect=PermissionError),
+        )
+        with (
+            patch("konden.assistant.host.spawn.os", platform),
+            patch("konden.assistant.host.spawn.signal", SimpleNamespace(SIGKILL=9)),
+        ):
+            terminate_worker(process)
+
+        platform.killpg.assert_called_once()
+        process.terminate.assert_called_once()
+
     @unittest.skipUnless(os.name == "nt", "需要 Windows 句柄继承")
     def test_worker_does_not_keep_unrelated_inheritable_pipe_open(self) -> None:
         from konden.assistant.host.spawn import _windows_nul_stdio

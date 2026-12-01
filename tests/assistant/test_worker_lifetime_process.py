@@ -31,7 +31,12 @@ def gone(pid: int) -> bool:
         state.check_returncode()
         return state.stdout.strip().startswith("Z")
     if os.name != "nt":
-        return not Path("/proc", str(pid)).exists()
+        stat = Path("/proc", str(pid), "stat")
+        try:
+            fields = stat.read_text(encoding="utf-8").rsplit(")", 1)[1].split()
+        except FileNotFoundError:
+            return True
+        return fields[0] == "Z"
     from konden.execution.local.windows_job import SYNCHRONIZE, _kernel32
     process = _kernel32.OpenProcess(SYNCHRONIZE, False, pid)
     if not process:
