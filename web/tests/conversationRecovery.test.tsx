@@ -33,7 +33,7 @@ it("逐项裁决多个提案，慢请求不禁用其他项，迟到响应不恢�
   const first = { request_id: "first", summary: "安装第一个 Skill", risk: "执行外部脚本" };
   const second = { request_id: "second", summary: "安装第二个 Skill", risk: "执行外部脚本" };
   const view: ConversationView = {
-    session_id: "session", workspace_id: null, revision: 1,
+    session_id: "session", workspace_id: null, external_tasks: [], revision: 1,
     compact_count: 0, compact_phase: null, waiting_until: null, work_plan: null, work_plan_updates: [], context_input_tokens: null,
     deleted: false, agent_name: null,
     session: { status: "waiting", waiting_for: ["external_fact"], should_wake: false,
@@ -79,7 +79,7 @@ it("逐项裁决多个提案，慢请求不禁用其他项，迟到响应不恢�
   await waitFor(() => expect(screen.queryByRole("region", { name: "待处理" })).toBeNull());
   await act(async () => { release?.(); await gate; });
   await waitFor(() => expect(store.getState()[kondenApi.reducerPath].queries['getConversation("session")']?.data).toMatchObject({
-    revision: 3, session: { control_approvals: [] },
+    external_tasks: [], revision: 3, session: { control_approvals: [] },
   }));
   expect(decisions).toEqual([
     { connection_id: "connection", request_id: "second", approved: true },
@@ -110,7 +110,7 @@ function prepareBrowser() {
 it("recovers a model failure from the conversation after refresh and retries without submitting a message", async () => {
   prepareBrowser();
   const view: ConversationView = {
-    session_id: "session", workspace_id: "workspace", revision: 1,
+    session_id: "session", workspace_id: "workspace", external_tasks: [], revision: 1,
     compact_count: 0, compact_phase: null, waiting_until: null, work_plan: null, work_plan_updates: [], context_input_tokens: null,
     deleted: false, agent_name: null,
     session: {
@@ -170,7 +170,7 @@ it("关闭操作结果只影响当前提示，同文案的新结果仍可关闭"
   prepareBrowser();
   const message = "Skill 已安装并启用。";
   const view: ConversationView = {
-    session_id: "session", workspace_id: "workspace", revision: 1,
+    session_id: "session", workspace_id: "workspace", external_tasks: [], revision: 1,
     compact_count: 0, compact_phase: null, waiting_until: null, work_plan: null, work_plan_updates: [], context_input_tokens: null,
     deleted: false, agent_name: null,
     session: {

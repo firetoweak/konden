@@ -39,7 +39,7 @@
   - (c) 已配置时 `--if-needed` 不进入向导、文件不变。
   - (d) 非交互终端（stdin/stdout 不是 TTY）跑 `--configure` → argparse 错误 `请在交互终端运行项目 Python -m konden.initialize --configure，或编辑上面的配置文件。` 退出 2；`--if-needed` 未配置但非 TTY 时只打印同一句、退出 0。
 - **start / dev**：
-  - (b) Windows 从 `scripts/dev.ps1` 启动，出现前端自动更新与 Python 修改需重启的提示；已有未手动改名的外部会话能读取标题，`GET /api/external-sessions` 重复请求均返回 200，不抛出 `NotImplementedError`。重启开发命令后仍正常。通过开发启动实际选用的 Uvicorn 配置启动异步子进程，能读取输出并正常退出，回归入口为 `tests/scripts/test_dev_process.py::test_dev_server_event_loop_supports_async_subprocesses`。
+  - (b) Windows 从 `scripts/dev.ps1` 启动，出现前端自动更新与 Python 修改需重启的提示；已有未手动改名的外部会话能读取标题，`GET /api/external-agents` 重复请求均返回 200，不抛出 `NotImplementedError`。重启开发命令后仍正常。通过开发启动实际选用的 Uvicorn 配置启动异步子进程，能读取输出并正常退出，回归入口为 `tests/scripts/test_dev_process.py::test_dev_server_event_loop_supports_async_subprocesses`。
   - (d) 缺 `konden-env`：`start.sh` 打印 `Run sh scripts/setup.sh first to prepare konden.`，`dev.sh`（还检查 `web/node_modules/vite/bin/vite.js`）打印 `Run sh scripts/setup.sh first to prepare the project environment.`，都退出 1。Windows 的 `start.ps1` / `dev.ps1` 抛出 `Run scripts\setup.ps1 first to prepare konden.` / `Run scripts\setup.ps1 first to prepare the project environment.`。
   - (d) 有 venv 但缺 `web/dist/index.html`（`--dev` 时缺 `web/node_modules/vite/bin/vite.js`）→ `scripts/launch.py` 退出并打印 `网页尚未准备好，请先运行 scripts/setup.ps1 或 scripts/setup.sh。`。
 

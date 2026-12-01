@@ -7,7 +7,6 @@ import { useAppSelector } from "../../app/hooks";
 import { ColorSchemeSwitcher } from "../../app/ColorSchemeSwitcher";
 import { BotRoster } from "./BotRoster";
 import { SettingsMenu, type SettingsSection } from "../settings/SettingsMenu";
-import { ExternalRoster } from "../external/ExternalRoster";
 import { CapabilitiesIcon } from "../capabilities/CapabilitiesIcon";
 
 export function AgentSidebar({ onNavigate, onCreateAgent, onOpenSettings, compact = false }: {
@@ -63,7 +62,6 @@ export function AgentSidebar({ onNavigate, onCreateAgent, onOpenSettings, compac
     </AppShell.Section>
     <AppShell.Section grow className="session-section">
       <ScrollArea className="session-scroll" type="hover"><BotRoster compact={compact} agents={agents.filter((agent) => agent.name.toLocaleLowerCase().includes(query))} chats={chats.filter((chat) => chat.name.toLocaleLowerCase().includes(query))} attentionSessionIds={new Set(inbox.map((item) => item.session_id))} sessionId={sessionId} groupId={groupId} searching={query !== ""} onOpen={open} />
-        <ExternalRoster compact={compact} query={query} onOpen={open} />
       </ScrollArea>
     </AppShell.Section>
     <AppShell.Section className="sidebar-footer"><Group className="sidebar-footer-actions" gap={4} wrap="wrap">

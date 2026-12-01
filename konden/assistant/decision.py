@@ -30,6 +30,7 @@ from konden.assistant.delivery import (
     PreviewEmitter,
     ensure_deliver,
 )
+from konden.assistant.external_execution import schemas as external_schemas
 from konden.assistant.loop_guard import NOTICE, LoopGuard
 from konden.assistant.management import ManagementSurface
 from konden.assistant.model_trace import (
@@ -234,8 +235,10 @@ class JournalBackedLlmDecisionMaker:
         loop_guard: LoopGuard,
         preview: PreviewEmitter,
         explicit_messages: bool = False,
+        external_execution: bool = False,
     ) -> None:
         self._explicit_messages = explicit_messages
+        self._external_execution = external_execution
         self._journal = journal
         self._llm = llm
         self._model = model
@@ -268,10 +271,12 @@ class JournalBackedLlmDecisionMaker:
     def reasoning_effort(self) -> str | None:
         return self._reasoning_effort
 
-    def schemas_for(self, state) -> list[dict[str, object]]:
+    def schemas_for(self, state, events=()) -> list[dict[str, object]]:
         if self._compact is not None and self._compact.is_reader:
             return deepcopy(self._compact.schemas())
         schemas = self._surface.base_schemas()
+        if self._external_execution:
+            schemas = [*schemas, *external_schemas(events)]
         schemas = [*schemas, *self._skill_tools.schemas()]
         schemas = [*schemas, *self._cli_tools.schemas()]
         schemas = [
@@ -345,7 +350,7 @@ class JournalBackedLlmDecisionMaker:
                 if event.sequence <= frame.observed_journal_position
             )
             prompt = self._prompt_for(frame)
-            schemas = self.schemas_for(frame.state)
+            schemas = self.schemas_for(frame.state, events)
             allowed_tool_names = _tool_names(schemas)
             visible = frame.state
             if self._compact is not None and self._compact.is_reader:

@@ -1,6 +1,6 @@
 # Bot 名册
 
-侧栏列出全部 Bot、群聊与已登记的外部会话，不按代码项目分区。外部会话的登记和消息页面见 external-conversations.md。来源：`AgentSidebar.tsx`、`BotRoster.tsx`、`AgentHome.tsx`、`CreateAgentModal.tsx` 与 `/api/agents`。
+侧栏列出全部 Bot、群聊与已登记的外部会话，不按代码项目分区。外部会话的登记和消息页面见 external-execution.md。来源：`AgentSidebar.tsx`、`BotRoster.tsx`、`AgentHome.tsx`、`CreateAgentModal.tsx` 与 `/api/agents`。
 
 需求依据：[成员身份](../../../../docs/架构/多智能体/成员身份.md)、[Web：使用边界与导航](../../../../docs/架构/入口/Web.md#使用边界与导航)。长期身份独立于名字和项目，首次使用不以项目为前提，删除永久退出并保留成果。
 

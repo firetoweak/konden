@@ -32,7 +32,7 @@ const fires = [
 ];
 
 const conversation = {
-  session_id: "agent", workspace_id: null, revision: 1,
+  session_id: "agent", workspace_id: null, external_tasks: [], revision: 1,
   items: [{
     kind: "step", step_id: "step-1", output_id: "event-2", text: "没有新评审。",
     thinking: null, tools: [], occurred_at: "2026-10-20T11:00:20+00:00", files: [],

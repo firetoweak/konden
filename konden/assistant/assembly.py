@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 import sys
 
-from konden.assistant.a2a import A2AToolset
+from konden.assistant import external_execution
 from konden.assistant.agent_messages import (
     MESSAGE_SCHEMAS,
     SEND_MESSAGE,
@@ -111,6 +111,7 @@ from konden.automation.tool import (
 )
 from konden.cli.composition import CliAssembly, build_cli
 from konden.config import AssistantConfig
+from konden.external_execution.registry import ExternalAgentRegistry
 from konden.filesystem.registry import WorkspaceRecord, WorkspaceRegistry
 from konden.filesystem.workspace import FileWorkspace
 from konden.mcp.composition import McpAssembly, build_mcp
@@ -265,8 +266,7 @@ async def build_assistant_assembly(
 
     question_model = TimedQuestion if session_transport is not None else Question
     surface = ToolSurface(
-        providers=(McpToolsetAdapter(mcp, attachments),
-                   *((A2AToolset(session_transport, session_id),) if connected_agent else ())),
+        providers=(McpToolsetAdapter(mcp, attachments),),
         base_schemas=[
             *builtin_tools.schemas,
             *([ask_user_schema(question_model), REST_SCHEMA] if agent is not None else []),
@@ -286,6 +286,7 @@ async def build_assistant_assembly(
         reserved_names=(
             *builtin_tools.names(),
             *colleague_bindings,
+            *external_execution.TOOLS,
             *(schema["function"]["name"] for schema in SHARED_MEMORY_SCHEMAS),
             *(schema["function"]["name"] for schema in PERSONAL_MEMORY_SCHEMAS),
             *ROUTINE_TOOLS,
@@ -332,6 +333,7 @@ async def build_assistant_assembly(
             settings,
         ),
         **colleague_bindings,
+        **(external_execution.bindings(session_transport) if connected_agent else {}),
         **memory_tools,
         **(routine_bindings(session_transport) if connected_agent else {}),
         **(agent_git_bindings(session_transport) if connected_agent else {}),
@@ -383,6 +385,7 @@ async def build_assistant_assembly(
         subagents=subagents,
         compact=compact_context,
         explicit_messages=agent is not None,
+        external_execution=connected_agent,
         loop_guard=LoopGuard(),
         preview=preview,
     )
@@ -423,6 +426,9 @@ async def build_assistant_assembly(
         if (not compact_context.is_reader
                 and not (await runtime.state(session_id)).waiting_command_ids):
             await catalog.sync(runtime, session_id)
+            if connected_agent:
+                await external_execution.observe_catalog(runtime, session_id,
+                    ExternalAgentRegistry(home.state_root / "external_agents.json"))
             if memory is not None:
                 await memory.observe(runtime, session_id)
         return True if compact is None else await compact.before_advance()

@@ -6,6 +6,10 @@
 
 原始与恢复后的统一 TLC、`$statechart` 均通过，96,506 个去重状态；超过 500 状态的图预算，没有生成完整状态图，没有缩小范围换图。模型无条件接纳旧响应的变异命中 `MonotonicProjection`；隔离 Web 源码删除同一版本判断，现有 GET／mutation 乱序两条回归都捕获版本从 5 倒退到 2。另将隔离 Journal 的 Checkpoint 位置与指纹核对去掉，真实 SQLite 最小复现捕获后到输入被旧状态抹掉。恢复后 12 项持久化／记忆回归、Checkpoint 丢弃重建复现和上述两条 Web 回归通过。原始记录在任务 `.tools/formal-source-sync/08/`。
 
+2026-12-01，#332 将外部执行事实加入同一会话投影，保留 `getConversation.merge` 的版本接纳规则。统一 TLC 与 `$statechart` 正向复核仍为 96,506 个去重状态，五条性质通过。负对照仍在六个状态内命中 `MonotonicProjection`；负对照的后续搜索达到 100,000 状态上限，其余四条性质未检查完毕。
+
+本轮隔离当前 Web 源码，删除 `merge` 的版本判断，现有 `query-last` 回归捕获 revision 从 5 倒退到 2，`mutation-last` 在此变异下通过。恢复原源码后，两项回归及统一模型复跑通过。追加与 Checkpoint 核验未改，本轮未重复其源码变异。ACP 连接、权限与进程回收不在此模型范围，实际证据见[外部执行验收](../../docs/历史/外部执行验收.md)。原始记录留 `.tools/issue332-source-*` 与 `.tools/issue332-statechart-*`。
+
 ## 实现与范围
 
 `Commit` 以增量归约推进状态，`Replay` 独立查询上次重置之后的增量及最后一次观察。`Capture` 产生有版本的响应，`Deliver` 可按任意顺序接纳。记忆当前值由独立写入动作拥有。对应 [Journal 的追加、快照及 Checkpoint](../../konden/runtime/journal/sqlite.py)、[运行态读取与重放](../../konden/runtime/runtime.py)、[状态归约](../../konden/runtime/state.py)、[Web 会话投影合并](../../web/src/api/kondenApi.ts) 和 [当前记忆存储](../../konden/assistant/memory.py)。

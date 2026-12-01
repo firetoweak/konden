@@ -24,19 +24,6 @@ function step(key: string, text: string, files: VisibleStep["files"] = []): Visi
   };
 }
 
-it("Codex 接受委派只显示已交给 Codex，交付独立显示", async () => {
-  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
-  const accepted = { ...step("dispatch", ""), text: null, tools: [{
-    commandId: "dispatch", name: "delegate_a2a_task", status: "succeeded" as const, error: null,
-    arguments: { brief: "交付证据" },
-  }] };
-  render(<MantineProvider env="test">
-    <StepDisclosure sessionId="ada" index={0} step={accepted} />
-  </MantineProvider>);
-  fireEvent.click(await screen.findByRole("button", { name: /delegate_a2a_task.*交付证据/ }));
-  expect(await screen.findByText("已交给 Codex")).toBeInTheDocument();
-});
-
 it("带附件的消息单独成气泡，子 Agent 执行步骤里也能下载", async () => {
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   const turns = timelineTurns([

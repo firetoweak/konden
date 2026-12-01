@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass
 import hashlib
 import json
 
+from konden.assistant.retired_facts import TOOLSET as RETIRED_TOOLSET
 from konden.assistant.toolsets import ToolsetDescriptor
 from konden.runtime import DomainFactCommitted, Event
 from konden.runtime.json_values import thaw_value
@@ -95,7 +96,7 @@ class CapabilityCatalog:
         session_id: str,
         snapshot: CapabilityCatalogSnapshot,
     ) -> None:
-        self._surface.apply_catalog(session_id, snapshot.toolsets)
+        self._surface.apply_catalog(session_id, tuple(t for t in snapshot.toolsets if t.id != RETIRED_TOOLSET))
         self._skills.apply_catalog(session_id, snapshot.skills)
         self._clis.apply_catalog(session_id, snapshot.clis)
 

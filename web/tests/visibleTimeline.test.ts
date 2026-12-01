@@ -24,7 +24,7 @@ const session = {
 const conversation: ConversationView = {
   session_id: "s1",
   workspace_id: "workspace-1",
-  revision: 3,
+  external_tasks: [], revision: 3,
   items: [
     {
       kind: "user",
@@ -72,7 +72,7 @@ describe("visibleTimeline", () => {
   it("shows preview only before the same output identity reaches the journal", () => {
     const empty: ConversationView = {
       ...conversation,
-      revision: 1,
+      external_tasks: [], revision: 1,
       items: [conversation.items[0]],
     };
     expect(
@@ -105,7 +105,7 @@ describe("visibleTimeline", () => {
   it("drops orphan committed output after the session is idle", () => {
     const empty: ConversationView = {
       ...conversation,
-      revision: 1,
+      external_tasks: [], revision: 1,
       items: [conversation.items[0]],
     };
     const visible = visibleTimeline(
@@ -124,7 +124,7 @@ describe("visibleTimeline", () => {
   it("mounts an empty pending step as soon as preview starts", () => {
     const empty: ConversationView = {
       ...conversation,
-      revision: 1,
+      external_tasks: [], revision: 1,
       items: [conversation.items[0]],
     };
 
@@ -196,7 +196,7 @@ describe("visibleTimeline", () => {
   it("streams thinking onto the matching output identity", () => {
     const empty: ConversationView = {
       ...conversation,
-      revision: 1,
+      external_tasks: [], revision: 1,
       items: [conversation.items[0]],
     };
     const visible = visibleTimeline(
@@ -226,7 +226,7 @@ describe("visibleTimeline", () => {
       error: null,
     }];
     const whileStreaming = visibleTimeline(
-      { ...conversation, revision: 1, items: [conversation.items[0]] },
+      { ...conversation, external_tasks: [], revision: 1, items: [conversation.items[0]] },
       {},
       { outputId: "user-1", text: "正在回答上一条" },
       {},
@@ -246,7 +246,7 @@ describe("visibleTimeline", () => {
     const confirmed = visibleTimeline(
       {
         ...conversation,
-        revision: 2,
+        external_tasks: [], revision: 2,
         items: [
           conversation.items[0],
           {
@@ -372,7 +372,7 @@ describe("timelineTurns", () => {
 
   it("keeps an unfinished preview outside the execution process", () => {
     const items = visibleTimeline(
-      { ...conversation, revision: 1, items: [conversation.items[0]] },
+      { ...conversation, external_tasks: [], revision: 1, items: [conversation.items[0]] },
       {},
       { outputId: "user-1", text: "typing" },
       {},

@@ -42,7 +42,7 @@ vi.mock("../src/features/conversation/ConversationTimeline", () => ({
 
 function snapshot(id: string, revision = 1): ConversationView {
   return {
-    session_id: id, workspace_id: null, revision,
+    session_id: id, workspace_id: null, revision, external_tasks: [],
     compact_count: 0, compact_phase: null, waiting_until: null, work_plan: null,
     work_plan_updates: [], context_input_tokens: null,
     deleted: false, agent_name: null,
@@ -97,7 +97,7 @@ it("Bot 运行期间普通发送不请求取消，并立即显示接纳的新消
   store.dispatch(connected({ connection_id: "connection" }));
   store.dispatch(sessionActivity({ sessionId: "Ada", activity: "running" }));
   const before = snapshot("Ada");
-  const after: ConversationView = { ...before, revision: 2, items: [...before.items, {
+  const after: ConversationView = { ...before, external_tasks: [], revision: 2, items: [...before.items, {
     kind: "user", message_id: "new-input", text: "继续旧任务，先回答新问题",
     occurred_at: "2026-10-26T00:00:00Z", images: [], files: [],
   }] };
@@ -174,7 +174,7 @@ it("过程正文从流式输出到工具执行和历史重开始终可读，明�
   };
   await act(async () => {
     await store.dispatch(kondenApi.util.upsertQueryData("getConversation", "progress", {
-      ...history, revision: 2, items: [...history.items, toolStep],
+      ...history, external_tasks: [], revision: 2, items: [...history.items, toolStep],
     }));
   });
   const process = await screen.findByRole("button", { name: "执行过程", exact: true });
@@ -195,7 +195,7 @@ it("过程正文从流式输出到工具执行和历史重开始终可读，明�
   expect(process).toHaveAttribute("aria-expanded", "true");
   await act(async () => {
     await store.dispatch(kondenApi.util.upsertQueryData("getConversation", "progress", {
-      ...history, revision: 3, items: [...history.items,
+      ...history, external_tasks: [], revision: 3, items: [...history.items,
         { ...toolStep, tools: [{ ...toolStep.tools[0], status: "succeeded" }] },
         { kind: "step", step_id: "final-step", output_id: "final-output", text: final,
           thinking: null, occurred_at: "2026-10-23T00:00:02Z", tools: [],
@@ -396,7 +396,7 @@ it("慢请求下立即显示发送中与思考中，确认后更新为同一条�
   await waitFor(() => expect(sentDeliveryId).not.toBe(""));
   const after: ConversationView = {
     ...before,
-    revision: 2,
+    external_tasks: [], revision: 2,
     items: [
       ...before.items,
       {
@@ -434,7 +434,7 @@ it("发送失败停止思考中并保留原文，支持沿用原身份重试与�
       }
       return Response.json({
         ...before,
-        revision: 2,
+        external_tasks: [], revision: 2,
         items: [
           ...before.items,
           {

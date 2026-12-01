@@ -214,7 +214,7 @@ function ToolCard({ tool }: { tool: VisibleTool }) {
             size="xs"
             variant="light"
           >
-            {tool.name === "delegate_a2a_task" && tool.status === "succeeded" ? "已交给 Codex" : STATUS_LABEL[tool.status]}
+            {STATUS_LABEL[tool.status]}
           </Badge>
         </Group>
       </UnstyledButton>

@@ -12,11 +12,11 @@ from konden.assistant.attachments import (
     is_valid_attachment_id,
 )
 from konden.assistant.clarification import ANSWER_SOURCE
+from konden.assistant.external_execution import DECIDE, INSTRUCT, STOP
 from konden.assistant.file_attachments import FileAttachment, is_file_attachment_id
 from konden.assistant.host.agent_roster import AgentDeletedError, AgentNotFound
 from konden.assistant.personal_memory import personal_memory_store
 from konden.automation.once import SOURCE as AUTOMATION_SOURCE
-from konden.channels.mcp.install import install_codex_mcp
 from konden.channels.web.directory_picker import select_file
 
 
@@ -80,82 +80,35 @@ class WebChannel:
             change, author="用户", source="user", operation_id=operation_id,
         )
 
-    async def list_external_connections(self):
-        return self._sessions.external_messages.list_connections()
-
-    async def list_external_sessions(self):
-        return await self._sessions.external_messages.list_sessions()
-
-    async def external_session(self, identity):
-        return await self._sessions.external_messages.view(identity)
-
-    def codex_connection(self):
-        return self._sessions.external_messages.codex_link.view()
-
-    async def reconnect_codex(self, connection_id):
-        self._require_connection(connection_id)
-        link = self._sessions.external_messages.codex_link
-        await link.reconnect()
-        return link.view()
-
-    async def list_local_codex(self, query):
-        return await self._sessions.external_messages.list_local_codex(query)
-
-    async def list_local_codex_projects(self):
-        return await self._sessions.external_messages.list_local_codex_projects()
-
-    async def import_local_codex(self, connection_id, identity):
-        self._require_connection(connection_id)
-        return await self._sessions.external_messages.import_local_codex(identity)
-
-    async def prepare_local_codex(self, connection_id, workspace_id, project):
-        self._require_connection(connection_id)
-        return await self._sessions.external_messages.prepare_local_codex(workspace_id, project)
-
-    async def start_local_codex(self, connection_id, identity, text):
-        self._require_connection(connection_id)
-        return await self._sessions.external_messages.start_local_codex(identity, text)
-
-    async def local_codex_chat(self, identity):
-        return await self._sessions.external_messages.read_local_codex(identity)
-
-    async def send_local_codex(self, connection_id, identity, text):
-        self._require_connection(connection_id)
-        return await self._sessions.external_messages.send_local_codex(identity, text)
-
-    async def post_external_message(self, connection_id, identity, arguments):
-        self._require_connection(connection_id)
-        return await self._sessions.external_messages.post_user(identity, arguments)
-
-    async def delete_external_session(self, connection_id, identity):
-        self._require_connection(connection_id)
-        await self._sessions.external_messages.delete_session(identity)
-
-    async def configure_external_codex(self, connection_id, identity, target):
-        self._require_connection(connection_id)
-        return await self._sessions.external_messages.configure_codex(identity, target)
-
-    async def retry_external_codex(self, connection_id, identity):
-        self._require_connection(connection_id)
-        return await self._sessions.external_messages.retry_codex(identity)
-
-    async def install_codex_mcp(self, connection_id, address, external_id):
-        self._require_connection(connection_id)
-        return await install_codex_mcp(self._sessions.external_messages, address, external_id)
-
-    async def rename_external_connection(self, connection_id, external_id, name):
-        self._require_connection(connection_id)
-        return self._sessions.external_messages.rename_connection(external_id, name)
-
-    async def revoke_external_connection(self, connection_id, external_id):
-        self._require_connection(connection_id)
-        await self._sessions.external_messages.revoke_connection(external_id)
-
     async def create_agent(self, connection_id: str, path: str | None, name: str, model: str | None):
         connection = self._require_connection(connection_id)
         record = await self._sessions.create_agent(name=name, path=path, model=model)
         await self._sessions.select(connection.owner, record.session_id)
         return await self._queries.agent_entry(record.session_id)
+
+    def external_settings(self):
+        return self._sessions.external_execution.registry.read().model_dump()
+
+    def save_external_settings(self, connection_id, settings):
+        self._require_connection(connection_id)
+        self._sessions.external_execution.registry.save(settings)
+        return settings.model_dump()
+
+    async def check_external(self, connection_id, agent):
+        self._require_connection(connection_id)
+        return await self._sessions.external_execution.check(agent)
+
+    async def external_action(self, connection_id, session_id, operation, arguments):
+        self._require_connection(connection_id)
+        agent = await self._sessions.agents.by_session(session_id)
+        if agent is None:
+            raise AgentNotFound(session_id)
+        if agent.deleted:
+            raise AgentDeletedError(session_id)
+        if operation not in {INSTRUCT, STOP, DECIDE}:
+            raise ValueError("unknown external user action")
+        return await self._sessions.external_execution.operate(operation, session_id,
+            {**arguments, "command_id": f"user:{uuid4().hex}"}, actor="user")
 
     async def require_avatar_edit(self, connection_id: str, session_id: str) -> None:
         self._require_connection(connection_id)

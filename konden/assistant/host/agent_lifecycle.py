@@ -44,6 +44,7 @@ class AgentLifecycle:
             if self.host.commands is not None:
                 await self.host.commands.manager.stop_session(session_id)
         await self.host.compact.retire(session_id)
+        await self.host.external_execution.stop_owner(session_id)
 
     async def _retire_tree(self, session_id: str) -> None:
         await self._stop(session_id)

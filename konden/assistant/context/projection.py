@@ -7,12 +7,6 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 import json
 
-from konden.assistant.a2a_facts import (
-    A2A_DISPATCHED,
-    A2A_FINISHED,
-    A2A_PREPARED,
-    A2A_STARTED,
-)
 from konden.assistant.agents import (
     AGENT_CREATED,
     AGENT_FACT_TYPES,
@@ -40,13 +34,11 @@ from konden.assistant.context.memory import MEMORY_FACTS, memory_message
 from konden.assistant.context.prompt import DEFAULT_ASSISTANT_PROMPT
 from konden.assistant.control import CONTROL_FACTS, project_control
 from konden.assistant.delivery import DELIVER_TOOL_NAME, USER_MESSAGE_SENT
-from konden.assistant.external_messages import (
-    EXTERNAL_MESSAGE,
-    USER_SOURCE,
-    parse_external,
-)
+from konden.assistant.external_execution import SOURCE as EXTERNAL_SOURCE
+from konden.assistant.external_execution import fact_for_model
 from konden.assistant.file_attachments import is_file_attachment_id
 from konden.assistant.model_trace import MODEL_RESPONSE_REJECTED
+from konden.assistant.retired_facts import FACTS as RETIRED_FACTS
 from konden.assistant.subagent.subagent import INSTRUCTION_FACT, REPLY_FACT, TASK_FACT
 from konden.assistant.work_plan import WORK_PLAN_CONTEXT, render_work_plan
 from konden.assistant.workspaces import SESSION_DIRECTORY_FACT, SESSION_WORKSPACE_FACT
@@ -70,14 +62,14 @@ from konden.runtime.model import (
     argument_rejection,
 )
 
-PROJECTOR_VERSION = 30
+PROJECTOR_VERSION = 31
 MESSAGE_EXTENSIONS = "message_extensions"
 DEFAULT_SIZE_EXTERNALIZE_CHARS = 32_000
 DEFAULT_PREVIEW_CHARS = 2_000
 DEFAULT_MAX_TOOL_IMAGES = 5
 
 _INTERNAL_FACT_TYPES = frozenset({
-    A2A_DISPATCHED, A2A_PREPARED, A2A_STARTED,
+    *RETIRED_FACTS,
     SESSION_WORKSPACE_FACT,
     SESSION_DIRECTORY_FACT,
     "compact.task", "compact.handoff_created", "compact.window_rolled_over",
@@ -236,7 +228,6 @@ def _translate_visible_events(
     # Compact 只改变可见窗口；已经提交的材料仍属于此 Session。
     file_refs = {
         ref for event in events if isinstance(event.payload, UserMessageReceived)
-        or (isinstance(event.payload, DomainFactCommitted) and event.payload.fact_type == EXTERNAL_MESSAGE)
         for ref in event.artifact_refs if is_file_attachment_id(ref)
     }
     if file_refs:
@@ -294,7 +285,7 @@ def _translate_visible_events(
                 if not is_retired_question_id(question_id):
                     asked = question_text(questions[question_id])
                     text = f"针对你的提问：\n{asked}\n\n我的回答：\n{text}"
-            direct = bot and (event.delivery is None or event.delivery.source not in {USER_SOURCE, ANSWER_SOURCE})
+            direct = bot and (event.delivery is None or event.delivery.source != ANSWER_SOURCE)
             items.append(_received_at(event, direct=direct))
             items.append(
                 _Projected(
@@ -319,6 +310,8 @@ def _translate_visible_events(
                     shown_data[key] = datetime.fromisoformat(shown_data[key]).astimezone().isoformat()
             if payload.fact_type == "assistant.catalog":
                 shown_data = catalog_for_model(shown_data)
+            elif payload.fact_type.startswith(EXTERNAL_SOURCE + "."):
+                shown_data = fact_for_model(payload)
             elif payload.fact_type == DEADLINE_REACHED:
                 question_id = shown_data.pop("question_id")
                 if is_retired_question_id(question_id):
@@ -327,11 +320,6 @@ def _translate_visible_events(
                 shown_data["notice"] = "该卡片的等待时间已到，用户仍可补答。结合最新对话与卡片上说明的打算决定下一步。"
             elif payload.fact_type in AGENT_FACT_TYPES:
                 shown_data = agent_fact_for_model(payload)
-            elif payload.fact_type == EXTERNAL_MESSAGE:
-                message = parse_external(payload)
-                if message.sender == "bot" or message.user_input:
-                    continue
-                shown_data = message.for_model()
             elif payload.fact_type == ROUTINE_DUE:
                 shown_data = {key: shown_data[key] for key in ("routine_id", "name", "intent", "planned_at", "fired_at")}
                 shown_data["notice"] = (
@@ -339,8 +327,6 @@ def _translate_visible_events(
                     "仅有例行状态且没有需要通知的变化时，直接结束。")
             elif payload.fact_type == COMMAND_FINISHED:
                 shown_data["notice"] = "你的后台命令已结束。用 read_command 查看完整输出。"
-            elif payload.fact_type == A2A_FINISHED:
-                shown_data["notice"] = "这是之前交给 Codex 的任务结果。先核对报告与文件，再决定下一步；结果未确认时避免重复派单。"
             elif payload.fact_type == TASK_FACT:
                 shown_data = {
                     key: shown_data[key] for key in ("task", "cwd")
@@ -368,8 +354,6 @@ def _translate_visible_events(
                 content = "<capability_catalog>\n" + content + "\n</capability_catalog>"
             elif payload.fact_type in MEMORY_FACTS:
                 content = memory_message(payload.fact_type, shown_data)["content"]
-            if payload.fact_type == EXTERNAL_MESSAGE:
-                content = _user_content(event, content, attachments, source="这条三方消息附带")
             items.append(_Projected(
                 {"role": "user", "content": content},
                 "trigger" if payload.requests_decision else "fact",
@@ -660,7 +644,7 @@ def catalog_for_model(data: Mapping[str, object]) -> dict[str, object]:
     return {
         key: [
             {name: field for name, field in item.items() if name != "revision"}
-            for item in value
+            for item in value if key != "toolsets" or item["id"] != "a2a:codex"
         ] if isinstance(value, list) else value
         for key, value in data.items()
         if key != "revision"

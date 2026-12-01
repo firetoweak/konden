@@ -6,7 +6,6 @@ import json
 from uuid import uuid4
 
 from konden.assistant.agents import GROUP_MESSAGE, PRIVATE_MESSAGE, parse_agent_fact
-from konden.assistant.external_messages import EXTERNAL_MESSAGE, parse_external
 from konden.assistant.personal_memory import (
     PERSONAL_MEMORY_SCHEMAS,
     UPDATE_PERSONAL_MEMORY,
@@ -69,12 +68,6 @@ def _received(event):
         else:
             result["recipient"] = message.recipient
         return result
-    if payload.fact_type == EXTERNAL_MESSAGE:
-        message = parse_external(payload)
-        # Human inputs have a corresponding UserMessageReceived; own outgoing
-        # messages must not count as fresh experience.
-        if message.sender != "bot" and not message.user_input:
-            return message.for_model()
     return None
 
 

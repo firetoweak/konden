@@ -155,7 +155,7 @@ def test_cancel_seals_launches_before_closing_continuation(tmp_path, at_cancel):
             from konden.execution.process_owner import Running
             module = "konden.execution.process_owner"
 
-        def held_spawn(*args):
+        def held_spawn(*args, **kwargs):
             if not spawn_entered.is_set():
                 spawn_entered.set()
                 assert release_spawn.wait(15)
@@ -163,7 +163,7 @@ def test_cancel_seals_launches_before_closing_continuation(tmp_path, at_cancel):
                     closed_at_spawn.append(bool(database.execute(
                         "SELECT 1 FROM events WHERE event_type = 'step.continuation.cancelled'"
                     ).fetchone()))
-            return Running(*args)
+            return Running(*args, **kwargs)
 
         host._git_workspace, host._route = held_workspace, held_route
         cancelling = None
@@ -206,6 +206,9 @@ def test_cancel_seals_launches_before_closing_continuation(tmp_path, at_cancel):
                     assert closed_at_spawn == [False]
                 release_stop.set()
                 await asyncio.wait_for(cancelling, 15)
+                # The old Worker may exit instead of sending command_resume.
+                # The metadata latch only belongs to that cancelled launch.
+                release_metadata.set()
                 assert old.state == "stopped"
                 events = await SqliteJournal(store.require("a")).snapshot("a")
                 assert any(isinstance(event.payload, StepContinuationCancelled) for event in events)

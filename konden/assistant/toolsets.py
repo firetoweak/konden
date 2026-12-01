@@ -217,6 +217,8 @@ def project_toolset_activations(
             raise ValueError("load_toolset outcome code 无效")
         data = value["data"]
         toolset_id = data["toolset_id"]
+        if toolset_id == "a2a:codex":
+            continue
         revision = data["revision"]
         if (
             type(toolset_id) is not str

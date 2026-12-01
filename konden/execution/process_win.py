@@ -1,6 +1,7 @@
 """Managed raw Windows task process lifetime."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import ctypes as c
 from ctypes import wintypes as w
 import msvcrt
@@ -31,6 +32,8 @@ class Startup(c.Structure):
         ('stdin',w.HANDLE),('stdout',w.HANDLE),('stderr',w.HANDLE)]
 class ProcessInfo(c.Structure):
     _fields_ = [('process',w.HANDLE),('thread',w.HANDLE),('pid',w.DWORD),('tid',w.DWORD)]
+class StartupEx(c.Structure):
+    _fields_ = [('base',Startup),('attributes',c.c_void_p)]
 class BasicLimits(c.Structure):
     _fields_ = [('time1',c.c_longlong),('time2',c.c_longlong),('flags',w.DWORD),('minws',c.c_size_t),('maxws',c.c_size_t),('active',w.DWORD),('affinity',c.c_size_t),('priority',w.DWORD),('scheduling',w.DWORD)]
 class Limits(c.Structure):
@@ -47,9 +50,32 @@ resume_thread = api('ResumeThread',[w.HANDLE],w.DWORD)
 wait_object = api('WaitForSingleObject',[w.HANDLE,w.DWORD],w.DWORD)
 exit_code = api('GetExitCodeProcess',[w.HANDLE,c.POINTER(w.DWORD)],w.BOOL)
 terminate_process = api('TerminateProcess',[w.HANDLE,w.UINT],w.BOOL)
+initialize_attributes = api('InitializeProcThreadAttributeList',[c.c_void_p,w.DWORD,w.DWORD,c.POINTER(c.c_size_t)],w.BOOL)
+update_attribute = api('UpdateProcThreadAttribute',[c.c_void_p,w.DWORD,c.c_size_t,c.c_void_p,c.c_size_t,c.c_void_p,c.c_void_p],w.BOOL)
+delete_attributes = api('DeleteProcThreadAttributeList',[c.c_void_p],None)
+
+
+@contextmanager
+def _stdio_startup(streams):
+    size = c.c_size_t()
+    initialize_attributes(None,1,0,c.byref(size))
+    if not size.value:
+        raise c.WinError(c.get_last_error())
+    attributes = c.create_string_buffer(size.value)
+    checked(initialize_attributes(attributes,1,0,c.byref(size)))
+    try:
+        startup = StartupEx()
+        startup.base.cb,startup.base.flags = c.sizeof(startup),0x100
+        handles = (w.HANDLE*3)(*(msvcrt.get_osfhandle(stream.fileno()) for stream in streams))
+        startup.base.stdin,startup.base.stdout,startup.base.stderr = handles
+        startup.attributes = c.cast(attributes,c.c_void_p)
+        checked(update_attribute(attributes,0,0x20002,handles,c.sizeof(handles),None,None))
+        yield c.cast(c.byref(startup),c.POINTER(Startup))
+    finally:
+        delete_attributes(attributes)
 
 class Running:
-    def __init__(self,argv, cwd, environment, log_dir):
+    def __init__(self,argv, cwd, environment, log_dir, *, stdio=None):
         self.job = checked(create_job(None,None))
         self.info = ProcessInfo()
         self.logs = []
@@ -57,20 +83,20 @@ class Running:
         limits.basic.flags = 0x2000  # KILL_ON_JOB_CLOSE
         try:
             checked(set_job(self.job,9,c.byref(limits),c.sizeof(limits)))
-            for name, mode in [('stdin.bin','rb'),('stdout.bin','wb'),('stderr.bin','wb')]:
-                path = Path(log_dir)/name
-                if mode == 'rb':
-                    path.write_bytes(b'')
-                stream = path.open(mode)
+            if stdio is None:
+                for name, mode in [('stdin.bin','rb'),('stdout.bin','wb'),('stderr.bin','wb')]:
+                    path = Path(log_dir)/name
+                    if mode == 'rb':
+                        path.write_bytes(b'')
+                    self.logs.append(path.open(mode))
+            streams = self.logs if stdio is None else stdio
+            for stream in streams:
                 os.set_inheritable(stream.fileno(),True)
-                self.logs.append(stream)
-            startup = Startup()
-            startup.cb, startup.flags = c.sizeof(startup), 0x100
-            startup.stdin,startup.stdout,startup.stderr = [msvcrt.get_osfhandle(s.fileno()) for s in self.logs]
             env = c.create_unicode_buffer('\0'.join(f'{key}={value}' for key,value in sorted(environment.items(),key=lambda p:p[0].upper()))+'\0\0')
             command = c.create_unicode_buffer(subprocess.list2cmdline([str(a) for a in argv]))
             # No user instruction runs before the process belongs to the Job.
-            checked(create_process(str(argv[0]),command,None,None,True,4|0x400|0x08000000,env,str(cwd),c.byref(startup),c.byref(self.info)))
+            with _stdio_startup(streams) as startup:
+                checked(create_process(str(argv[0]),command,None,None,True,4|0x400|0x08000000|0x80000,env,str(cwd),startup,c.byref(self.info)))
             checked(assign_job(self.job,self.info.process))
             if resume_thread(self.info.thread) == 0xffffffff:
                 raise c.WinError(c.get_last_error())
@@ -78,7 +104,7 @@ class Running:
             self.close()
             raise
         finally:
-            for stream in self.logs:
+            for stream in self.logs if stdio is None else stdio:
                 if not stream.closed:
                     os.set_inheritable(stream.fileno(),False)
 
@@ -116,10 +142,10 @@ class Running:
     def pid(self):
         return self.info.pid
 
-    def poll(self):
+    def poll(self, *, leader_only=False):
         accounting = Accounting()
         checked(query_job(self.job,1,c.byref(accounting),c.sizeof(accounting),None))
-        if accounting.active:
+        if accounting.active and not leader_only:
             return None
         state = wait_object(self.info.process,0)
         if state == 0x102:

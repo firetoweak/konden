@@ -5,7 +5,7 @@ import { Provider } from "react-redux";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 
-import type { AgentRosterEntry, ExternalSessionSummary, GroupSummary, Workspace } from "../src/api/contracts";
+import type { AgentRosterEntry, GroupSummary, Workspace } from "../src/api/contracts";
 import { AgentSidebar } from "../src/features/sessions/AgentSidebar";
 import runtimeReducer, { connected, outputFinal, sessionActivity, viewing } from "../src/realtime/runtimeSlice";
 
@@ -30,7 +30,6 @@ function agent(partial: Partial<AgentRosterEntry> & Pick<AgentRosterEntry, "sess
 
 const queries = vi.hoisted(() => ({
   agents: [] as AgentRosterEntry[],
-  externalSessions: [] as ExternalSessionSummary[],
   inbox: [] as { kind: "control"; label: string; session_id: string }[],
   workspaces: [] as Workspace[],
   deleteWorkspace: vi.fn(() => ({ unwrap: () => Promise.resolve() })),
@@ -38,16 +37,12 @@ const queries = vi.hoisted(() => ({
   createAgent: vi.fn(() => ({ unwrap: () => Promise.resolve(agent({ session_id: "agent-new", name: "konden" })) })),
   groups: [] as GroupSummary[],
   deleteAgent: vi.fn(() => ({ unwrap: () => Promise.resolve() })),
-  deleteExternalSession: vi.fn(() => ({ unwrap: () => Promise.resolve() })),
   dissolveGroup: vi.fn(() => ({ unwrap: () => Promise.resolve() })),
 }));
 vi.mock("../src/api/kondenApi", () => ({
   useDeleteAgentMutation: () => [queries.deleteAgent, { isLoading: false }],
-  useDeleteExternalSessionMutation: () => [queries.deleteExternalSession, { isLoading: false }],
   useDissolveGroupMutation: () => [queries.dissolveGroup, { isLoading: false }],
   useGetAgentsQuery: () => ({ data: queries.agents, isLoading: false }),
-  useGetExternalSessionsQuery: () => ({ data: queries.externalSessions, isLoading: false }),
-  useGetCodexConnectionQuery: () => ({ data: { status: "connected", error: null } }),
   useReconnectCodexMutation: () => [vi.fn(), { isLoading: false }],
   useGetInboxQuery: () => ({ data: queries.inbox, isLoading: false }),
   useGetGroupsQuery: () => ({ data: queries.groups, isLoading: false }),
@@ -109,67 +104,8 @@ it("能力入口直接从侧栏打开，并标记当前页面", () => {
 });
 
 afterEach(() => {
-  cleanup(); queries.inbox = []; queries.externalSessions = []; vi.unstubAllGlobals();
+  cleanup(); queries.inbox = []; vi.unstubAllGlobals();
   Object.keys(window.localStorage).filter((key) => key.startsWith("konden.sidebarGroups")).forEach((key) => window.localStorage.removeItem(key));
-});
-
-it("没有内部 Bot 时仍能找到并打开已接入的外部会话", () => {
-  browserStubs();
-  queries.agents = []; queries.groups = [];
-  const title = "了解 Tabbit CLI 与 Playwright 的关系，以及交互式资源的设计";
-  queries.externalSessions = [{ identity: "1".repeat(32), name: title, active: true, codex_status: "disabled",
-    created_at: "2026-10-25T01:00:00Z", last_activity_at: "2026-10-25T01:00:00Z", peers: [] }];
-  renderSidebar("/");
-  const external = within(screen.getByRole("region", { name: "外部会话" }));
-  const entry = external.getByRole("button", { name: title });
-  expect(entry).toHaveAttribute("title", title);
-  fireEvent.click(entry);
-  expect(screen.getByTestId("current-path")).toHaveTextContent(`/external/${"1".repeat(32)}`);
-  expect(external.getByRole("button", { name: title })).toHaveAttribute("aria-current", "page");
-});
-
-it("侧栏区分收信方式并收起已撤销会话，仍可展开历史", () => {
-  browserStubs();
-  queries.agents = []; queries.groups = [];
-  const common = { created_at: "2026-10-25T01:00:00Z", last_activity_at: "2026-10-25T01:00:00Z", peers: [] };
-  queries.externalSessions = [
-    { ...common, identity: "1".repeat(32), name: "文档讨论", active: true, codex_status: "disabled" },
-    { ...common, identity: "2".repeat(32), name: "验证通信", active: true, codex_status: "failed" },
-    { ...common, identity: "3".repeat(32), name: "过去的讨论", active: false, codex_status: "disabled" },
-  ];
-  renderSidebar("/");
-  const external = within(screen.getByRole("region", { name: "外部会话" }));
-  expect(external.getByText("需主动收信")).toBeVisible();
-  expect(external.getByText("提醒失败")).toBeVisible();
-  expect(external.queryByRole("button", { name: "过去的讨论" })).not.toBeInTheDocument();
-  fireEvent.click(external.getByRole("button", { name: "已撤销会话（1）" }));
-  expect(external.getByRole("button", { name: "过去的讨论" })).toBeVisible();
-  expect(external.getByText("接入已撤销")).toBeVisible();
-});
-
-it("外部会话删除需确认，失败保留弹窗，成功离开当前会话", async () => {
-  browserStubs();
-  queries.agents = []; queries.groups = [];
-  const identity = "1".repeat(32);
-  queries.externalSessions = [{ identity, name: "浏览器工具讨论", active: true, codex_status: "ready",
-    created_at: "2026-10-25T01:00:00Z", last_activity_at: "2026-10-25T01:00:00Z", peers: [] }];
-  queries.deleteExternalSession.mockClear();
-  renderSidebar(`/external/${identity}`);
-  fireEvent.click(screen.getByRole("button", { name: "浏览器工具讨论 操作" }));
-  fireEvent.click(await screen.findByRole("menuitem", { name: "删除外部会话" }));
-  expect(queries.deleteExternalSession).not.toHaveBeenCalled();
-  expect(screen.getByText(/Bot 对话中的已有往来保留/)).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "取消", exact: true }));
-  expect(queries.deleteExternalSession).not.toHaveBeenCalled();
-  fireEvent.contextMenu(screen.getByRole("button", { name: "浏览器工具讨论", exact: true }));
-  fireEvent.click(await screen.findByRole("menuitem", { name: "删除外部会话" }));
-  queries.deleteExternalSession.mockReturnValueOnce({ unwrap: () => Promise.reject("删除失败，请重试。") });
-  fireEvent.click(screen.getByRole("button", { name: "删除外部会话", exact: true }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("删除失败，请重试。");
-  expect(screen.getByTestId("current-path")).toHaveTextContent(`/external/${identity}`);
-  fireEvent.click(screen.getByRole("button", { name: "删除外部会话", exact: true }));
-  await waitFor(() => expect(screen.getByTestId("current-path")).toHaveTextContent(/^\/$/));
-  expect(queries.deleteExternalSession).toHaveBeenLastCalledWith({ connectionId: "connection", identity });
 });
 
 it("删除 Bot 要确认，失败保留弹窗，成功后离开被删除的会话", async () => {
@@ -395,8 +331,6 @@ it("头像栏展开折叠分组中的图标，搜索与右键可用，恢复宽�
   browserStubs();
   queries.agents = [agent({ session_id: "ada", name: "Ada" }), agent({ session_id: "lin", name: "Lin" })];
   queries.groups = [{ favorite: true, last_activity: "2026-10-23T00:00:00Z", group_id: "team", name: "开发群", members: ["Ada", "Lin"] }];
-  queries.externalSessions = [{ identity: "1".repeat(32), name: "外部验证", active: true, codex_status: "disabled",
-    created_at: "2026-10-25T01:00:00Z", last_activity_at: "2026-10-25T01:00:00Z", peers: [] }];
   window.localStorage.setItem("konden.sidebarGroups", JSON.stringify({
     sections: [{ id: "dev", name: "研发", collapsed: true }], assignments: { "agent:ada": "dev" }, ungroupedCollapsed: true,
   }));
@@ -404,7 +338,6 @@ it("头像栏展开折叠分组中的图标，搜索与右键可用，恢复宽�
   expect(screen.getByRole("button", { name: "Ada", exact: true })).toBeVisible();
   expect(screen.getByRole("button", { name: "Lin", exact: true })).toBeVisible();
   expect(screen.getByRole("button", { name: "群聊 开发群", exact: true })).toBeVisible();
-  expect(screen.getByRole("button", { name: "外部验证", exact: true })).toBeVisible();
   fireEvent.keyDown(window, { key: "k", ctrlKey: true });
   const search = await screen.findByRole("textbox", { name: "搜索对话", exact: true });
   await waitFor(() => expect(search).toHaveFocus());

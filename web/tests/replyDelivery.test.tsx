@@ -30,7 +30,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("私信留在原线程，用户能看到正文、原生会话入口和新消息提醒", async () => {
+it("私信留在原线程，用户能看到正文和新消息提醒", async () => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   const NativeRequest = Request;
@@ -39,9 +39,8 @@ it("私信留在原线程，用户能看到正文、原生会话入口和新消�
       super(typeof input === "string" ? new URL(input, "http://localhost") : input, init);
     }
   });
-  const threadId = "12345678-abcd-7123-abcd-123456789abc";
   const view: ConversationView = {
-    session_id: "agent", workspace_id: "workspace", revision: 6,
+    session_id: "agent", workspace_id: "workspace", external_tasks: [], revision: 6,
     compact_count: 0, compact_phase: null, waiting_until: null, work_plan: null, work_plan_updates: [], context_input_tokens: null,
     deleted: false, agent_name: "Atlas",
     session: {
@@ -64,8 +63,6 @@ it("私信留在原线程，用户能看到正文、原生会话入口和新消�
         occurred_at: "2026-10-19T00:01:04Z" },
       { kind: "step", step_id: "s3:tell", output_id: "tell", text: "结论给你", thinking: null,
         occurred_at: "2026-10-19T00:01:05Z", tools: [] },
-      { kind: "step", step_id: "s4:deliver", output_id: "delivery", text: "Codex 工程 Bot · A2A 交付", thinking: null,
-        occurred_at: "2026-10-19T00:01:06Z", tools: [], codex_thread_id: threadId },
     ],
   };
   vi.stubGlobal("fetch", vi.fn(async (request: Request) => {
@@ -91,9 +88,6 @@ it("私信留在原线程，用户能看到正文、原生会话入口和新消�
 
   expect(await screen.findByText("回给人")).toBeInTheDocument();
   expect(screen.getByText("结论给你")).toBeInTheDocument();
-  const desktopLink = screen.getByRole("link", { name: "在 Desktop 打开" });
-  expect(desktopLink).toHaveAttribute("href", `codex://threads/${threadId}`);
-  expect(desktopLink.closest("article")).toHaveTextContent("Codex 工程 Bot · A2A 交付");
   expect(screen.queryByText("这一轮没有文字回复")).not.toBeInTheDocument();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "打开 Lin 的对话" })).not.toBeInTheDocument();

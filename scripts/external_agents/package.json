@@ -1,0 +1,7 @@
+{
+  "name": "konden-external-agents",
+  "private": true,
+  "dependencies": {
+    "@agentclientprotocol/codex-acp": "2.12.1"
+  }
+}

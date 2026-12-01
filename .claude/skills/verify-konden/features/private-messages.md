@@ -40,9 +40,9 @@ Agent 用 `send_message` 按全局名册中同事的名字发私信。参数是 
   - (c) `GET /api/inbox` 出现交流超限提示（`kind: limit`），没有批准按钮；人在发送方会话再发消息后消失，详见 inbox。不能再按「收件箱只有授权和控制提案」判定。
   - (d) 超限的那一次调用之后，对方 journal 的私信条数不增加。
 
-**外部会话协作（MCP）**
+**外部执行**
 
-当前外部会话的接入、持续收发、Web 导航和撤销验收见 [external-conversations.md](external-conversations.md)。独立验证是普通对话中的任务，由验证 Skill 约定方法、版本与证据，不再使用专门的验证通信入口。
+Bot 派单与执行验收见 [external-execution.md](external-execution.md)。下方旧接入记录只保留历史结论。
 
 以下日期记录属于旧版验证专用协议的历史结论，不能作为当前外部会话功能的验证证明。
 
