@@ -2,7 +2,9 @@
 
 ## 维护基线
 
-源码同步提交：`34981acdeb69db2483ffb0f332ef114f318b7813`。首次维护起点：`0162e65ef8f3b7a89e72eb71964dc3821ce7ffd5`。2026-11-29 按[项目验证技能](../../.claude/skills/verify-konden-formal/SKILL.md)复核，结论为 `in sync`。已读 `d746253e`、`f4cb53c4`、`13209aa6`、`7e0093e8`、`d36ff2cf`、`b0a6135d`、`675fe12f`、`0aa7eb3b`、`dc7bdd65`、`5cbfef9f`：外部会话、授权、轨迹、新建与外发状态增加接口，授权事件和绑定删除；未改变追加／Checkpoint 校验、会话缓存版本接纳或记忆当前值所有权。模型与配置未改。
+源码同步提交：`a4b5bc07b1a14f80fcfe7a70f977eb1522bce833`。首次维护起点：`0162e65ef8f3b7a89e72eb71964dc3821ce7ffd5`。2026-12-01 按[项目验证技能](../../.claude/skills/verify-konden-formal/SKILL.md)复核 #332，结论为 `in sync`，范围和负对照见下文。模型与配置未改。
+
+2026-11-29 的维护已读 `d746253e`、`f4cb53c4`、`13209aa6`、`7e0093e8`、`d36ff2cf`、`b0a6135d`、`675fe12f`、`0aa7eb3b`、`dc7bdd65`、`5cbfef9f`：外部会话、授权、轨迹、新建与外发状态增加接口，授权事件和绑定删除；未改变追加／Checkpoint 校验、会话缓存版本接纳或记忆当前值所有权。
 
 原始与恢复后的统一 TLC、`$statechart` 均通过，96,506 个去重状态；超过 500 状态的图预算，没有生成完整状态图，没有缩小范围换图。模型无条件接纳旧响应的变异命中 `MonotonicProjection`；隔离 Web 源码删除同一版本判断，现有 GET／mutation 乱序两条回归都捕获版本从 5 倒退到 2。另将隔离 Journal 的 Checkpoint 位置与指纹核对去掉，真实 SQLite 最小复现捕获后到输入被旧状态抹掉。恢复后 12 项持久化／记忆回归、Checkpoint 丢弃重建复现和上述两条 Web 回归通过。原始记录在任务 `.tools/formal-source-sync/08/`。
 

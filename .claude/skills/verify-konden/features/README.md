@@ -92,7 +92,7 @@ Bot 可不挂项目独立使用；代码任务需显式选择项目。名册以 
 | session-sidebar | [session-sidebar.md](./session-sidebar.md) | 全局 Bot 名册、创建、改名、删除与搜索 | 创建两位独立 Bot，工作、等人和待确认状态可见。改名、删除、搜索与头像未重验。 |
 | colleague-tools | [colleague-tools.md](./colleague-tools.md) | 名册工具、共同和个人记忆、主动检查 | 页面保存个人记忆，真实 list_colleagues 返回同事。共同记忆、冲突与主动检查未重验。 |
 | private-messages | [private-messages.md](./private-messages.md) | `send_message` 送达、同话题入口、交流边界 | 实际双向送达，私聊弹窗可读。样本未证明同话题 reply_to 合并，额度边界未重验。 |
-| external-execution | [external-execution.md](./external-execution.md) | Bot 派单、任务进度、停止续做与操作决定 | #332 替换旧接入；本轮验证结果随交付证据记录。 |
+| external-execution | [external-execution.md](./external-execution.md) | Bot 派单、任务进度、停止续做与操作决定 | 2026-12-01 Windows 真实 Bot 与 Codex 的五轮同任务验证通过，桌面和窄屏取证；其他 Agent 与平台未验。 |
 | land-and-sync | [land-and-sync.md](./land-and-sync.md) | `land_branch`、`sync_branch`、提交与草稿边界 | 真实落地后由另一 Bot 同步并读回提交文件；草稿未落地，人的检出干净。冲突与未知恢复未重验。 |
 | composer-attachments | [composer-attachments.md](./composer-attachments.md) | 附件挂入、发送、图片预览与下载 | 粘贴有效 PNG，草稿预览和放大，失败消息刷新后保留并重试发送。本机选择、识图和实体触屏未重验。 |
 | inbox | [inbox.md](./inbox.md) | Bot 旁提示 → 对应对话处理控制提案、交流超限与无人查看询问 | 两项提案只归属 AuditAda，各自确认／取消后清除。交流超限和无人查看未重验。 |
