@@ -49,16 +49,26 @@ def child_pids():
 def drain_child_processes() -> None:
     """Kill and reap every descendant adopted by this Linux subreaper."""
     deadline = time.monotonic() + 10
-    while children := child_pids():
-        for pid in children:
-            fields = _stat_fields(pid)
-            if fields is not None and fields[0] != "Z":
-                with contextlib.suppress(ProcessLookupError):
-                    os.kill(pid, signal.SIGKILL)
-        for pid in children:
-            with contextlib.suppress(ChildProcessError):
-                os.waitpid(pid, os.WNOHANG)
-        if time.monotonic() > deadline:
+    empty_since = None
+    while True:
+        children = child_pids()
+        now = time.monotonic()
+        if not children:
+            if empty_since is None:
+                empty_since = now
+            elif now - empty_since >= 0.1:
+                return
+        else:
+            empty_since = None
+            for pid in children:
+                fields = _stat_fields(pid)
+                if fields is not None and fields[0] != "Z":
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(pid, signal.SIGKILL)
+            for pid in children:
+                with contextlib.suppress(ChildProcessError):
+                    os.waitpid(pid, os.WNOHANG)
+        if now > deadline:
             raise TimeoutError("child processes did not drain")
         time.sleep(0.01)
 
