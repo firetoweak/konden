@@ -5,6 +5,7 @@ from inspect import isawaitable
 import json
 import os
 from pathlib import Path
+import sys
 from uuid import uuid4
 
 from konden.config import AssistantConfig
@@ -175,6 +176,54 @@ def blocking_tool_config(workspace: Path):
         (workspace / "tool-started").touch()
         while not (workspace / "release-tool").exists():
             await asyncio.sleep(0.02)
+        return {"ok": True, "code": "FILE_READ", "data": "done"}
+
+    async def assembly(*args, **kwargs):
+        result = await build(*args, **kwargs)
+        binding = _with_tool_progress(
+            {"read_file": ToolBinding(read)},
+            kwargs["tool_progress_sink"],
+        )["read_file"]
+        result.runtime.bind_tool("read_file", binding)
+        return result
+
+    worker.build_assistant_assembly = assembly
+    return config_for(workspace)
+
+
+def worker_child_config(workspace: Path):
+    """Keep a real Worker child alive so Host death must reclaim its process tree."""
+    from konden.assistant.assembly import _with_tool_progress
+    from konden.assistant.host import worker
+    from konden.runtime import ToolBinding
+
+    build = worker.build_assistant_assembly
+
+    async def read(context, arguments):
+        detached = (
+            "import os,time;from pathlib import Path;"
+            "Path('worker-detached-child-pid').write_text(str(os.getpid()));"
+            "time.sleep(120)"
+        )
+        code = (
+            "import os,subprocess,sys,time;from pathlib import Path;"
+            "Path('worker-child-pid').write_text(str(os.getpid()));"
+            f"subprocess.Popen([sys.executable,'-c',{detached!r}],"
+            "start_new_session=sys.platform=='linux');"
+            "time.sleep(120)"
+        )
+        process = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-c",
+            code,
+            cwd=workspace,
+        )
+        try:
+            await process.wait()
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
         return {"ok": True, "code": "FILE_READ", "data": "done"}
 
     async def assembly(*args, **kwargs):

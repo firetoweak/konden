@@ -29,13 +29,13 @@ def _stat_fields(pid: int):
     return fields
 
 
-def _enable_subreaper():
+def enable_subreaper():
     if _libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
         err = ctypes.get_errno()
         raise OSError(err, os.strerror(err), "PR_SET_CHILD_SUBREAPER")
 
 
-def _child_pids():
+def child_pids():
     found = []
     for thread in os.scandir("/proc/self/task"):
         try:
@@ -46,13 +46,30 @@ def _child_pids():
     return found
 
 
+def drain_child_processes() -> None:
+    """Kill and reap every descendant adopted by this Linux subreaper."""
+    deadline = time.monotonic() + 10
+    while children := child_pids():
+        for pid in children:
+            fields = _stat_fields(pid)
+            if fields is not None and fields[0] != "Z":
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
+        for pid in children:
+            with contextlib.suppress(ChildProcessError):
+                os.waitpid(pid, os.WNOHANG)
+        if time.monotonic() > deadline:
+            raise TimeoutError("child processes did not drain")
+        time.sleep(0.01)
+
+
 class Running:
     """Own the caller's children; process_owner isolates one task per process."""
     def __init__(self, argv, cwd, environment, log_dir):
         self.logs = []
         self.process = None
-        _enable_subreaper()
-        self._protected = set(_child_pids())
+        enable_subreaper()
+        self._protected = set(child_pids())
         log_dir = Path(log_dir)
         stdin = (log_dir / "stdin.bin").open("wb+")
         stdin.truncate(0)
@@ -107,7 +124,7 @@ class Running:
         if self.process is None:
             return []
         live = []
-        for pid in _child_pids():
+        for pid in child_pids():
             if pid in self._protected or pid == self.process.pid:
                 continue
             fields = _stat_fields(pid)
@@ -123,7 +140,7 @@ class Running:
     def _reap_zombies(self):
         if self.process is None:
             return
-        for pid in _child_pids():
+        for pid in child_pids():
             if pid in self._protected or pid == self.process.pid:
                 continue
             fields = _stat_fields(pid)
@@ -184,7 +201,7 @@ class Running:
         # Once the leader is a zombie, every remaining descendant has a direct
         # ancestor owned by this subreaper. Read the kernel's child list instead
         # of a /proc-wide census that can miss a newly reparented descendant.
-        if not leader_only and any(pid != self.process.pid and pid not in self._protected for pid in _child_pids()):
+        if not leader_only and any(pid != self.process.pid and pid not in self._protected for pid in child_pids()):
             return None
         status = os.waitid(os.P_PID, self.process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
         if status is None:

@@ -3,7 +3,8 @@ from copy import deepcopy
 import logging
 import os
 from pathlib import Path
-import subprocess
+import shutil
+from tempfile import TemporaryDirectory
 from urllib.parse import unquote
 
 import uvicorn
@@ -11,6 +12,7 @@ import uvicorn
 from konden.assistant.host.process_env import host_process_environment
 from konden.channels.web import create_web_app
 from konden.channels.web.chatgpt_authorization import CALLBACK_PATH
+from konden.execution.owned_process import start_owned_process
 
 STATIC_DIR = Path(__file__).resolve().parent / "web" / "dist"
 
@@ -68,18 +70,23 @@ def main(argv: list[str] | None = None) -> None:
     log_config["handlers"]["access"]["filters"] = ["requests"]
 
     frontend = None
+    frontend_logs = None
     if args.dev:
         if os.name == "nt":
             logging.getLogger("uvicorn.error").warning(
                 "Windows 开发模式：前端自动更新；修改 Python 后请重启此命令。"
             )
         web = Path(__file__).parent / "web"
-        frontend = subprocess.Popen(
-            ["node", web / "node_modules" / "vite" / "bin" / "vite.js"],
-            cwd=web,
-            env=host_process_environment(),
-            # Uvicorn uses Ctrl+C for reloads on Windows; Vite must survive them.
-            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+        environment = host_process_environment()
+        node = shutil.which("node", path=environment.get("PATH"))
+        if node is None:
+            raise FileNotFoundError("node")
+        frontend_logs = TemporaryDirectory(prefix="konden-vite-")
+        frontend = start_owned_process(
+            [node, web / "node_modules" / "vite" / "bin" / "vite.js"],
+            web,
+            environment,
+            Path(frontend_logs.name),
         )
 
     try:
@@ -93,9 +100,10 @@ def main(argv: list[str] | None = None) -> None:
             timeout_graceful_shutdown=1,
         )
     finally:
-        if frontend is not None and frontend.poll() is None:
-            frontend.terminate()
-            frontend.wait()
+        if frontend is not None:
+            frontend.close()
+        if frontend_logs is not None:
+            frontend_logs.cleanup()
 
 
 if __name__ == "__main__":

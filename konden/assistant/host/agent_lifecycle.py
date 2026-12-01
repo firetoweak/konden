@@ -5,6 +5,7 @@ import asyncio
 
 from konden.assistant.agents import AgentDeleted, fact_arguments
 from konden.assistant.host.agent_roster import AgentNotFound
+from konden.assistant.host.spawn import terminate_worker
 from konden.assistant.subagent.subagent import project_delegate_intents
 from konden.runtime import AgentRuntime, SqliteJournal
 
@@ -36,7 +37,7 @@ class AgentLifecycle:
             if worker is not None:
                 worker.intentionally_stopped = True
                 if not worker.exited.is_set() and worker.process.is_alive():
-                    worker.process.terminate()
+                    terminate_worker(worker.process)
             if worker is not None:
                 await worker.exited.wait()
             # IPC handlers have settled, including any command spawn already in progress.

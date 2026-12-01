@@ -8,12 +8,12 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 import time
 from typing import Literal, NoReturn
 
 from konden.config import write_json
+from konden.execution.owned_process import start_owned_process
 
 AUTHOR_EMAIL = "bot@konden.local"
 
@@ -43,12 +43,6 @@ class Git:
 
     def run(self, root: Path, *arguments: str, accepted: tuple[int, ...] = (0,),
             environment: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[bytes]:
-        if sys.platform == "win32":
-            from konden.execution.process_win import Running
-        elif sys.platform in {"linux", "darwin"}:
-            from konden.execution.process_owner import Running
-        else:
-            raise RuntimeError("Owned Git processes require Windows, Linux or macOS")
         env = self.environment if environment is None else {**self.environment, **environment}
         executable = shutil.which("git", path=env.get("PATH"))
         if executable is None:
@@ -58,7 +52,7 @@ class Git:
         # The same process owner as commands, without command/background semantics.
         # Keep exact bytes: Git's NUL-delimited output must not pass through text capture.
         with TemporaryDirectory(prefix="konden-git-") as directory:
-            running = Running(argv, root, env, directory)
+            running = start_owned_process(argv, root, env, Path(directory))
             try:
                 while (code := running.poll()) is None:
                     time.sleep(.01)

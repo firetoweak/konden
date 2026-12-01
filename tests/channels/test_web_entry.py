@@ -60,21 +60,22 @@ def test_sigterm_shutdown_of_an_open_sse_has_no_cancelled_error_traceback(caplog
 class WebEntryTests(unittest.TestCase):
     @patch("web_chat.host_process_environment", return_value={"PATH": "/application/tools"})
     @patch("web_chat.uvicorn.run")
-    @patch("web_chat.subprocess.Popen")
-    def test_dev_starts_and_stops_vite(self, popen, run, product_environment):
+    def test_dev_starts_and_stops_vite(self, run, product_environment):
         frontend = Mock()
-        frontend.poll.return_value = None
-        popen.return_value = frontend
-
-        web_chat.main(["--dev"])
+        logs = Mock()
+        logs.name = "/tmp/vite-logs"
+        with patch("web_chat.start_owned_process", return_value=frontend) as start, \
+             patch("web_chat.TemporaryDirectory", return_value=logs), \
+             patch("web_chat.shutil.which", return_value="/application/tools/node") as which:
+            web_chat.main(["--dev"])
 
         web = Path(web_chat.__file__).parent / "web"
-        popen.assert_called_once_with(
-            ["node", web / "node_modules" / "vite" / "bin" / "vite.js"],
-            cwd=web,
-            env={"PATH": "/application/tools"},
-            creationflags=(web_chat.subprocess.CREATE_NEW_PROCESS_GROUP
-                           if web_chat.os.name == "nt" else 0),
+        which.assert_called_once_with("node", path="/application/tools")
+        start.assert_called_once_with(
+            ["/application/tools/node", web / "node_modules" / "vite" / "bin" / "vite.js"],
+            web,
+            {"PATH": "/application/tools"},
+            Path("/tmp/vite-logs"),
         )
         run.assert_called_once()
         if web_chat.os.name != "nt":
@@ -84,5 +85,5 @@ class WebEntryTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["host"], "127.0.0.1")
         self.assertEqual(run.call_args.kwargs["port"], 8765)
         self.assertEqual(run.call_args.kwargs["reload"], web_chat.os.name != "nt")
-        frontend.terminate.assert_called_once_with()
-        frontend.wait.assert_called_once_with()
+        frontend.close.assert_called_once_with()
+        logs.cleanup.assert_called_once_with()

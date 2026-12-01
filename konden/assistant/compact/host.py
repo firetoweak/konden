@@ -16,6 +16,7 @@ from konden.assistant.compact.core import (
     window_preamble,
 )
 from konden.assistant.compact.store import CompactStore
+from konden.assistant.host.spawn import terminate_worker
 from konden.assistant.subagent.subagent import project_parent, project_returned
 from konden.assistant.workspaces import bound_directory, bound_workspace_id
 from konden.runtime import SqliteJournal
@@ -62,7 +63,7 @@ class CompactHost:
                 self.host.intentionally_stopped.add(job["reader"])
                 worker.intentionally_stopped = True
                 if worker.process.is_alive():
-                    worker.process.terminate()
+                    terminate_worker(worker.process)
 
     async def retire(self, source):
         async with self.lock(source):
@@ -85,7 +86,7 @@ class CompactHost:
                 worker.intentionally_stopped = True
                 self.host.intentionally_stopped.add(job["reader"])
                 if not worker.exited.is_set() and worker.process.is_alive():
-                    worker.process.terminate()
+                    terminate_worker(worker.process)
                 await worker.exited.wait()
                 if worker.failure is not None:
                     raise worker.failure
