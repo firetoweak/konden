@@ -17,6 +17,7 @@ from konden.assistant.host.llm_port import WorkerLlmPort
 from konden.assistant.host.spawn import (
     enter_worker_process_group,
     exit_worker_tree_with_parent,
+    reclaim_worker_tree,
 )
 from konden.assistant.subagent.subagent import (
     project_parent,
@@ -304,3 +305,4 @@ def worker_main(connection, session_id, path, config_factory, home_root, admitte
         raise
     finally:
         connection.close()
+        reclaim_worker_tree()

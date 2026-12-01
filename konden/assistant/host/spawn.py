@@ -6,8 +6,11 @@ from contextlib import contextmanager
 import os
 import signal
 import sys
+import threading
 
 from konden.assistant.host.process_env import install_host_environment
+
+_worker_tree_lock = threading.Lock()
 
 
 def enter_worker_process_group() -> None:
@@ -36,14 +39,22 @@ def terminate_worker(process) -> None:
             process.terminate()
 
 
+def reclaim_worker_tree() -> None:
+    """Serialize Linux descendant cleanup across both Worker exit paths."""
+    if sys.platform != "linux":
+        return
+    from konden.execution.process_posix import drain_child_processes
+
+    with _worker_tree_lock:
+        drain_child_processes()
+
+
 def exit_worker_tree_with_parent(parent) -> None:
     parent.join()
     if os.name == "nt":
         os._exit(1)
     if sys.platform == "linux":
-        from konden.execution.process_posix import drain_child_processes
-
-        drain_child_processes()
+        reclaim_worker_tree()
         os._exit(1)
     os.killpg(os.getpgrp(), signal.SIGKILL)
     os._exit(1)
