@@ -40,11 +40,11 @@ from konden.assistant.file_attachments import is_file_attachment_id
 from konden.assistant.model_trace import MODEL_RESPONSE_REJECTED
 from konden.assistant.retired_facts import FACTS as RETIRED_FACTS
 from konden.assistant.subagent.subagent import INSTRUCTION_FACT, REPLY_FACT, TASK_FACT
-from konden.events.ingress import EVENT_FACT
 from konden.assistant.work_plan import WORK_PLAN_CONTEXT, render_work_plan
 from konden.assistant.workspaces import SESSION_DIRECTORY_FACT, SESSION_WORKSPACE_FACT
 from konden.automation.once import TIME_REACHED
 from konden.automation.routines import ROUTINE_DUE
+from konden.events.ingress import EVENT_FACT
 from konden.runtime.events import (
     DomainFactCommitted,
     Event,

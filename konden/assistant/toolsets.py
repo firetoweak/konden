@@ -249,6 +249,7 @@ class ToolSurface:
         providers: Sequence[ToolsetProvider] = (),
         base_schemas: Sequence[dict[str, object]] = (),
         reserved_names: Sequence[str] = (),
+        toolset_owners: Mapping[str, str] | None = None,
         gateway: ArtifactGateway | None = None,
         settings: ModelContextSettings | None = None,
         decorate_bindings: Callable[[dict[str, ToolBinding]], dict[str, ToolBinding]] | None = None,
@@ -264,7 +265,7 @@ class ToolSurface:
         self._runtime: AgentRuntime | None = None
         self._catalogs: dict[str, tuple[ToolsetDescriptor, ...]] = {}
         self._loaded: dict[str, dict[str, _LoadedSet]] = {}
-        self._tool_owners: dict[str, str] = {}
+        self._tool_owners: dict[str, str] = dict(toolset_owners or {})
 
     def attach(self, runtime: AgentRuntime) -> None:
         self._runtime = runtime

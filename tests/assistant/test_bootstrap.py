@@ -36,7 +36,9 @@ def test_overdue_clock_waits_for_startup_recovery(tmp_path, monkeypatch):
 
         monkeypatch.setattr(bootstrap.HostSupervisor, "resume_unfinished_sessions", recover)
         monkeypatch.setattr(bootstrap.HostSupervisor, "request", receive)
-        async with bootstrap.bootstrap_assistant(lambda *_: None, app_config=AppConfig(None, ())):
-            await asyncio.wait_for(delivered.wait(), 5)
+        # Startup and shutdown must both finish, including every background event source.
+        async with asyncio.timeout(5):
+            async with bootstrap.bootstrap_assistant(lambda *_: None, app_config=AppConfig(None, ())):
+                await delivered.wait()
 
     asyncio.run(check())

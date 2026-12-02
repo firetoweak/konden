@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from dataclasses import dataclass
 import hashlib
 import json
@@ -121,10 +122,8 @@ class EventIngress:
         while True:
             await self.poll_once()
             self.changed.clear()
-            try:
+            with suppress(TimeoutError):
                 await asyncio.wait_for(self.changed.wait(), timeout=self.interval)
-            except TimeoutError:
-                pass
 
     async def poll_once(self) -> None:
         keys = {json.dumps(subscription["key"]) for subscription in self.state["subscriptions"].values()
@@ -185,7 +184,7 @@ class EventIngress:
         for bot, options in by_bot.items():
             if bot == echo_bot:
                 continue
-            specificity, session_id, route, extra = max(options, key=lambda option: option[0])
+            _specificity, session_id, route, extra = max(options, key=lambda option: option[0])
             await self.deliver(session_id, {
                 "fact_type": EVENT_FACT,
                 "data": {"route": route, **(extra or {}), **change},

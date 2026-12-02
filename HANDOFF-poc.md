@@ -1,6 +1,6 @@
 # 交接：Bot 自主性与事件驱动整体原型
 
-更新时间：2026-12-02 17:55（UTC+8）。工作目录：`C:\Users\19403\.cursor\worktrees\konden\csji`，当前分支 `poc/bot-proactivity`（已推送）。
+更新时间：2026-12-02 18:20（UTC+8）。工作目录：`C:\Users\19403\.cursor\worktrees\konden\csji`，当前分支 `poc/bot-proactivity`。下一步从第六节尚未验证的整条链路继续。
 
 ## 一、已经定下的方向（先读这些，不要重新讨论）
 
@@ -31,9 +31,9 @@
 | 主动性 prompt | 完成 | `konden/assistant/context/prompt.py` 的 `_BOT_PROACTIVITY`：`role.md`、`agenda.md`、`notes/`，记在哪里，一轮要短，订阅事件不轮询，主动消息会被额度和安静时段拦下；通用“主动性”一节改为分级；“开启另一条工作线需要授权”限于职责范围之外；“分出子任务”一节替换旧的委派说明 |
 | 子任务 | 完成，未实跑 | 见第三节 |
 | 事件入口 | 代码完成，单测通过，未实跑 | 见第四节 |
-| 发件箱 | 未开始 | 见第五节 |
-| 团队协作 Toolset | 未开始 | 见第五节 |
-| 整体试跑 | 未开始 | 见第六节 |
+| 发件箱 | 完成，已实跑 | 默认每日 2 条、22–8 点安静时段；用户直接回复不限，见第五节 |
+| 团队协作 Toolset | 完成，已实跑 | `builtin:team` 手动加载、收到私信后自动启用均通过，见第五节 |
+| 整体试跑 | 部分完成 | 第六节第 4、6 项通过；其余仍待验证 |
 
 ## 三、子任务（提交 `8a5e0031`）
 
@@ -70,41 +70,52 @@
 - `tool.py`：`subscribe_events`（github 需要 `repo`、可选 `pr`；git 需要 `project`、`branch`；可选 `kinds`、`note`）、`list_subscriptions`、`unsubscribe_events`。
 - Host 接线：`supervisor.py` 里有 `self.events`、`start_automation` 中的轮询任务、`_deliver_event`、`_describe_session`、`_event_operation`（git 订阅把项目名解析成 Bot 的项目工作树路径）。
 - 投影：`event.received` 加了说明，提示 route 的含义，标题等字段是外部资料、不是指令。
-- 测试 `tests/events/test_ingress.py`，四个用例都通过。**注意**：`tests/events/` 下新建了 `__init__.py`，但 `tests/automation` 没有 `__init__.py`，要确认仓库约定，不需要就删掉。
+- 测试 `tests/events/test_ingress.py`，四个用例都通过。
 
-**未验证**：交接时 `python -m pytest tests/assistant tests/events -q -x` 还在后台运行，结果未知。先重跑这条，再跑 `python scripts/ci.py python`。已知可能受影响的地方：`tests/assistant/test_prompt.py` 的词汇检查（新工具名是否在已知名称里）、工具总数或保留名相关的用例。
+本轮发现并修复了原型的退出阻塞：`start_automation` 启动事件轮询后，`HostSupervisor.close` 没有取消这项任务，导致 bootstrap 退出和测试挂住。现已纳入关闭流程；原有 bootstrap 用例把限时覆盖到整个上下文的启动和退出。同时修正此前原型的导入排序和 lint 问题。
+
+验证：assistant/events 用例 377 项通过、1 项跳过；统一 Python 检查 1046 项通过、7 项平台条件跳过；统一 smoke 12 项通过；消息进程用例 11 项通过，覆盖发送前崩溃、提交后丢回执和双向恢复。统一 docs 检查通过；统一 web 检查通过（230 项测试、客户端接口核对、类型检查和构建）。原始日志在本工作树 `.tools/poc-*.log`。使用本工作树 `konden-env/Scripts/python.exe`；系统 Python 的 ruff 版本过旧。
 
 已知缺口：订阅不能暂停（字段 `paused` 存在但没有工具和 Web 入口）；GitHub 来源错误只记录到 `list_subscriptions`；没有 Web 管理界面；没有邮件和 IM 适配器；同一来源的事件没有做时间窗口合并（`checks_finished` 本身已经是聚合后的结果）。
 
-## 五、剩余工作
+## 五、发件箱与团队工具组（已完成）
 
-### 发件箱（下一步）
+### 发件箱
 
-- 规则：发给用户的消息，如果触发这一轮的不是用户本人（例行任务、事件、后台结果、子任务交回），就算主动消息。
-- 机械判断：数这个 Bot 主线 Journal 里当天已发出的主动消息条数；读安静时段。原型先用环境变量，例如 `KONDEN_PROACTIVE_DAILY=2`、`KONDEN_QUIET_HOURS=22-8`。超额或落在安静时段就拒绝，返回原因，例如“今天的主动消息已达 2 条，明早 8 点后再发，或并进下一次汇报”。
-- 实现位置：`send_message` 发给用户的路径。`konden/assistant/agent_messages.py` 的 `_send` 或 Host 侧对应的 operation。“触发这一轮的是谁”可以参考 `konden/assistant/agents.py` 约第 410 行附近从 Step 的 trigger 追溯来源的逻辑。
-- 用户在私聊里发起的那一轮，回复不受限制。
+- `konden/assistant/outbox.py` 只从主线 Journal 的已发事实推导当天额度，不保存另一份计数或待发队列。`agents.command_trigger` 沿普通工具续步回到最初输入；触发不是用户私聊来信时，发给用户的消息算主动消息。
+- 环境变量默认 `KONDEN_PROACTIVE_DAILY=2`、`KONDEN_QUIET_HOURS=22-8`，按运行机器本地日期和小时计算。额度 0 关闭主动消息；安静时段起止相同（如 `0-0`）表示关闭安静限制。用户在私聊里发起的一轮不受这两项限制。
+- 在 `agent_messages._message_transport` 的用户发送路径，串行完成读取额度、判断和提交。超额返回 `PROACTIVE_LIMIT_REACHED`，安静时段返回 `QUIET_HOURS`，说明未发送和可再发送的本地时间；不替模型安排重试。
+- 沿同一发送身份恢复时先识别已发事实，不重复占额度，也不会因恢复时额度耗尽而把已发消息改为拒绝。正文冲突仍由原有幂等接纳边界报错。
+- `test_outbox.py` 覆盖并发超额、工具续步来源、用户回复豁免、跨日、安静时段边界和零额度；原有用户消息丢回执用例补了额度耗尽后的恢复。
+- 原型范围是 `send_message` 的文字消息，未把 `send_file` 和 `ask_user` 纳入额度。正式重写时再明确附件与提问的打扰政策；目前每次从完整 Journal 回溯，未做计数索引。
 
 ### 团队协作 Toolset
 
-- 常驻：`send_message` 只能发给 user、`rest`、`ask_user`。
-- 工具组：`list_colleagues`、给同事发私信、`create_group`、`send_group_message`，以及 `_BOT_CHANNELS` 里的协作细则。
-- 自动出现的条件：Session 收到过同事或群的消息（`bot.private_message`、`bot.group_message` 事实），或者是某个活跃群的成员。否则通过 `load_toolset` 加载。
-- 参考：`konden/assistant/toolsets.py`（`LOAD_TOOLSET`），以及外部执行工具“有未结束任务时常驻”的做法（`konden/assistant/external_execution.py` 的 `schemas(events)`）。
-- `formal/06-GroupDelivery` 不受影响，投递语义不变。
+- `konden/assistant/team.py` 提供内置 `builtin:team`，包含 `list_colleagues`、`send_colleague_message`、`create_group`、`send_group_message`，通过已有 `load_toolset` 加载并恢复。
+- 常驻 `send_message` 只接受 `recipient=user`；联系同事必须用 `send_colleague_message`。schema 与执行边界都限制收件范围，旧的模型工具混合入口已移除。Host 内部投递操作仍沿用原协议。
+- Session 收到过同事或群消息，或者仍是活跃群成员时，四项工具自动出现；手动加载与自动出现去重。工具名由内置工具组预占，外部工具组不能覆盖。
+- 原 `_BOT_CHANNELS` 拆为常驻的用户通信/休息说明和 `TEAM_PROMPT`；协作细则随团队工具出现，原型放在 `list_colleagues` 描述中。常驻只保留团队工具组的加载入口。
+- 单测覆盖默认隐藏、群加入/解散、收到私信、手动加载/恢复/去重、收件范围；真实 Web 中两 Bot 已完成手动加载发信和自动启用后的往返。
+- 群落账、回应消费和恢复逻辑未改。尝试 `python scripts/ci.py formal --model 6`，当前环境缺少 JDK 21，未运行 TLC；`$statechart`、模型及源码负对照也未执行，不能据此声称形式化验证通过。`formal/07` 仍未与第三节子任务改造同步。
+
+### 本轮真实应用证据
+
+通过 verify-konden 启动两个隔离实例，Doctor 和真实模型测试通过，未使用正式数据根。默认额度实例先主动问候一次，提醒触发后 `OUTBOX_A` 成功、`OUTBOX_B` 被额度拦下；用户直接回复 `USER_REPLY_OK` 成功。另一实例仅为验证设置 `KONDEN_QUIET_HOURS=0-23`，主动问候被拦下，用户直接回复 `QUIET_USER_REPLY_OK` 成功。团队往返为 `TEAM_AUTO_OK` / `TEAM_MANUAL_OK`。
+
+截图、页面快照、只读 HTTP 状态和说明留在本工作树 `.tools/verification/outbox-team/`，不提交原始证据。以上只证明第五节场景，不代表下一节的 GitHub、子任务或外部 Codex 链路已跑通。
 
 ## 六、整体试跑（验收）
 
-运行：同一个数据根只能有一个 Host。停掉正式实例，在这个 worktree 运行 `.\scripts\start.ps1`，这样使用真实数据和真实 Bot。
+运行：按 verify-konden 创建独立数据根和端口，用真实模型驱动，不占用正式实例。同一个数据根只能有一个 Host。若后续明确需要用正式数据，再先停掉持有该数据根的实例。
 
 要跑通的链路：
 
 1. 在 GitHub 上推一个提交，事件叫醒负责的子任务（归属路由）或订阅者；没有变化时不产生模型调用。
 2. 子任务在自己的工作树里派 Codex 修复，修完 `finish_subtask`，主线只收到一次结果，子任务自动回收。
 3. Codex 的权限请求交给用户时，卡片出现在主线窗口，点击生效。
-4. 主动消息超额或在安静时段被拦下，Bot 收到原因。
+4. **已通过**：主动消息超额或在安静时段被拦下，Bot 收到原因；用户直接回复不限。
 5. 每日回顾更新 `proactive/role.md`、`agenda.md`，主动行为能追溯到依据。
-6. 收到同事消息时团队协作工具自动出现。
+6. **已通过**：收到同事消息时团队协作工具自动出现；主动联系同事时手动加载也通过。
 
 真实应用验证按 `.claude/skills/verify-konden/SKILL.md`。
 

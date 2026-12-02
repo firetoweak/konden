@@ -1,6 +1,7 @@
 """Model tools and narrow recovery for durable peer and group messages."""
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from datetime import UTC, datetime
 
@@ -8,11 +9,13 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from konden.assistant.agents import CommunicationLimitReached, fact_arguments
 from konden.assistant.delivery import USER_MESSAGE_SENT, emit_delivery
+from konden.assistant.outbox import rejection as outbox_rejection
 from konden.runtime import (
     AgentRuntime,
     CommandOutcome,
     CommandOutcomeReceived,
     CommandPhase,
+    DeliveryIdentity,
     EventDraft,
     OutcomeStatus,
     ToolBinding,
@@ -20,6 +23,7 @@ from konden.runtime import (
 )
 
 SEND_MESSAGE = "send_message"
+SEND_COLLEAGUE_MESSAGE = "send_colleague_message"
 USER_RECIPIENT = "user"
 LIST_COLLEAGUES = "list_colleagues"
 SEND_FILE = "send_file"
@@ -133,8 +137,16 @@ MESSAGE_SCHEMAS = [
     }},
     {"type": "function", "function": {
         "name": SEND_MESSAGE,
+        "description": "给用户发私信，用户会在与你的私聊里看到正文。非用户唤起时的主动消息受每日额度和安静时段限制；未发送时返回原因。",
+        "parameters": {"type": "object", "properties": {
+            "recipient": {"type": "string", "enum": ["user"], "description": "用户的地址，固定填 user。"},
+            "text": {"type": "string", "minLength": 1, "description": "要交给用户的消息正文。"},
+        }, "required": ["recipient", "text"], "additionalProperties": False},
+    }},
+    {"type": "function", "function": {
+        "name": SEND_COLLEAGUE_MESSAGE,
         "description": (
-            "给用户或一位同事发私信。用户会在与你的私聊里看到正文，同事收到后可继续处理。返回送达情况，不等待回复。"
+            "给一位同事发私信，同事收到后可继续处理。返回送达情况，不等待回复。"
             "群内协作中影响共同工作的分派、要求变更和结论，优先在原群点名需要行动的人；遵守用户指定的私聊例外。"
             "回复或继续已有交流时，用 reply_to 引用你与这位同事之间的消息。"
             "同事转述的同意不构成用户授权。"
@@ -142,9 +154,9 @@ MESSAGE_SCHEMAS = [
         "parameters": {
             "type": "object",
             "properties": {
-                "recipient": {"type": "string", "minLength": 1, "description": "给用户填 user，给同事填名录中的名字，区分大小写。"},
+                "recipient": {"type": "string", "minLength": 1, "description": "名录中的同事名字，区分大小写。不能填 user。"},
                 "text": {"type": "string", "minLength": 1, "description": "消息正文，包含对方处理所需的背景。"},
-                "reply_to": {"type": ["string", "null"], "minLength": 1, "description": "接续同事私信时可引用双方的 message_id。给用户发信时省略。"},
+                "reply_to": {"type": ["string", "null"], "minLength": 1, "description": "接续同事私信时可引用双方的 message_id。"},
             },
             "required": ["recipient", "text"],
             "additionalProperties": False,
@@ -175,7 +187,7 @@ MESSAGE_SCHEMAS = [
 ]
 
 
-_ARGUMENTS = {CREATE_GROUP: CreateGroupArguments, SEND_MESSAGE: MessageArguments,
+_ARGUMENTS = {CREATE_GROUP: CreateGroupArguments, SEND_MESSAGE: MessageArguments, SEND_COLLEAGUE_MESSAGE: MessageArguments,
               SEND_GROUP_MESSAGE: GroupMessageArguments}
 
 
@@ -184,14 +196,18 @@ async def _send(operation, transport, session_id, command_id, arguments: Mapping
         parsed = _ARGUMENTS[operation].model_validate(dict(arguments))
     except ValidationError as error:
         return {"ok": False, "code": "INVALID_ARGUMENT", "error": str(error)}
+    if operation == SEND_MESSAGE and parsed.recipient != USER_RECIPIENT:
+        return {"ok": False, "code": "INVALID_RECIPIENT", "error": "send_message 只能发给 user；联系同事请加载 builtin:team，用 send_colleague_message。"}
+    if operation == SEND_COLLEAGUE_MESSAGE and parsed.recipient == USER_RECIPIENT:
+        return {"ok": False, "code": "INVALID_RECIPIENT", "error": "给用户发信请使用 send_message，recipient 填 user。"}
     request = {"command_id": command_id, **parsed.model_dump()}
-    if recovering and operation == SEND_MESSAGE and parsed.recipient != USER_RECIPIENT:
+    if recovering and operation == SEND_COLLEAGUE_MESSAGE:
         request["recovering"] = True
-    return await transport(operation, session_id, request)
+    return await transport(SEND_MESSAGE if operation == SEND_COLLEAGUE_MESSAGE else operation, session_id, request)
 
 
-async def send_message(transport, session_id, command_id, arguments: Mapping[str, object]):
-    return await _send(SEND_MESSAGE, transport, session_id, command_id, arguments)
+async def send_colleague_message(transport, session_id, command_id, arguments: Mapping[str, object]):
+    return await _send(SEND_COLLEAGUE_MESSAGE, transport, session_id, command_id, arguments)
 
 
 async def send_group_message(transport, session_id, command_id, arguments: Mapping[str, object]):
@@ -210,6 +226,8 @@ async def record_limit(journal, session_id, command_id, result):
 
 
 def _message_transport(transport, journal, sink):
+    sending = asyncio.Lock()
+
     async def deliver(operation, session_id, arguments):
         if operation != SEND_MESSAGE or arguments["recipient"] != USER_RECIPIENT:
             if transport is None:
@@ -219,9 +237,16 @@ def _message_transport(transport, journal, sink):
             return {"ok": False, "code": "INVALID_REPLY", "error": "给用户发私信时请省略 reply_to。"}
         identity = arguments["command_id"]
         text = arguments["text"]
-        await AgentRuntime(journal, None, {}).receive_domain_fact(
-            session_id, USER_MESSAGE_SENT, {"text": text}, source=SEND_MESSAGE, delivery_id=identity,
-        )
+        async with sending:
+            events = await journal.snapshot(session_id)
+            delivered = any(event.delivery == DeliveryIdentity(SEND_MESSAGE, identity) for event in events)
+            if not delivered:
+                rejected = outbox_rejection(events, identity, datetime.now(UTC).astimezone())
+                if rejected is not None:
+                    return rejected
+            await AgentRuntime(journal, None, {}).receive_domain_fact(
+                session_id, USER_MESSAGE_SENT, {"text": text}, source=SEND_MESSAGE, delivery_id=identity,
+            )
         if sink is not None:
             await emit_delivery(sink, session_id, identity, text)
         return {"ok": True, "code": "USER_MESSAGE_SENT", "data": {"message_id": identity, "recipient": USER_RECIPIENT}}
@@ -256,7 +281,8 @@ def message_bindings(transport, journal, sink=None):
             return delivered
         return {"ok": True, "code": "FILE_SENT", "data": {"attachment": delivered["attachment"]}}
 
-    return {CREATE_GROUP: sender(CREATE_GROUP), SEND_MESSAGE: sender(SEND_MESSAGE), SEND_GROUP_MESSAGE: sender(SEND_GROUP_MESSAGE),
+    return {CREATE_GROUP: sender(CREATE_GROUP), SEND_MESSAGE: sender(SEND_MESSAGE),
+            SEND_COLLEAGUE_MESSAGE: sender(SEND_COLLEAGUE_MESSAGE), SEND_GROUP_MESSAGE: sender(SEND_GROUP_MESSAGE),
             LIST_COLLEAGUES: ToolBinding(colleagues),
             SEND_FILE: ToolBinding(send_file)}
 

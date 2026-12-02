@@ -19,8 +19,8 @@ from konden.assistant.external_execution import (
     project_tasks,
 )
 from konden.assistant.host.agent_roster import AgentDeletedError
-from konden.assistant.subagent.subagent import project_task
 from konden.assistant.host.ipc import WorkerFailed
+from konden.assistant.subagent.subagent import project_task
 from konden.external_execution.connection import AcpConnection, parse
 from konden.external_execution.protocol import (
     AcpDisconnected,

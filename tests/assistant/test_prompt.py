@@ -16,6 +16,7 @@ from konden.assistant.context.prompt import (
     BOT_PROMPT,
     DEFAULT_ASSISTANT_PROMPT,
     SUBAGENT_PROMPT,
+    TEAM_PROMPT,
 )
 from konden.assistant.personal_memory import PERSONAL_MEMORY_SCHEMAS
 from konden.assistant.shared_memory import SHARED_MEMORY_SCHEMAS
@@ -207,7 +208,7 @@ class PromptVocabularyTests(unittest.IsolatedAsyncioTestCase):
         agent_schemas = [ask_user_schema(TimedQuestion), REST_SCHEMA, *MESSAGE_SCHEMAS,
                          *SHARED_MEMORY_SCHEMAS, *PERSONAL_MEMORY_SCHEMAS]
         agent_references = {schema["function"]["name"] for schema in agent_schemas} | _schema_field_names(agent_schemas)
-        for prompt, extra in ((DEFAULT_ASSISTANT_PROMPT, set()), (BOT_PROMPT, agent_references)):
+        for prompt, extra in ((DEFAULT_ASSISTANT_PROMPT, set()), (BOT_PROMPT, agent_references), (TEAM_PROMPT, agent_references)):
             unknown = (
                 _prompt_references(prompt)
                 - self._known_names("vocabulary")

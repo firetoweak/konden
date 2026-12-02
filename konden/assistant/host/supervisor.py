@@ -92,10 +92,6 @@ from konden.assistant.subagent.subagent import (
     return_data,
     task_from_arguments,
 )
-from konden.events.ingress import EventIngress, SessionInfo
-from konden.events.tool import LIST as EVENT_LIST
-from konden.events.tool import TOOLS as EVENT_TOOLS
-from konden.events.tool import UNSUBSCRIBE as EVENT_UNSUBSCRIBE
 from konden.assistant.workspaces import (
     bound_directory,
     bound_workspace,
@@ -132,6 +128,10 @@ from konden.automation.routines import (
     RoutineStore,
 )
 from konden.config import write_json
+from konden.events.ingress import EventIngress, SessionInfo
+from konden.events.tool import LIST as EVENT_LIST
+from konden.events.tool import TOOLS as EVENT_TOOLS
+from konden.events.tool import UNSUBSCRIBE as EVENT_UNSUBSCRIBE
 from konden.execution.local.windows_job import WindowsJob
 from konden.filesystem.registry import WorkspaceRegistry
 from konden.filesystem.workspace import EnvironmentInputError
@@ -1600,7 +1600,7 @@ class HostSupervisor:
         return await self.failures.get()
 
     async def close(self):
-        for task in (self._automation_task, self._routine_task, self._absence_task):
+        for task in (self._automation_task, self._routine_task, self._absence_task, self._events_task):
             if task is not None:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)

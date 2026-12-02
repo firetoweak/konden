@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 import sys
 
-from konden.assistant import external_execution
+from konden.assistant import external_execution, team
 from konden.assistant.agent_messages import (
     MESSAGE_SCHEMAS,
     SEND_MESSAGE,
@@ -111,8 +111,10 @@ from konden.automation.tool import (
 )
 from konden.cli.composition import CliAssembly, build_cli
 from konden.config import AssistantConfig
+from konden.events.tool import SCHEMAS as EVENT_SCHEMAS
+from konden.events.tool import TOOLS as EVENT_TOOLS
+from konden.events.tool import bindings as event_bindings
 from konden.external_execution.registry import ExternalAgentRegistry
-from konden.events.tool import SCHEMAS as EVENT_SCHEMAS, TOOLS as EVENT_TOOLS, bindings as event_bindings
 from konden.filesystem.registry import WorkspaceRecord, WorkspaceRegistry
 from konden.filesystem.workspace import FileWorkspace
 from konden.mcp.composition import McpAssembly, build_mcp
@@ -174,7 +176,8 @@ async def build_assistant_assembly(
     colleague_bindings = message_bindings(session_transport, journal, sink) if agent is not None else {}
     if agent is not None and not connected_agent:
         colleague_bindings = {SEND_MESSAGE: colleague_bindings[SEND_MESSAGE]}
-    colleague_schemas = [s for s in MESSAGE_SCHEMAS if s["function"]["name"] in colleague_bindings]
+    colleague_schemas = [s for s in MESSAGE_SCHEMAS if s["function"]["name"] in colleague_bindings
+                         and s["function"]["name"] not in team.TOOLS]
     attachment_gateway = AttachmentGateway(sessions_root)
     attachments = attachment_gateway.for_session(session_id)
     commands = (WorkerCommandPort(session_transport, session_id)
@@ -269,7 +272,9 @@ async def build_assistant_assembly(
 
     question_model = TimedQuestion if session_transport is not None else Question
     surface = ToolSurface(
-        providers=(McpToolsetAdapter(mcp, attachments),),
+        providers=(McpToolsetAdapter(mcp, attachments),
+                   *((team.TeamToolsetProvider(session_transport, journal, session_id),) if connected_agent else ())),
+        toolset_owners=dict.fromkeys(team.TOOLS, team.TOOLSET) if connected_agent else {},
         base_schemas=[
             *builtin_tools.schemas,
             *([ask_user_schema(question_model), REST_SCHEMA] if agent is not None else []),
@@ -289,7 +294,7 @@ async def build_assistant_assembly(
         ],
         reserved_names=(
             *builtin_tools.names(),
-            *colleague_bindings,
+            *(name for name in colleague_bindings if name not in team.TOOLS),
             *external_execution.TOOLS,
             *(schema["function"]["name"] for schema in SHARED_MEMORY_SCHEMAS),
             *(schema["function"]["name"] for schema in PERSONAL_MEMORY_SCHEMAS),
@@ -392,6 +397,7 @@ async def build_assistant_assembly(
         compact=compact_context,
         explicit_messages=agent is not None,
         external_execution=external_capable,
+        team_tools=connected_agent,
         loop_guard=LoopGuard(),
         preview=preview,
     )

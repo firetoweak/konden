@@ -12,7 +12,11 @@ from unittest.mock import patch
 
 import pytest
 
-from konden.assistant.agent_messages import SEND_GROUP_MESSAGE, SEND_MESSAGE
+from konden.assistant.agent_messages import (
+    SEND_COLLEAGUE_MESSAGE,
+    SEND_GROUP_MESSAGE,
+    SEND_MESSAGE,
+)
 from konden.assistant.agents import (
     AGENT_CREATED,
     COLLEAGUE_JOINED,
@@ -106,11 +110,13 @@ class MessagingLlm(ProcessLlm):
                 calls = (ToolCall("write-memory", UPDATE_SHARED_MEMORY, json.dumps({
                     "version": current["version"], "content": instruction.removeprefix("MEMORY_WRITE:"),
                 })),)
+        elif ("SEND_TO_LIN" in text or "Kai" in text) and "list_colleagues" not in {tool["function"]["name"] for tool in tools}:
+            calls = (ToolCall("team", "load_toolset", '{"toolset_id":"builtin:team"}'),)
         elif "SEND_TO_LIN" in text:
             if "list_colleagues" not in called:
                 calls = (ToolCall("colleagues", "list_colleagues", "{}"),)
-            elif SEND_MESSAGE not in called:
-                calls = (ToolCall("send", SEND_MESSAGE, json.dumps({"recipient": "Lin", "text": "请核对接口"})),)
+            elif SEND_COLLEAGUE_MESSAGE not in called:
+                calls = (ToolCall("send", SEND_COLLEAGUE_MESSAGE, json.dumps({"recipient": "Lin", "text": "请核对接口"})),)
         elif "Kai" in text and "list_colleagues" not in called:
             calls = (ToolCall("colleagues", "list_colleagues", "{}"),)
         return LLMCallResult(LLMResponse(calls=calls) if calls else finish(tools),
@@ -401,7 +407,7 @@ class AgentMessagesProcessTest(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(sum(isinstance(e.payload, StepCommitted) for e in after),
                            sum(isinstance(e.payload, StepCommitted) for e in before))
         command = next(item for item in replay(self.ada.session_id, await self.events(self.ada)).state.commands
-                       if item.command.effect.name == SEND_MESSAGE)
+                       if item.command.effect.name == SEND_COLLEAGUE_MESSAGE)
         self.assertEqual(command.outcome.value["data"]["notice"], "已送达；不等待对方回复。")
         for request in self.llm.requests:
             self.assertNotIn(self.ada.session_id, json.dumps(request["messages"]))
@@ -442,7 +448,7 @@ class AgentMessagesProcessTest(unittest.IsolatedAsyncioTestCase):
                 await self.settled(sender)
                 await self.settled(self.lin)
                 command = next(item for item in replay(sender.session_id, await self.events(sender)).state.commands
-                               if item.command.effect.name == SEND_MESSAGE)
+                               if item.command.effect.name == SEND_COLLEAGUE_MESSAGE)
                 self.assertIsNot(command.phase, CommandPhase.UNKNOWN)
                 self.assertEqual(command.outcome.value["code"], "DELIVERED")
                 received = [parse_agent_fact(e.payload) for e in await self.events(self.lin)
@@ -460,8 +466,8 @@ class AgentMessagesProcessTest(unittest.IsolatedAsyncioTestCase):
 
             journal = SqliteJournal(self.store.require(sender.session_id))
             runtime = AgentRuntime(journal, ScriptedDecisionMaker((lambda _, name=recipient.name: ModelDecision(
-                command_requests=(InvokeTool(SEND_MESSAGE, (("recipient", name), ("text", "恢复中的私信"))),)),)),
-                {SEND_MESSAGE: ToolBinding(interrupted)})
+                command_requests=(InvokeTool(SEND_COLLEAGUE_MESSAGE, (("recipient", name), ("text", "恢复中的私信"))),)),)),
+                {SEND_COLLEAGUE_MESSAGE: ToolBinding(interrupted)})
             await runtime.receive_user_message(sender.session_id, "互发私信", delivery_id="mutual")
             await runtime.advance(sender.session_id)
             await runtime.dispatcher.start_pending(sender.session_id)
@@ -477,6 +483,6 @@ class AgentMessagesProcessTest(unittest.IsolatedAsyncioTestCase):
                         and e.payload.fact_type == PRIVATE_MESSAGE]
             self.assertEqual(len(messages), 1)
             command, = [item for item in replay(agent.session_id, events).state.commands
-                        if item.command.effect.name == SEND_MESSAGE]
+                        if item.command.effect.name == SEND_COLLEAGUE_MESSAGE]
             self.assertEqual(command.outcome.value["code"], "DELIVERED")
         self.assertTrue(self.host.failures.empty())

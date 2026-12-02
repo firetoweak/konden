@@ -62,7 +62,7 @@ def fork_background(events: Sequence[Event]) -> str:
         elif isinstance(payload, StepCommitted):
             for command in payload.step.commands:
                 effect = command.effect
-                if isinstance(effect, InvokeTool) and effect.name in ("send_message", "send_group_message"):
+                if isinstance(effect, InvokeTool) and effect.name in ("send_message", "send_colleague_message", "send_group_message"):
                     arguments = effect.argument_dict()
                     target = arguments.get("recipient") or arguments.get("group")
                     lines.append(f"你（发给 {target}）：{arguments.get('text')}")
