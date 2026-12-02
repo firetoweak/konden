@@ -33,7 +33,7 @@ it.each([0, 1, 2, 3, 4])("重连后最终快照插在第 %i 个流事件前，�
   const emit = (name: string, payload: object = {}) => listeners.get(name)!(new MessageEvent(name, { data: JSON.stringify(payload) }));
   const id = { session_id: "Ada", output_id: "output" };
   const base: ConversationView = {
-    session_id: "Ada", workspace_id: null, revision: 1,
+    session_id: "Ada", workspace_id: null, external_tasks: [], revision: 1,
     compact_count: 0, compact_phase: null, waiting_until: null, work_plan: null,
     work_plan_updates: [], context_input_tokens: null,
     deleted: false, agent_name: null,
@@ -45,7 +45,7 @@ it.each([0, 1, 2, 3, 4])("重连后最终快照插在第 %i 个流事件前，�
     items: [{ kind: "user", message_id: "user", text: "你好", images: [], files: [], occurred_at: "2026-10-23T00:00:00Z" }],
   };
   const final: ConversationView = {
-    ...base, revision: 3,
+    ...base, external_tasks: [], revision: 3,
     items: [...base.items, { kind: "step", step_id: "step", output_id: "output", text: "完整回复",
       thinking: null, tools: [], occurred_at: "2026-10-23T00:00:01Z" }],
   };
@@ -143,7 +143,6 @@ it("状态立即更新，连续通知合并刷新，重连立即补齐所有待�
   emit("context_usage", { session_id: "session-2", used: 1200, compact_threshold_tokens: 200000 });
   listeners.get("group_changed")!(new MessageEvent("group_changed", { data: JSON.stringify({ group_id: "group-1" }) }));
   listeners.get("avatars_changed")!(new MessageEvent("avatars_changed", { data: "{}" }));
-  listeners.get("external_sessions_changed")!(new MessageEvent("external_sessions_changed", { data: "{}" }));
   expect(dispatch).not.toHaveBeenCalled();
   vi.advanceTimersByTime(50);
   expect(dispatch).toHaveBeenCalledTimes(1);
@@ -151,7 +150,7 @@ it("状态立即更新，连续通知合并刷新，重连立即补齐所有待�
     type: kondenApi.util.invalidateTags.type,
     payload: expect.arrayContaining([
       { type: "Conversation", id: "session-1" }, { type: "Conversation", id: "session-2" },
-      "Agents", "Inbox", "Groups", "Conversation", "Avatars", "ExternalSessions",
+      "Agents", "Inbox", "Groups", "Avatars",
     ]),
   }));
   dispatch.mockClear();
@@ -160,7 +159,7 @@ it("状态立即更新，连续通知合并刷新，重连立即补齐所有待�
   expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({
     type: kondenApi.util.invalidateTags.type,
     payload: expect.arrayContaining([
-      "Conversation", "Agents", "Groups", "Inbox", "Avatars", "ExternalSessions", "ExternalConnections",
+      "Conversation", "Agents", "Groups", "Inbox", "Avatars", "ExternalAgents",
       { type: "Routines", id: "session-1" },
     ]),
   }));

@@ -6,13 +6,14 @@ the owner to reap its tree even when the Host itself was killed.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 
 
 class Running:
-    def __init__(self, argv, cwd, environment, log_dir):
+    def __init__(self, argv, cwd, environment, log_dir, *, stdio=None):
         self._owner = None
         self._closed = False
         self._diagnostics = (Path(log_dir) / "owner.log").open("wb")
@@ -21,9 +22,11 @@ class Running:
                 [sys.executable, "-I", "-u", str(Path(__file__).resolve())],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self._diagnostics,
                 text=True, encoding="utf-8", close_fds=True, start_new_session=True,
+                pass_fds=() if stdio is None else tuple(stream.fileno() for stream in stdio),
             )
             response = self._request({"argv": [str(arg) for arg in argv], "cwd": str(cwd),
-                                      "environment": environment, "log_dir": str(log_dir)})
+                                      "environment": environment, "log_dir": str(log_dir),
+                                      "stdio": None if stdio is None else [stream.fileno() for stream in stdio]})
             if "start_error" in response:
                 error = response["start_error"]
                 raise OSError(error["errno"], error["message"])
@@ -73,8 +76,12 @@ def _serve():
         print(json.dumps(response), flush=True)
 
     request = json.loads(sys.stdin.readline())
+    streams = None if request["stdio"] is None else tuple(
+        os.fdopen(fd, mode, buffering=0)
+        for fd, mode in zip(request["stdio"], ("rb", "wb", "wb"), strict=True)
+    )
     try:
-        task = Task(request["argv"], request["cwd"], request["environment"], request["log_dir"])
+        task = Task(request["argv"], request["cwd"], request["environment"], request["log_dir"], stdio=streams)
     except OSError as exc:
         send({"start_error": {"errno": exc.errno, "message": str(exc)}})
         return
@@ -87,6 +94,9 @@ def _serve():
             send({"exit_code": task.poll(leader_only=request["leader_only"])})
     finally:
         task.close()
+        if streams is not None:
+            for stream in streams:
+                stream.close()
 
 
 if __name__ == "__main__":

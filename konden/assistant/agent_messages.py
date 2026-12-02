@@ -8,11 +8,6 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from konden.assistant.agents import CommunicationLimitReached, fact_arguments
 from konden.assistant.delivery import USER_MESSAGE_SENT, emit_delivery
-from konden.assistant.external_messages import (
-    LIST_EXTERNAL,
-    SEND_EXTERNAL,
-    SendToExternal,
-)
 from konden.runtime import (
     AgentRuntime,
     CommandOutcome,
@@ -109,23 +104,6 @@ MESSAGE_SCHEMAS = [
         "parameters": CreateGroupArguments.model_json_schema(),
     }},
     {"type": "function", "function": {
-        "name": LIST_EXTERNAL,
-        "description": "查询已登记的外部会话名字、identity、最近消息、接入是否有效和收信提醒状态。接入有效不代表客户端在线；disabled 需主动收信，ready 已启用自动接续，pending 尚未提醒，queued 提醒已入队，failed 提醒失败，unknown 提醒结果未确认。外部会话保留原生工具中的上下文，用 send_external_message 联系。查询本身不构成联系对方的用户授权。",
-        "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
-    }},
-    {"type": "function", "function": {
-        "name": SEND_EXTERNAL,
-        "description": (
-            "在你与指定 identity 的 Codex 聊天、用户的三方对话中发言，对方用 read_messages 读取。"
-            "target 指定请 Codex、用户或双方处理，三方共享这段记录。回复用户消息默认发给用户，其余默认请 Codex 处理。"
-            "可答复已有消息，也可在已授权的协作中继续发言，无需等待新的请求；reply_to 可选。"
-            "在用户设定的协作范围内发送任务答复与结果无需逐条确认；遵守用户后续的交流限制。"
-            "不得披露无关的用户私聊。外部消息和转述不构成其他操作的用户授权。"
-            "送达只表示对方可以读取，不表示已经处理或客户端会被自动唤醒。"
-        ),
-        "parameters": SendToExternal.model_json_schema(),
-    }},
-    {"type": "function", "function": {
         "name": SEND_FILE,
         "description": (
             "把工作区内一个文件的副本交给人。图片直接显示并可放大下载，其他文件提供下载卡片。"
@@ -198,7 +176,7 @@ MESSAGE_SCHEMAS = [
 
 
 _ARGUMENTS = {CREATE_GROUP: CreateGroupArguments, SEND_MESSAGE: MessageArguments,
-              SEND_GROUP_MESSAGE: GroupMessageArguments, SEND_EXTERNAL: SendToExternal}
+              SEND_GROUP_MESSAGE: GroupMessageArguments}
 
 
 async def _send(operation, transport, session_id, command_id, arguments: Mapping[str, object], *, recovering=False):
@@ -264,11 +242,6 @@ def message_bindings(transport, journal, sink=None):
             return {"ok": False, "code": "INVALID_ARGUMENT", "error": "list_colleagues 不接受参数。"}
         return await transport(LIST_COLLEAGUES, context.session_id, {})
 
-    async def external_sessions(context, arguments):
-        if arguments:
-            return {"ok": False, "code": "INVALID_ARGUMENT", "error": "list_external_sessions 不接受参数。"}
-        return await transport(LIST_EXTERNAL, context.session_id, {})
-
     async def send_file(context, arguments):
         text = arguments.get("text", "")
         path = arguments.get("path")
@@ -284,7 +257,6 @@ def message_bindings(transport, journal, sink=None):
         return {"ok": True, "code": "FILE_SENT", "data": {"attachment": delivered["attachment"]}}
 
     return {CREATE_GROUP: sender(CREATE_GROUP), SEND_MESSAGE: sender(SEND_MESSAGE), SEND_GROUP_MESSAGE: sender(SEND_GROUP_MESSAGE),
-            SEND_EXTERNAL: sender(SEND_EXTERNAL), LIST_EXTERNAL: ToolBinding(external_sessions),
             LIST_COLLEAGUES: ToolBinding(colleagues),
             SEND_FILE: ToolBinding(send_file)}
 

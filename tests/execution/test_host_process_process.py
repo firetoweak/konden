@@ -114,8 +114,8 @@ def test_cancelled_worker_leaves_created_command_queryable(tmp_path):
         manager = CommandManager(tmp_path / "logs", os.environ)
         spawned, release = threading.Event(), threading.Event()
         processes = []
-        def held_spawn(*args):
-            running = Running(*args)
+        def held_spawn(*args, **kwargs):
+            running = Running(*args, **kwargs)
             processes.append(running)
             spawned.set()
             assert release.wait(10)

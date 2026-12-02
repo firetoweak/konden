@@ -39,7 +39,7 @@ it("已完成计划留在对应回复之后，新计划固定在输入区域且�
     objective: "第二项任务", steps: [{ text: "调查原因", status: "in_progress" }], note: null,
   };
   const view: ConversationView = {
-    session_id: "session", workspace_id: "workspace", revision: 5,
+    session_id: "session", workspace_id: "workspace", external_tasks: [], revision: 5,
     compact_count: 0, compact_phase: null, waiting_until: null, context_input_tokens: null, work_plan: completed,
     work_plan_updates: [{ step_id: "plan-step", plan: completed }],
     deleted: false, agent_name: null,

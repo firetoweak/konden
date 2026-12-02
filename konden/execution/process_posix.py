@@ -65,18 +65,18 @@ def drain_child_processes() -> None:
 
 class Running:
     """Own the caller's children; process_owner isolates one task per process."""
-    def __init__(self, argv, cwd, environment, log_dir):
+    def __init__(self, argv, cwd, environment, log_dir, *, stdio=None):
         self.logs = []
         self.process = None
         enable_subreaper()
         self._protected = set(child_pids())
-        log_dir = Path(log_dir)
-        stdin = (log_dir / "stdin.bin").open("wb+")
-        stdin.truncate(0)
-        stdin.seek(0)
-        stdout = (log_dir / "stdout.bin").open("wb")
-        stderr = (log_dir / "stderr.bin").open("wb")
-        self.logs = [stdin, stdout, stderr]
+        if stdio is None:
+            log_dir = Path(log_dir)
+            stdin = (log_dir / "stdin.bin").open("wb+")
+            stdin.truncate(0)
+            stdin.seek(0)
+            self.logs = [stdin, (log_dir / "stdout.bin").open("wb"), (log_dir / "stderr.bin").open("wb")]
+        stdin, stdout, stderr = self.logs if stdio is None else stdio
         try:
             self.process = subprocess.Popen(
                 [str(item) for item in argv],

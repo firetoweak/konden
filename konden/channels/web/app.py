@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from ipaddress import ip_address
 import logging
 from pathlib import Path
 from typing import Annotated, Literal
@@ -24,7 +23,7 @@ from konden.assistant.attachments import (
     AttachmentRejected,
     is_valid_attachment_id,
 )
-from konden.assistant.external_messages import PostExternal
+from konden.assistant.external_execution import DECIDE, INSTRUCT, STOP
 from konden.assistant.file_attachments import is_file_attachment_id
 from konden.assistant.host.agent_groups import (
     GroupDissolvedError,
@@ -37,21 +36,6 @@ from konden.assistant.host.agent_roster import (
     AgentNameTaken,
     AgentNotFound,
 )
-from konden.assistant.host.codex_app_server import CodexDisconnected
-from konden.assistant.host.codex_chat import CodexChatUnavailable
-from konden.assistant.host.codex_continuation import (
-    CodexContinuationInvalid,
-    CodexExecutable,
-)
-from konden.assistant.host.codex_projects import (
-    CodexProjectTarget,
-    CodexProjectUnavailable,
-)
-from konden.assistant.host.external_messages import (
-    ExternalConnectionNotFound,
-    ExternalMessageInvalid,
-    ExternalSessionNotFound,
-)
 from konden.assistant.host.supervisor import HostSupervisor
 from konden.assistant.inputs import InputConflict
 from konden.assistant.model_connection import check_model_connection
@@ -60,8 +44,6 @@ from konden.assistant.runner import SessionNotFoundError
 from konden.assistant.shared_memory import SharedMemoryStore, UpdateSharedMemory
 from konden.automation.routines import RoutineNotFound
 from konden.bootstrap import bootstrap_assistant
-from konden.channels.mcp import create_mcp_app
-from konden.channels.mcp.install import CodexInstallUnavailable
 from konden.channels.web.avatars import AvatarImageNotFound, AvatarStore
 from konden.channels.web.capabilities import CapabilityViews
 from konden.channels.web.channel import (
@@ -79,6 +61,7 @@ from konden.channels.web.directory_picker import (
 )
 from konden.channels.web.hub import WebEventHub
 from konden.cli.registry import CliRegistry
+from konden.external_execution.registry import ExternalAgent, ExternalAgents
 from konden.filesystem.registry import (
     WorkspaceNotFound,
     WorkspacePathTaken,
@@ -133,62 +116,25 @@ class ConnectionRequest(BaseModel):
     connection_id: str = Field(min_length=1)
 
 
-class ExternalConnectionRequest(ConnectionRequest):
-    name: str = Field(min_length=1, max_length=80)
-
-    @field_validator("name")
-    @classmethod
-    def trimmed_name(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("接入名称不能为空")
-        return value.strip()
-
-
-class CodexInstallRequest(ConnectionRequest):
-    external_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
-
-
 class AbsenceAnswer(ConnectionRequest):
     session_id: str = Field(min_length=1)
     action: Literal["continue", "stop"]
 
 
-class CodexContinuationRequest(ConnectionRequest, CodexExecutable):
-    pass
+class ExternalSettingsRequest(ConnectionRequest):
+    settings: ExternalAgents
 
 
-class ExternalMessageRequest(ConnectionRequest, PostExternal):
-    pass
+class ExternalCheckRequest(ConnectionRequest):
+    agent: ExternalAgent
 
 
-class PrepareLocalCodexRequest(ConnectionRequest):
-    workspace_id: str | None = Field(default=None, min_length=1)
-    project: CodexProjectTarget | None = None
-
-    @model_validator(mode="after")
-    def one_workspace(self):
-        if self.workspace_id is not None and self.project is not None:
-            raise ValueError("请选择一个工作区。")
-        return self
-
-
-class ImportLocalCodexRequest(ConnectionRequest):
-    identity: str = Field(pattern=r"^[0-9a-f]{32}$")
-
-
-class LocalCodexMessageRequest(ConnectionRequest):
+class ExternalInstructionRequest(ConnectionRequest):
     text: str = Field(min_length=1)
 
-    @field_validator("text")
-    @classmethod
-    def nonblank_text(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("消息不能为空白")
-        return value
 
-
-class FirstLocalCodexMessageRequest(LocalCodexMessageRequest):
-    identity: str = Field(pattern=r"^[0-9a-f]{32}$")
+class ExternalDecisionRequest(ConnectionRequest):
+    option: str = Field(min_length=1)
 
 
 class ModelSettingsRequest(ConnectionRequest):
@@ -339,20 +285,14 @@ def create_web_app(
     static_dir: Path | None = None,
     shared_memory: SharedMemoryStore | None = None,
     avatars: AvatarStore | None = None,
-    external_messages=None,
     capabilities: CapabilityViews | None = None,
 ) -> FastAPI:
     events = hub if hub is not None else WebEventHub()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        mcp_app = create_mcp_app(lambda: app.state.external_messages)
-        app.state.collaboration_mcp = mcp_app
         app.state.hub = events
         app.state.chatgpt_authorization = ChatGPTAuthorization()
-        app.state.external_messages = external_messages
-        if external_messages is not None:
-            external_messages.changed_sink = events.external_sessions_changed
         if channel is not None:
             app.state.channel = channel
             app.state.models = models
@@ -361,12 +301,7 @@ def create_web_app(
             app.state.shared_memory = shared_memory
             app.state.avatars = avatars
             app.state.capabilities = capabilities
-            try:
-                async with mcp_app.router.lifespan_context(mcp_app):
-                    yield
-            finally:
-                if external_messages is not None:
-                    await external_messages.codex_link.close()
+            yield
             return
         async with bootstrap_assistant(
             events.output_final,
@@ -382,8 +317,7 @@ def create_web_app(
             context_usage_sink=events.context_usage,
             conversation_status_sink=events.conversation_status,
         ) as assistant:
-            app.state.external_messages = assistant.sessions.external_messages
-            app.state.external_messages.changed_sink = events.external_sessions_changed
+            assistant.sessions.external_execution.progress_sink = events.external_progress
             app.state.channel = WebChannel(
                 assistant.sessions,
                 assistant.queries,
@@ -403,8 +337,7 @@ def create_web_app(
                 name="web-assistant-failure",
             )
             try:
-                async with mcp_app.router.lifespan_context(mcp_app):
-                    yield
+                yield
             finally:
                 failures.cancel()
                 await asyncio.gather(failures, return_exceptions=True)
@@ -724,123 +657,30 @@ def create_web_app(
     async def agents(request: Request):
         return await _channel(request).list_agents()
 
-    @app.get("/api/external-connections")
-    async def external_connections(request: Request):
-        return await _channel(request).list_external_connections()
+    @app.get("/api/external-agents")
+    async def external_settings(request: Request):
+        return _channel(request).external_settings()
 
-    @app.get("/api/external-sessions")
-    async def external_sessions(request: Request):
-        return await _channel(request).list_external_sessions()
+    @app.put("/api/external-agents")
+    async def save_external_settings(body: ExternalSettingsRequest, request: Request):
+        return _channel(request).save_external_settings(body.connection_id, body.settings)
 
-    @app.get("/api/codex/connection")
-    async def codex_connection(request: Request):
-        return _channel(request).codex_connection()
+    @app.post("/api/external-agents/check")
+    async def check_external(body: ExternalCheckRequest, request: Request):
+        return await _channel(request).check_external(body.connection_id, body.agent)
 
-    @app.post("/api/codex/connection")
-    async def reconnect_codex(body: ConnectionRequest, request: Request):
-        return await _channel(request).reconnect_codex(body.connection_id)
+    @app.post("/api/sessions/{session_id}/external-tasks/{task}/instruct")
+    async def instruct_external(session_id: str, task: str, body: ExternalInstructionRequest, request: Request):
+        return await _channel(request).external_action(body.connection_id, session_id, INSTRUCT, {"task": task, "text": body.text})
 
-    @app.get("/api/codex/chats")
-    async def list_local_codex(request: Request, query: str = ""):
-        return await _channel(request).list_local_codex(query)
+    @app.post("/api/sessions/{session_id}/external-tasks/{task}/stop")
+    async def stop_external(session_id: str, task: str, body: ConnectionRequest, request: Request):
+        return await _channel(request).external_action(body.connection_id, session_id, STOP, {"task": task})
 
-    @app.get("/api/codex/projects")
-    async def list_local_codex_projects(request: Request):
-        return await _channel(request).list_local_codex_projects()
-
-    @app.post("/api/codex/chats", status_code=201)
-    async def prepare_local_codex(body: PrepareLocalCodexRequest, request: Request):
-        return await _channel(request).prepare_local_codex(body.connection_id, body.workspace_id, body.project)
-
-    @app.post("/api/codex/chats/first-message")
-    async def start_local_codex(body: FirstLocalCodexMessageRequest, request: Request):
-        return await _channel(request).start_local_codex(body.connection_id, body.identity, body.text)
-
-    @app.post("/api/external-sessions/codex/import")
-    async def import_local_codex(body: ImportLocalCodexRequest, request: Request):
-        return await _channel(request).import_local_codex(body.connection_id, body.identity)
-
-    @app.get("/api/external-sessions/{identity}")
-    async def external_session(identity: str, request: Request):
-        return await _channel(request).external_session(identity)
-
-    @app.get("/api/external-sessions/{identity}/codex/chat")
-    async def local_codex_chat(identity: str, request: Request):
-        return await _channel(request).local_codex_chat(identity)
-
-    @app.post("/api/external-sessions/{identity}/codex/chat")
-    async def send_local_codex(identity: str, body: LocalCodexMessageRequest, request: Request):
-        return await _channel(request).send_local_codex(body.connection_id, identity, body.text)
-
-    @app.exception_handler(CodexDisconnected)
-    @app.exception_handler(CodexChatUnavailable)
-    @app.exception_handler(CodexProjectUnavailable)
-    @app.exception_handler(CodexInstallUnavailable)
-    async def codex_chat_unavailable(request, error):
-        return JSONResponse(status_code=409, content={"detail": str(error)})
-
-    @app.post("/api/external-sessions/{identity}/messages")
-    async def post_external_message(identity: str, body: ExternalMessageRequest, request: Request):
-        arguments = PostExternal.model_validate(body.model_dump(exclude={"connection_id"}))
-        return await _channel(request).post_external_message(body.connection_id, identity, arguments)
-
-    @app.exception_handler(ExternalMessageInvalid)
-    async def external_message_invalid(request, error):
-        return JSONResponse(status_code=409, content={"detail": str(error)})
-
-    @app.delete("/api/external-sessions/{identity}", status_code=204)
-    async def delete_external_session(identity: str, body: ConnectionRequest, request: Request):
-        await _channel(request).delete_external_session(body.connection_id, identity)
-        return Response(status_code=204)
-
-    @app.exception_handler(ExternalSessionNotFound)
-    async def external_session_missing(request, error):
-        return JSONResponse(status_code=404, content={"detail": "没有这个外部会话，可能尚未接入或已删除。"})
-
-    @app.exception_handler(CodexContinuationInvalid)
-    async def codex_continuation_invalid(request, error):
-        return JSONResponse(status_code=422, content={"detail": str(error)})
-
-    @app.put("/api/external-sessions/{identity}/codex")
-    async def configure_external_codex(identity: str, body: CodexContinuationRequest, request: Request):
-        target = CodexExecutable(executable=body.executable)
-        return await _channel(request).configure_external_codex(body.connection_id, identity, target)
-
-    @app.delete("/api/external-sessions/{identity}/codex")
-    async def disable_external_codex(identity: str, body: ConnectionRequest, request: Request):
-        return await _channel(request).configure_external_codex(body.connection_id, identity, None)
-
-    @app.post("/api/external-sessions/{identity}/codex/retry")
-    async def retry_external_codex(identity: str, body: ConnectionRequest, request: Request):
-        return await _channel(request).retry_external_codex(body.connection_id, identity)
-
-    @app.put("/api/external-connections/codex")
-    async def install_codex_mcp(body: CodexInstallRequest, request: Request):
-        try:
-            local = request.client is not None and ip_address(request.client.host).is_loopback
-        except ValueError:
-            local = False
-        if not local:
-            return JSONResponse(status_code=403, content={"detail": "请在运行 Konden 的电脑上打开本机页面，再安装 Codex 接入。"})
-        host, port = request.scope["server"]
-        loopback = "[::1]" if ":" in host else "127.0.0.1"
-        return await _channel(request).install_codex_mcp(body.connection_id, f"ws://{loopback}:{port}/mcp/ws", body.external_id)
-
-    @app.exception_handler(ExternalConnectionNotFound)
-    async def external_connection_missing(request, error):
-        return JSONResponse(status_code=404, content={"detail": "没有这份连接配置，可能已撤销。"})
-
-    @app.put("/api/external-connections/{external_id}/name")
-    async def rename_external_connection(external_id: str, body: ExternalConnectionRequest, request: Request):
-        return await _channel(request).rename_external_connection(body.connection_id, external_id, body.name)
-
-    @app.delete("/api/external-connections/{external_id}", status_code=204)
-    async def revoke_external_connection(external_id: str, body: ConnectionRequest, request: Request):
-        try:
-            await _channel(request).revoke_external_connection(body.connection_id, external_id)
-        except ExternalConnectionNotFound:
-            return JSONResponse(status_code=404, content={"detail": "没有这份连接配置，可能已撤销。"})
-        return Response(status_code=204)
+    @app.post("/api/sessions/{session_id}/external-requests/{identity}/decide")
+    async def decide_external(session_id: str, identity: str, body: ExternalDecisionRequest, request: Request):
+        return await _channel(request).external_action(body.connection_id, session_id, DECIDE,
+            {"request": identity, "decision": body.option, "reason": "用户在操作请求卡片上作出决定。"})
 
     @app.post("/api/agents", status_code=201)
     async def create_agent(body: CreateAgentRequest, request: Request):
@@ -1082,10 +922,6 @@ def create_web_app(
     ):
         return await _channel(request).retry(body.connection_id, session_id)
 
-    async def collaboration(scope, receive, send):
-        await app.state.collaboration_mcp(scope, receive, send)
-
-    app.mount("/mcp", collaboration, name="collaboration")
     if static_dir is not None:
         app.mount("/assets", StaticFiles(directory=static_dir / "assets"), name="assets")
         app.mount("/", _FrontendFiles(directory=static_dir), name="frontend")

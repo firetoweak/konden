@@ -13,7 +13,6 @@ from pathlib import Path
 import sys
 from uuid import uuid4
 
-from konden.assistant.a2a import A2A_DELEGATE, A2A_LIST
 from konden.assistant.agent_git import GitWorkspace
 from konden.assistant.agent_messages import (
     CREATE_GROUP,
@@ -50,7 +49,7 @@ from konden.assistant.control import (
     project_control,
     project_control_message,
 )
-from konden.assistant.external_messages import LIST_EXTERNAL, SEND_EXTERNAL
+from konden.assistant.external_execution import TOOLS as EXTERNAL_TOOLS
 from konden.assistant.host.agent_groups import AgentGroups
 from konden.assistant.host.agent_lifecycle import AgentLifecycle
 from konden.assistant.host.agent_messages import AgentMessages
@@ -62,9 +61,8 @@ from konden.assistant.host.agent_roster import (
     AgentRoster,
 )
 from konden.assistant.host.agent_worktrees import AgentWorktrees, GitWorktree
-from konden.assistant.host.codex_delegation import CodexDelegation
 from konden.assistant.host.commands import CommandHost
-from konden.assistant.host.external_messages import ExternalMessages
+from konden.assistant.host.external_execution import ExternalExecution
 from konden.assistant.host.ipc import (
     PipePeer,
     ProcessFailure,
@@ -237,8 +235,7 @@ class HostSupervisor:
         self.lifecycle = AgentLifecycle(self)
         self.agent_messages = AgentMessages(self)
         self.agent_groups = AgentGroups(self)
-        self.external_messages = ExternalMessages(self)
-        self.codex_delegation = CodexDelegation(self)
+        self.external_execution = ExternalExecution(self)
         self.agent_worktrees = AgentWorktrees(home, self.command_environment)
         self.agent_projects = AgentProjects(self)
         self._agent_creation_lock = asyncio.Lock()
@@ -288,15 +285,14 @@ class HostSupervisor:
                 unfinished.append(session_id)
         await self.lifecycle.recover()
         for session_id, events in command_sessions:
-            if not await self.lifecycle.is_deleted(session_id):
-                await self.codex_delegation.restore(session_id, events)
+            if not await self.lifecycle.is_deleted(session_id) and await self.external_execution.restore(session_id, events):
+                unfinished.append(session_id)
         if self.commands is not None:
             for session_id, events in command_sessions:
                 if not await self.lifecycle.is_deleted(session_id):
                     await self.commands.restore(session_id, events)
         await self.agent_projects.recover()
         await self.agent_groups.prepare_recovery()
-        unfinished.extend(await self.external_messages.recover_user_inputs())
         for agent in joining:
             pending = self.store.require(agent.session_id).parent / "agent-creation.json"
             if not pending.exists():
@@ -326,7 +322,8 @@ class HostSupervisor:
 
     async def has_active_children(self, session_id: str, workspace_id: str) -> bool:
         # Children share all the parent's project files; unlink only after reclaim.
-        return bool(project_pending(await self.store.journal(session_id).snapshot(session_id)))
+        return bool(project_pending(await self.store.journal(session_id).snapshot(session_id))) or any(
+            live.owner == session_id for live in self.external_execution.live.values())
 
     async def _copy_worktree_file(self, session_id: str, relative: str) -> dict:
         """Snapshot one Bot directory file into the session attachments the person can download."""
@@ -367,20 +364,12 @@ class HostSupervisor:
         return await finish_on_cancel(self.agent_projects.unlink(session_id, name, f"unlink:user:{uuid4().hex}"))
 
     async def _route(self, operation, session_id, arguments, *, worker=None):
-        if operation == A2A_LIST:
-            return {"ok": True, "code": "CODEX_SESSIONS_READ", "data": {
-                "sessions": await self.external_messages.codex_choices(),
-            }}
-        if operation == A2A_DELEGATE:
-            return await self.codex_delegation.delegate(session_id, arguments)
+        if operation in EXTERNAL_TOOLS:
+            return await self.external_execution.operate(operation, session_id, arguments)
         if operation == LIST_COLLEAGUES:
             return await self.agent_messages.colleagues(session_id)
         if operation == SEND_MESSAGE:
             return await self.agent_messages.send(session_id, arguments)
-        if operation == SEND_EXTERNAL:
-            return await self.external_messages.send_from_bot(session_id, arguments)
-        if operation == LIST_EXTERNAL:
-            return await self.external_messages.colleagues(session_id)
         if operation == SEND_GROUP_MESSAGE:
             return await self.agent_messages.send_group(session_id, arguments)
         if operation == CREATE_GROUP:
@@ -829,6 +818,7 @@ class HostSupervisor:
         async def route(operation, target, arguments):
             if target != session_id and operation in {
                 CREATE_GROUP, SEND_MESSAGE, SEND_GROUP_MESSAGE, LIST_COLLEAGUES, "llm_chat",
+                *EXTERNAL_TOOLS,
             }:
                 raise ValueError("request does not belong to this Worker")
             return await self._route(
@@ -1550,8 +1540,7 @@ class HostSupervisor:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
         self.closed = True
-        await self.codex_delegation.close()
-        await self.external_messages.codex_link.close()
+        await self.external_execution.close()
         workers = tuple(self.workers.values())
         for worker in workers:
             if worker.process.is_alive():

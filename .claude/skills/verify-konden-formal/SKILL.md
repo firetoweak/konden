@@ -20,7 +20,6 @@ description: 按要保护的保证选择 konden 现有 TLA+ 检查，运行统�
 | 委派不等于完成，回传只接纳一次，回收必须有明确依据；否则会提前认领成果或重复交付。 | [07 父子委派与回传](../../../formal/07-ChildReturn/README.md) | `python scripts/ci.py formal --model 7` |
 | 事实重放一致，旧响应不能覆盖新投影，缓存不能反写当前值；否则会展示倒退或从旧观察恢复错误状态。 | [08 事实与投影](../../../formal/08-FactProjection/README.md) | `python scripts/ci.py formal --model 8` |
 | MCP 句柄有唯一所有者，失效后不复用，启动与清理错误都保留；否则会泄漏连接或掩盖故障。 | [09 MCP 生命周期](../../../formal/09-McpLifecycle/README.md) | `python scripts/ci.py formal --model 9` |
-| 附件同一发送身份只分享一次，快照稳定且按会话授权；否则会产生重复原件、内容漂移或越权读取。 | [10 附件分享与快照](../../../formal/10-AttachmentSnapshot/README.md) | `python scripts/ci.py formal --model 10` |
 
 这些 README 是本技能的检查条目：各自唯一保存覆盖的文件／函数、模型动作对应、有限范围、公平性假设、指定变异、源码同步提交和日落条件。按链接读取实际记录，不在入口复制同步提交或另建状态表。
 

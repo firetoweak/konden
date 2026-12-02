@@ -1,7 +1,7 @@
 import { Modal, UnstyledButton } from "@mantine/core";
 import { IconArrowDownLeft, IconArrowUpRight } from "@tabler/icons-react";
 import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 
 import { BotAvatar, useIdentityColor } from "./ChatPresentation";
 import { formatMessageTime } from "./messageTime";
@@ -22,7 +22,7 @@ export function PrivateMessageNotice({ communication, agentName }: {
   const label = bidirectional ? `与 ${message.peer} 的私聊` : `${direction} ${message.peer}`;
   const title = `${label} · ${time.full}`;
   const directionIcon = !bidirectional && <span className="private-message-direction" role="img" aria-label={direction}><DirectionIcon aria-hidden="true" size={17} /></span>;
-  if (message.external === undefined) return <>
+  return <>
     <div className="private-message-notice" title={title}>
       {directionIcon}
       <UnstyledButton className="private-message-peer private-message-trigger" data-identity={identityColor(message.peer, message.peerSessionId)}
@@ -56,10 +56,5 @@ export function PrivateMessageNotice({ communication, agentName }: {
       </Modal.Content>
     </Modal.Root>
   </>;
-  return <div className="private-message-notice" title={title}>
-    {directionIcon}
-    <Link className="private-message-peer" data-identity={identityColor(message.peer, message.peerSessionId)}
-      aria-label={`${direction} ${message.peer}，查看三方对话`}
-      to={`/external/${encodeURIComponent(message.external.identity)}${sessionId === undefined ? "" : `?bot=${encodeURIComponent(sessionId)}`}`}>{identity}</Link>
-  </div>;
+
 }

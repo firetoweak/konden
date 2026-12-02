@@ -30,7 +30,6 @@ import {
 import { useAppDispatch, useAppSelector } from "../../app/hooks";
 import { kondenMark } from "../../app/brand";
 import { ConversationWelcome } from "../../app/ConversationWelcome";
-import { CodexDesktopLink } from "../external/CodexDesktopLink";
 import {
   controlNotice,
   outgoingConfirmed,
@@ -60,6 +59,7 @@ import { MarkdownMessage } from "./MarkdownMessage";
 import { formatMessageTime } from "./messageTime";
 import { PrivateMessageNotice } from "./PrivateMessageNotice";
 import { ControlConfirmation } from "./ControlConfirmation";
+import { ExternalTasks } from "./ExternalTasks";
 import { SessionAttention } from "./SessionAttention";
 import { ScheduledWait } from "./ScheduledWait";
 import { ThinkingBlock } from "./ThinkingBlock";
@@ -425,7 +425,6 @@ export function Conversation({ agentName, agentNames = [], ref }: {
                               ))}
                             </Group>
                           )}
-                          {reply.codexThreadId ? <Group><CodexDesktopLink threadId={reply.codexThreadId} /></Group> : null}
                         </Stack>
                         </MessageMenu>
                     </Box>
@@ -532,6 +531,7 @@ export function Conversation({ agentName, agentNames = [], ref }: {
         )}
         <Box>
           <Box className="composer-column">
+            <ExternalTasks tasks={conversation.external_tasks} sessionId={sessionId} connectionId={connectionId} disabled={conversation.deleted} />
             {agentName === undefined || conversation.deleted ? null : <SessionAttention key={sessionId} sessionId={sessionId} connectionId={connectionId} />}
             <ControlConfirmation
               controls={conversation.session.control_approvals}

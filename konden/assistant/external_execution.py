@@ -1,0 +1,206 @@
+"""Journal-owned external work, its model surface and read-only projections."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import hashlib
+import json
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from konden.external_execution.registry import ExternalAgentRegistry
+from konden.runtime import DomainFactCommitted, ToolBinding
+from konden.runtime.json_values import thaw_value
+
+SOURCE = "external.execution"
+CATALOG = f"{SOURCE}.catalog"
+DELEGATE = "delegate_external"
+INSTRUCT = "instruct_external"
+STOP = "stop_external"
+DECIDE = "decide_external_request"
+TOOLS = (DELEGATE, INSTRUCT, STOP, DECIDE)
+
+
+class Arguments(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+
+class Delegate(Arguments):
+    agent: str = Field(min_length=1, description="外部 Agent 目录中的 agent 标识。")
+    project: str = Field(min_length=1, description="你已挂载的项目名称；任务在该项目的工作目录执行。")
+    brief: str = Field(min_length=1, description="任务目标、必要背景、约束和验收要求。")
+
+
+class Instruct(Arguments):
+    task: str = Field(min_length=1, description="派单返回或任务通知中的 task。")
+    text: str = Field(min_length=1)
+
+
+class Stop(Arguments):
+    task: str = Field(min_length=1, description="派单返回或任务通知中的 task。")
+
+
+class Decide(Arguments):
+    request: str = Field(min_length=1, description="操作请求通知中的 request。")
+    decision: Literal["allow_once", "reject_once", "user"]
+    reason: str = Field(min_length=1, description="决定的依据，或需要用户判断的问题。")
+
+
+_CONTRACTS = {
+    DELEGATE: (Delegate, "把执行任务交给外部 Agent。会话建立后即返回；完成、需要决定或结果未知时会收到通知，无需等待或重复派单。"),
+    INSTRUCT: (Instruct, "补充或更改外部任务的指令。会先停下当前工作，再按新指令继续；已产生的修改不会撤销。"),
+    STOP: (Stop, "停止外部任务的当前工作，包括正在运行的命令。已经产生的修改不会撤销。"),
+    DECIDE: (Decide, "对外部 Agent 的操作请求允许一次、拒绝一次，或交给用户决定。可先用文件或命令工具核对现场；用户的文字回复不能代替卡片上的授权。"),
+}
+
+
+def bindings(transport) -> dict[str, ToolBinding]:
+    def bind(name, model):
+        async def handle(context, arguments):
+            try:
+                parsed = model.model_validate(dict(arguments))
+            except ValidationError as error:
+                return {"ok": False, "code": "INVALID_ARGUMENT", "error": str(error)}
+            return await transport(name, context.session_id, {**parsed.model_dump(), "command_id": context.command_id})
+        return ToolBinding(handle)
+    return {name: bind(name, contract[0]) for name, contract in _CONTRACTS.items()}
+
+
+def schemas(events) -> list[dict]:
+    catalog = None
+    for event in events:
+        if isinstance(event.payload, DomainFactCommitted) and event.payload.fact_type == CATALOG:
+            catalog = event.payload.data["agents"]
+    names = [DELEGATE] if catalog else []
+    if project_tasks(events):
+        names.extend((INSTRUCT, STOP, DECIDE))
+    return [{"type": "function", "function": {"name": name, "description": _CONTRACTS[name][1],
+             "parameters": _CONTRACTS[name][0].model_json_schema()}} for name in names]
+
+
+async def observe_catalog(runtime, session_id, registry: ExternalAgentRegistry):
+    events = await runtime.snapshot(session_id)
+    previous = next((event for event in reversed(events)
+                     if isinstance(event.payload, DomainFactCommitted) and event.payload.fact_type == CATALOG), None)
+    agents = registry.catalog()
+    if previous is None or thaw_value(previous.payload.data)["agents"] != agents:
+        revision = hashlib.sha256(json.dumps(agents, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        await runtime.receive_domain_fact(session_id, CATALOG, {"agents": agents}, source=SOURCE,
+            delivery_id=f"catalog:{'initial' if previous is None else previous.event_id}:{revision}", requests_decision=False)
+
+
+@dataclass(slots=True)
+class ExternalRequest:
+    id: str
+    task: str
+    round: int
+    operation: dict
+    options: list[dict]
+    status: str = "bot"
+    reason: str | None = None
+
+
+@dataclass(slots=True)
+class ExternalTask:
+    task: str
+    agent: str
+    agent_name: str
+    project: str
+    directory: str
+    brief: str
+    round: int = 0
+    status: str = "starting"
+    session_id: str | None = None
+    resumable: bool = False
+    reply: str = ""
+    stop_reason: str | None = None
+    files: list[str] = field(default_factory=list)
+    requests: dict[str, ExternalRequest] = field(default_factory=dict)
+    message: str | None = None
+    instructions: list[dict] = field(default_factory=list)
+
+    def for_web(self):
+        return {"task": self.task, "agent": self.agent_name, "project": self.project,
+                "brief": self.brief, "round": self.round, "status": self.status,
+                "reply": self.reply, "stop_reason": self.stop_reason, "files": self.files,
+                "message": self.message, "can_continue": self.session_id is not None and self.resumable,
+                "instructions": self.instructions,
+                "requests": [{"request": r.id, "operation": r.operation, "options": r.options,
+                              "status": r.status, "reason": r.reason} for r in self.requests.values()
+                             if r.status in {"bot", "user"}]}
+
+
+def project_tasks(events) -> dict[str, ExternalTask]:
+    tasks = {}
+    for event in events:
+        fact = event.payload
+        if not isinstance(fact, DomainFactCommitted) or not fact.fact_type.startswith(SOURCE + ".") or fact.fact_type == CATALOG:
+            continue
+        action = fact.fact_type.removeprefix(SOURCE + ".")
+        data = thaw_value(fact.data)
+        identity = data["task"]
+        if event.causation_id != identity:
+            raise ValueError("external fact does not belong to the delegation")
+        if action == "delegated":
+            if identity in tasks:
+                raise ValueError("duplicate external delegation")
+            tasks[identity] = ExternalTask(**data)
+            continue
+        task = tasks[identity]
+        if action == "input":
+            if data["round"] != task.round + 1:
+                raise ValueError("external round is not sequential")
+            if task.round and task.status in {"starting", "running", "stopping"}:
+                raise ValueError("concurrent external round")
+            task.round, task.status, task.message = data["round"], "starting", None
+            task.reply, task.stop_reason, task.files = "", None, []
+            task.instructions.append({"text": data["text"], "actor": data["actor"], "round": task.round})
+            continue
+        if data["round"] != task.round:
+            raise ValueError("external fact refers to a different round")
+        if action == "started":
+            if task.status != "starting":
+                raise ValueError("external round already started")
+            task.session_id, task.resumable, task.status = data["session_id"], data["resumable"], "running"
+        elif action == "permission":
+            if data["request"] in task.requests or task.status != "running":
+                raise ValueError("invalid external permission request")
+            task.requests[data["request"]] = ExternalRequest(data["request"], identity, task.round, data["operation"], data["options"])
+        elif action == "decision":
+            request = task.requests[data["request"]]
+            if request.status not in {"bot", "user"} or (data["actor"] == "bot" and request.status != "bot"):
+                raise ValueError("external request already decided")
+            if data["actor"] == "bot" and data["decision"] not in {"user", "allow_once", "reject_once"}:
+                raise ValueError("Bot cannot remember external permissions")
+            request.status, request.reason = ("user" if data["decision"] == "user" else "decided"), data["reason"]
+        elif action == "expired":
+            task.requests[data["request"]].status = "expired"
+        elif action == "stop":
+            task.status = "stopping"
+        elif action in {"finished", "unknown", "unavailable"}:
+            if any(r.status in {"bot", "user"} for r in task.requests.values()):
+                raise ValueError("external round ended with an undecided request")
+            task.status = {"finished": "ended", "unknown": "unknown", "unavailable": "unavailable"}[action]
+            task.reply, task.stop_reason, task.files = data["reply"], data["stop_reason"], data["files"]
+            task.message = data["message"]
+        else:
+            raise ValueError(f"unknown external execution fact: {action}")
+    return tasks
+
+
+def fact_for_model(fact):
+    data = thaw_value(fact.data)
+    if fact.fact_type == CATALOG:
+        return data
+    action = fact.fact_type.removeprefix(SOURCE + ".")
+    allowed = {"task", "agent_name", "project", "brief", "round", "text", "actor", "request", "operation",
+               "decision", "reason", "reply", "stop_reason", "files", "message"}
+    shown = {key: value for key, value in data.items() if key in allowed}
+    if action == "permission":
+        shown["choices"] = [option["kind"] for option in data["options"] if option["kind"] in {"allow_once", "reject_once"}] + ["user"]
+        shown["notice"] = "请核对现场并决定；不确定时交给用户。"
+    elif action == "finished":
+        shown["notice"] = "外部 Agent 已结束本轮工作，请核对成果再决定下一步。"
+    elif action == "unknown":
+        shown["notice"] = "结果未知，可能已经修改文件。先核对现场，需要继续时补充指令，不要重复派单。"
+    return shown

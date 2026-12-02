@@ -4,7 +4,6 @@ import asyncio
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from functools import partial
-from io import BytesIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -21,16 +20,10 @@ from konden.assistant.agents import (
     PRIVATE_MESSAGE,
     parse_agent_fact,
 )
-from konden.assistant.attachments import AttachmentGateway
 from konden.assistant.context.memory import (
     PERSONAL_MEMORY,
     SHARED_MEMORY,
     memory_observations,
-)
-from konden.assistant.external_messages import (
-    EXTERNAL_MESSAGE,
-    USER_SOURCE,
-    PostExternal,
 )
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.supervisor import HostSupervisor
@@ -58,7 +51,6 @@ from konden.runtime import (
     SqliteJournal,
     StepCommitted,
     ToolBinding,
-    UserMessageReceived,
     replay,
 )
 from tests.assistant.test_runner import ScriptedDecisionMaker
@@ -192,41 +184,6 @@ class AgentMessagesProcessTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(self.lin.session_id, self.host.workers)
         self.assertTrue(self.host.failures.empty())
 
-    async def test_restart_delivers_accepted_three_party_user_input_to_one_worker_once(self):
-        """Accepted Web input must reach a real Worker even if its first delivery was interrupted."""
-        service = self.host.external_messages
-        connection, _ = service.connections.create("test")
-        identity = "1" * 32
-        await service.context(connection, identity, "恢复测试")
-        before = await self.events(self.lin)
-        file = AttachmentGateway(self.store.root).for_session(self.ada.session_id).save_file_stream(BytesIO(b"attachment recovery"), "恢复材料.zip")
-        message = PostExternal(bot_session_id=self.ada.session_id, text="三方输入恢复检查", target="bot", delivery_id="human",
-                               artifact_refs=[file.attachment_id])
-        with patch.object(self.host, "receive_user_message", side_effect=RuntimeError("delivery interrupted")):
-            with self.assertRaisesRegex(RuntimeError, "delivery interrupted"):
-                await service.post_user(identity, message)
-        await self.host.close()
-        self.host = self.new_host()
-        self.llm.requests.clear()
-        await self.host.resume_unfinished_sessions()
-        await self.settled(self.ada)
-        inputs = [event for event in await self.events(self.ada) if isinstance(event.payload, UserMessageReceived)
-                  and event.delivery is not None and event.delivery.source == USER_SOURCE]
-        self.assertEqual(len(inputs), 1)
-        self.assertEqual(inputs[0].artifact_refs, (file.attachment_id,))
-        # The Worker sees one genuine user input, not two apparent messages from one action.
-        shown = self.llm.requests[-1]["messages"]
-        self.assertEqual(sum("三方输入恢复检查" in str(item.get("content")) for item in shown), 1)
-        self.assertTrue(any(item["role"] == "user" and "三方输入恢复检查" in str(item.get("content")) for item in shown))
-        self.assertIn("恢复材料.zip", str(shown))
-        self.assertEqual(await self.events(self.lin), before)
-        await self.host.external_messages.post_user(identity, message)
-        await self.settled(self.ada)
-        accepted = [event for event in await self.events(self.ada) if isinstance(event.payload, DomainFactCommitted)
-                    and event.payload.fact_type == EXTERNAL_MESSAGE]
-        self.assertEqual(len(accepted), 1)
-        self.assertEqual(accepted[0].artifact_refs, (file.attachment_id,))
-        self.assertTrue(self.host.failures.empty())
 
     async def test_shared_and_personal_memories_keep_their_scope_across_rename_and_restart(self):
         shared = SharedMemoryStore(self.home.state_root / "shared_memory.sqlite")

@@ -21,7 +21,7 @@ const step = {
 
 function conversation(items: unknown[] = [user, step]) {
   return {
-    session_id: "session-1", workspace_id: "workspace-1", revision: 3,
+    session_id: "session-1", workspace_id: "workspace-1", external_tasks: [], revision: 3,
     items, deleted: false, agent_name: null,
     compact_count: 0, compact_phase: null, waiting_until: null,
     work_plan: null, work_plan_updates: [], context_input_tokens: null,

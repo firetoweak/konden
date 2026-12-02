@@ -1,7 +1,6 @@
 import {
   avatarsChangedEventSchema,
   connectedEventSchema,
-  externalSessionsChangedEventSchema,
   contextUsageEventSchema,
   conversationStatusEventSchema,
   outputFinalEventSchema,
@@ -18,6 +17,8 @@ import {
   toolProgressEventSchema,
 } from "../api/contracts";
 import { kondenApi } from "../api/kondenApi";
+import { externalProgressEventSchema } from "../api/externalContracts";
+import { externalProgress } from "./runtimeSlice";
 import type { AppDispatch } from "../app/store";
 import {
   connected,
@@ -64,16 +65,17 @@ export function openEventBridge(dispatch: AppDispatch): () => void {
   source.addEventListener("connected", (event) => {
     const payload = connectedEventSchema.parse(JSON.parse(event.data));
     dispatch(connected(payload.connection_id));
-    refresh(["Conversation", "Agents", "Groups", "Inbox", "Avatars", "ExternalSessions", "ExternalConnections", "CodexConnection", "LocalCodexChat"]);
+    refresh(["Conversation", "Agents", "Groups", "Inbox", "Avatars", "ExternalAgents"]);
     flushRefresh();
-  });
-  source.addEventListener("external_sessions_changed", (event) => {
-    externalSessionsChangedEventSchema.parse(JSON.parse(event.data));
-    refresh(["ExternalSessions", "Conversation", "CodexConnection", "LocalCodexChat"]);
   });
   source.addEventListener("avatars_changed", (event) => {
     avatarsChangedEventSchema.parse(JSON.parse(event.data));
     refresh(["Avatars"]);
+  });
+  source.addEventListener("external_progress", (event) => {
+    const payload = externalProgressEventSchema.parse(JSON.parse(event.data));
+    dispatch(externalProgress(payload));
+    if (payload.progress === null) refresh([{ type: "Conversation", id: payload.session_id }, "Agents", "Inbox"]);
   });
   source.addEventListener("session_activity", (event) => {
     const payload = sessionActivityEventSchema.parse(JSON.parse(event.data));

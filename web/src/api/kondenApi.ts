@@ -1,6 +1,7 @@
 import { createApi, fetchBaseQuery } from "@reduxjs/toolkit/query/react";
 
 import { z } from "zod";
+import { externalSettingsSchema, externalCheckSchema, externalActionSchema, type ExternalAgent, type ExternalSettings } from "./externalContracts";
 import { capabilityEnabledSchema, capabilityInventorySchema, mcpCheckSchema, type CapabilityInventory, type McpCheck } from "./capabilities";
 import { traceDetailSchema, traceIndexSchema, traceParams, type TraceDetail, type TraceIndex, type TraceScope } from "./traceContracts";
 
@@ -13,18 +14,7 @@ import {
 } from "../realtime/runtimeSlice";
 import {
   agentRosterEntrySchema,
-  externalConnectionSchema,
-  type ExternalConnection,
-  externalSessionSchema,
-  externalConversationSchema,
   attachmentRefSchema, type AttachmentRef,
-  type ExternalSessionSummary,
-  type ExternalConversation,
-  localCodexChatSchema,
-  type LocalCodexChat,
-  codexConnectionSchema, type CodexConnection,
-  nativeCodexCatalogSchema, type NativeCodexCatalog,
-  nativeCodexChatSchema, nativeCodexProjectSchema, type NativeCodexProject,
   avatarSelectionSchema,
   avatarsSchema,
   type AvatarSelection,
@@ -77,6 +67,12 @@ type SelectSession = {
   sessionId: string;
 };
 
+type ExternalAction = SelectSession & (
+  { action: "instruct"; task: string; text: string }
+  | { action: "stop"; task: string }
+  | { action: "decide"; request: string; option: string }
+);
+
 type SendInput = SelectSession & {
   deliveryId: string;
   text: string;
@@ -124,8 +120,40 @@ async function putConversation(
 export const kondenApi = createApi({
   reducerPath: "kondenApi",
   baseQuery: fetchBaseQuery({ baseUrl: "/api" }),
-  tagTypes: ["Agents", "Groups", "Inbox", "Workspaces", "Conversation", "ModelSettings", "SessionModel", "Routines", "SharedMemory", "PersonalMemory", "Avatars", "ExternalConnections", "ExternalSessions", "Capabilities", "CodexConnection", "LocalCodexChat"],
+  tagTypes: ["Agents", "Groups", "Inbox", "Workspaces", "Conversation", "ModelSettings", "SessionModel", "Routines", "SharedMemory", "PersonalMemory", "Avatars", "ExternalAgents", "Capabilities"],
   endpoints: (build) => ({
+    getExternalAgents: build.query<ExternalSettings, void>({
+      query: () => "/external-agents",
+      transformResponse: (value: unknown) => externalSettingsSchema.parse(value),
+      providesTags: ["ExternalAgents"],
+    }),
+    saveExternalAgents: build.mutation<ExternalSettings, { connectionId: string; settings: ExternalSettings }>({
+      query: ({ connectionId, settings }) => ({ url: "/external-agents", method: "PUT", body: { connection_id: connectionId, settings } }),
+      transformResponse: (value: unknown) => externalSettingsSchema.parse(value),
+      invalidatesTags: ["ExternalAgents"],
+    }),
+    checkExternalAgent: build.mutation<z.infer<typeof externalCheckSchema>, { connectionId: string; agent: ExternalAgent }>({
+      query: ({ connectionId, agent }) => ({ url: "/external-agents/check", method: "POST", body: { connection_id: connectionId, agent } }),
+      transformResponse: (value: unknown) => externalCheckSchema.parse(value),
+    }),
+    actExternal: build.mutation<z.infer<typeof externalActionSchema>, ExternalAction>({
+      query: (input) => {
+        if (input.action === "decide") return {
+          url: `/sessions/${encodeURIComponent(input.sessionId)}/external-requests/${encodeURIComponent(input.request)}/decide`,
+          method: "POST", body: { connection_id: input.connectionId, option: input.option },
+        };
+        if (input.action === "instruct") return {
+          url: `/sessions/${encodeURIComponent(input.sessionId)}/external-tasks/${encodeURIComponent(input.task)}/instruct`,
+          method: "POST", body: { connection_id: input.connectionId, text: input.text },
+        };
+        return {
+          url: `/sessions/${encodeURIComponent(input.sessionId)}/external-tasks/${encodeURIComponent(input.task)}/stop`,
+          method: "POST", body: { connection_id: input.connectionId },
+        };
+      },
+      transformResponse: (value: unknown) => externalActionSchema.parse(value),
+      invalidatesTags: (_data, _error, input) => [{ type: "Conversation", id: input.sessionId }, "Agents", "Inbox"],
+    }),
     getCapabilities: build.query<CapabilityInventory, void>({
       query: () => "/capabilities",
       transformResponse: (value: unknown) => capabilityInventorySchema.parse(value),
@@ -303,149 +331,6 @@ export const kondenApi = createApi({
       transformResponse: (value: unknown) =>
         agentRosterEntrySchema.array().parse(value),
       providesTags: ["Agents"],
-    }),
-    getExternalConnections: build.query<ExternalConnection[], void>({
-      query: () => "/external-connections",
-      transformResponse: (value: unknown) => externalConnectionSchema.array().parse(value),
-      providesTags: ["ExternalConnections"],
-    }),
-    getExternalSessions: build.query<ExternalSessionSummary[], void>({
-      query: () => "/external-sessions",
-      transformResponse: (value: unknown) => z.array(externalSessionSchema).parse(value),
-      providesTags: ["ExternalSessions"],
-    }),
-    getExternalConversation: build.query<ExternalConversation, string>({
-      query: (identity) => `/external-sessions/${encodeURIComponent(identity)}`,
-      transformResponse: (value: unknown) => externalConversationSchema.parse(value),
-      providesTags: ["ExternalSessions"],
-    }),
-    getCodexConnection: build.query<CodexConnection, void>({
-      query: () => "/codex/connection",
-      transformResponse: (value: unknown) => codexConnectionSchema.parse(value),
-      providesTags: ["CodexConnection"],
-    }),
-    reconnectCodex: build.mutation<CodexConnection, { connectionId: string }>({
-      query: ({ connectionId }) => ({ url: "/codex/connection", method: "POST", body: { connection_id: connectionId } }),
-      transformResponse: (value: unknown) => codexConnectionSchema.parse(value),
-      transformErrorResponse: (response) => apiErrorDetail(response.data) ?? response,
-      invalidatesTags: ["CodexConnection"],
-    }),
-    getNativeCodexChats: build.query<NativeCodexCatalog, string>({
-      query: (query) => ({ url: "/codex/chats", params: { query } }),
-      transformResponse: (value: unknown) => nativeCodexCatalogSchema.parse(value),
-      transformErrorResponse: (response) => apiErrorDetail(response.data) ?? response,
-    }),
-    getNativeCodexProjects: build.query<NativeCodexProject[] | null, void>({
-      query: () => "/codex/projects",
-      transformResponse: (value: unknown) => nativeCodexProjectSchema.array().nullable().parse(value),
-      transformErrorResponse: (response) => apiErrorDetail(response.data) ?? response,
-      providesTags: ["CodexConnection"],
-    }),
-    importLocalCodex: build.mutation<{ identity: string }, { connectionId: string; identity: string }>({
-      query: ({ connectionId, identity }) => ({
-        url: "/external-sessions/codex/import", method: "POST", body: { connection_id: connectionId, identity },
-      }),
-      transformResponse: (value: unknown) => nativeCodexChatSchema.pick({ identity: true }).parse(value),
-      transformErrorResponse: (response) => apiErrorDetail(response.data) ?? response,
-      invalidatesTags: (_result, error) => error === undefined ? ["ExternalSessions"] : [],
-    }),
-    prepareLocalCodex: build.mutation<{ identity: string }, { connectionId: string } & (
-      { workspaceId: string | null; project?: never } | { project: { id: string; root: string }; workspaceId?: never }
-    )>({
-      query: ({ connectionId, workspaceId, project }) => ({
-        url: "/codex/chats", method: "POST",
-        body: { connection_id: connectionId, workspace_id: workspaceId, project },
-      }),
-      transformResponse: (value: unknown) => nativeCodexChatSchema.pick({ identity: true }).parse(value),
-      transformErrorResponse: (response) => apiErrorDetail(response.data) ?? response,
-    }),
-    startLocalCodex: build.mutation<LocalCodexChat, { connectionId: string; identity: string; text: string }>({
-      query: ({ connectionId, identity, text }) => ({
-        url: "/codex/chats/first-message", method: "POST", body: { connection_id: connectionId, identity, text },
-      }),
-      transformResponse: (value: unknown) => localCodexChatSchema.parse(value),
-      transformErrorResponse: (response) => apiErrorDetail(response.data) ?? response,
-      invalidatesTags: ["ExternalSessions"],
-    }),
-    getLocalCodexChat: build.query<LocalCodexChat, string>({
-      query: (identity) => `/external-sessions/${encodeURIComponent(identity)}/codex/chat`,
-      transformResponse: (value: unknown) => localCodexChatSchema.parse(value),
-      providesTags: ["LocalCodexChat"],
-    }),
-    sendLocalCodex: build.mutation<LocalCodexChat, { connectionId: string; identity: string; text: string }>({
-      query: ({ connectionId, identity, text }) => ({
-        url: `/external-sessions/${encodeURIComponent(identity)}/codex/chat`, method: "POST",
-        body: { connection_id: connectionId, text },
-      }),
-      transformResponse: (value: unknown) => localCodexChatSchema.parse(value),
-      transformErrorResponse: (response) => apiErrorDetail(response.data) ?? response,
-    }),
-    postExternalMessage: build.mutation<ExternalConversation, {
-      connectionId: string; identity: string; botSessionId: string;
-      text: string; target: "bot" | "codex" | "both"; deliveryId: string; replyTo: string | null;
-      artifactRefs: string[];
-    }>({
-      query: ({ connectionId, identity, botSessionId, text, target, deliveryId, replyTo, artifactRefs }) => ({
-        url: `/external-sessions/${encodeURIComponent(identity)}/messages`, method: "POST",
-        body: { connection_id: connectionId, bot_session_id: botSessionId, text, target,
-          delivery_id: deliveryId, reply_to: replyTo, artifact_refs: artifactRefs },
-      }),
-      transformResponse: (value: unknown) => externalConversationSchema.parse(value),
-      transformErrorResponse: (response) => apiErrorDetail(response.data) ?? response,
-      invalidatesTags: (_result, error) => error === undefined ? ["ExternalSessions"] : [],
-    }),
-    deleteExternalSession: build.mutation<void, { connectionId: string; identity: string }>({
-      query: ({ connectionId, identity }) => ({
-        url: `/external-sessions/${encodeURIComponent(identity)}`,
-        method: "DELETE", body: { connection_id: connectionId },
-      }),
-      transformErrorResponse: (response) => apiErrorDetail(response.data) ?? response,
-      invalidatesTags: (_result, error) => error === undefined ? ["ExternalSessions"] : [],
-    }),
-    setExternalCodex: build.mutation<ExternalConversation, {
-      connectionId: string; identity: string; target: { executable: string } | null;
-    }>({
-      query: ({ connectionId, identity, target }) => ({
-        url: `/external-sessions/${encodeURIComponent(identity)}/codex`,
-        method: target === null ? "DELETE" : "PUT",
-        body: { connection_id: connectionId, ...target },
-      }),
-      transformResponse: (value: unknown) => externalConversationSchema.parse(value),
-      transformErrorResponse: (response) => apiErrorDetail(response.data) ?? response,
-      invalidatesTags: (_result, error) => error === undefined ? ["ExternalSessions"] : [],
-    }),
-    retryExternalCodex: build.mutation<ExternalConversation, { connectionId: string; identity: string }>({
-      query: ({ connectionId, identity }) => ({
-        url: `/external-sessions/${encodeURIComponent(identity)}/codex/retry`,
-        method: "POST", body: { connection_id: connectionId },
-      }),
-      transformResponse: (value: unknown) => externalConversationSchema.parse(value),
-      transformErrorResponse: (response) => apiErrorDetail(response.data) ?? response,
-      invalidatesTags: (_result, error) => error === undefined ? ["ExternalSessions"] : [],
-    }),
-    installCodexMcp: build.mutation<ExternalConnection, { connectionId: string; externalId?: string }>({
-      query: ({ connectionId, externalId }) => ({
-        url: "/external-connections/codex", method: "PUT", body: { connection_id: connectionId, external_id: externalId },
-      }),
-      transformResponse: (value: unknown) => externalConnectionSchema.parse(value),
-      transformErrorResponse: (response) => apiErrorDetail(response.data) ?? response,
-      invalidatesTags: ["ExternalConnections"],
-    }),
-    renameExternalConnection: build.mutation<ExternalConnection, { connectionId: string; externalId: string; name: string }>({
-      query: ({ connectionId, externalId, name }) => ({
-        url: `/external-connections/${externalId}/name`, method: "PUT", body: { connection_id: connectionId, name },
-      }),
-      transformResponse: (value: unknown) => externalConnectionSchema.parse(value),
-      transformErrorResponse: (response) => apiErrorDetail(response.data) ?? response,
-      invalidatesTags: (_result, error) => error === undefined ? ["ExternalConnections"] : [],
-    }),
-    revokeExternalConnection: build.mutation<void, { connectionId: string; externalId: string }>({
-      query: ({ connectionId, externalId }) => ({
-        url: `/external-connections/${encodeURIComponent(externalId)}`,
-        method: "DELETE", body: { connection_id: connectionId },
-      }),
-      transformErrorResponse: (response) => apiErrorDetail(response.data) ?? response,
-      invalidatesTags: (_result, error) => error === undefined ? ["ExternalConnections"] : [],
     }),
     deleteAgent: build.mutation<void, SelectSession>({
       query: ({ connectionId, sessionId }) => ({
@@ -807,28 +692,13 @@ export const kondenApi = createApi({
 });
 
 export const {
+  useGetExternalAgentsQuery,
+  useSaveExternalAgentsMutation,
+  useCheckExternalAgentMutation,
+  useActExternalMutation,
   useGetCapabilitiesQuery,
   useTestMcpServerMutation,
   useSetCapabilityEnabledMutation,
-  useGetExternalConnectionsQuery,
-  useGetExternalSessionsQuery,
-  useGetExternalConversationQuery,
-  useGetCodexConnectionQuery,
-  useReconnectCodexMutation,
-  useGetNativeCodexChatsQuery,
-  useGetNativeCodexProjectsQuery,
-  useImportLocalCodexMutation,
-  usePrepareLocalCodexMutation,
-  useStartLocalCodexMutation,
-  useGetLocalCodexChatQuery,
-  useSendLocalCodexMutation,
-  usePostExternalMessageMutation,
-  useDeleteExternalSessionMutation,
-  useSetExternalCodexMutation,
-  useRetryExternalCodexMutation,
-  useInstallCodexMcpMutation,
-  useRevokeExternalConnectionMutation,
-  useRenameExternalConnectionMutation,
   useGetBackgroundCommandsQuery,
   useStopBackgroundCommandMutation,
   useGetRoutinesQuery,

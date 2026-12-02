@@ -10,9 +10,7 @@
 
 ## 实现与范围
 
-2026-11-30 随 #326 复核为 `in sync`。原覆盖的命令所有权、已提交交接、独立补报和前台打断范围未变；公共调用身份作用域的提取不改变中断登记或释放顺序。Codex 委派沿用 Journal 按原调用身份接纳独立结果的契约，由 [CodexDelegation](../../konden/assistant/host/codex_delegation.py) 持有跟进；接纳前后、快速完成先于原工具结果提交、原生执行核对和 Host 重启均不在本模型的声明范围，用领域回归和真实 Host／Worker 进程回归保护，不将 05 的通过外推为 Codex 协议的穷尽证明。
-
-统一 TLC 与 `$statechart` 通过，仍为 64 个去重状态，视图合并为 9 个状态、18 条箭头，省略同一展示状态内部的 62 步。指定模型变异命中 `InterruptIsForegroundOnly`，最短路径为关闭本轮、后台交接、误发前台打断，共 4 个状态。另在隔离源码中去掉 Codex 交付事实的决策请求，进程回归因交付后没有续步失败；还原后，私信先处理、Worker 退出后交付、重复交付不再续步及 Host 重启报未知均通过。Codex 端使用可控替身，未实测已登录 Codex。原始证据在本任务 `.tools/issue-326/formal/`。
+#332 的外部执行采用独立轮次，未复用后台命令生命周期，本模型不覆盖 ACP。删除旧 Codex 派单及其专属回归，不改变命令后台交接、显式停止和补报的声明范围。
 
 `Handoff` 提交原调用的后台身份，`Follow` 处理原 Step 的续步。后续 `Report` 使用后台命令身份单独投递完成事实；`Interrupt` 与 `StopBackground` 拥有不同的目标。对应 [CommandHost](../../konden/assistant/host/commands.py)、[命令事实投影](../../konden/assistant/commands.py) 和 [进程管理](../../konden/execution/processes.py)。
 

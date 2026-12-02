@@ -17,5 +17,6 @@ docs/.obsidian/
 start-*.ps1
 web/node_modules/
 scripts/browser/node_modules/
+scripts/external_agents/node_modules/
 web/dist/
 web/*.tsbuildinfo

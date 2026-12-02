@@ -32,7 +32,6 @@ export type VisibleStep = {
   key: string;
   kind: "step";
   outputId: string;
-  codexThreadId?: string | null;
   occurredAt: string | null;
   // 还在跑的那一步还没有 step_id。
   stepId: string | null;
@@ -55,7 +54,6 @@ export type VisiblePrivateMessage = {
   threadId: string | null;
   replyTo: string | null;
   occurredAt: string;
-  external?: { identity: string };
 };
 
 export type VisibleItem = VisibleUser | VisibleStep | VisiblePrivateMessage;
@@ -81,20 +79,6 @@ export function visibleTimeline(
     ),
   );
   const items: VisibleItem[] = conversation.items.map((item) => {
-    if (item.kind === "external_message") {
-      return {
-        key: `external:${item.message_id}`,
-        messageId: item.message_id,
-        threadId: null,
-        replyTo: item.reply_to,
-        kind: "private_message",
-        direction: item.direction,
-        peer: item.peer,
-        text: item.text,
-        occurredAt: item.occurred_at,
-        external: { identity: item.identity },
-      };
-    }
     if (item.kind === "private_message") {
       return {
         key: `private:${item.direction}:${item.message_id}`,
@@ -125,7 +109,6 @@ export function visibleTimeline(
       key: `output:${item.output_id}`,
       kind: "step",
       outputId: item.output_id,
-      codexThreadId: item.codex_thread_id,
       occurredAt: item.occurred_at,
       stepId: item.step_id,
       text: item.text,

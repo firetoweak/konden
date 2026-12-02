@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { externalTaskSchema } from "./externalContracts";
 
 const memorySchema = z.object({
   version: z.number().int().nonnegative(),
@@ -89,61 +90,6 @@ export const agentRosterEntrySchema = z
 
 export type AgentRosterEntry = z.infer<typeof agentRosterEntrySchema>;
 
-export const externalConnectionSchema = z.object({
-  connection_id: z.string().regex(/^[0-9a-f]{32}$/),
-  name: z.string(),
-}).strict();
-export type ExternalConnection = z.infer<typeof externalConnectionSchema>;
-
-export const codexContinuationStatusSchema = z.enum(["disabled", "ready", "pending", "queued", "failed", "unknown"]);
-export const externalSessionSchema = z.object({
-  identity: z.string().regex(/^[0-9a-f]{32}$/),
-  name: z.string().min(1),
-  created_at: z.string().datetime({ offset: true }),
-  last_activity_at: z.string().datetime({ offset: true }),
-  active: z.boolean(),
-  local_codex: z.literal(true).optional(),
-  codex_status: codexContinuationStatusSchema,
-  peers: z.array(z.object({ name: z.string().min(1), session_id: z.string().min(1), deleted: z.boolean() }).strict()),
-}).strict();
-export type ExternalSessionSummary = z.infer<typeof externalSessionSchema>;
-
-export const localCodexChatSchema = z.object({
-  thread_id: z.string().uuid(),
-  workspace: z.string().min(1),
-  messages: z.array(z.object({
-    id: z.string().min(1),
-    role: z.enum(["user", "codex", "delegation"]),
-    text: z.string().min(1),
-  }).strict()),
-  last_status: z.enum(["completed", "failed", "interrupted", "inProgress"]).nullable(),
-  has_earlier: z.boolean(),
-}).strict();
-export type LocalCodexChat = z.infer<typeof localCodexChatSchema>;
-export const codexConnectionSchema = z.object({
-  status: z.enum(["disconnected", "connecting", "connected"]),
-  error: z.string().nullable(),
-}).strict();
-export type CodexConnection = z.infer<typeof codexConnectionSchema>;
-export const nativeCodexChatSchema = z.object({
-  identity: z.string().regex(/^[0-9a-f]{32}$/),
-  name: z.string().min(1),
-  workspace: z.string().nullable(),
-}).strict();
-export const nativeCodexProjectSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  roots: z.array(z.object({ path: z.string().min(1) }).strict()),
-}).strict();
-export type NativeCodexProject = z.infer<typeof nativeCodexProjectSchema>;
-export const nativeCodexCatalogSchema = z.object({
-  projects_available: z.boolean(),
-  groups: z.array(z.object({
-    project: nativeCodexProjectSchema.nullable(),
-    chats: nativeCodexChatSchema.array(),
-  }).strict()),
-}).strict();
-export type NativeCodexCatalog = z.infer<typeof nativeCodexCatalogSchema>;
 export const attachmentRefSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("image"), attachment_id: z.string().regex(/^sha256:[0-9a-f]{64}$/),
     name: z.string().min(1), size: z.number().int().nonnegative(),
@@ -153,33 +99,6 @@ export const attachmentRefSchema = z.discriminatedUnion("kind", [
     name: z.string().min(1), size: z.number().int().nonnegative() }).strict(),
 ]);
 export type AttachmentRef = z.infer<typeof attachmentRefSchema>;
-
-export const externalConversationSchema = z.object({
-  session: externalSessionSchema,
-  codex: z.object({
-    thread_id: z.string().regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/),
-    executable: z.string().min(1),
-    status: codexContinuationStatusSchema,
-    detail: z.string().nullable(),
-    attempted_at: z.string().datetime({ offset: true }).nullable(),
-  }).strict(),
-  messages: z.array(z.object({
-    message_id: z.string().min(1),
-    sequence: z.number().int().positive(),
-    direction: z.enum(["received", "sent", "codex_user", "codex_both", "bot_user", "bot_both", "user_bot", "user_codex", "user_both"]),
-    sender: z.enum(["codex", "bot", "user"]),
-    recipients: z.array(z.enum(["codex", "bot", "user"])).min(1),
-    text: z.string().min(1),
-    attachments: attachmentRefSchema.array(),
-    reply_to: z.string().nullable(),
-    bot_name: z.string().min(1),
-    bot_session_id: z.string().min(1),
-    occurred_at: z.string().datetime({ offset: true }),
-  }).strict()),
-}).strict();
-export type ExternalConversation = z.infer<typeof externalConversationSchema>;
-export type ExternalConversationMessage = ExternalConversation["messages"][number];
-export const externalSessionsChangedEventSchema = z.object({}).strict();
 
 export const avatarSelectionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("generated"), seed: z.string().min(1) }).strict(),
@@ -316,16 +235,6 @@ export const conversationViewSchema = z
     items: z.array(
       z.discriminatedUnion("kind", [
         z.object({
-          kind: z.literal("external_message"),
-          message_id: z.string().min(1),
-          direction: z.enum(["sent", "received"]),
-          peer: z.string().min(1),
-          identity: z.string().min(1),
-          text: z.string().min(1),
-          reply_to: z.string().nullable(),
-          occurred_at: z.string().datetime({ offset: true }),
-        }).strict(),
-        z.object({
           kind: z.literal("private_message"),
           message_id: z.string().min(1),
           thread_id: z.string().min(1),
@@ -356,7 +265,6 @@ export const conversationViewSchema = z
             kind: z.literal("step"),
             step_id: z.string().min(1),
             output_id: z.string().min(1),
-            codex_thread_id: z.string().uuid().nullish(),
             clarification: z.object({
               question_id: z.string().min(1),
               options: z.array(z.string().min(1)),
@@ -381,6 +289,7 @@ export const conversationViewSchema = z
       ]),
     ),
     session: sessionViewSchema,
+    external_tasks: externalTaskSchema.array(),
     compact_count: z.number().int().nonnegative(),
     context_input_tokens: z.number().int().nonnegative().nullable(),
     compact_phase: z.enum(["running", "ready", "failed"]).nullable(),

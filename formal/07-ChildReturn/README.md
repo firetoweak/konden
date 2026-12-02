@@ -12,7 +12,7 @@
 
 一个父、一个子、一次普通回复，最多一次父崩溃或子操作中断。父的待协作关系从已提交委派和结束事实恢复，子可以空闲；显式回收和中断通知都经过子的结束事实。实际中断通知使用 `failure` 字段说明存在结果未取得的操作，模型用 `unknown` 保留这个含义。多轮指令、已识别的业务失败、工作区内容与父的成果验收均在边界之外。
 
-`Delegate` 的 child 身份由父会话和已提交 command 派生；Host `create_child` 在每子锁内通过 [SessionStore.create](../../konden/assistant/host/session_store.py) 建立 Journal 和 task，确认的是持久创建，执行初始化可晚到。`WriteReply` 是子已提交的普通投递命令，`WriteClosure` 是 `persist_return` 的单一 return；`reply_arguments`、`closed_arguments` 分开命名普通回复与结束投递，由 [Journal.accept_delivery](../../konden/runtime/journal/sqlite.py)按身份幂等接纳。`Recover` 对应 `project_pending` 与 `rehydrate`，从父自己的委派减已失败／已结束关系；空闲不构成回收依据。Host `_reclaim_child` 等旧 Worker 离场后才落子的 return 并通知父，Worker 接管先恢复原普通消息，再把遗留操作的未知交回父，不重启已 return 的子。外部 Codex A2A 使用独立协议，未纳入此模型。
+`Delegate` 的 child 身份由父会话和已提交 command 派生；Host `create_child` 在每子锁内通过 [SessionStore.create](../../konden/assistant/host/session_store.py) 建立 Journal 和 task，确认的是持久创建，执行初始化可晚到。`WriteReply` 是子已提交的普通投递命令，`WriteClosure` 是 `persist_return` 的单一 return；`reply_arguments`、`closed_arguments` 分开命名普通回复与结束投递，由 [Journal.accept_delivery](../../konden/runtime/journal/sqlite.py)按身份幂等接纳。`Recover` 对应 `project_pending` 与 `rehydrate`，从父自己的委派减已失败／已结束关系；空闲不构成回收依据。Host `_reclaim_child` 等旧 Worker 离场后才落子的 return 并通知父，Worker 接管先恢复原普通消息，再把遗留操作的未知交回父，不重启已 return 的子。外部执行使用独立的任务协议，未纳入此模型。
 
 ## 检查的性质
 

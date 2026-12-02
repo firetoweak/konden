@@ -1,4 +1,5 @@
 import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
+import type { ExternalProgress } from "../api/externalContracts";
 
 export type SessionActivity = "running" | "idle";
 
@@ -58,6 +59,7 @@ export type RuntimeState = {
   ownerSessionId: string | null;
   sessions: Record<string, SessionRuntime>;
   groupOutgoing: Record<string, OutgoingGroupMessage[]>;
+  external: Record<string, Record<string, ExternalProgress>>;
 };
 
 const initialState: RuntimeState = {
@@ -66,6 +68,7 @@ const initialState: RuntimeState = {
   ownerSessionId: null,
   sessions: {},
   groupOutgoing: {},
+  external: {},
 };
 
 function runtimeOf(state: RuntimeState, sessionId: string): SessionRuntime {
@@ -98,6 +101,7 @@ const runtimeSlice = createSlice({
       state.connectionId = action.payload;
     },
     disconnected(state) {
+      state.external = {};
       state.connectionId = null;
       state.ownerSessionId = null;
       for (const session of Object.values(state.sessions)) {
@@ -107,6 +111,14 @@ const runtimeSlice = createSlice({
         session.committedThinking = {};
         session.tools = {};
       }
+    },
+    externalProgress(state, action: PayloadAction<ExternalProgress>) {
+      const event = action.payload;
+      const tasks = (state.external[event.session_id] ??= {});
+      const previous = tasks[event.task];
+      if (previous !== undefined && previous.round > event.round) return;
+      if (event.progress === null) delete tasks[event.task];
+      else tasks[event.task] = event;
     },
     viewing(state, action: PayloadAction<string | null>) {
       state.viewingSessionId = action.payload;
@@ -372,6 +384,7 @@ const runtimeSlice = createSlice({
 });
 
 export const {
+  externalProgress,
   connected,
   disconnected,
   viewing,

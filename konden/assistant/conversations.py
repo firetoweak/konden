@@ -5,8 +5,6 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Literal
 
-from konden.assistant.a2a import A2A_COMPLETED
-from konden.assistant.a2a_facts import A2A_FINISHED
 from konden.assistant.agent_messages import SEND_FILE, SEND_MESSAGE
 from konden.assistant.agents import (
     COMMUNICATION_LIMIT_REACHED,
@@ -25,12 +23,7 @@ from konden.assistant.compact.core import latest_input_tokens
 from konden.assistant.control import pending_approval_views, project_control_message
 from konden.assistant.delivery import DELIVER_TOOL_NAME, USER_MESSAGE_SENT
 from konden.assistant.execution_trace import ExecutionTraceQueries
-from konden.assistant.external_messages import (
-    EXTERNAL_MESSAGE,
-    USER_SOURCE,
-    external_name,
-    parse_external,
-)
+from konden.assistant.external_execution import project_tasks
 from konden.assistant.file_attachments import FileAttachment, is_file_attachment_id
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.rest import REST
@@ -157,7 +150,6 @@ class StepItem:
     thinking: str | None = None
     files: tuple[FileAttachment, ...] = ()
     clarification: ClarificationView | None = None
-    codex_thread_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,19 +165,7 @@ class PrivateMessageItem:
     peer_session_id: str | None = None
 
 
-@dataclass(frozen=True, slots=True)
-class ExternalMessageItem:
-    kind: Literal["external_message"]
-    message_id: str
-    direction: Literal["sent", "received"]
-    peer: str
-    identity: str
-    text: str
-    reply_to: str | None
-    occurred_at: datetime
-
-
-ConversationItem = UserItem | StepItem | PrivateMessageItem | ExternalMessageItem
+ConversationItem = UserItem | StepItem | PrivateMessageItem
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,6 +184,7 @@ class ConversationView:
     subagent_terminals: tuple[UnreportedChildReturn, ...] = ()
     deleted: bool = False
     agent_name: str | None = None
+    external_tasks: tuple[dict, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -291,6 +272,9 @@ class AssistantQueries:
                 "control", session_id, None, agent.name,
                 control.request_id, control.summary, control.risk,
             ) for control in pending_approval_views(events))
+            items.extend(ControlInboxItem("control", session_id, None, agent.name,
+                request.id, f"{task.agent_name}：{request.operation.get('title', '操作请求')}", request.reason or "请核对操作后决定。")
+                for task in project_tasks(events).values() for request in task.requests.values() if request.status == "user")
             items.extend(project_limit_items(
                 session_id=session_id, workspace_id=None, label=agent.name, events=events,
             ))
@@ -426,7 +410,8 @@ def project_agent_roster_entry(
         activity=activity,
         status=project_agent_status(
             activity=activity,
-            control_approval=bool(pending_approval_views(events)),
+            control_approval=bool(pending_approval_views(events)) or any(
+                request.status == "user" for task in project_tasks(events).values() for request in task.requests.values()),
             waiting_for=state.waiting_for,
             last_error=last_error,
         ),
@@ -468,20 +453,6 @@ def _delivered_files(command_state, attachments: AttachmentStore | None) -> tupl
         raise ValueError("文件交付必须装配 Session 附件存储")
     attachment_id = thaw_value(command_state.outcome.value)["data"]["attachment"]["attachment_id"]
     return (attachments.files.describe(attachment_id),)
-
-
-def _a2a_delivery(event, attachments) -> StepItem | None:
-    result = thaw_value(event.payload.data)
-    if result.get("code") != A2A_COMPLETED:
-        return None
-    if attachments is None:
-        raise ValueError("A2A 交付必须装配 Session 附件存储")
-    delivery = result["data"]
-    files = tuple(attachments.files.describe(file["attachment_id"]) for file in delivery["files"])
-    title = f"{delivery['codex_session_name']} · A2A 交付"
-    return StepItem("step", event.event_id, event.causation_id,
-                    "\n\n".join(filter(None, (title, delivery["report"]))), (), event.occurred_at, files=files,
-                    codex_thread_id=delivery.get("codex_thread_id"))
 
 
 def project_conversation(
@@ -530,15 +501,6 @@ def project_conversation(
     items: list[ConversationItem] = []
     for event in events:
         payload = event.payload
-        if isinstance(payload, DomainFactCommitted) and payload.fact_type == A2A_FINISHED:
-            delivery = _a2a_delivery(event, attachments)
-            if delivery is not None:
-                items.append(delivery)
-            elif (result := thaw_value(payload.data)).get("error"):
-                items.append(StepItem("step", event.event_id, event.causation_id,
-                                      f"Codex · {result['error']}", (), event.occurred_at,
-                                      codex_thread_id=result.get("data", {}).get("codex_thread_id")))
-            continue
         if isinstance(payload, DomainFactCommitted) and payload.fact_type == USER_MESSAGE_SENT:
             identity = event.delivery.delivery_id
             items.append(StepItem("step", identity, identity, payload.data["text"], (), event.occurred_at))
@@ -549,17 +511,6 @@ def project_conversation(
                 "step", identity, identity, payload.data["question"], (), event.occurred_at,
                 clarification=ClarificationView.from_event(event, answers.get(identity), identity in reached),
             ))
-            continue
-        if isinstance(payload, DomainFactCommitted) and payload.fact_type == EXTERNAL_MESSAGE:
-            message = parse_external(payload)
-            if message.sender == "user":
-                if message.user_input:
-                    items.append(UserItem("user", message.message_id, message.text, event.occurred_at))
-                continue
-            peer = external_name(message.identity)
-            items.append(ExternalMessageItem("external_message", message.message_id,
-                "received" if message.incoming else "sent", peer, message.identity, message.text,
-                message.reply_to, event.occurred_at))
             continue
         if event.event_id in sent_messages:
             message, text, reply_to, thread_id = sent_messages[event.event_id]
@@ -574,8 +525,6 @@ def project_conversation(
                                                message.reply_to, event.occurred_at, message.sender_session_id))
             continue
         if isinstance(payload, UserMessageReceived):
-            if event.delivery is not None and event.delivery.source == USER_SOURCE:
-                continue
             file_ids = tuple(ref for ref in event.artifact_refs if is_file_attachment_id(ref))
             if file_ids and attachments is None:
                 raise ValueError("文件引用必须装配 Session 附件存储")
@@ -651,6 +600,7 @@ def project_conversation(
         context_input_tokens=latest_input_tokens(events),
         deleted=agent is not None and agent.deleted,
         agent_name=None if agent is None else agent.name,
+        external_tasks=tuple(task.for_web() for task in project_tasks(events).values()),
     )
 
 

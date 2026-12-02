@@ -21,8 +21,6 @@ import { AgentHome } from "../features/sessions/AgentHome";
 import { AgentSidebar } from "../features/sessions/AgentSidebar";
 import { CreateAgentModal } from "../features/sessions/CreateAgentModal";
 import { SettingsDrawer, type SettingsSection } from "../features/settings/SettingsMenu";
-import { ExternalSessionPage } from "../features/external/ExternalSessionPage";
-import { NewLocalCodexConversation } from "../features/external/LocalCodexConversation";
 import { CapabilitiesPage } from "../features/capabilities/CapabilitiesPage";
 import { openEventBridge } from "../realtime/eventBridge";
 
@@ -167,8 +165,6 @@ export function App() {
           <Route path="/capabilities" element={<CapabilitiesPage />} />
           <Route path="/groups/:groupId" element={<GroupChatPage />} />
           <Route path="/sessions/:sessionId" element={<SessionConversation />} />
-          <Route path="/external/new" element={<NewLocalCodexConversation />} />
-          <Route path="/external/:identity" element={<ExternalSessionPage />} />
         </Routes>
       </AppShell.Main>
     </AppShell>

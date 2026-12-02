@@ -41,16 +41,18 @@ def process_info(pid):
 
 
 class Running:
-    def __init__(self, argv, cwd, environment, log_dir):
+    def __init__(self, argv, cwd, environment, log_dir, *, stdio=None):
         self.process = None
         self.logs = []
         root = Path(log_dir)
         try:
-            for name in ("stdin", "stdout", "stderr"):
-                self.logs.append((root / f"{name}.bin").open("wb+"))
+            if stdio is None:
+                for name in ("stdin", "stdout", "stderr"):
+                    self.logs.append((root / f"{name}.bin").open("wb+"))
+            streams = self.logs if stdio is None else stdio
             self.process = subprocess.Popen(
                 argv, cwd=cwd, env=environment,
-                stdin=self.logs[0], stdout=self.logs[1], stderr=self.logs[2],
+                stdin=streams[0], stdout=streams[1], stderr=streams[2],
                 start_new_session=True,
             )
         except BaseException:

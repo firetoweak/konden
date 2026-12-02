@@ -55,7 +55,7 @@ def test_start_serves_built_web_without_node_from_another_directory(tmp_path, pr
             with opener.open(f"http://127.0.0.1:{port}/api/model-settings", timeout=5) as response:
                 assert response.status == 200
                 response.read()
-            for path, status in (("/mcp/", 401), ("/api/missing", 404)):
+            for path, status in (("/api/missing", 404),):
                 with pytest.raises(HTTPError) as failure:
                     opener.open(f"http://127.0.0.1:{port}{path}", timeout=5)
                 assert failure.value.code == status
@@ -71,5 +71,4 @@ def test_start_serves_built_web_without_node_from_another_directory(tmp_path, pr
     assert "Uvicorn running on" in output
     assert '"GET / HTTP/1.1" 200' not in output
     assert '"GET /api/model-settings HTTP/1.1" 200' not in output
-    assert '"GET /mcp/ HTTP/1.1" 401' in output
     assert '"GET /api/missing HTTP/1.1" 404' in output
