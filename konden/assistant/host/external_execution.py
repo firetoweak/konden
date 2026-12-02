@@ -44,19 +44,20 @@ class SubtaskWorktreeError(Exception):
     pass
 
 
-async def subtask_worktree(bot_worktree: Path, session_id: str) -> Path:
+async def subtask_worktree(bot_worktree: Path, session_id: str) -> tuple[Path, str]:
     """PoC: one branch and worktree per sub-task, forked from the Bot's project worktree HEAD."""
     short = hashlib.sha256(session_id.encode()).hexdigest()[:10]
     target = bot_worktree.parent / f"{bot_worktree.name}--sub-{short}"
+    branch = f"subtask/{short}"
     if target.is_dir():
-        return target
+        return target, branch
     process = await asyncio.create_subprocess_exec(
-        "git", "-C", str(bot_worktree), "worktree", "add", "-b", f"subtask/{short}", str(target), "HEAD",
+        "git", "-C", str(bot_worktree), "worktree", "add", "-b", branch, str(target), "HEAD",
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     _, stderr = await process.communicate()
     if process.returncode != 0:
         raise SubtaskWorktreeError(f"无法为这条工作线准备工作树：{stderr.decode(errors='replace').strip()}")
-    return target
+    return target, branch
 
 
 @dataclass(slots=True)
@@ -188,9 +189,10 @@ class ExternalExecution:
             directory = project.worktree
             if parent is not None:
                 try:
-                    directory = await subtask_worktree(Path(project.worktree), owner)
+                    directory, branch = await subtask_worktree(Path(project.worktree), owner)
                 except SubtaskWorktreeError as error:
                     return failure("SUBTASK_WORKTREE_FAILED", str(error))
+                self.host.events.register_branch(branch, owner)
             await self._fact(owner, identity[1], "delegated", {
                 "agent": agent.id, "agent_name": agent.name, "project": project.name,
                 "directory": str(directory), "brief": arguments["brief"]}, key="initial")

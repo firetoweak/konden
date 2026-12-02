@@ -92,6 +92,10 @@ from konden.assistant.subagent.subagent import (
     return_data,
     task_from_arguments,
 )
+from konden.events.ingress import EventIngress, SessionInfo
+from konden.events.tool import LIST as EVENT_LIST
+from konden.events.tool import TOOLS as EVENT_TOOLS
+from konden.events.tool import UNSUBSCRIBE as EVENT_UNSUBSCRIBE
 from konden.assistant.workspaces import (
     bound_directory,
     bound_workspace,
@@ -225,6 +229,8 @@ class HostSupervisor:
         self._automation_task: asyncio.Task[None] | None = None
         self.routines = RoutineClock(RoutineStore(home.state_root / "routines.sqlite"))
         self._routine_task: asyncio.Task[None] | None = None
+        self.events = EventIngress(home.state_root, self._deliver_event, self._describe_session)
+        self._events_task: asyncio.Task[None] | None = None
         self._absence_task: asyncio.Task[None] | None = None
         self.workspaces = (
             workspaces
@@ -526,6 +532,8 @@ class HostSupervisor:
             return await self._child_message(session_id, arguments)
         if operation == "finish_child":
             return await self._finish_child(session_id, arguments)
+        if operation in EVENT_TOOLS:
+            return await self._event_operation(operation, session_id, arguments)
         if operation == "list_subagents":
             return await self._list_subagents(session_id)
         return await self.request(operation, session_id, arguments)
@@ -542,6 +550,39 @@ class HostSupervisor:
         self._absence_task = group.create_task(
             self._review_absence_loop(), name="assistant-absence-review",
         )
+        self._events_task = group.create_task(self.events.run(), name="assistant-event-ingress")
+
+    async def _deliver_event(self, session_id, fact):
+        try:
+            await self.request("fact", session_id, fact)
+        except AgentDeletedError:
+            return
+
+    async def _describe_session(self, session_id):
+        if not self.store.path(session_id).is_file():
+            return None
+        events = await self.store.journal(session_id).snapshot(session_id)
+        task = project_task(events)
+        if task is None:
+            return SessionInfo(session_id, False)
+        return SessionInfo(task.parent_session_id, project_returned(events))
+
+    async def _event_operation(self, operation, session_id, arguments):
+        if operation == EVENT_LIST:
+            return self.events.list(session_id)
+        if operation == EVENT_UNSUBSCRIBE:
+            return self.events.unsubscribe(session_id, arguments.get("subscription_id"))
+        git_repo = None
+        if arguments.get("source") == "git":
+            task = project_task(await self.store.journal(session_id).snapshot(session_id))
+            bot = await self.agents.by_session(session_id if task is None else task.parent_session_id)
+            project = None if bot is None else next(
+                (item for item in bot.projects if item.name == arguments.get("project")), None)
+            if project is None:
+                return {"ok": False, "code": "PROJECT_NOT_FOUND", "error": "请使用已挂载到这位 Bot 的项目名称。"}
+            git_repo = project.worktree
+        fields = {key: value for key, value in arguments.items() if key != "command_id"}
+        return self.events.subscribe(arguments["command_id"], session_id, fields, git_repo=git_repo)
 
     async def _deliver_routine(self, fire: RoutineFire) -> None:
         try:

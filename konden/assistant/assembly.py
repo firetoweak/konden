@@ -112,6 +112,7 @@ from konden.automation.tool import (
 from konden.cli.composition import CliAssembly, build_cli
 from konden.config import AssistantConfig
 from konden.external_execution.registry import ExternalAgentRegistry
+from konden.events.tool import SCHEMAS as EVENT_SCHEMAS, TOOLS as EVENT_TOOLS, bindings as event_bindings
 from konden.filesystem.registry import WorkspaceRecord, WorkspaceRegistry
 from konden.filesystem.workspace import FileWorkspace
 from konden.mcp.composition import McpAssembly, build_mcp
@@ -276,6 +277,7 @@ async def build_assistant_assembly(
             *(SHARED_MEMORY_SCHEMAS if shared_memory is not None else []),
             *(PERSONAL_MEMORY_SCHEMAS if personal_memory is not None else []),
             *(ROUTINE_SCHEMAS if connected_agent else []),
+            *(EVENT_SCHEMAS if external_capable else []),
             *(AGENT_GIT_SCHEMAS if connected_agent else []),
             *(
                 [SCHEDULE_ONCE_SCHEMA, CANCEL_SCHEDULE_SCHEMA]
@@ -292,6 +294,7 @@ async def build_assistant_assembly(
             *(schema["function"]["name"] for schema in SHARED_MEMORY_SCHEMAS),
             *(schema["function"]["name"] for schema in PERSONAL_MEMORY_SCHEMAS),
             *ROUTINE_TOOLS,
+            *EVENT_TOOLS,
             *AGENT_GIT_TOOLS,
             SCHEDULE_ONCE,
             CANCEL_SCHEDULE,
@@ -338,6 +341,7 @@ async def build_assistant_assembly(
         **(external_execution.bindings(session_transport) if external_capable else {}),
         **memory_tools,
         **(routine_bindings(session_transport) if connected_agent else {}),
+        **(event_bindings(session_transport) if external_capable else {}),
         **(agent_git_bindings(session_transport) if connected_agent else {}),
         **(
             {
