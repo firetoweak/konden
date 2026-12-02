@@ -8,6 +8,8 @@
 
 ## 本轮 PoC 增量与复核（2026-12-02）
 
+本轮源码同步提交：`d59ab05889a1f75cc61d2bf1aec261a9bfa373d8`，结论为 `updated`。该提交包含以下扩展及真实应用复验后的 Git 入口修正。
+
 原五条安全性质与 `EventuallyReported` 保留。`RequestFinish` / `RequestReclaim` 对应子任务与主线的明确结束请求；`closeIntent` 在父崩溃中保留，对应子 Journal 的持久结束请求。`StopExecution` 抽象本线命令、Worker 连接和外部轮次全部停止；`ReleaseWorktree` 仅在成果已落地时解除；`BlockFinish` 保留工作树并重新允许处理，`RepairWork` 后可重试。阻塞通知仅到子工作线，不虚构父已收到普通回复。
 
 有限范围增加一个资源组和一棵工作树，最多一次阻塞；第二次请求需先处理脏树。`SuccessfulCloseReleasesResources` 只约束成功回收，未知中断仍保留原 `unknown` 语义，其资源清理不在该性质内。`CloseIntentIsDurable` 检查明确结束依据不随崩溃丢失；`BlockedWorkIsPreserved` 检查阻塞期间不删除成果。多棵树、真实 Git/ACP 终止、人的暂停、材料权限和消息路由仍靠对应进程/契约回归，不由这个有限模型证明。
@@ -30,7 +32,7 @@
 
 `AtMostOnceAccept` 核对父按回传身份接纳一次。`DispatchIsNotCompletion` 检查回传前父只看到委派；`InterruptionStaysUnknown` 禁止中断后再启动或报告确定结果。`RecoveryFromOwnDelegations` 和 `ReclaimIsExplicit` 检查恢复依据及显式回收原因。`EventuallyReported` 以传输可推进、子最终愿意回复或已走到回收或中断为前提。健康但持续沉默的子可以一直等候。
 
-## 实测与变异复核
+## 历史实测与变异复核（扩展前）
 
 在仓库根目录运行 `python scripts/ci.py formal --model 7`。Windows、Temurin 21.0.13.1+2、tla2tools 1.7.4、单个 TLC worker，生成 332 个状态，去重后 127 个。本轮返回码和耗时见任务原始记录。
 
