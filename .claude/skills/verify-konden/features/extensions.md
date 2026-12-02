@@ -86,7 +86,7 @@
 
 ## Gotchas
 
-- 2026-11-21 在隔离 Windows Web 与 Chrome 复验 `129998ef`。从「能力 → Skill」搜索并展开 `independent-verification`，页面显示「产品内置」，无启停开关。`GET /api/capabilities` 中该项为 `builtin:independent-verification`、已启用，初始用户安装清单为空。随后批准本地测试包安装，关闭「操作结果」后草稿仍在，前后会话版本均为 21。证据 `.tools/verification/main-20261121/evidence/extensions/`。实际加载见 [外部会话](external-execution.md#核对)。
+- 2026-11-21 在隔离 Windows Web 与 Chrome 复验 `129998ef`。从「能力 → Skill」搜索并展开 `independent-verification`，页面显示「产品内置」，无启停开关。`GET /api/capabilities` 中该项为 `builtin:independent-verification`、已启用，初始用户安装清单为空。随后批准本地测试包安装，关闭「操作结果」后草稿仍在，前后会话版本均为 21。证据 `.tools/verification/main-20261121/evidence/extensions/`。实际加载当时记录在已删除的外部会话功能地图中。
 
 - 2026-11-10 需求对齐（`origin/main@bab1ca4b`，Windows 隔离 Web／Chrome、真实 DeepSeek；终端为独立 ConPTY）：内置 pdf-reading 可发现，PDF Reader 展开与真实连接检测通过，用户安装登记未增加。PDF 视觉阅读、文字与目录读取、加载版本恢复及安装审批未重验。证据与原始记录留在本地 `.tools/verification/requirements-20261110114551-evidence/`；本轮没有修改产品代码。
 
