@@ -32,6 +32,7 @@ export const externalTaskSchema = z.object({
       kind: z.enum(["allow_once", "allow_always", "reject_once", "reject_always"]) }).strict()),
     status: z.enum(["bot", "user"]), reason: z.string().nullable(),
   }).strict()),
+  session_id: z.string().min(1).optional(),
 }).strict();
 export type ExternalTask = z.infer<typeof externalTaskSchema>;
 export const externalProgressEventSchema = z.object({

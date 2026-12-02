@@ -33,6 +33,7 @@ from konden.assistant.subagent.subagent import (
     RETURN_FACT,
     UnreportedChildReturn,
     project_delegate_intents,
+    project_delegations,
     project_pending,
     project_unreported_returns,
 )
@@ -352,7 +353,19 @@ class AssistantQueries:
             compact_phase=status.compact_phase,
             waiting_until=None if scheduled is None else scheduled.due_at,
             subagent_terminals=terminals,
+            external_tasks=(*conversation.external_tasks, *await self._subtask_external_tasks(events)),
         )
+
+    async def _subtask_external_tasks(self, events: tuple[Event, ...]) -> tuple[dict, ...]:
+        """PoC: sub-task cards surface in the main window; actions go back to the owning sub-task."""
+        found: list[dict] = []
+        for child_id in project_delegations(events):
+            if not self._store.path(child_id).parent.exists():
+                continue
+            child_events = await self._store.journal(child_id).snapshot(child_id)
+            found.extend({**task.for_web(), "session_id": child_id}
+                         for task in project_tasks(child_events).values())
+        return tuple(found)
 
     async def _child_returns(self, events: tuple[Event, ...]) -> dict[str, Mapping[str, object]]:
         """待回收的子会话里已经写下的回传。没有 Journal 或还没有回传的跳过。"""

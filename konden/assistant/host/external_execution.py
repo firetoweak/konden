@@ -19,6 +19,7 @@ from konden.assistant.external_execution import (
     project_tasks,
 )
 from konden.assistant.host.agent_roster import AgentDeletedError
+from konden.assistant.subagent.subagent import project_task
 from konden.assistant.host.ipc import WorkerFailed
 from konden.external_execution.connection import AcpConnection, parse
 from konden.external_execution.protocol import (
@@ -37,6 +38,25 @@ from konden.runtime import DeliveryIdentity, DomainFactCommitted, EventDraft
 SETUP_SECONDS = 30
 CANCEL_SECONDS = 5
 CLOSE_SECONDS = 3
+
+
+class SubtaskWorktreeError(Exception):
+    pass
+
+
+async def subtask_worktree(bot_worktree: Path, session_id: str) -> Path:
+    """PoC: one branch and worktree per sub-task, forked from the Bot's project worktree HEAD."""
+    short = hashlib.sha256(session_id.encode()).hexdigest()[:10]
+    target = bot_worktree.parent / f"{bot_worktree.name}--sub-{short}"
+    if target.is_dir():
+        return target
+    process = await asyncio.create_subprocess_exec(
+        "git", "-C", str(bot_worktree), "worktree", "add", "-b", f"subtask/{short}", str(target), "HEAD",
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    _, stderr = await process.communicate()
+    if process.returncode != 0:
+        raise SubtaskWorktreeError(f"无法为这条工作线准备工作树：{stderr.decode(errors='replace').strip()}")
+    return target
 
 
 @dataclass(slots=True)
@@ -158,15 +178,22 @@ class ExternalExecution:
                 agent = self.registry.require(arguments["agent"])
             except ExternalAgentNotFound as error:
                 return failure("EXTERNAL_AGENT_NOT_FOUND", str(error))
-            bot = await self.host.agents.by_session(owner)
+            parent = project_task(await self.host.store.journal(owner).snapshot(owner))
+            bot = await self.host.agents.by_session(owner if parent is None else parent.parent_session_id)
             if bot is None:
                 return failure("EXTERNAL_REQUIRES_BOT", "外部任务需要由 Bot 派单。")
             project = next((p for p in bot.projects if p.name == arguments["project"]), None)
             if project is None:
                 return failure("EXTERNAL_PROJECT_NOT_FOUND", "请选择已挂载到这位 Bot 的项目名称。")
+            directory = project.worktree
+            if parent is not None:
+                try:
+                    directory = await subtask_worktree(Path(project.worktree), owner)
+                except SubtaskWorktreeError as error:
+                    return failure("SUBTASK_WORKTREE_FAILED", str(error))
             await self._fact(owner, identity[1], "delegated", {
                 "agent": agent.id, "agent_name": agent.name, "project": project.name,
-                "directory": project.worktree, "brief": arguments["brief"]}, key="initial")
+                "directory": str(directory), "brief": arguments["brief"]}, key="initial")
             task = (await self._tasks(owner))[identity[1]]
             return await self._launch(owner, task, f"{bot.name} · {arguments['brief']}", "bot")
 

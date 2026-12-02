@@ -168,6 +168,8 @@ async def build_assistant_assembly(
         file_owner = project_agent(parent_events)
         shared_root = bound_workspace(task.parent_session_id, parent_events, WorkspaceRegistry.load(home.workspaces_path)).task_root
     connected_agent = agent is not None and session_transport is not None
+    # PoC: a sub-task acts as its Bot for external work.
+    external_capable = session_transport is not None and (agent is not None or task is not None)
     colleague_bindings = message_bindings(session_transport, journal, sink) if agent is not None else {}
     if agent is not None and not connected_agent:
         colleague_bindings = {SEND_MESSAGE: colleague_bindings[SEND_MESSAGE]}
@@ -333,7 +335,7 @@ async def build_assistant_assembly(
             settings,
         ),
         **colleague_bindings,
-        **(external_execution.bindings(session_transport) if connected_agent else {}),
+        **(external_execution.bindings(session_transport) if external_capable else {}),
         **memory_tools,
         **(routine_bindings(session_transport) if connected_agent else {}),
         **(agent_git_bindings(session_transport) if connected_agent else {}),
@@ -385,7 +387,7 @@ async def build_assistant_assembly(
         subagents=subagents,
         compact=compact_context,
         explicit_messages=agent is not None,
-        external_execution=connected_agent,
+        external_execution=external_capable,
         loop_guard=LoopGuard(),
         preview=preview,
     )
@@ -426,7 +428,7 @@ async def build_assistant_assembly(
         if (not compact_context.is_reader
                 and not (await runtime.state(session_id)).waiting_command_ids):
             await catalog.sync(runtime, session_id)
-            if connected_agent:
+            if external_capable:
                 await external_execution.observe_catalog(runtime, session_id,
                     ExternalAgentRegistry(home.state_root / "external_agents.json"))
             if memory is not None:

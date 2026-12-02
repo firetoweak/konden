@@ -446,10 +446,10 @@ class SubAgentUnknownCreationRecoveryTest(unittest.IsolatedAsyncioTestCase):
 
 
 class SubAgentPolicyTest(unittest.IsolatedAsyncioTestCase):
-    def test_child_uses_ordinary_speech_without_special_reply_or_finish_tools(self):
+    def test_subtask_finishes_itself_and_cannot_delegate_again(self):
         host = SubAgentHost()
         host._parents["child"] = "parent"
-        self.assertEqual(host.schemas("child"), [])
+        self.assertEqual([schema["function"]["name"] for schema in host.schemas("child")], ["finish_subtask"])
         self.assertTrue({DELEGATE, INSTRUCT, RECLAIM, LIST_SUBAGENTS}.isdisjoint(host.tool_names("child")))
 
     async def test_instruction_rejects_invalid_arguments_and_unowned_child(self):

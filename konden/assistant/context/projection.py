@@ -328,15 +328,18 @@ def _translate_visible_events(
             elif payload.fact_type == COMMAND_FINISHED:
                 shown_data["notice"] = "你的后台命令已结束。用 read_command 查看完整输出。"
             elif payload.fact_type == TASK_FACT:
-                shown_data = {
-                    key: shown_data[key] for key in ("task", "cwd")
-                }
-                shown_data["notice"] = "这是上级 Agent 委派给你的任务。完成它，并把结果汇报给上级 Agent。"
+                shown = {key: shown_data[key] for key in ("task", "cwd")}
+                if shown_data.get("background"):
+                    shown["recent_conversation"] = shown_data["background"]
+                shown_data = shown
+                shown_data["notice"] = "这是主线分给这条工作线的任务。recent_conversation 是分出时最近的对话，只作背景。"
             elif payload.fact_type == INSTRUCTION_FACT:
-                shown_data = {"text": shown_data["text"], "notice": "上级 Agent 发来的后续指示。"}
+                shown_data = {"text": shown_data["text"], "notice": "主线发来的后续指示。"}
             elif payload.fact_type == REPLY_FACT:
+                finished = shown_data.get("finished") is True
                 shown_data = {"child_session_id": shown_data["child_session_id"], "text": shown_data["text"],
-                              "notice": "子智能体发来的回复。用 instruct_subagent 发送后续指示，或用 reclaim 结束协作。"}
+                              "notice": ("子任务交回了结果并已结束，不需要回收。核对结果后决定下一步。" if finished else
+                                         "子任务发来的进展或问题。需要时用 instruct_subagent 回复它。")}
             elif payload.fact_type in CONTROL_FACTS:
                 shown_data = replace(
                     controls[shown_data["request_id"]],

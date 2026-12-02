@@ -524,6 +524,8 @@ class HostSupervisor:
             return await self._instruct_child(session_id, arguments)
         if operation == "child_message":
             return await self._child_message(session_id, arguments)
+        if operation == "finish_child":
+            return await self._finish_child(session_id, arguments)
         if operation == "list_subagents":
             return await self._list_subagents(session_id)
         return await self.request(operation, session_id, arguments)
@@ -1044,6 +1046,28 @@ class HostSupervisor:
                 return {"ok": False, "code": "CHILD_FINISHED", "error": "协作已结束，不能发送新的回复。"}
         await self.request("fact", task.parent_session_id, fact)
         return {"ok": True, "code": "REPLY_SENT"}
+
+    async def _finish_child(self, session_id, arguments):
+        """PoC: deliver the result, then reclaim once the sub-task's own turn has settled."""
+        events = await SqliteJournal(self.store.require(session_id)).snapshot(session_id)
+        task = project_task(events)
+        if task is None:
+            raise ValueError("finish sender is not a sub-task")
+        if project_returned(events):
+            return {"ok": False, "code": "CHILD_FINISHED", "error": "这条工作线已经结束。"}
+        await self.request("fact", task.parent_session_id,
+                           reply_arguments(session_id, arguments["command_id"], arguments["text"], finished=True))
+
+        async def reclaim_when_settled():
+            for _ in range(600):
+                await asyncio.sleep(0.5)
+                if self.activity(session_id) != "running":
+                    break
+            await self._reclaim_child(session_id, {
+                "parent_session_id": task.parent_session_id, "reason": "子任务已交回结果"})
+
+        self._track(task.parent_session_id, asyncio.create_task(reclaim_when_settled()))
+        return {"ok": True, "code": "SUBTASK_FINISHED", "data": {"message": "结果已交回主线，这条工作线随后结束。"}}
 
     async def _instruct_child(self, session_id, arguments):
         async with self.turn_locks.setdefault(session_id, asyncio.Lock()):
