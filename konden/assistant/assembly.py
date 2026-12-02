@@ -15,7 +15,7 @@ from konden.assistant.agent_tools import (
     AGENT_GIT_TOOLS,
     agent_git_bindings,
 )
-from konden.assistant.agents import project_agent
+from konden.assistant.agents import identity_for_model, project_agent
 from konden.assistant.artifacts import FileArtifactGateway
 from konden.assistant.attachments import (
     READ_IMAGE_SCHEMA,
@@ -83,7 +83,13 @@ from konden.assistant.shared_memory import (
     shared_memory_bindings,
 )
 from konden.assistant.skills import SkillToolAdapter
-from konden.assistant.subagent.subagent import SubAgentHost, project_task
+from konden.assistant.subagent.subagent import (
+    SubAgentHost,
+    project_finish,
+    project_finish_paused,
+    project_returned,
+    project_task,
+)
 from konden.assistant.toolsets import (
     LOAD_TOOLSET,
     LOAD_TOOLSET_DESCRIPTION,
@@ -119,7 +125,8 @@ from konden.filesystem.registry import WorkspaceRecord, WorkspaceRegistry
 from konden.filesystem.workspace import FileWorkspace
 from konden.mcp.composition import McpAssembly, build_mcp
 from konden.paths import KondenHome, runtime_data_root
-from konden.runtime import AgentRuntime, ToolBinding
+from konden.runtime import AgentRuntime, DomainFactCommitted, ToolBinding
+from konden.runtime.json_values import thaw_value
 from konden.skills.composition import SkillAssembly, build_skills
 from konden.skills.summarizer import LlmSkillDiffSummarizer
 
@@ -171,6 +178,7 @@ async def build_assistant_assembly(
         file_owner = project_agent(parent_events)
         shared_root = bound_workspace(task.parent_session_id, parent_events, WorkspaceRegistry.load(home.workspaces_path)).task_root
     connected_agent = agent is not None and session_transport is not None
+    connected_line = file_owner is not None and session_transport is not None
     # PoC: a sub-task acts as its Bot for external work.
     external_capable = session_transport is not None and (agent is not None or task is not None)
     colleague_bindings = message_bindings(session_transport, journal, sink) if agent is not None else {}
@@ -200,12 +208,12 @@ async def build_assistant_assembly(
         settings=settings,
     )
     home.initialize()
-    shared_memory = SharedMemoryStore(home.state_root / "shared_memory.sqlite") if agent is not None else None
-    personal_memory = personal_memory_store(home, agent) if agent is not None else None
-    memory = MemoryContext(shared_memory, personal_memory) if agent is not None else None
+    shared_memory = SharedMemoryStore(home.state_root / "shared_memory.sqlite") if file_owner is not None else None
+    personal_memory = personal_memory_store(home, file_owner) if file_owner is not None else None
+    memory = MemoryContext(shared_memory, personal_memory) if file_owner is not None else None
     memory_tools = {
-        **(shared_memory_bindings(shared_memory, agent.name) if shared_memory is not None else {}),
-        **(personal_memory_bindings(personal_memory, agent.name) if personal_memory is not None else {}),
+        **(shared_memory_bindings(shared_memory, file_owner.name) if shared_memory is not None else {}),
+        **(personal_memory_bindings(personal_memory, file_owner.name) if personal_memory is not None else {}),
     }
     mcp = build_mcp(home, task_root=workspace.task_root)
     skills = build_skills(
@@ -273,8 +281,8 @@ async def build_assistant_assembly(
     question_model = TimedQuestion if session_transport is not None else Question
     surface = ToolSurface(
         providers=(McpToolsetAdapter(mcp, attachments),
-                   *((team.TeamToolsetProvider(session_transport, journal, session_id),) if connected_agent else ())),
-        toolset_owners=dict.fromkeys(team.TOOLS, team.TOOLSET) if connected_agent else {},
+                   *((team.TeamToolsetProvider(session_transport, journal, session_id),) if connected_line else ())),
+        toolset_owners=dict.fromkeys(team.TOOLS, team.TOOLSET) if connected_line else {},
         base_schemas=[
             *builtin_tools.schemas,
             *([ask_user_schema(question_model), REST_SCHEMA] if agent is not None else []),
@@ -332,6 +340,7 @@ async def build_assistant_assembly(
         await journal.snapshot(session_id),
         projector,
         session_transport,
+        inherited=(task.parent_session_id, tuple(e for e in parent_events if e.sequence <= task.parent_upto)) if task is not None else None,
     )
     bindings = {
         **({ASK_USER: clarification_binding(journal, question_model, session_transport, sink)}
@@ -382,7 +391,7 @@ async def build_assistant_assembly(
         environment=environment_prompt(
             workspace.task_root, full_access=workspace.full_access,
             delegated=task is not None,
-            personal_directory=None if agent is None else agent.directory,
+            personal_directory=None if file_owner is None else file_owner.directory,
         ),
         surface=surface,
         skill_tools=skill_tools,
@@ -397,7 +406,7 @@ async def build_assistant_assembly(
         compact=compact_context,
         explicit_messages=agent is not None,
         external_execution=external_capable,
-        team_tools=connected_agent,
+        team_tools=connected_line,
         loop_guard=LoopGuard(),
         preview=preview,
     )
@@ -435,6 +444,10 @@ async def build_assistant_assembly(
     )
 
     async def before_advance():
+        if task is not None:
+            latest = await runtime.snapshot(session_id)
+            if project_finish(latest) is not None or project_finish_paused(latest) or project_returned(latest):
+                return False
         if (not compact_context.is_reader
                 and not (await runtime.state(session_id)).waiting_command_ids):
             await catalog.sync(runtime, session_id)
@@ -443,6 +456,14 @@ async def build_assistant_assembly(
                     ExternalAgentRegistry(home.state_root / "external_agents.json"))
             if memory is not None:
                 await memory.observe(runtime, session_id)
+            if task is not None and file_owner is not None:
+                parent = await SessionStore(sessions_root).journal(task.parent_session_id).snapshot(task.parent_session_id)
+                current = identity_for_model(parent)
+                observed = next((thaw_value(e.payload.data) for e in reversed(await runtime.snapshot(session_id))
+                    if isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == "subagent.bot_context"), None)
+                if current != observed:
+                    await runtime.receive_domain_fact(session_id, "subagent.bot_context", current,
+                        source="subagent.bot_context", delivery_id=str(parent[-1].sequence), requests_decision=False)
         return True if compact is None else await compact.before_advance()
 
     scheduler.before_advance = before_advance

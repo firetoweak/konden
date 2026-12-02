@@ -28,6 +28,7 @@ from konden.assistant.agents import (
     AgentCreated,
     AgentRecord,
     AgentRenamed,
+    ProjectLinked,
     RoutinesUnwatched,
     fact_arguments,
     parse_agent_fact,
@@ -76,6 +77,9 @@ from konden.assistant.host.worker import worker_main
 from konden.assistant.sessions import session_view
 from konden.assistant.subagent.subagent import (
     CLOSED_FACT,
+    FINISH_BLOCKED,
+    FINISH_PAUSE_REQUESTED,
+    FINISH_REQUESTED,
     RETURN_FACT,
     child_finished_result,
     closed_arguments,
@@ -84,6 +88,7 @@ from konden.assistant.subagent.subagent import (
     persist_return,
     project_delegate_intents,
     project_failed_delegations,
+    project_finish,
     project_parent,
     project_pending,
     project_returned,
@@ -214,6 +219,7 @@ class HostSupervisor:
         self.locks: dict[str, asyncio.Lock] = {}
         self.failures: asyncio.Queue[WorkerFailed] = asyncio.Queue()
         self.intentionally_stopped: set[str] = set()
+        self._finishing: dict[str, asyncio.Task] = {}
         self.selections: dict[str, str] = {}
         self.selecting: dict[str, str] = {}
         self.selection_locks: dict[str, asyncio.Lock] = {}
@@ -298,6 +304,10 @@ class HostSupervisor:
                 if not await self.lifecycle.is_deleted(session_id):
                     await self.commands.restore(session_id, events)
         await self.agent_projects.recover()
+        for session_id, _events in command_sessions:
+            events = await self.store.journal(session_id).snapshot(session_id)
+            if project_finish(events) is not None:
+                await self._complete_child_finish(session_id)
         await self.agent_groups.prepare_recovery()
         for agent in joining:
             pending = self.store.require(agent.session_id).parent / "agent-creation.json"
@@ -370,6 +380,10 @@ class HostSupervisor:
         return await finish_on_cancel(self.agent_projects.unlink(session_id, name, f"unlink:user:{uuid4().hex}"))
 
     async def _route(self, operation, session_id, arguments, *, worker=None):
+        if operation in {"command_execute", "delegate_external", "instruct_external", "decide_external_request", "schedule_once", *EVENT_TOOLS, CREATE_GROUP, SEND_MESSAGE, SEND_GROUP_MESSAGE}:
+            events = await self.store.journal(session_id).snapshot(session_id)
+            if project_task(events) is not None and (project_finish(events) is not None or project_returned(events)):
+                return {"ok": False, "code": "CHILD_FINISHED", "error": "这条工作线正在结束或已经结束，不能启动新工作。"}
         if operation in EXTERNAL_TOOLS:
             return await self.external_execution.operate(operation, session_id, arguments)
         if operation == LIST_COLLEAGUES:
@@ -524,8 +538,7 @@ class HostSupervisor:
             self._track(session_id, activation)
             return {"ok": True}
         if operation == "reclaim_child":
-            await finish_on_cancel(self._reclaim_child(session_id, arguments))
-            return None
+            return await finish_on_cancel(self._request_child_reclaim(session_id, arguments))
         if operation == "instruct_child":
             return await self._instruct_child(session_id, arguments)
         if operation == "child_message":
@@ -999,6 +1012,7 @@ class HostSupervisor:
         if worker.returned is not None and not self.closed:
             if self.commands is not None:
                 await self.commands.manager.stop_session(session_id)
+            await self.external_execution.stop_owner(session_id)
             parent, arguments = worker.returned
             if not await self.lifecycle.is_deleted(parent):
                 await self.request("fact", parent, arguments)
@@ -1088,27 +1102,100 @@ class HostSupervisor:
         await self.request("fact", task.parent_session_id, fact)
         return {"ok": True, "code": "REPLY_SENT"}
 
+    async def child_fact(self, session_id, kind, identity, data, *, wake=False):
+        await AgentRuntime(self.store.journal(session_id), None, {}).receive_domain_fact(
+            session_id, kind, data, source="subagent", delivery_id=f"{kind}:{identity}", requests_decision=wake)
+
     async def _finish_child(self, session_id, arguments):
-        """PoC: deliver the result, then reclaim once the sub-task's own turn has settled."""
-        events = await SqliteJournal(self.store.require(session_id)).snapshot(session_id)
-        task = project_task(events)
-        if task is None:
-            raise ValueError("finish sender is not a sub-task")
-        if project_returned(events):
-            return {"ok": False, "code": "CHILD_FINISHED", "error": "这条工作线已经结束。"}
-        await self.request("fact", task.parent_session_id,
-                           reply_arguments(session_id, arguments["command_id"], arguments["text"], finished=True))
+        async with self.turn_locks.setdefault(session_id, asyncio.Lock()):
+            events = await self.store.journal(session_id).snapshot(session_id)
+            task = project_task(events)
+            if task is None:
+                raise ValueError("finish sender is not a sub-task")
+            blocked = next((event.payload.data for event in events if isinstance(event.payload, DomainFactCommitted)
+                and event.payload.fact_type == FINISH_BLOCKED and event.payload.data["command_id"] == arguments["command_id"]), None)
+            if blocked is not None:
+                return {key: blocked[key] for key in ("ok", "code", "data", "error")}
+            if project_returned(events):
+                previous = project_finish(events)
+                if previous is not None and previous["command_id"] == arguments["command_id"]:
+                    return {"ok": True, "code": "SUBTASK_FINISHED", "data": {"message": "这条工作线已结束，结果已交回主线。"}}
+                return child_finished_result(session_id)
+            pending = project_finish(events)
+            if pending is not None and pending["command_id"] != arguments["command_id"]:
+                return {"ok": False, "code": "SUBTASK_FINISHING", "error": "这条工作线已有结束请求，请等待收尾结果。"}
+            await self.child_fact(session_id, FINISH_REQUESTED, arguments["command_id"], {
+                **arguments, "parent_session_id": task.parent_session_id, "reason": "子任务已交回结果"})
+        self._start_child_finish(session_id, task.parent_session_id, wait_for_turn=True)
+        return {"ok": True, "code": "SUBTASK_FINISHING", "data": {"message": "正在停止执行并检查工作树；完成后交回主线，有阻碍会通知这条工作线继续处理。"}}
 
-        async def reclaim_when_settled():
-            for _ in range(600):
-                await asyncio.sleep(0.5)
-                if self.activity(session_id) != "running":
-                    break
-            await self._reclaim_child(session_id, {
-                "parent_session_id": task.parent_session_id, "reason": "子任务已交回结果"})
+    def _start_child_finish(self, session_id, parent_session_id, *, wait_for_turn=False):
+        previous = self._finishing.get(session_id)
+        if previous is not None and not previous.done():
+            return previous
+        job = asyncio.create_task(self._run_child_finish(session_id, wait_for_turn=wait_for_turn))
+        self._finishing[session_id] = job
+        def finished(_done):
+            if self._finishing.get(session_id) is job:
+                self._finishing.pop(session_id)
+        job.add_done_callback(finished)
+        self._track(parent_session_id, job)
+        return job
 
-        self._track(task.parent_session_id, asyncio.create_task(reclaim_when_settled()))
-        return {"ok": True, "code": "SUBTASK_FINISHED", "data": {"message": "结果已交回主线，这条工作线随后结束。"}}
+    async def _run_child_finish(self, session_id, *, wait_for_turn):
+        worker = self.workers.get(session_id)
+        while wait_for_turn and worker is not None and worker.running and not worker.exited.is_set():
+            worker.changed.clear()
+            await worker.changed.wait()
+        while True:
+            events = await self.store.journal(session_id).snapshot(session_id)
+            intent = project_finish(events)
+            if intent is None:
+                return None
+            result = await self._reclaim_child(session_id, intent)
+            if result is not None and not result["ok"]:
+                async with self.turn_locks.setdefault(session_id, asyncio.Lock()):
+                    current = project_finish(await self.store.journal(session_id).snapshot(session_id))
+                    resume_on_block = current.get("resume_on_block", True)
+                    await self.child_fact(session_id, FINISH_BLOCKED, intent["command_id"], {
+                        "command_id": intent["command_id"], "resume_on_block": resume_on_block, **result},
+                        wake=resume_on_block)
+                    if self.commands is not None:
+                        await self.commands.manager.reopen_session(session_id)
+                if resume_on_block:
+                    self.intentionally_stopped.discard(session_id)
+                    await self.resume(session_id)
+            elif "text" in intent:
+                await self.request("fact", intent["parent_session_id"],
+                    reply_arguments(session_id, intent["command_id"], intent["text"], finished=True))
+            events = await self.store.journal(session_id).snapshot(session_id)
+            if project_returned(events) or project_finish(events) is None:
+                return result
+
+    async def _request_child_reclaim(self, session_id, arguments):
+        async with self.turn_locks.setdefault(session_id, asyncio.Lock()):
+            events = await self.store.journal(session_id).snapshot(session_id)
+            task = project_task(events)
+            if task is None or task.parent_session_id != arguments["parent_session_id"]:
+                raise ValueError("reclaim parent does not own child")
+            identity = f"reclaim:{arguments.get('command_id', 'user')}"
+            blocked = next((event.payload.data for event in events if isinstance(event.payload, DomainFactCommitted)
+                and event.payload.fact_type == FINISH_BLOCKED and event.payload.data["command_id"] == identity), None)
+            if blocked is not None:
+                return {key: blocked[key] for key in ("ok", "code", "data", "error")}
+            if project_returned(events):
+                return None
+            pending = project_finish(events)
+            if pending is None:
+                await self.child_fact(session_id, FINISH_REQUESTED, identity, {**arguments, "command_id": identity})
+            elif arguments.get("resume_on_block") is False:
+                await self.child_fact(session_id, FINISH_PAUSE_REQUESTED, identity, {
+                    "command_id": pending["command_id"]})
+        return await self._complete_child_finish(session_id)
+
+    async def _complete_child_finish(self, session_id):
+        task = project_task(await self.store.journal(session_id).snapshot(session_id))
+        return await asyncio.shield(self._start_child_finish(session_id, task.parent_session_id))
 
     async def _instruct_child(self, session_id, arguments):
         async with self.turn_locks.setdefault(session_id, asyncio.Lock()):
@@ -1125,12 +1212,13 @@ class HostSupervisor:
                     if event.payload != expected:
                         raise ValueError("instruction delivery conflicts with existing content")
                     return instructed_result(session_id)
-            if project_returned(events):
+            if project_returned(events) or project_finish(events) is not None:
                 return child_finished_result(session_id)
             await self._interrupt_turn(session_id)
             if project_returned(await journal.snapshot(session_id)):
                 return child_finished_result(session_id)
             await self.compact.application("fact", session_id, fact)
+            self.intentionally_stopped.discard(session_id)
             return instructed_result(session_id)
 
     async def _reclaim_child(self, session_id, arguments):
@@ -1159,6 +1247,23 @@ class HostSupervisor:
                     await self.commands.manager.stop_session(session_id)
                 if worker is not None:
                     await worker.exited.wait()
+                await self.external_execution.stop_owner(session_id)
+                if worker is not None and worker.failure is not None:
+                    raise worker.failure
+                events = await self.store.journal(session_id).snapshot(session_id)
+                for event in events:
+                    if not isinstance(event.payload, DomainFactCommitted) or event.payload.fact_type != "subagent.worktree":
+                        continue
+                    linked = ProjectLinked.model_validate(dict(event.payload.data))
+                    project = self.workspaces.get(linked.workspace_id)
+                    if Path(linked.worktree).exists():
+                        await asyncio.to_thread(self.agent_worktrees._validate, project.task_root,
+                                                GitWorktree(Path(linked.worktree), linked.branch))
+                    blocked = await asyncio.to_thread(self.agent_worktrees.unlink, project, linked, recovering=True)
+                    if blocked is not None:
+                        return {"ok": False, "code": "SUBTASK_WORKTREE_BLOCKED", "data": {
+                            "directory": linked.worktree, "branch": linked.branch, **asdict(blocked)},
+                            "error": "工作树仍有未提交修改、未落地提交或 Git 阻碍，已保留。请提交改动，把分支与提交交给主线验收并合入项目集成分支，再重新结束。"}
                 returned = await persist_return(
                     SqliteJournal(self.store.require(session_id)),
                     session_id,
@@ -1169,13 +1274,12 @@ class HostSupervisor:
                     ),
                 )
         await self.compact.retire(session_id)
-        if worker is not None and worker.failure is not None:
-            raise worker.failure
         await self.request(
             "fact",
             parent_session_id,
             closed_arguments(session_id, returned.payload.data),
         )
+        return None
 
     def _selected(self, session_id):
         return session_id in self.selections.values()
@@ -1474,6 +1578,10 @@ class HostSupervisor:
 
     async def receive_user_message(self, session_id, content, **kwargs):
         async with self.turn_locks.setdefault(session_id, asyncio.Lock()):
+            events = await self.store.journal(session_id).snapshot(session_id)
+            if project_returned(events) or project_finish(events) is not None:
+                raise ValueError("这条工作线正在结束或已经结束，不能继续发送消息。")
+            self.intentionally_stopped.discard(session_id)
             if self.models is not None:
                 self.store.require(session_id)
                 self.models.require_ready(session_id)
@@ -1485,6 +1593,10 @@ class HostSupervisor:
         self, session_id, content, *, delivery_id, source="user", artifact_refs=(), interrupt=False,
     ):
         async with self.turn_locks.setdefault(session_id, asyncio.Lock()):
+            events = await self.store.journal(session_id).snapshot(session_id)
+            if project_returned(events) or project_finish(events) is not None:
+                raise ValueError("这条工作线正在结束或已经结束，不能继续发送消息。")
+            self.intentionally_stopped.discard(session_id)
             if self.models is not None:
                 self.store.require(session_id)
                 self.models.require_ready(session_id)
@@ -1555,9 +1667,10 @@ class HostSupervisor:
     async def _cancel_turn(self, session_id, reason):
         await self._interrupt_turn(session_id)
         stopped = await asyncio.gather(*(
-            self._reclaim_child(
+            self._request_child_reclaim(
                 child_id,
-                {"parent_session_id": session_id, "reason": reason},
+                {"parent_session_id": session_id, "reason": reason,
+                 "command_id": f"user:{uuid4().hex}", "resume_on_block": False},
             )
             for child_id in await self._running_children(session_id)
         ), return_exceptions=True)
@@ -1566,6 +1679,9 @@ class HostSupervisor:
             raise errors[0]
         if errors:
             raise BaseExceptionGroup("收回子任务失败", errors)
+        blocked = [result for result in stopped if result is not None and result.get("ok") is False]
+        if blocked:
+            raise ValueError("子任务已停止，工作树已保留：" + "；".join(result["error"] for result in blocked))
         return await self.wait_quiescent(session_id)
 
     async def wait_quiescent(self, session_id):

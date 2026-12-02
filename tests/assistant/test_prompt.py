@@ -181,6 +181,7 @@ class PromptVocabularyTests(unittest.IsolatedAsyncioTestCase):
             *decision._management.schemas(session_id),
             *assembly.control.schemas(decision._management.control_names(session_id)),
             *assembly.subagents.schemas(session_id),
+            *decision._compact.schemas(),
         ]
 
     def _tool_names(self, session_id: str) -> set[str]:
@@ -287,6 +288,7 @@ class SubagentProjectInstructionsTests(unittest.IsolatedAsyncioTestCase):
                 payload=DomainFactCommitted("subagent.task", {
                     "task": "read", "parent_session_id": "parent",
                     "delegate_command_id": "delegate-1", "cwd": None,
+                    "handoff": "只读核对已有材料。", "parent_upto": 1,
                 }, requests_decision=True),
                 occurred_at=datetime.now(UTC),
                 delivery=DeliveryIdentity("subagent", "delegate-1:task"),

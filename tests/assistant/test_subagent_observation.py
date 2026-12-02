@@ -42,7 +42,7 @@ class SubagentObservationTest(unittest.IsolatedAsyncioTestCase):
 
             parent = AgentRuntime(store.journal("parent"), ScriptedDecisionMaker((
                 lambda _: ModelDecision(command_requests=tuple(
-                    InvokeTool(DELEGATE, (("task", task),)) for task in tasks
+                    InvokeTool(DELEGATE, (("task", task), ("handoff", "继续已授权的任务，保留原约束。"))) for task in tasks
                 )),
                 lambda _: ModelDecision(content="稍后的普通对话"),
             )), {DELEGATE: ToolBinding(delegate, decision_on_outcome=False)})
@@ -97,7 +97,7 @@ class SubagentObservationTest(unittest.IsolatedAsyncioTestCase):
             async def delegate(_context, _arguments):
                 return "派出"
             parent = AgentRuntime(SqliteJournal(store.require("parent")), ScriptedDecisionMaker((
-                lambda _: ModelDecision(command_requests=(InvokeTool(DELEGATE, (("task", "调查问题"),)),)),
+                lambda _: ModelDecision(command_requests=(InvokeTool(DELEGATE, (("task", "调查问题"), ("handoff", "继续已授权的任务，保留原约束。"))),)),
             )), {DELEGATE: ToolBinding(delegate)})
             await parent.receive_user_message("parent", "调查", delivery_id="user")
             advance = await parent.advance("parent")

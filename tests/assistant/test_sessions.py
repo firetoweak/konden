@@ -55,7 +55,7 @@ class AssistantSessionResumeTest(unittest.IsolatedAsyncioTestCase):
             }}
 
         runtime = AgentRuntime(MemoryJournal(), ScriptedDecisionMaker((
-            lambda _: ModelDecision(command_requests=(InvokeTool(DELEGATE, (("task", "调查"),)),)),
+            lambda _: ModelDecision(command_requests=(InvokeTool(DELEGATE, (("task", "调查"), ("handoff", "继续已授权的任务，保留原约束。"))),)),
         )), {DELEGATE: ToolBinding(delegate, decision_on_outcome=False)})
         scheduler = RecordingScheduler(runtime, self.SESSION_ID)
         sessions, _ = self._sessions(runtime, scheduler)

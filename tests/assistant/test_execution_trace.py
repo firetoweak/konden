@@ -171,7 +171,7 @@ def test_subagent_trace_follows_the_committed_parent_command(tmp_path):
             return {"ok": True}
 
         runtime = AgentRuntime(store.journal(parent), ScriptedDecisionMaker((lambda _: ModelDecision(
-            command_requests=(InvokeTool("delegate", (("task", "check the result"),)),),
+            command_requests=(InvokeTool("delegate", (("task", "check the result"), ("handoff", "继续已授权的任务，保留原约束。"))),),
         ),)), {"delegate": ToolBinding(delegate)}, SequentialIds())
         await runtime.advance(parent)
         async with asyncio.timeout(5):

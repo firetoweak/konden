@@ -773,6 +773,25 @@ def create_web_app(
     async def observe_subagent(session_id: str, command_id: str, request: Request):
         return await _channel(request).observe_subagent(session_id, command_id)
 
+    @app.post("/api/sessions/{session_id}/subagents/{command_id}/inputs")
+    async def subagent_input(session_id: str, command_id: str, body: InputRequest, request: Request):
+        return await _channel(request).subagent_input(session_id, command_id, body)
+
+    @app.post("/api/sessions/{session_id}/subagents/{command_id}/external-tasks/{task_id}/instruct")
+    async def subagent_external_instruct(session_id: str, command_id: str, task_id: str, body: ExternalInstructionRequest, request: Request):
+        return await _channel(request).subagent_external_action(session_id, command_id, body.connection_id,
+            INSTRUCT, {"task": task_id, "text": body.text})
+
+    @app.post("/api/sessions/{session_id}/subagents/{command_id}/external-tasks/{task_id}/stop")
+    async def subagent_external_stop(session_id: str, command_id: str, task_id: str, body: ConnectionRequest, request: Request):
+        return await _channel(request).subagent_external_action(session_id, command_id, body.connection_id,
+            STOP, {"task": task_id})
+
+    @app.post("/api/sessions/{session_id}/subagents/{command_id}/external-requests/{request_id}/decide")
+    async def subagent_external_decide(session_id: str, command_id: str, request_id: str, body: ExternalDecisionRequest, request: Request):
+        return await _channel(request).subagent_external_action(session_id, command_id, body.connection_id,
+            DECIDE, {"request": request_id, "decision": body.option, "reason": "用户在操作请求卡片上作出决定。"})
+
     @app.get("/api/sessions/{session_id}/trace")
     async def execution_trace(session_id: str, request: Request, branch: Annotated[list[str] | None, Query()] = None):
         return await _channel(request).execution_trace(session_id, branch or [])

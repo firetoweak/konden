@@ -236,7 +236,7 @@ def latest_input_tokens(events):
 
 
 class CompactContext:
-    def __init__(self, session_id, events, projector, transport):
+    def __init__(self, session_id, events, projector, transport, *, inherited=None):
         self.session_id = session_id
         self.projector = projector
         self.transport = transport
@@ -247,6 +247,7 @@ class CompactContext:
         self.request = None
         self._history = None
         self._history_query = None
+        self.inherited = inherited
         if self.is_reader:
             data = self.seed[1]
             self.request = load_document(
@@ -279,7 +280,14 @@ class CompactContext:
         return self.projector.attachments_for(source).read(attachment_id)
 
     def schemas(self):
-        return deepcopy(self.request["tools"]) if self.is_reader else [FIND_HISTORY_SCHEMA]
+        if self.is_reader:
+            return deepcopy(self.request["tools"])
+        schema = deepcopy(FIND_HISTORY_SCHEMA)
+        if self.inherited is not None:
+            schema["function"]["parameters"]["properties"]["conversation"] = {
+                "type": "string", "enum": ["current", "main"], "default": "current",
+                "description": "current 回查本工作线；main 仅回查分出时及之前的主线，后续主线不可见。"}
+        return [schema]
 
     def visible(self, events, state):
         # 按 sequence 硬切不会把一个回合切成两半：cutover 取自 snapshot 时的
@@ -309,7 +317,15 @@ class CompactContext:
             SUBMIT: ToolBinding(self.submit, decision_on_outcome=False),
         }
 
-    async def _read_source(self, upto):
+    async def _read_source(self, upto, conversation="current"):
+        if conversation == "main":
+            source, events = self.inherited
+            available = events[-1].sequence if events else 0
+            upto = available if upto is None else upto
+            if upto > available:
+                raise HistoryPositionError(f"分出时主线历史截至 {available}，不能回查后续主线")
+            selected = tuple(event for event in events if event.sequence <= upto)
+            return source, history_bundle(self.projector, selected, source), upto
         if self.is_reader:
             data = self.seed[1]
             if upto is not None and upto != data["upto"]:
@@ -362,8 +378,11 @@ class CompactContext:
         start_sequence = arguments.get("start_sequence", 1)
         end_sequence = arguments.get("end_sequence")
         query = arguments.get("query", "")
+        conversation = arguments.get("conversation", "current")
         if (
-            set(arguments) - {"offset", "limit", "upto", "start_sequence", "end_sequence", "query", "start_time", "end_time"}
+            set(arguments) - {"offset", "limit", "upto", "start_sequence", "end_sequence", "query", "start_time", "end_time", "conversation"}
+            or conversation not in ("current", "main")
+            or (conversation == "main" and self.inherited is None)
             or type(offset) is not int or offset < 0
             or type(limit) is not int or not 1 <= limit <= MAX_HISTORY_RECORDS
             or ("upto" in arguments and (type(upto) is not int or upto < 0))
@@ -385,13 +404,13 @@ class CompactContext:
         if offset > 0 and upto is None:
             return {"ok": False, "code": "INVALID_ARGUMENT", "error": "续查必须提供第一页返回的 upto"}
         try:
-            _source, bundle, upto = await self._read_source(upto)
+            _source, bundle, upto = await self._read_source(upto, conversation)
         except HistoryPositionError as error:
             return {"ok": False, "code": "HISTORY_POSITION_OUT_OF_RANGE", "error": str(error)}
         end_sequence = upto if end_sequence is None else end_sequence
         if end_sequence > upto:
             return {"ok": False, "code": "INVALID_ARGUMENT", "error": "end_sequence 不能超过 upto"}
-        key = upto, start_sequence, end_sequence, query, start_time, end_time
+        key = conversation, upto, start_sequence, end_sequence, query, start_time, end_time
         if self._history_query is None or self._history_query[0] != key:
             records = []
             for sequence in sorted(bundle["raw"], key=int):
@@ -420,7 +439,7 @@ class CompactContext:
         return {
             "ok": True, "code": "HISTORY_FOUND",
             "data": {
-                "upto": upto, "start_sequence": start_sequence, "end_sequence": end_sequence,
+                "conversation": conversation, "upto": upto, "start_sequence": start_sequence, "end_sequence": end_sequence,
                 "start_time": arguments.get("start_time"), "end_time": arguments.get("end_time"),
                 "records": page, "offset": offset,
                 "next_offset": end if end < len(records) else None,
@@ -431,6 +450,13 @@ class CompactContext:
 
     async def read_content(self, context, arguments):
         source = self.session_id
+        if self.inherited is not None and is_valid_artifact_id(arguments.get("reference")):
+            try:
+                self.projector.gateway.for_session(source).read(arguments["reference"], 0, 1)
+            except ArtifactNotFoundError:
+                parent, bundle, _ = await self._read_source(None, "main")
+                if arguments["reference"] in bundle["artifacts"]:
+                    return read_content_result(self.projector.gateway.for_session(parent), arguments)
         if self.is_reader:
             reference = arguments.get("reference")
             if not is_valid_artifact_id(reference):
@@ -614,6 +640,9 @@ class CompactBoundary:
 
     async def _identity(self, events):
         identity = identity_for_model(events)
+        if identity is None and self.context.inherited is not None:
+            return next((thaw_value(e.payload.data) for e in reversed(events)
+                         if isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == "subagent.bot_context"), None)
         if identity is not None and self.transport is not None:
             listed = await self.transport("list_routines", self.context.session_id, {})
             identity["routines"] = listed["data"]["routines"]

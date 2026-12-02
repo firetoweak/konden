@@ -481,6 +481,7 @@ export const subagentObservationSchema = z.object({
   task: z.string().min(1),
   activity: z.enum(["running", "idle"]),
   conversation: conversationViewSchema.nullable(),
+  closing: z.boolean(),
   result: z.object({
     failure: z.string().nullable(), reason: z.string().nullable(),
   }).strict().nullable(),

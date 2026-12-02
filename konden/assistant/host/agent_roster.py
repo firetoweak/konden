@@ -3,6 +3,7 @@ import asyncio
 from dataclasses import replace
 
 from konden.assistant.agents import AgentRecord, project_agent
+from konden.assistant.subagent.subagent import project_task
 from konden.runtime import SqliteJournal
 
 
@@ -93,3 +94,10 @@ class AgentRoster:
 
     async def by_session(self, session_id: str) -> AgentRecord | None:
         return (await self._index()).get(session_id)
+
+    async def for_line(self, session_id: str) -> AgentRecord | None:
+        agent = await self.by_session(session_id)
+        if agent is not None:
+            return agent
+        task = project_task(await self.store.journal(session_id).snapshot(session_id))
+        return None if task is None else await self.by_session(task.parent_session_id)

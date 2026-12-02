@@ -8,6 +8,8 @@
 
 ## 实现与范围
 
+2026-12-02 子任务 PoC 复核：发送者沿实际工作线保留操作身份，群成员仍按 Bot 识别；群事实、回应消费、额度及恢复协议未改，模型结论为 `in sync`。统一入口与 `$statechart` 再次通过全部五项性质，仍为 106,194 个去重状态。缓存不失效、重复发送、从成员副本恢复三项负对照分别在 17、10、3 步触发对应性质；负对照中未检查项保留原报告。隔离源码移除失败后的缓存失效，真实 Host/SQLite 回归错误接纳超额消息；恢复后通过。记录在 `.tools/verification/subtask-handoff/`，不据此声称真实 GitHub 事件链路已经跑通。
+
 `Send` 对应 [AgentGroups.send](../../konden/assistant/host/agent_groups.py) 的 `group.drive` 落账，原子接纳 outbox 发言、消费的回应关系、讨论深度和下一批收件人；成员副本和回应请求可晚到。`CompleteSend` 对应 [AgentMessages.send_group](../../konden/assistant/host/agent_messages.py) 正常返回后按稳定身份记入源头索引。`DeliveryFailure` 对应成员投递异常：已接纳事实不回滚，缓存失效且原始异常继续上抛。
 
 `recorded` 是缓存计数，`usageValid` 是其有效性；失败时保留旧缓存内容但禁止再用它准入。`FlushPending` 补送旧 outbox；`ReindexUsage` 在补送后从权威记录重建索引，再允许新发言。这个顺序对应发送串行锁、群锁，以及下一次准入读取 `OriginUsage` 的实际调用顺序。缓存不是第二事实源，沿原身份重试不会重复计数。

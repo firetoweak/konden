@@ -64,7 +64,7 @@ class ProcessLlm:
             m["role"] == "assistant" for m in messages
         ):
             calls = tuple(
-                ToolCall(f"delegate-{i}", "delegate", '{"task":"read something"}')
+                ToolCall(f"delegate-{i}", "delegate", '{"task":"read something","handoff":"Read only; report evidence."}')
                 for i in range(2)
             )
         if calls:

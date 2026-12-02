@@ -34,6 +34,7 @@ from konden.assistant.subagent.subagent import (
     UnreportedChildReturn,
     project_delegate_intents,
     project_delegations,
+    project_finish,
     project_pending,
     project_unreported_returns,
 )
@@ -201,6 +202,7 @@ class SubagentObservation:
     activity: SessionActivity
     result: SubagentResult | None
     conversation: ConversationView | None
+    closing: bool = False
 
 
 class AssistantQueries:
@@ -229,6 +231,7 @@ class AssistantQueries:
         return SubagentObservation(
             child_id, intent.task, self._sessions.activity(child_id), result,
             await self._conversation(child_id, child_events, child_state),
+            closing=project_finish(child_events) is not None and returned is None,
         )
 
     async def list_agents(self) -> tuple[AgentRosterEntry, ...]:

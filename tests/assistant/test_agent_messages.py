@@ -127,6 +127,25 @@ class AgentMessagesTest(unittest.IsolatedAsyncioTestCase):
             await send_colleague_message(self.transport, "Ada", await self.command("Ada", "one"),
                                {"recipient": "Lin", "text": "different"})
 
+    async def test_child_sends_as_bot_and_replies_return_to_the_original_line_after_restart(self):
+        from konden.assistant.subagent.subagent import (
+            DelegateIntent,
+            task_fact_arguments,
+        )
+        child = "Ada/sub-work"
+        await self.store.create(child, directory=self.root / "project", initial_fact=task_fact_arguments(
+            DelegateIntent("work", "Ada", child, "核对接口", handoff="只读核对")))
+        first = await self.send(child, "Lin", "question")
+        message, = await self.messages("Lin")
+        self.assertEqual((message.sender.name, message.sender_session_id), ("Ada", child))
+        self.assertEqual((await self.send(child, "Ada", "self"))["code"], "SELF_MESSAGE")
+        reply = await self.send("Lin", "Ada", "answer", first["data"]["message_id"])
+        self.assertEqual(await self.messages("Ada"), [])
+        self.assertEqual(len(await self.messages(child)), 1)
+        self.host.agent_messages = AgentMessages(self.host)
+        self.assertEqual(await self.send("Lin", "Ada", "answer", first["data"]["message_id"]), reply)
+        self.assertEqual(len(await self.messages(child)), 1)
+
     async def test_renamed_peer_keeps_replies_and_delivery_receipts(self):
         first = await self.send()
         await self.host.rename_agent("Lin", "小林")

@@ -112,7 +112,7 @@ class WorktreeLlm(ProcessLlm):
             calls = (ToolCall("agent-land", "land_branch", arguments),
                      ToolCall("agent-sync", "sync_branch", arguments))
         elif text == "DELEGATE_FOR_DELETE" and "delegate" not in results:
-            calls = (ToolCall("child-delete", "delegate", json.dumps({"task": "DELETE_CHILD"})),)
+            calls = (ToolCall("child-delete", "delegate", json.dumps({"handoff": "继续已授权的任务。", "task": "DELETE_CHILD"})),)
         elif text == "READ_AGENT" and "read_file" not in results:
             self.read_started.set()
             await self.read_release.wait()

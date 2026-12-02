@@ -1,6 +1,6 @@
 # 交接：Bot 自主性与事件驱动整体原型
 
-更新时间：2026-12-02 18:20（UTC+8）。工作目录：`C:\Users\19403\.cursor\worktrees\konden\csji`，当前分支 `poc/bot-proactivity`。下一步从第六节尚未验证的整条链路继续。
+更新时间：2026-12-02（本轮子任务补齐与自动检查后）。工作目录：`C:\Users\19403\.cursor\worktrees\konden\csji`，当前分支 `poc/bot-proactivity`。下一步从第六节尚未验证的整条链路继续。
 
 ## 一、已经定下的方向（先读这些，不要重新讨论）
 
@@ -29,31 +29,31 @@
 | 块 | 状态 | 说明 |
 |---|---|---|
 | 主动性 prompt | 完成 | `konden/assistant/context/prompt.py` 的 `_BOT_PROACTIVITY`：`role.md`、`agenda.md`、`notes/`，记在哪里，一轮要短，订阅事件不轮询，主动消息会被额度和安静时段拦下；通用“主动性”一节改为分级；“开启另一条工作线需要授权”限于职责范围之外；“分出子任务”一节替换旧的委派说明 |
-| 子任务 | 完成，未实跑 | 见第三节 |
+| 子任务 | 已补齐交接、共享记忆、团队通信、子窗口与安全收尾 | 已做真实模型和 Codex 应用验证，见第三节及第六节 |
 | 事件入口 | 代码完成，单测通过，未实跑 | 见第四节 |
 | 发件箱 | 完成，已实跑 | 默认每日 2 条、22–8 点安静时段；用户直接回复不限，见第五节 |
 | 团队协作 Toolset | 完成，已实跑 | `builtin:team` 手动加载、收到私信后自动启用均通过，见第五节 |
-| 整体试跑 | 部分完成 | 第六节第 4、6 项通过；其余仍待验证 |
+| 整体试跑 | 部分完成 | 第六节第 2、3、4、6 项通过；GitHub 事件及每日职责回顾仍待验证 |
 
-## 三、子任务（提交 `8a5e0031`）
+## 三、子任务（本轮补齐）
 
-在 SubAgent 骨架上改，工具名沿用（`delegate`、`instruct_subagent`、`list_subagents`、`reclaim`），新增子任务专用的 `finish_subtask`。
+仍沿用 `delegate`、`instruct_subagent`、`list_subagents`、`reclaim` 与子任务专用 `finish_subtask`，没有扩展事件路由规则。
 
-- `konden/assistant/subagent/subagent.py`
-  - `fork_background(events)`：主线开子任务时，把最近的用户消息、Bot 发出的消息、同事和群消息拼成文本（截到 12k 字），写进任务事实 `data.background`。**原型做法是复制，正式实现要改成只读引用主线 Journal**。
-  - `CHILD_BUILTIN_TOOL_NAMES` 加入外部执行四个工具、`schedule_once`、`cancel_schedule`、三个事件订阅工具和 `finish_subtask`。
-  - `FINISH_SCHEMA` 和 `_finish_command`：通过 transport 调用 Host 的 `finish_child`，`decision_on_outcome=False`。
-  - `reply_arguments(..., finished=)`：回复事实带上是否已结束。
-  - 子任务的系统提示改用 `SUBTASK_PROMPT`（以 `SUBAGENT_PROMPT` 的别名导入）。
-- `konden/assistant/context/prompt.py`：新增 `SUBTASK_PROMPT`，删除了旧的 `_subagent_prompt`。
-- `konden/assistant/context/projection.py`：任务事实展示 `recent_conversation`；回复事实按 `finished` 显示“已结束，不需要回收”或“进展或问题”。
-- `konden/assistant/host/supervisor.py`：`_finish_child` 先把结果作为回复投递给主线，再起后台任务轮询 `activity(session) != "running"`（最多 5 分钟），然后调用现有的 `_reclaim_child`。
-- `konden/assistant/assembly.py`：`external_capable = session_transport and (agent or task)`，子任务也挂上外部执行工具和事件工具。
-- `konden/assistant/host/external_execution.py`：派单时若 owner 是子任务，通过父会话找 Bot；`subtask_worktree()` 用 `git worktree add -b subtask/<sha前10位> <Bot工作树>--sub-<同前缀> HEAD` 建专属工作树，并把分支登记到事件入口（`register_branch`）。
-- `konden/assistant/conversations.py` 加 `_subtask_external_tasks`，前端 `web/src/api/externalContracts.ts` 加可选字段 `session_id`，`ExternalTasks.tsx` 用任务自带的 `session_id` 发操作。这样子任务的外部任务卡片和权限请求会出现在主线窗口，操作发回子任务会话。
-- 测试：`tests/assistant/test_subagent.py` 的一条旧用例改成 `test_subtask_finishes_itself_and_cannot_delegate_again`。
+- 主线派出时显式填写 `handoff`，保留用户要求、约束、决定、证据强度和未完成事项。固定 12k 字拼接已删除。交接与派出时的主线截止位置一同保存；恢复沿用原命令，不重新生成交接。交接不构成人的新授权或事实证明。
+- `find_history(conversation="main")` 回查分出前的主线，`read_content` 只能读取这个范围已有的文本材料引用；后续主线不可见。当前 Bot 身份、共同及个人记忆独立读取原有权威值，个人目录共用，不复制一份子任务记忆。图片 `read_image` 仍按原工作线附件边界，不含跨线图片继承。
+- 子任务可按需加载 `builtin:team`，仍不能再 delegate 或直接给用户推消息。私信以 Bot 名义发送，操作和发起工作线身份保留；引用私信的回复送回原工作线，已结束时回主线。群成员与调度仍按原 Bot 语义处理，不把子工作线变成另一个成员。
+- 现有子任务过程页增加人的文本输入和外部任务卡片；人的消息进入子会话，不伪装成主线指示。子任务自己的 ID 含 `/`，输入及外部指令、停止、权限决定使用父会话与委派命令的嵌套路由。
+- 结束先记录可恢复请求，禁止新工作，再停止本线命令、Worker 连接和外部执行，检查工作树后解除。并发收尾共用一次执行与结果，不覆盖已受理的交回身份；人的停止可明确要求遇阻碍后保持暂停。最终结果只在成功结束后交回一次。脏树、未落地提交及 Git 阻碍会保留工作树并返回原因，原子任务可以继续处理后重试；同一请求丢回执重放仍返回原拒绝结果。
+- 子工作树的代码须先提交，交主线验收并合入项目集成分支，再结束；不会强删成果。人点击父窗口停止时，遇阻碍保留并暂停子任务，等待新输入。异常或未知结束会停止仍持有的外部执行并保留工作树，不把未知写成成功。
+- `formal/07` 已扩展父/子请求结束、停止执行、一次阻塞与处理后重试、安全解除；未知中断的资源释放仍不在其形式保证内。统一 TLC 与 statechart 通过九项性质、746 个去重状态；五项模型负对照均捕获预期错误。`formal/06` 同步复核通过五项性质、106,194 个去重状态，三项模型负对照及失败后额度的源码负对照通过。详见两个模型 README。
 
-已知缺口：子任务不能私信同事；子任务没有 Bot 的记忆观察（`agent` 为空）；工作树不会自动清理；Web 没有子任务窗口（只能通过现有 SubAgent 观察入口看过程）；`formal/07` 未同步。
+新增回归重点：交接恢复与父历史/材料截止边界、子私信往返及重启去重、脏树和未落地提交拒绝、拒绝后命令可继续、结束请求无内存等待器时恢复、成功交回一次。真实模型与浏览器复验由第六节继续，不把这些回归当作整链路已实跑。
+
+本轮自动检查使用本工作树的 `konden-env/Scripts/python.exe`：统一 `ci.py python` 为 1049 项通过、7 项平台条件跳过；`ci.py web docs smoke` 退出成功，Web 230 项与 68 条路由核对、类型检查及构建通过，docs 的 3 项 Python 与 2 项 Markdown 检查通过，smoke 12 项通过。新增生命周期进程用例 4 项通过，另两条既有父追问与回复恢复进程用例通过。Web 验证子进程设置 `VITEST_MAX_WORKERS=4`，避免本机并发负载触发既有测试的 5 秒超时，未放宽超时或断言。Impeccable 检查无发现。实跑发现子工作树创建绕过已有 Git 入口，受启动器残缺 Git 环境影响；改为复用该入口后重跑 Python 1049 项、smoke 12 项及生命周期正负对照通过。最终日志为 `.tools/poc-subtasks-python-smoke-final.log` 与 `.tools/poc-subtasks-web-docs-smoke.log`。
+
+2026-12-02 真实应用使用 Windows Chrome、隔离数据目录、真实 GPT-6.2-Sol 与 Codex ACP；Doctor 与真实模型连接测试通过。第一条工作线的 handoff 不含验收代号，实际调用 `find_history(conversation="main")` 回读原话，沿用两份记忆、加载团队工具并收到同事引用回复；人在子窗口补充要求后，同一子任务交回并关闭。第二条在独立工作树派真实 Codex，原生写入请求经子窗口允许一次后写入；未提交时结束被拒绝且文件保留，继续输入后提交、由主线验收并合入隔离项目集成分支。再次收尾停止了正在执行的 120 秒等待命令，确认原进程退出、子工作树解除、已落地文件保留。子 Journal 各一条 return，父各一条 closed；外部 cancelled 事实先于 return。
+
+原始截图、页面快照、只读 HTTP 状态、Journal 及模型反例留在 `.tools/verification/subtask-handoff/`。此次验证起初临时设主动额度 20、关闭安静时段，Git 修正重启后使用默认值；发件箱策略另有第五节证据。未覆盖窄屏、其他平台、跨线图片、真实 GitHub 事件整链路、每日职责回顾、独立职责反思。手工停止保持暂停与崩溃恢复由进程回归覆盖，不声称本次 UI 已逐一重演。
 
 ## 四、事件入口（提交 `c16847f4`）
 
@@ -96,7 +96,7 @@
 - Session 收到过同事或群消息，或者仍是活跃群成员时，四项工具自动出现；手动加载与自动出现去重。工具名由内置工具组预占，外部工具组不能覆盖。
 - 原 `_BOT_CHANNELS` 拆为常驻的用户通信/休息说明和 `TEAM_PROMPT`；协作细则随团队工具出现，原型放在 `list_colleagues` 描述中。常驻只保留团队工具组的加载入口。
 - 单测覆盖默认隐藏、群加入/解散、收到私信、手动加载/恢复/去重、收件范围；真实 Web 中两 Bot 已完成手动加载发信和自动启用后的往返。
-- 群落账、回应消费和恢复逻辑未改。尝试 `python scripts/ci.py formal --model 6`，当前环境缺少 JDK 21，未运行 TLC；`$statechart`、模型及源码负对照也未执行，不能据此声称形式化验证通过。`formal/07` 仍未与第三节子任务改造同步。
+- 群落账、回应消费和恢复逻辑未改。上一轮第五节验收曾因缺少 JDK 21 未运行 `formal --model 6`、`$statechart` 与负对照；本轮已补齐这些检查，结论见第三节及 `formal/06` README。
 
 ### 本轮真实应用证据
 
@@ -111,8 +111,8 @@
 要跑通的链路：
 
 1. 在 GitHub 上推一个提交，事件叫醒负责的子任务（归属路由）或订阅者；没有变化时不产生模型调用。
-2. 子任务在自己的工作树里派 Codex 修复，修完 `finish_subtask`，主线只收到一次结果，子任务自动回收。
-3. Codex 的权限请求交给用户时，卡片出现在主线窗口，点击生效。
+2. **已通过**：子任务在自己的工作树里派 Codex 修改，成果提交并经主线验收落地后 `finish_subtask`，主线只收到一次最终结果，执行停止且工作树解除；脏树拒绝回收也已实跑。
+3. **已通过**：Codex 的权限请求交给用户时，卡片出现在对应工作线窗口（含子任务窗口），点击对原请求生效并实际写入。
 4. **已通过**：主动消息超额或在安静时段被拦下，Bot 收到原因；用户直接回复不限。
 5. 每日回顾更新 `proactive/role.md`、`agenda.md`，主动行为能追溯到依据。
 6. **已通过**：收到同事消息时团队协作工具自动出现；主动联系同事时手动加载也通过。

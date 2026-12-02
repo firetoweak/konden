@@ -48,7 +48,7 @@ class DelegatingLlm:
             else:
                 return self.reply(tools, "子任务命令正在执行")
         elif "delegate" not in names:
-            call = ToolCall("delegate", "delegate", json.dumps({"task": "验证共享文件并执行命令", "cwd": str(self.directory)}))
+            call = ToolCall("delegate", "delegate", json.dumps({"handoff": "继续已授权的任务。", "task": "验证共享文件并执行命令", "cwd": str(self.directory)}))
         elif "CHILD_DONE" in text and "reclaim" not in names:
             child = next(json.loads(message["content"])["data"]["child_session_id"] for message in messages
                          if message["role"] == "tool" and '"DELEGATED"' in str(message.get("content")))

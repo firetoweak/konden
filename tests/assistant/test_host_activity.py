@@ -70,7 +70,7 @@ class HostStopChildrenTest(unittest.IsolatedAsyncioTestCase):
             if child == "child-1":
                 raise failure
 
-        host._reclaim_child = reclaim
+        host._request_child_reclaim = reclaim
         with self.assertRaises(OSError) as caught:
             await host.cancel_turn("parent")
         self.assertIs(caught.exception, failure)
@@ -225,7 +225,7 @@ class QuiescentDespiteUnreportedChildTest(unittest.IsolatedAsyncioTestCase):
                     SqliteJournal(store.require("parent")),
                     ScriptedDecisionMaker((
                         lambda _: ModelDecision(command_requests=(
-                            InvokeTool(DELEGATE, (("task", "调查问题"),)),
+                            InvokeTool(DELEGATE, (("task", "调查问题"), ("handoff", "继续已授权的任务，保留原约束。"))),
                         )),
                     )),
                     {DELEGATE: ToolBinding(delegate)},

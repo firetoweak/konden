@@ -288,6 +288,11 @@ class CommandManager:
         for entry in entries:
             await self.stop(session_id, entry.command_id)
 
+    async def reopen_session(self, session_id: str) -> None:
+        """A refused close can launch new commands after its previous executions stopped."""
+        async with self._lock:
+            self._closed_sessions.remove(session_id)
+
     async def close(self) -> None:
         async with self._lock:
             self._closed = True
