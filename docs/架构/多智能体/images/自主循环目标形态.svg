@@ -1,0 +1,193 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="980" viewBox="0 0 1600 980" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#334155"/>
+    </marker>
+    <marker id="ap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#7C3AED"/>
+    </marker>
+    <marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#D97706"/>
+    </marker>
+    <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#059669"/>
+    </marker>
+  </defs>
+
+  <rect width="1600" height="980" fill="#FFFFFF"/>
+
+  <text x="30" y="44" font-size="26" font-weight="700" fill="#0F172A">konden 架构：自主循环怎样被触发、怎样延续</text>
+  <text x="30" y="72" font-size="14" fill="#64748B">所有触发都先写成某个 Session 的 Journal 事实，再叫醒同一个循环；Bot 安排唤醒、订阅事件，循环就能自己延续。紫色虚线为新增。</text>
+
+  <!-- 外部触发 -->
+  <rect x="30" y="96" width="400" height="388" rx="16" fill="#FFF7E6" stroke="#F59E0B" stroke-width="2"/>
+  <text x="48" y="124" font-size="16" font-weight="700" fill="#92400E">外部触发：别人带来的新事实</text>
+
+  <rect x="46" y="140" width="368" height="58" rx="10" fill="#FFFFFF" stroke="#FCD34D"/>
+  <text x="60" y="163" font-size="14" font-weight="700" fill="#78350F">你的消息</text>
+  <text x="60" y="185" font-size="12.5" fill="#374151">私聊、群聊、子任务窗口里的输入</text>
+
+  <rect x="46" y="206" width="368" height="58" rx="10" fill="#FFFFFF" stroke="#FCD34D"/>
+  <text x="60" y="229" font-size="14" font-weight="700" fill="#78350F">同事和群的消息</text>
+  <text x="60" y="251" font-size="12.5" fill="#374151">其他 Bot 的私信、群消息</text>
+
+  <rect x="46" y="272" width="368" height="58" rx="10" fill="#FFFFFF" stroke="#FCD34D"/>
+  <text x="60" y="295" font-size="14" font-weight="700" fill="#78350F">外部 Agent 的回报</text>
+  <text x="60" y="317" font-size="12.5" fill="#374151">轮次结束、权限请求、结果未知，只回派单的 Session</text>
+
+  <rect x="46" y="338" width="368" height="58" rx="10" fill="#FFFFFF" stroke="#FCD34D"/>
+  <text x="60" y="361" font-size="14" font-weight="700" fill="#78350F">你在卡片上的决定</text>
+  <text x="60" y="383" font-size="12.5" fill="#374151">先直接作用于原请求，再作为事实送回 Bot</text>
+
+  <rect x="46" y="404" width="368" height="64" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-dasharray="5 3"/>
+  <text x="60" y="427" font-size="14" font-weight="700" fill="#5B21B6">外部服务事件（新）</text>
+  <text x="60" y="450" font-size="12.5" fill="#374151">PR、CI、邮件、IM 经事件入口按订阅投递，去重</text>
+
+  <!-- 内部触发 -->
+  <rect x="30" y="500" width="400" height="232" rx="16" fill="#F5F3FF" stroke="#7C3AED" stroke-width="2"/>
+  <text x="48" y="528" font-size="16" font-weight="700" fill="#5B21B6">内部触发：Bot 和系统自己安排</text>
+
+  <rect x="46" y="544" width="368" height="54" rx="10" fill="#FFFFFF" stroke="#C4B5FD"/>
+  <text x="60" y="566" font-size="14" font-weight="700" fill="#5B21B6">例行任务到点</text>
+  <text x="60" y="587" font-size="12.5" fill="#374151">按时间发生的事：每日回顾、周报</text>
+
+  <rect x="46" y="606" width="368" height="54" rx="10" fill="#FFFFFF" stroke="#C4B5FD"/>
+  <text x="60" y="628" font-size="14" font-weight="700" fill="#5B21B6">一次性唤醒</text>
+  <text x="60" y="649" font-size="12.5" fill="#374151">“周五再跟进这件事”</text>
+
+  <rect x="46" y="668" width="368" height="54" rx="10" fill="#FFFFFF" stroke="#C4B5FD"/>
+  <text x="60" y="690" font-size="14" font-weight="700" fill="#5B21B6">后台结果回来</text>
+  <text x="60" y="711" font-size="12.5" fill="#374151">后台命令结束、子任务交回结果（新）</text>
+
+  <path d="M414 436 L458 436" stroke="#D97706" stroke-width="1.8" marker-end="url(#ao)"/>
+
+  <!-- 汇入 -->
+  <rect x="460" y="96" width="86" height="636" rx="14" fill="#EFF6FF" stroke="#2563EB" stroke-width="2"/>
+  <text x="503" y="128" font-size="15" font-weight="700" fill="#1E3A8A" text-anchor="middle">汇入</text>
+  <text x="497" y="160" font-size="15" font-weight="700" fill="#1E3A8A" style="writing-mode: vertical-rl">写进 Session 的 Journal</text>
+  <text x="522" y="160" font-size="12.5" fill="#334155" style="writing-mode: vertical-rl">先提交事实 · 按身份只接纳一次 · 再叫醒</text>
+
+  <path d="M414 169 L458 169" stroke="#D97706" stroke-width="1.8" marker-end="url(#ao)"/>
+  <path d="M414 235 L458 235" stroke="#D97706" stroke-width="1.8" marker-end="url(#ao)"/>
+  <path d="M414 301 L458 301" stroke="#D97706" stroke-width="1.8" marker-end="url(#ao)"/>
+  <path d="M414 367 L458 367" stroke="#D97706" stroke-width="1.8" marker-end="url(#ao)"/>
+  <path d="M414 571 L458 571" stroke="#7C3AED" stroke-width="1.8" marker-end="url(#ap)"/>
+  <path d="M414 633 L458 633" stroke="#7C3AED" stroke-width="1.8" marker-end="url(#ap)"/>
+  <path d="M414 695 L458 695" stroke="#7C3AED" stroke-width="1.8" marker-end="url(#ap)"/>
+
+  <!-- 循环 -->
+  <rect x="565" y="96" width="625" height="636" rx="18" fill="#F8FAFC" stroke="#2563EB" stroke-width="2"/>
+  <text x="585" y="126" font-size="16" font-weight="700" fill="#1E3A8A">自主循环：每个 Session 一个 Worker</text>
+  <text x="585" y="148" font-size="12.5" fill="#64748B">主线和每个子任务各跑一份，互不阻塞</text>
+
+  <path d="M546 430 L573 430" stroke="#2563EB" stroke-width="2" marker-end="url(#a)"/>
+
+  <circle cx="890" cy="430" r="220" fill="none" stroke="#BFDBFE" stroke-width="10"/>
+  <path d="M695.8 326.7 A220 220 0 0 1 731.7 277.2" fill="none" stroke="#2563EB" stroke-width="2.4" marker-end="url(#a)"/>
+  <path d="M928.2 213.3 A220 220 0 0 1 986.4 232.3" fill="none" stroke="#2563EB" stroke-width="2.4" marker-end="url(#a)"/>
+  <path d="M1107.9 399.4 A220 220 0 0 1 1107.9 460.6" fill="none" stroke="#2563EB" stroke-width="2.4" marker-end="url(#a)"/>
+  <path d="M986.4 627.7 A220 220 0 0 1 928.2 646.7" fill="none" stroke="#2563EB" stroke-width="2.4" marker-end="url(#a)"/>
+  <path d="M731.7 582.8 A220 220 0 0 1 695.8 533.3" fill="none" stroke="#2563EB" stroke-width="2.4" marker-end="url(#a)"/>
+
+  <rect x="575" y="398" width="190" height="64" rx="12" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8"/>
+  <text x="591" y="424" font-size="14" font-weight="700" fill="#1E3A8A">① 醒来</text>
+  <text x="591" y="446" font-size="12" fill="#334155">有新事实，Worker 接手</text>
+
+  <rect x="727" y="189" width="190" height="64" rx="12" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8"/>
+  <text x="743" y="215" font-size="14" font-weight="700" fill="#1E3A8A">② 装配上下文</text>
+  <text x="743" y="237" font-size="12" fill="#334155">事实投影 + 职责认知等当前值</text>
+
+  <rect x="973" y="269" width="190" height="64" rx="12" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8"/>
+  <text x="989" y="295" font-size="14" font-weight="700" fill="#1E3A8A">③ 模型判断</text>
+  <text x="989" y="317" font-size="12" fill="#334155">什么值得做，按后果选择</text>
+
+  <rect x="973" y="527" width="190" height="64" rx="12" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8"/>
+  <text x="989" y="553" font-size="14" font-weight="700" fill="#1E3A8A">④ 执行命令</text>
+  <text x="989" y="575" font-size="12" fill="#334155">调工具、派单、发消息</text>
+
+  <rect x="727" y="607" width="190" height="64" rx="12" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8"/>
+  <text x="743" y="633" font-size="14" font-weight="700" fill="#1E3A8A">⑤ 结果成为事实</text>
+  <text x="743" y="655" font-size="12" fill="#334155">继续下一步，或休息</text>
+
+  <text x="870" y="400" font-size="15" font-weight="700" fill="#1E3A8A" text-anchor="middle">Runtime</text>
+  <text x="870" y="424" font-size="12.5" fill="#334155" text-anchor="middle">先提交事实，再判断</text>
+  <text x="870" y="446" font-size="12.5" fill="#334155" text-anchor="middle">崩溃后从事实恢复</text>
+  <text x="870" y="468" font-size="12.5" fill="#334155" text-anchor="middle">没有可做的事就休息</text>
+
+  <!-- 出口 -->
+  <path d="M1163 559 L1226 559" stroke="#2563EB" stroke-width="2" marker-end="url(#a)"/>
+
+  <rect x="1226" y="96" width="350" height="636" rx="16" fill="#F8FAFC" stroke="#64748B" stroke-width="1.8"/>
+  <text x="1244" y="124" font-size="16" font-weight="700" fill="#334155">行动出口：命令去哪里</text>
+
+  <rect x="1242" y="140" width="318" height="80" rx="10" fill="#FFFFFF" stroke="#94A3B8"/>
+  <text x="1256" y="163" font-size="14" font-weight="700" fill="#1F2937">回复与主动消息 → 你</text>
+  <text x="1256" y="185" font-size="12.5" fill="#5B21B6">主动消息先过发件箱（新）</text>
+  <text x="1256" y="205" font-size="12.5" fill="#374151">额度、安静时段，按已发事实计数</text>
+
+  <rect x="1242" y="228" width="318" height="80" rx="10" fill="#FFFFFF" stroke="#94A3B8"/>
+  <text x="1256" y="251" font-size="14" font-weight="700" fill="#1F2937">同事和群</text>
+  <text x="1256" y="273" font-size="12.5" fill="#374151">写进对方的 Journal</text>
+  <text x="1256" y="293" font-size="12.5" fill="#B45309">成为对方的外部触发</text>
+
+  <rect x="1242" y="316" width="318" height="80" rx="10" fill="#FFFFFF" stroke="#94A3B8"/>
+  <text x="1256" y="339" font-size="14" font-weight="700" fill="#1F2937">派单给外部 Agent</text>
+  <text x="1256" y="361" font-size="12.5" fill="#374151">外部执行持有连接，子任务各用一棵工作树</text>
+  <text x="1256" y="381" font-size="12.5" fill="#B45309">回报成为本 Session 的外部触发</text>
+
+  <rect x="1242" y="404" width="318" height="80" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-dasharray="5 3"/>
+  <text x="1256" y="427" font-size="14" font-weight="700" fill="#5B21B6">分出子任务（新）</text>
+  <text x="1256" y="449" font-size="12.5" fill="#374151">新 Session，引用主线分叉点之前的事实</text>
+  <text x="1256" y="469" font-size="12.5" fill="#374151">自己跑同一个循环，结果交回主线</text>
+
+  <rect x="1242" y="492" width="318" height="80" rx="10" fill="#FFFFFF" stroke="#94A3B8"/>
+  <text x="1256" y="515" font-size="14" font-weight="700" fill="#1F2937">读外部服务 · 订阅事件（新）</text>
+  <text x="1256" y="537" font-size="12.5" fill="#374151">经 MCP / CLI 读取，未经请求时只读</text>
+  <text x="1256" y="557" font-size="12.5" fill="#B45309">订阅后，变化作为外部触发投递回来</text>
+
+  <rect x="1242" y="580" width="318" height="80" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.8"/>
+  <text x="1256" y="603" font-size="14" font-weight="700" fill="#5B21B6">安排下一次唤醒</text>
+  <text x="1256" y="625" font-size="12.5" fill="#374151">例行任务、一次性唤醒</text>
+  <text x="1256" y="645" font-size="12.5" fill="#5B21B6">成为内部触发，循环自己延续</text>
+
+  <text x="1244" y="690" font-size="12" fill="#64748B">外部可见或不可撤销的操作仍需你批准</text>
+  <text x="1244" y="710" font-size="12" fill="#64748B">由 Bot 主动发起不构成许可</text>
+
+  <!-- 自我延续回路 -->
+  <path d="M1560 620 L1588 620 L1588 746 L446 746 L446 633 L416 633" fill="none" stroke="#7C3AED" stroke-width="2.4" stroke-dasharray="7 4" marker-end="url(#ap)"/>
+  <text x="1400" y="762" font-size="12" font-weight="700" fill="#5B21B6" text-anchor="middle">循环自己延续：Bot 安排的唤醒回到内部触发</text>
+
+  <!-- 自检 -->
+  <rect x="30" y="770" width="400" height="170" rx="16" fill="#FDF4FF" stroke="#A21CAF" stroke-width="2" stroke-dasharray="6 3"/>
+  <text x="48" y="798" font-size="16" font-weight="700" fill="#86198F">自检：独立运行，不打断工作</text>
+  <text x="48" y="824" font-size="13" font-weight="700" fill="#5B21B6">反思（新）</text>
+  <text x="48" y="844" font-size="12.5" fill="#374151">攒够新交流后空闲时，回看并改写职责认知</text>
+  <text x="48" y="870" font-size="13" font-weight="700" fill="#86198F">记忆检查（现有）</text>
+  <text x="48" y="890" font-size="12.5" fill="#374151">攒够新交流后空闲时，整理你的明确要求</text>
+  <text x="48" y="918" font-size="12.5" fill="#86198F">只写产品存储，下一次循环装配时才生效</text>
+
+  <!-- 状态支撑 -->
+  <rect x="460" y="770" width="540" height="170" rx="16" fill="#ECFDF5" stroke="#059669" stroke-width="2"/>
+  <text x="478" y="798" font-size="16" font-weight="700" fill="#065F46">产品存储：当前值</text>
+  <text x="478" y="824" font-size="12.5" fill="#5B21B6">职责认知（新）：我主要为你做什么，附依据，你可改</text>
+  <text x="478" y="846" font-size="12.5" fill="#5B21B6">议程（新）：正在跟踪的事，你可否决</text>
+  <text x="478" y="868" font-size="12.5" fill="#374151">记忆：你的明确要求 · 例行任务定义</text>
+  <text x="478" y="890" font-size="12.5" fill="#5B21B6">发件箱设置、按 Bot 授权（新）</text>
+  <text x="478" y="918" font-size="12" fill="#065F46">装配时读取，先提交“看到了什么”，再用于判断</text>
+
+  <rect x="1020" y="770" width="556" height="170" rx="16" fill="#EFF6FF" stroke="#2563EB" stroke-width="2"/>
+  <text x="1038" y="798" font-size="16" font-weight="700" fill="#1E3A8A">Journal：运行事实</text>
+  <text x="1038" y="824" font-size="12.5" fill="#374151">每个 Session 一条，只追加</text>
+  <text x="1038" y="846" font-size="12.5" fill="#374151">触发、判断、命令、结果都记在这里</text>
+  <text x="1038" y="868" font-size="12.5" fill="#374151">子任务只读引用主线分叉点之前的部分（新）</text>
+  <text x="1038" y="890" font-size="12.5" fill="#374151">已告知过你什么，从已发消息的事实直接得出</text>
+  <text x="1038" y="918" font-size="12" fill="#1E3A8A">Web 上看到的对话、卡片、进度都是它的投影</text>
+
+  <path d="M430 860 L458 860" stroke="#A21CAF" stroke-width="2" marker-end="url(#ag)"/>
+  <path d="M760 768 L760 732" stroke="#059669" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#ag)"/>
+  <text x="770" y="762" font-size="11.5" fill="#065F46">②读取</text>
+  <path d="M1100 732 L1100 768" stroke="#2563EB" stroke-width="2" marker-start="url(#a)" marker-end="url(#a)"/>
+  <text x="1110" y="762" font-size="11.5" fill="#1E3A8A">⑤写入 · ②读取</text>
+
+  <text x="30" y="966" font-size="12" fill="#94A3B8">图中只画一个 Session 的循环；主线和每个子任务各跑一份，结构相同。</text>
+</svg>
