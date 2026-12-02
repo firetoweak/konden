@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1220" viewBox="0 0 1600 1220" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1350" viewBox="0 0 1600 1350" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#334155"/>
@@ -14,7 +14,7 @@
     </marker>
   </defs>
 
-  <rect width="1600" height="1220" fill="#FFFFFF"/>
+  <rect width="1600" height="1350" fill="#FFFFFF"/>
 
   <text x="30" y="44" font-size="26" font-weight="700" fill="#0F172A">konden 架构：自主循环怎样被触发、怎样延续</text>
   <text x="30" y="72" font-size="14" fill="#64748B">所有触发都先写成某个 Session 的 Journal 事实，再叫醒同一个循环；Bot 安排唤醒、订阅事件，循环就能自己延续。紫色虚线为新增。</text>
@@ -210,32 +210,66 @@
   <text x="1380" y="975" font-size="12" font-weight="700" fill="#5B21B6" text-anchor="middle">循环自己延续：Bot 安排的唤醒回到内部触发</text>
 
   <!-- 自检 -->
-  <rect x="30" y="1000" width="400" height="170" rx="16" fill="#FDF4FF" stroke="#A21CAF" stroke-width="2" stroke-dasharray="6 3"/>
+  <rect x="30" y="1000" width="400" height="300" rx="16" fill="#FDF4FF" stroke="#A21CAF" stroke-width="2" stroke-dasharray="6 3"/>
   <text x="48" y="1028" font-size="16" font-weight="700" fill="#86198F">自检：独立运行，不打断工作</text>
-  <text x="48" y="1054" font-size="13" font-weight="700" fill="#5B21B6">反思（新）</text>
-  <text x="48" y="1074" font-size="12.5" fill="#374151">攒够新交流后空闲时，回看并改写职责认知</text>
-  <text x="48" y="1100" font-size="13" font-weight="700" fill="#86198F">记忆检查（现有）</text>
-  <text x="48" y="1120" font-size="12.5" fill="#374151">攒够新交流后空闲时，整理你的明确要求</text>
-  <text x="48" y="1148" font-size="12.5" fill="#86198F">只写产品存储，下一次循环装配时才生效</text>
+  <text x="48" y="1060" font-size="13" font-weight="700" fill="#5B21B6">反思（新）</text>
+  <text x="48" y="1081" font-size="12.5" fill="#374151">攒够新交流后空闲时触发</text>
+  <text x="48" y="1101" font-size="12.5" fill="#374151">回看交流，改写职责认知</text>
+  <text x="48" y="1135" font-size="13" font-weight="700" fill="#86198F">记忆检查（现有）</text>
+  <text x="48" y="1156" font-size="12.5" fill="#374151">攒够新交流后空闲时触发</text>
+  <text x="48" y="1176" font-size="12.5" fill="#374151">整理你明确说过的长期要求</text>
+  <text x="48" y="1214" font-size="12.5" fill="#86198F">只改写右侧产品存储里的内容</text>
+  <text x="48" y="1234" font-size="12.5" fill="#86198F">下一次循环装配时才生效</text>
+  <text x="48" y="1268" font-size="12" fill="#64748B">不继续原任务，不叫醒主循环</text>
 
-  <!-- 状态支撑 -->
-  <rect x="460" y="1000" width="540" height="170" rx="16" fill="#ECFDF5" stroke="#059669" stroke-width="2"/>
-  <text x="478" y="1028" font-size="16" font-weight="700" fill="#065F46">产品存储：当前值（循环第 ② 步读取）</text>
-  <text x="478" y="1054" font-size="12.5" fill="#5B21B6">职责认知（新）：我主要为你做什么，附依据，你可改</text>
-  <text x="478" y="1076" font-size="12.5" fill="#5B21B6">议程（新） · 事件订阅（新）</text>
-  <text x="478" y="1098" font-size="12.5" fill="#374151">记忆：你的明确要求 · 例行任务定义</text>
-  <text x="478" y="1120" font-size="12.5" fill="#5B21B6">发件箱设置、按 Bot 授权（新）</text>
-  <text x="478" y="1148" font-size="12" fill="#065F46">装配时读取，先提交“看到了什么”，再用于判断</text>
+  <!-- 记在哪里 -->
+  <rect x="460" y="1000" width="1116" height="300" rx="16" fill="#F8FAFC" stroke="#334155" stroke-width="2"/>
+  <text x="478" y="1028" font-size="16" font-weight="700" fill="#0F172A">记在哪里：第 ⑤ 步写入，第 ② 步读取常驻项</text>
+  <text x="878" y="1028" font-size="12.5" fill="#64748B">每类只有一个所有者，不互相复制；常驻的只放小的，大的按需读</text>
 
-  <rect x="1020" y="1000" width="556" height="170" rx="16" fill="#EFF6FF" stroke="#2563EB" stroke-width="2"/>
-  <text x="1038" y="1028" font-size="16" font-weight="700" fill="#1E3A8A">Journal：运行事实（第 ⑤ 步写入，第 ② 步读取）</text>
-  <text x="1038" y="1054" font-size="12.5" fill="#374151">每个 Session 一条，只追加</text>
-  <text x="1038" y="1076" font-size="12.5" fill="#374151">触发、判断、命令、结果都记在这里</text>
-  <text x="1038" y="1098" font-size="12.5" fill="#374151">子任务只读引用主线分叉点之前的部分（新）</text>
-  <text x="1038" y="1120" font-size="12.5" fill="#374151">已告知过你什么，从已发消息的事实直接得出</text>
-  <text x="1038" y="1148" font-size="12" fill="#1E3A8A">Web 上看到的对话、卡片、进度都是它的投影</text>
+  <rect x="476" y="1042" width="350" height="246" rx="12" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.6"/>
+  <text x="490" y="1064" font-size="13.5" font-weight="700" fill="#1E3A8A">Journal：运行事实，只追加</text>
+  <rect x="488" y="1074" width="326" height="66" rx="8" fill="#FFFFFF" stroke="#93C5FD"/>
+  <text x="500" y="1094" font-size="13" font-weight="700" fill="#1E3A8A">工作计划</text>
+  <text x="500" y="1113" font-size="12" fill="#374151">这件事怎么做、做到哪</text>
+  <text x="500" y="1131" font-size="12" fill="#64748B">每个 Session 一份 · 变化时呈现 · 常驻</text>
+  <rect x="488" y="1146" width="326" height="66" rx="8" fill="#FFFFFF" stroke="#93C5FD"/>
+  <text x="500" y="1166" font-size="13" font-weight="700" fill="#1E3A8A">历史</text>
+  <text x="500" y="1185" font-size="12" fill="#374151">当时发生了什么</text>
+  <text x="500" y="1203" font-size="12" fill="#64748B">永久 · 按需回查 · 不常驻</text>
+  <rect x="488" y="1218" width="326" height="62" rx="8" fill="#FFFFFF" stroke="#93C5FD"/>
+  <text x="500" y="1238" font-size="13" font-weight="700" fill="#1E3A8A">已告知</text>
+  <text x="500" y="1257" font-size="12" fill="#374151">告诉过你什么</text>
+  <text x="500" y="1274" font-size="12" fill="#64748B">从已发消息直接推出，不另存</text>
 
-  <path d="M430 1090 L458 1090" stroke="#A21CAF" stroke-width="2" marker-end="url(#ag)"/>
+  <rect x="840" y="1042" width="350" height="246" rx="12" fill="#ECFDF5" stroke="#059669" stroke-width="1.6"/>
+  <text x="854" y="1064" font-size="13.5" font-weight="700" fill="#065F46">产品存储：当前值</text>
+  <rect x="852" y="1074" width="326" height="66" rx="8" fill="#FFFFFF" stroke="#6EE7B7"/>
+  <text x="864" y="1094" font-size="13" font-weight="700" fill="#065F46">记忆</text>
+  <text x="864" y="1113" font-size="12" fill="#374151">必须遵守什么：你的明确要求</text>
+  <text x="864" y="1131" font-size="12" fill="#64748B">长期 · 常驻 · 变化时提交观察</text>
+  <rect x="852" y="1146" width="326" height="66" rx="8" fill="#F5F3FF" stroke="#7C3AED" stroke-dasharray="5 3"/>
+  <text x="864" y="1166" font-size="13" font-weight="700" fill="#5B21B6">职责认知（新）</text>
+  <text x="864" y="1185" font-size="12" fill="#374151">我主要为你做什么，每条附依据</text>
+  <text x="864" y="1203" font-size="12" fill="#64748B">长期慢变 · 常驻 · 由反思和你改写</text>
+  <rect x="852" y="1218" width="326" height="62" rx="8" fill="#F5F3FF" stroke="#7C3AED" stroke-dasharray="5 3"/>
+  <text x="864" y="1238" font-size="13" font-weight="700" fill="#5B21B6">议程（新） · 事件订阅（新）</text>
+  <text x="864" y="1257" font-size="12" fill="#374151">在跟踪哪些事；每项配一个唤醒或订阅</text>
+  <text x="864" y="1274" font-size="12" fill="#64748B">逐项增删 · 常驻索引 · 你可否决</text>
 
-  <text x="30" y="1200" font-size="12" fill="#94A3B8">图中只画一个 Session 的循环；主线和每个子任务各跑一份，结构相同。</text>
+  <rect x="1204" y="1042" width="358" height="246" rx="12" fill="#FFFBEB" stroke="#D97706" stroke-width="1.6"/>
+  <text x="1218" y="1064" font-size="13.5" font-weight="700" fill="#92400E">Bot 个人目录：文件</text>
+  <rect x="1216" y="1074" width="334" height="66" rx="8" fill="#FFFFFF" stroke="#FCD34D"/>
+  <text x="1228" y="1094" font-size="13" font-weight="700" fill="#92400E">记事本</text>
+  <text x="1228" y="1113" font-size="12" fill="#374151">查不回来的结论、决定的理由、外部指针</text>
+  <text x="1228" y="1131" font-size="12" fill="#64748B">Bot 自己维护 · 按需读取 · 不常驻</text>
+  <rect x="1216" y="1146" width="334" height="134" rx="8" fill="#FFFFFF" stroke="#334155" stroke-dasharray="4 3"/>
+  <text x="1228" y="1166" font-size="13" font-weight="700" fill="#0F172A">一轮收尾，记到哪里</text>
+  <text x="1228" y="1187" font-size="12" fill="#374151">进度 → 工作计划</text>
+  <text x="1228" y="1206" font-size="12" fill="#374151">要跟进的事 → 议程，并配唤醒或订阅</text>
+  <text x="1228" y="1225" font-size="12" fill="#374151">你明确说的长期要求 → 记忆</text>
+  <text x="1228" y="1244" font-size="12" fill="#374151">查不回来的结论 → 记事本</text>
+  <text x="1228" y="1263" font-size="12" fill="#374151">对职责的新认识 → 交给反思</text>
+
+  <text x="30" y="1330" font-size="12" fill="#94A3B8">图中只画一个 Session 的循环；主线和每个子任务各跑一份，结构相同。</text>
 </svg>
