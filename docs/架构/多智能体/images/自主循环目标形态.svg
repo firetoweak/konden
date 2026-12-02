@@ -105,7 +105,6 @@
   <path d="M928.2 213.3 A220 220 0 0 1 986.4 232.3" fill="none" stroke="#2563EB" stroke-width="2.4" marker-end="url(#a)"/>
   <path d="M1107.9 399.4 A220 220 0 0 1 1107.9 460.6" fill="none" stroke="#2563EB" stroke-width="2.4" marker-end="url(#a)"/>
   <path d="M986.4 627.7 A220 220 0 0 1 928.2 646.7" fill="none" stroke="#2563EB" stroke-width="2.4" marker-end="url(#a)"/>
-  <path d="M731.7 582.8 A220 220 0 0 1 695.8 533.3" fill="none" stroke="#2563EB" stroke-width="2.4" marker-end="url(#a)"/>
 
   <rect x="575" y="398" width="190" height="64" rx="12" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8"/>
   <text x="591" y="424" font-size="14" font-weight="700" fill="#1E3A8A">① 醒来</text>
@@ -125,12 +124,27 @@
 
   <rect x="727" y="607" width="190" height="64" rx="12" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8"/>
   <text x="743" y="633" font-size="14" font-weight="700" fill="#1E3A8A">⑤ 结果成为事实</text>
-  <text x="743" y="655" font-size="12" fill="#334155">继续下一步，或休息</text>
+  <text x="743" y="655" font-size="12" fill="#334155">没休息就再判断，休息了就等待</text>
 
-  <text x="870" y="400" font-size="15" font-weight="700" fill="#1E3A8A" text-anchor="middle">Runtime</text>
-  <text x="870" y="424" font-size="12.5" fill="#334155" text-anchor="middle">先提交事实，再判断</text>
-  <text x="870" y="446" font-size="12.5" fill="#334155" text-anchor="middle">崩溃后从事实恢复</text>
-  <text x="870" y="468" font-size="12.5" fill="#334155" text-anchor="middle">没有可做的事就休息</text>
+  <path d="M822 605 L822 256" stroke="#2563EB" stroke-width="2.4" stroke-dasharray="7 4" marker-end="url(#a)"/>
+  <text x="834" y="470" font-size="12.5" font-weight="700" fill="#1D4ED8">内环：同一轮内继续</text>
+  <text x="834" y="490" font-size="12" fill="#334155">结果要求下一次判断</text>
+  <text x="834" y="508" font-size="12" fill="#334155">新消息并进这次判断</text>
+
+  <text x="985" y="400" font-size="15" font-weight="700" fill="#1E3A8A" text-anchor="middle">Runtime</text>
+  <text x="985" y="424" font-size="12.5" fill="#334155" text-anchor="middle">先提交事实，再判断</text>
+  <text x="985" y="446" font-size="12.5" fill="#334155" text-anchor="middle">崩溃后从事实恢复</text>
+
+  <rect x="617" y="532" width="160" height="54" rx="12" fill="#F1F5F9" stroke="#64748B" stroke-width="1.8"/>
+  <text x="633" y="555" font-size="14" font-weight="700" fill="#334155">⑥ 休息</text>
+  <text x="633" y="575" font-size="12" fill="#475569">等下一个触发</text>
+  <path d="M735 610 L720 590" stroke="#64748B" stroke-width="2" marker-end="url(#a)"/>
+  <text x="600" y="612" font-size="11.5" fill="#475569">调用了 rest</text>
+  <path d="M680 530 L680 465" stroke="#64748B" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#a)"/>
+  <text x="588" y="500" font-size="11.5" fill="#475569">外环：新触发</text>
+
+  <text x="585" y="700" font-size="12" font-weight="700" fill="#1E3A8A">一轮要短：处理叫醒你的事，顺手做完到期的小事，记下来，安排后续，然后休息。</text>
+  <text x="585" y="720" font-size="12" fill="#475569">耗时的事交给子任务、后台命令和外部 Agent，结果回来再醒；不为显得主动而继续。</text>
 
   <!-- 出口 -->
   <path d="M1163 559 L1226 559" stroke="#2563EB" stroke-width="2" marker-end="url(#a)"/>
