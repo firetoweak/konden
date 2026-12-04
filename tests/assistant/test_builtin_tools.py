@@ -4,7 +4,8 @@ import unittest
 
 from pydantic import BaseModel
 
-from konden.assistant.builtin_tools import BuiltinToolRunner
+from konden.assistant.builtin_tools import BuiltinToolRunner, bind_files
+from konden.filesystem.workspace import FileWorkspace
 from konden.runtime import InvokeTool
 from konden.tools.builtin import CommandInterrupts
 from konden.tools.executor import ToolsExecutor
@@ -18,6 +19,13 @@ class _NestedItem(BaseModel):
 
 class _NestedInput(BaseModel):
     items: list[_NestedItem]
+
+
+def test_personal_directory_alias_of_workspace_uses_the_same_root(tmp_path):
+    child = tmp_path / "child"
+    child.mkdir()
+    binding = bind_files(FileWorkspace(tmp_path), personal_root=child / "..")
+    assert [root.path for root in binding.workspace_view.roots] == [tmp_path.resolve()]
 
 
 class BuiltinToolRunnerTest(unittest.IsolatedAsyncioTestCase):

@@ -27,6 +27,7 @@ class HostRequestFailureTest(unittest.IsolatedAsyncioTestCase):
                 host.intentionally_stopped = set()
                 host.compact = SimpleNamespace(retire=AsyncMock())
                 host.commands = SimpleNamespace(manager=SimpleNamespace(stop_session=AsyncMock()))
+                host.external_execution = SimpleNamespace(stop_owner=AsyncMock())
                 host.request = AsyncMock()
                 worker = Worker(None, SimpleNamespace())
                 worker.stopping = True

@@ -10,6 +10,7 @@ from inspect import isawaitable
 import json
 from pathlib import Path
 
+from konden.assistant.agent_git import Git
 from konden.assistant.external_execution import (
     DECIDE,
     DELEGATE,
@@ -20,6 +21,11 @@ from konden.assistant.external_execution import (
 )
 from konden.assistant.host.agent_roster import AgentDeletedError
 from konden.assistant.host.ipc import WorkerFailed
+from konden.assistant.subagent.subagent import (
+    project_finish,
+    project_returned,
+    project_task,
+)
 from konden.external_execution.connection import AcpConnection, parse
 from konden.external_execution.protocol import (
     AcpDisconnected,
@@ -37,6 +43,29 @@ from konden.runtime import DeliveryIdentity, DomainFactCommitted, EventDraft
 SETUP_SECONDS = 30
 CANCEL_SECONDS = 5
 CLOSE_SECONDS = 3
+
+
+class SubtaskWorktreeError(Exception):
+    pass
+
+
+def subtask_worktree_location(bot_worktree: Path, session_id: str) -> tuple[Path, str]:
+    short = hashlib.sha256(session_id.encode()).hexdigest()[:10]
+    target = bot_worktree.parent / f"{bot_worktree.name}--sub-{short}"
+    branch = f"subtask/{short}"
+    return target, branch
+
+
+async def subtask_worktree(bot_worktree: Path, session_id: str, git: Git) -> tuple[Path, str]:
+    """One branch and worktree per sub-task, forked from the Bot project HEAD."""
+    target, branch = subtask_worktree_location(bot_worktree, session_id)
+    if target.is_dir():
+        return target, branch
+    result = await asyncio.to_thread(
+        git.run, bot_worktree, "worktree", "add", "-b", branch, str(target), "HEAD", accepted=(0, 128))
+    if result.returncode != 0:
+        raise SubtaskWorktreeError(f"无法为这条工作线准备工作树：{result.stderr.decode(errors='replace').strip()}")
+    return target, branch
 
 
 @dataclass(slots=True)
@@ -126,6 +155,9 @@ class ExternalExecution:
                 await asyncio.sleep(5)
 
     async def operate(self, operation, owner, arguments, *, actor="bot"):
+        events = await self.host.store.journal(owner).snapshot(owner)
+        if project_finish(events) is not None or project_returned(events):
+            return failure("CHILD_FINISHED", "这条工作线正在结束或已经结束，不能继续外部任务。")
         if operation == DELEGATE:
             return await self.delegate(owner, arguments)
         if operation == DECIDE:
@@ -158,19 +190,34 @@ class ExternalExecution:
                 agent = self.registry.require(arguments["agent"])
             except ExternalAgentNotFound as error:
                 return failure("EXTERNAL_AGENT_NOT_FOUND", str(error))
-            bot = await self.host.agents.by_session(owner)
+            parent = project_task(await self.host.store.journal(owner).snapshot(owner))
+            bot = await self.host.agents.by_session(owner if parent is None else parent.parent_session_id)
             if bot is None:
                 return failure("EXTERNAL_REQUIRES_BOT", "外部任务需要由 Bot 派单。")
             project = next((p for p in bot.projects if p.name == arguments["project"]), None)
             if project is None:
                 return failure("EXTERNAL_PROJECT_NOT_FOUND", "请选择已挂载到这位 Bot 的项目名称。")
+            directory = project.worktree
+            if parent is not None:
+                directory, branch = subtask_worktree_location(Path(project.worktree), owner)
+                await self.host.child_fact(owner, "subagent.worktree", project.workspace_id, {
+                    "workspace_id": project.workspace_id, "name": project.name,
+                    "worktree": str(directory), "branch": branch})
+                try:
+                    directory, branch = await subtask_worktree(Path(project.worktree), owner, self.host.agent_worktrees.git)
+                except SubtaskWorktreeError as error:
+                    return failure("SUBTASK_WORKTREE_FAILED", str(error))
+                self.host.events.register_branch(branch, owner)
             await self._fact(owner, identity[1], "delegated", {
                 "agent": agent.id, "agent_name": agent.name, "project": project.name,
-                "directory": project.worktree, "brief": arguments["brief"]}, key="initial")
+                "directory": str(directory), "brief": arguments["brief"]}, key="initial")
             task = (await self._tasks(owner))[identity[1]]
             return await self._launch(owner, task, f"{bot.name} · {arguments['brief']}", "bot")
 
     async def _launch(self, owner, task, text, actor):
+        events = await self.host.store.journal(owner).snapshot(owner)
+        if project_finish(events) is not None or project_returned(events):
+            return failure("CHILD_FINISHED", "这条工作线正在结束或已经结束，不能启动外部执行。")
         try:
             agent = self.registry.require(task.agent)
         except ExternalAgentNotFound as error:

@@ -4,6 +4,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from konden.assistant.subagent.subagent import (
+    FINISH_BLOCKED,
+    FINISH_REQUESTED,
     RETURN_FACT,
     TASK_FACT,
     persist_return,
@@ -29,6 +31,16 @@ CHILD = f"{PARENT}/sub-{COMMAND}"
 
 
 class SubagentRecoveryTest(unittest.IsolatedAsyncioTestCase):
+    async def test_refused_finish_keeps_its_stopped_operation_unknown_and_allows_followup(self):
+        journal = await self.interrupted_journal()
+        runtime = AgentRuntime(journal, None, {})
+        await runtime.receive_domain_fact(CHILD, FINISH_REQUESTED, {"command_id": "finish"}, source="subagent", delivery_id="finish")
+        await runtime.receive_domain_fact(CHILD, FINISH_BLOCKED, {"command_id": "finish"}, source="subagent", delivery_id="blocked", requests_decision=True)
+        before = await journal.snapshot(CHILD)
+        await record_interrupted_return(journal, CHILD)
+        self.assertEqual(await journal.snapshot(CHILD), before)
+        self.assertEqual(StateProjector().project(CHILD, before).state.commands[0].phase, CommandPhase.UNKNOWN)
+
     async def interrupted_journal(self, *, child=True, orphaned=True):
         async def read(context, arguments):
             await asyncio.Event().wait()
@@ -52,6 +64,7 @@ class SubagentRecoveryTest(unittest.IsolatedAsyncioTestCase):
                     "parent_session_id": PARENT,
                     "delegate_command_id": COMMAND,
                     "cwd": None,
+                    "handoff": "只读核对", "parent_upto": 0,
                 },
                 source="subagent",
                 delivery_id=f"{COMMAND}:task",
@@ -111,6 +124,7 @@ class SubagentRecoveryTest(unittest.IsolatedAsyncioTestCase):
                 "parent_session_id": PARENT,
                 "delegate_command_id": COMMAND,
                 "cwd": None,
+                "handoff": "只读核对", "parent_upto": 0,
             },
             source="subagent",
             delivery_id=f"{COMMAND}:task",

@@ -397,7 +397,7 @@ def agent_fact_for_model(payload: DomainFactCommitted) -> dict:
              "reply_to": fact.reply_to, "text": fact.text}
     if isinstance(fact, PrivateMessage):
         shown["recipient"] = fact.recipient
-        shown["notice"] = "刚收到一条私信。用 send_message 回复发送者。"
+        shown["notice"] = "刚收到一条私信。用 send_colleague_message 回复发送者。"
     else:
         shown.update(group=fact.group, mentioned_agents=fact.mentioned_agents)
         shown["notice"] = "这是群聊中的一条消息。用 send_group_message 发言，群里所有人都能看到。"
@@ -406,8 +406,8 @@ def agent_fact_for_model(payload: DomainFactCommitted) -> dict:
     return shown
 
 
-def message_origin(events, command_id: str) -> str:
-    """源头计数沿本批首条输入回溯，不据此判断行动的语义归属。"""
+def command_trigger(events, command_id: str):
+    """Follow ordinary tool continuations to the input that started them."""
     session_id = events[0].session_id
     state = replay(session_id, events).state
     issued = {item.command.command_id: item.issued_by_event_id for item in state.commands}
@@ -416,6 +416,12 @@ def message_origin(events, command_id: str) -> str:
     trigger = by_id[triggers[issued[command_id]]]
     while isinstance(trigger.payload, (CommandOutcomeReceived, AttemptOrphaned)):
         trigger = by_id[triggers[issued[trigger.payload.command_id]]]
+    return trigger
+
+
+def message_origin(events, command_id: str) -> str:
+    """源头计数沿本批首条输入回溯，不据此判断行动的语义归属。"""
+    trigger = command_trigger(events, command_id)
     payload = trigger.payload
     if isinstance(payload, DomainFactCommitted) and payload.fact_type == PRIVATE_MESSAGE:
         return parse_agent_fact(payload).origin

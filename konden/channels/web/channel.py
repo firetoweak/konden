@@ -100,7 +100,7 @@ class WebChannel:
 
     async def external_action(self, connection_id, session_id, operation, arguments):
         self._require_connection(connection_id)
-        agent = await self._sessions.agents.by_session(session_id)
+        agent = await self._sessions.agents.for_line(session_id)
         if agent is None:
             raise AgentNotFound(session_id)
         if agent.deleted:
@@ -223,6 +223,15 @@ class WebChannel:
 
     async def observe_subagent(self, parent_session_id: str, command_id: str):
         return await self._queries.observe_subagent(parent_session_id, command_id)
+
+    async def subagent_input(self, parent_session_id, command_id, body):
+        child = await self._queries.observe_subagent(parent_session_id, command_id)
+        return await self.accept_input(body.connection_id, child.session_id, body.text,
+                                       body.delivery_id, tuple(body.artifact_refs), interrupt=body.interrupt)
+
+    async def subagent_external_action(self, parent_session_id, command_id, connection_id, operation, arguments):
+        child = await self._queries.observe_subagent(parent_session_id, command_id)
+        return await self.external_action(connection_id, child.session_id, operation, arguments)
 
     async def execution_trace(self, session_id: str, branch: list[str]):
         return await self._queries.trace.index(session_id, branch)

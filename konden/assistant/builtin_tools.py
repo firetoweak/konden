@@ -8,7 +8,7 @@ from konden.assistant.tool_results import runtime_tool_result
 from konden.execution.api import CommandControl
 from konden.execution.local.provider import create_local_command_environment
 from konden.filesystem import FileAccess
-from konden.filesystem.registry import WorkspaceRecord, workspace_view
+from konden.filesystem.registry import TASK_ROOT_ID, WorkspaceRecord, workspace_view
 from konden.filesystem.workspace import (
     FilesystemPermission,
     FileWorkspace,
@@ -72,8 +72,10 @@ def bind_files(
             RootBinding("session_materials", WorkspaceScope.MATERIALS, materials_root),
         ))
         read_only.add("session_materials")
-    if personal_root is not None and personal_root != workspace.task_root:
-        view = WorkspaceViewSnapshot((*view.roots, RootBinding("personal_directory", WorkspaceScope.TASK, personal_root)))
+    if personal_root is not None:
+        personal = RootBinding("personal_directory", WorkspaceScope.TASK, personal_root)
+        if personal.path != view.get(TASK_ROOT_ID).path:
+            view = WorkspaceViewSnapshot((*view.roots, personal))
     for index, root in enumerate(colleague_roots):
         # The Bot's own directories are deeper writable roots.
         root.mkdir(parents=True, exist_ok=True)

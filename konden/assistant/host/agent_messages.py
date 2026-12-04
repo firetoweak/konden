@@ -20,6 +20,7 @@ from konden.assistant.agents import (
 )
 from konden.assistant.conversations import project_agent_roster_entry
 from konden.assistant.host.agent_roster import AgentDeletedError, AgentNotFound
+from konden.assistant.subagent.subagent import project_finish, project_returned
 from konden.runtime import DomainFactCommitted, SqliteJournal
 
 # The Web roster tells "waiting for the person" apart from idle; to a colleague both
@@ -51,13 +52,14 @@ class OriginUsage:
             if self._used is None:
                 used: dict[str, set[str]] = {}
                 recipients = {}
-                for entry in await self.host.agents.list(include_deleted=True):
-                    events = await SqliteJournal(self.host.store.require(entry.session_id)).snapshot(
-                        entry.session_id)
+                for path in self.host.store.journals():
+                    journal = SqliteJournal(path)
+                    session_id = await journal.session_identity()
+                    events = await journal.snapshot(session_id)
                     for event in events:
                         if isinstance(event.payload, DomainFactCommitted) and event.payload.fact_type == PRIVATE_MESSAGE:
                             fact = parse_agent_fact(event.payload)
-                            recipients[fact.message_id] = entry.session_id
+                            recipients[fact.message_id] = session_id
                             used.setdefault(fact.origin, set()).add(fact.message_id)
                 for group in await self.host.agent_groups.list(include_dissolved=True):
                     for message in await self.host.agent_groups.messages(group.group_id):
@@ -90,12 +92,12 @@ class AgentMessages:
         self.origins = OriginUsage(host)
 
     async def colleagues(self, session_id):
-        sender = await self.host.agents.by_session(session_id)
+        sender = await self.host.agents.for_line(session_id)
         if sender is None:
             raise ValueError("colleague query requires a Coding Bot identity")
         return {"ok": True, "code": "COLLEAGUES_READ", "data": {"colleagues": [
             await self._colleague(entry) for entry in await self.host.agents.list()
-            if entry.session_id != session_id]}}
+            if entry.session_id != sender.session_id]}}
 
     async def _colleague(self, agent):
         """The same status the Web roster shows; reads this colleague's Journal."""
@@ -141,7 +143,7 @@ class AgentMessages:
         return admit
 
     async def send_group(self, session_id, arguments):
-        sender = await self.host.agents.by_session(session_id)
+        sender = await self.host.agents.for_line(session_id)
         if sender is None:
             raise ValueError("group speaker requires a Coding Bot identity")
         origin = await self._origin(session_id, arguments["command_id"])
@@ -160,7 +162,7 @@ class AgentMessages:
             return result
 
     async def send(self, session_id, arguments):
-        sender = await self.host.agents.by_session(session_id)
+        sender = await self.host.agents.for_line(session_id)
         if sender is None:
             raise ValueError("message sender requires a Coding Bot identity")
         async with self._sending:
@@ -171,7 +173,7 @@ class AgentMessages:
         identity = message_identity(session_id, arguments["command_id"])
         delivered_to = await self.origins.recipient(identity)
         if delivered_to is not None:
-            recipient = await self.host.agents.by_session(delivered_to)
+            recipient = await self.host.agents.for_line(delivered_to)
             event, fact = await self._received(delivered_to, identity)
             if (await self.host.agents.sender_session(fact) != session_id or name not in recipient.names
                     or fact.text != arguments["text"] or fact.reply_to != arguments["reply_to"]
@@ -185,19 +187,29 @@ class AgentMessages:
         if arguments.get("recovering") and not recipient.originally_owned(name):
             return {"ok": False, "code": "RECIPIENT_UNCONFIRMED",
                     "error": "这个名字已被复用，无法确认原收件人。请核对当前同事后再发送。"}
-        if recipient.session_id == session_id:
+        if recipient.session_id == sender.session_id:
             return {"ok": False, "code": "SELF_MESSAGE", "error": "不能给自己发私信。"}
         reply_to = arguments["reply_to"]
         previous = None
+        destination = recipient.session_id
         if reply_to is not None:
             received_by = await self.origins.recipient(reply_to)
-            if received_by in (session_id, recipient.session_id):
+            if received_by is not None:
                 _, quoted = await self._received(received_by, reply_to)
-                other = recipient.session_id if received_by == session_id else session_id
-                if quoted.sender.kind == "agent" and await self.host.agents.sender_session(quoted) == other:
-                    previous = quoted
+                quoted_sender = await self.host.agents.sender_session(quoted)
+                if quoted.sender.kind == "agent" and quoted_sender is not None:
+                    receiving_bot = await self.host.agents.for_line(received_by)
+                    sending_bot = await self.host.agents.for_line(quoted_sender)
+                    if (receiving_bot.session_id == sender.session_id and sending_bot.session_id == recipient.session_id):
+                        previous, destination = quoted, quoted_sender
+                    elif (receiving_bot.session_id == recipient.session_id and sending_bot.session_id == sender.session_id):
+                        previous, destination = quoted, received_by
             if previous is None:
                 return {"ok": False, "code": "INVALID_REPLY", "error": "引用的消息必须是你与这位同事之间的私信。"}
+        if destination != recipient.session_id:
+            events = await self.host.store.journal(destination).snapshot(destination)
+            if project_returned(events) or project_finish(events) is not None:
+                destination = recipient.session_id
         hop = 0 if previous is None else previous.hop + 1
         if hop > MAX_MESSAGE_HOPS:
             return {"ok": False, "code": "HOP_LIMIT_REACHED", "data": {"recipient": name}, "error": LIMIT_NOTICE}
@@ -209,14 +221,14 @@ class AgentMessages:
             sender_session_id=session_id, recipient=name, text=arguments["text"], reply_to=reply_to,
             thread_id=identity if previous is None else previous.thread_id, hop=hop, origin=origin)
         try:
-            await self.host.request("fact", recipient.session_id, fact_arguments(message, delivery_id=identity))
+            await self.host.request("fact", destination, fact_arguments(message, delivery_id=identity))
         except AgentDeletedError:
             return {"ok": False, "code": "RECIPIENT_NOT_FOUND", "error": "用户已删除这位 Bot，它不能再接收私信。"}
         except BaseException:
             # The recipient may have committed before the acknowledgement was lost.
             self.origins.invalidate()
             raise
-        await self.origins.record(origin, identity, recipient.session_id)
+        await self.origins.record(origin, identity, destination)
         return self._delivered(recipient, identity)
 
     async def _received(self, session_id, message_id):

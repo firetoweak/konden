@@ -261,7 +261,7 @@ class SubAgentDelegationTest(unittest.IsolatedAsyncioTestCase):
             return frame.trigger_event.payload.data["child_session_id"]
 
         _host, _model, runtime, router = self.build((
-            lambda _: ModelDecision(command_requests=(InvokeTool(DELEGATE, (("task", "分批交稿"),)),)),
+            lambda _: ModelDecision(command_requests=(InvokeTool(DELEGATE, (("task", "分批交稿"), ("handoff", "继续已授权的任务，保留原约束。"))),)),
             lambda f: ModelDecision(command_requests=(InvokeTool(INSTRUCT, (("child_session_id", child(f)), ("text", "补充第二批"))),)),
             lambda _: ModelDecision(content="第二批指令已发送"),
             lambda f: ModelDecision(command_requests=(InvokeTool(RECLAIM, (("child_session_id", child(f)), ("reason", "两批已验收"))),)),
@@ -288,7 +288,7 @@ class SubAgentDelegationTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_reply_then_idle_is_open_and_survives_rehydrate(self):
         _host, model, runtime, router = self.build((
-            lambda _: ModelDecision(command_requests=(InvokeTool(DELEGATE, (("task", "写第一批后等待"),)),)),
+            lambda _: ModelDecision(command_requests=(InvokeTool(DELEGATE, (("task", "写第一批后等待"), ("handoff", "继续已授权的任务，保留原约束。"))),)),
             lambda _: ModelDecision(content="收到，稍后继续"),
         ), (lambda _: ModelDecision(content="第一批正文，等你回复"),))
         await runtime.receive_user_message(self.PARENT, "开始", delivery_id="start")
@@ -311,7 +311,7 @@ class SubAgentDelegationTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_parallel_children_send_independent_replies_and_remain_open(self):
         _, _, runtime, router = self.build((
-            lambda _: ModelDecision(command_requests=tuple(InvokeTool(DELEGATE, (("task", name),)) for name in ("A", "B"))),
+            lambda _: ModelDecision(command_requests=tuple(InvokeTool(DELEGATE, (("task", name), ("handoff", "继续已授权的任务，保留原约束。"))) for name in ("A", "B"))),
             lambda _: ModelDecision(content="收到一位"),
             lambda _: ModelDecision(content="收到另一位"),
         ), (lambda f: ModelDecision(content=f.trigger_event.session_id),))
@@ -342,7 +342,7 @@ class SubAgentUnknownCreationRecoveryTest(unittest.IsolatedAsyncioTestCase):
                 (
                     lambda _frame: ModelDecision(
                         command_requests=(
-                            InvokeTool(DELEGATE, (("task", "查清事实"),)),
+                            InvokeTool(DELEGATE, (("task", "查清事实"), ("handoff", "继续已授权的任务，保留原约束。"))),
                         ),
                     ),
                 ),
@@ -419,7 +419,7 @@ class SubAgentUnknownCreationRecoveryTest(unittest.IsolatedAsyncioTestCase):
                 (
                     lambda _frame: ModelDecision(
                         command_requests=(
-                            InvokeTool(DELEGATE, (("task", "查清事实"),)),
+                            InvokeTool(DELEGATE, (("task", "查清事实"), ("handoff", "继续已授权的任务，保留原约束。"))),
                         ),
                     ),
                 ),
@@ -446,10 +446,10 @@ class SubAgentUnknownCreationRecoveryTest(unittest.IsolatedAsyncioTestCase):
 
 
 class SubAgentPolicyTest(unittest.IsolatedAsyncioTestCase):
-    def test_child_uses_ordinary_speech_without_special_reply_or_finish_tools(self):
+    def test_subtask_finishes_itself_and_cannot_delegate_again(self):
         host = SubAgentHost()
         host._parents["child"] = "parent"
-        self.assertEqual(host.schemas("child"), [])
+        self.assertEqual([schema["function"]["name"] for schema in host.schemas("child")], ["finish_subtask"])
         self.assertTrue({DELEGATE, INSTRUCT, RECLAIM, LIST_SUBAGENTS}.isdisjoint(host.tool_names("child")))
 
     async def test_instruction_rejects_invalid_arguments_and_unowned_child(self):

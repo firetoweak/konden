@@ -41,6 +41,7 @@ from konden.assistant.model_trace import (
 from konden.assistant.rest import REST
 from konden.assistant.skills import SkillToolAdapter
 from konden.assistant.subagent.subagent import SubAgentHost
+from konden.assistant.team import schemas as team_schemas
 from konden.assistant.toolsets import ToolSurface
 from konden.assistant.work_plan import WORK_PLAN_CONTEXT
 from konden.llm.api import (
@@ -236,9 +237,11 @@ class JournalBackedLlmDecisionMaker:
         preview: PreviewEmitter,
         explicit_messages: bool = False,
         external_execution: bool = False,
+        team_tools: bool = False,
     ) -> None:
         self._explicit_messages = explicit_messages
         self._external_execution = external_execution
+        self._team_tools = team_tools
         self._journal = journal
         self._llm = llm
         self._model = model
@@ -301,7 +304,11 @@ class JournalBackedLlmDecisionMaker:
                 schemas = [
                     schema for schema in schemas if _schema_name(schema) in allowed
                 ]
-        schemas = [*schemas, *self._surface.toolset_schemas(state.session_id, state)]
+        loaded = self._surface.toolset_schemas(state.session_id, state)
+        if self._team_tools:
+            loaded_names = {_schema_name(schema) for schema in loaded}
+            schemas.extend(schema for schema in team_schemas(events) if _schema_name(schema) not in loaded_names)
+        schemas = [*schemas, *loaded]
         return deepcopy(sorted(schemas, key=_schema_name))
 
     def _prompt_for(self, frame: DecisionFrame) -> str:

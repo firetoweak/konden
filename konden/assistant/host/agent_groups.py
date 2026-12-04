@@ -258,7 +258,7 @@ class AgentGroups:
         return await self._create(group_id, GroupCreated(group=name, members=members, group_path=f"/groups/{group_id}"), favorite)
 
     async def create_from_bot(self, session_id: str, arguments: dict) -> dict:
-        sender = await self.host.agents.by_session(session_id)
+        sender = await self.host.agents.for_line(session_id)
         if sender is None:
             raise ValueError("group creation requires a Bot identity")
         colleagues = arguments["colleagues"]
@@ -451,13 +451,13 @@ class AgentGroups:
         answered once. Which message a speech answers is the model's statement and
         is never inferred from what started its work.
         """
-        sender = await self.host.agents.by_session(session_id)
+        sender = await self.host.agents.for_line(session_id)
         group = next((group for group in await self.list()
                       if group.name == arguments["group"]), None)
         if group is None:
             return {"ok": False, "code": "GROUP_NOT_FOUND", "error": "没有这个群。"}
         members = await self._active_members(group)
-        if sender.deleted or session_id not in group.member_sessions.values():
+        if sender.deleted or sender.session_id not in group.member_sessions.values():
             return {"ok": False, "code": "NOT_A_MEMBER", "error": "你不在这个群里。"}
         mention = arguments["mention"]
         async with self._group_locks.setdefault(group.group_id, asyncio.Lock()):

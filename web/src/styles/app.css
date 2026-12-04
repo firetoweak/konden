@@ -452,6 +452,7 @@ body.is-resizing-sidebar {
 body.is-resizing-content-page,
 body.is-resizing-bot-details { cursor: col-resize; user-select: none; }
 .subagent-panel-header { padding: 12px; border-bottom: 1px solid var(--konden-border); }
+.subagent-page { grid-template-rows: auto minmax(0, 1fr) auto; }
 .subagent-panel-scroll { min-height: 0; }
 .subagent-panel-content { padding: 16px 12px 48px; }
 .subagent-process .execution-steps { padding-top: 4px; }

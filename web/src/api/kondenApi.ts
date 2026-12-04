@@ -138,6 +138,23 @@ export const kondenApi = createApi({
     }),
     actExternal: build.mutation<z.infer<typeof externalActionSchema>, ExternalAction>({
       query: (input) => {
+        const marker = input.sessionId.lastIndexOf("/sub-");
+        if (marker >= 0) {
+          const parent = encodeURIComponent(input.sessionId.slice(0, marker));
+          const command = encodeURIComponent(input.sessionId.slice(marker + 5));
+          if (input.action === "decide") return {
+            url: `/sessions/${parent}/subagents/${command}/external-requests/${encodeURIComponent(input.request)}/decide`,
+            method: "POST", body: { connection_id: input.connectionId, option: input.option },
+          };
+          if (input.action === "instruct") return {
+            url: `/sessions/${parent}/subagents/${command}/external-tasks/${encodeURIComponent(input.task)}/instruct`,
+            method: "POST", body: { connection_id: input.connectionId, text: input.text },
+          };
+          return {
+            url: `/sessions/${parent}/subagents/${command}/external-tasks/${encodeURIComponent(input.task)}/stop`,
+            method: "POST", body: { connection_id: input.connectionId },
+          };
+        }
         if (input.action === "decide") return {
           url: `/sessions/${encodeURIComponent(input.sessionId)}/external-requests/${encodeURIComponent(input.request)}/decide`,
           method: "POST", body: { connection_id: input.connectionId, option: input.option },
@@ -576,6 +593,17 @@ export const kondenApi = createApi({
         ...(result === undefined ? [] : [{ type: "Conversation" as const, id: result.session_id }]),
       ],
     }),
+    sendSubagentInput: build.mutation<ConversationView, { parentSessionId: string; commandId: string; connectionId: string; deliveryId: string; text: string }>({
+      query: ({ parentSessionId, commandId, connectionId, deliveryId, text }) => ({
+        url: `/sessions/${encodeURIComponent(parentSessionId)}/subagents/${encodeURIComponent(commandId)}/inputs`,
+        method: "POST", body: { connection_id: connectionId, delivery_id: deliveryId, text },
+      }),
+      transformResponse: (value: unknown) => conversationViewSchema.parse(value),
+      invalidatesTags: (result, _error, { parentSessionId }) => [
+        { type: "Conversation", id: parentSessionId },
+        ...(result === undefined ? [] : [{ type: "Conversation" as const, id: result.session_id }]),
+      ],
+    }),
     selectSession: build.mutation<ConversationView, SelectSession>({
       query: ({ connectionId, sessionId }) => ({
         url: `/sessions/${encodeURIComponent(sessionId)}/select`,
@@ -741,6 +769,7 @@ export const {
   useGetExecutionTraceDetailQuery,
   useGetSubagentsQuery,
   useObserveSubagentQuery,
+  useSendSubagentInputMutation,
   useSelectSessionMutation,
   useSendInputMutation,
   useAnswerClarificationMutation,

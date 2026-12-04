@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -8,10 +9,11 @@ from unittest.mock import AsyncMock, patch
 
 from konden.assistant.agent_messages import (
     LIST_COLLEAGUES,
+    SEND_COLLEAGUE_MESSAGE,
     SEND_MESSAGE,
     message_bindings,
     recover_message_attempts,
-    send_message,
+    send_colleague_message,
 )
 from konden.assistant.agents import (
     COMMUNICATION_LIMIT_REACHED,
@@ -88,8 +90,8 @@ class AgentMessagesTest(unittest.IsolatedAsyncioTestCase):
         key = (sender, label)
         if key not in self.commands:
             runtime = AgentRuntime(self.journal(sender), ScriptedDecisionMaker((lambda _: ModelDecision(
-                command_requests=(InvokeTool(SEND_MESSAGE, (("recipient", "x"), ("text", "t"))),)),)),
-                {SEND_MESSAGE: ToolBinding(AsyncMock(return_value={
+                command_requests=(InvokeTool(SEND_COLLEAGUE_MESSAGE, (("recipient", "x"), ("text", "t"))),)),)),
+                {SEND_COLLEAGUE_MESSAGE: ToolBinding(AsyncMock(return_value={
                     "ok": False, "code": "RECIPIENT_NOT_FOUND", "error": "没有这位同事。",
                 }))})
             await runtime.receive_user_message(sender, label, delivery_id=label)
@@ -101,7 +103,7 @@ class AgentMessagesTest(unittest.IsolatedAsyncioTestCase):
         return self.commands[key]
 
     async def send(self, sender="Ada", recipient="Lin", command="one", reply_to=None):
-        return await send_message(self.transport, sender, await self.command(sender, command),
+        return await send_colleague_message(self.transport, sender, await self.command(sender, command),
                                   {"recipient": recipient, "text": "请核对接口", "reply_to": reply_to})
 
     async def messages(self, session_id):
@@ -122,8 +124,27 @@ class AgentMessagesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.message_id, reply["data"]["message_id"])
         self.assertEqual(response.sender.name, "Lin")
         with self.assertRaisesRegex(ValueError, "conflicts"):
-            await send_message(self.transport, "Ada", await self.command("Ada", "one"),
+            await send_colleague_message(self.transport, "Ada", await self.command("Ada", "one"),
                                {"recipient": "Lin", "text": "different"})
+
+    async def test_child_sends_as_bot_and_replies_return_to_the_original_line_after_restart(self):
+        from konden.assistant.subagent.subagent import (
+            DelegateIntent,
+            task_fact_arguments,
+        )
+        child = "Ada/sub-work"
+        await self.store.create(child, directory=self.root / "project", initial_fact=task_fact_arguments(
+            DelegateIntent("work", "Ada", child, "核对接口", handoff="只读核对")))
+        first = await self.send(child, "Lin", "question")
+        message, = await self.messages("Lin")
+        self.assertEqual((message.sender.name, message.sender_session_id), ("Ada", child))
+        self.assertEqual((await self.send(child, "Ada", "self"))["code"], "SELF_MESSAGE")
+        reply = await self.send("Lin", "Ada", "answer", first["data"]["message_id"])
+        self.assertEqual(await self.messages("Ada"), [])
+        self.assertEqual(len(await self.messages(child)), 1)
+        self.host.agent_messages = AgentMessages(self.host)
+        self.assertEqual(await self.send("Lin", "Ada", "answer", first["data"]["message_id"]), reply)
+        self.assertEqual(len(await self.messages(child)), 1)
 
     async def test_renamed_peer_keeps_replies_and_delivery_receipts(self):
         first = await self.send()
@@ -192,7 +213,7 @@ class AgentMessagesTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_external_arguments_cannot_supply_sender_thread_or_count(self):
         for extra in ({"sender": "Third"}, {"hop": 0}, {"thread_id": "new"}, {"text": " "}):
-            result = await send_message(self.transport, "Ada", "one", {"recipient": "Lin", "text": "hi", **extra})
+            result = await send_colleague_message(self.transport, "Ada", "one", {"recipient": "Lin", "text": "hi", **extra})
             self.assertEqual(result["code"], "INVALID_ARGUMENT")
         self.assertEqual(await self.messages("Lin"), [])
 
@@ -204,11 +225,11 @@ class AgentMessagesTest(unittest.IsolatedAsyncioTestCase):
             result = await self.send(sender, recipient, f"reply-{hop}", reference)
             self.assertTrue(result["ok"])
             reference = result["data"]["message_id"]
-        binding = message_bindings(self.transport, self.journal("Lin"))[SEND_MESSAGE]
+        binding = message_bindings(self.transport, self.journal("Lin"))[SEND_COLLEAGUE_MESSAGE]
         args = {"recipient": "Ada", "text": "继续", "reply_to": reference}
         runtime = AgentRuntime(self.journal("Lin"), ScriptedDecisionMaker((lambda _: ModelDecision(
-            command_requests=(InvokeTool(SEND_MESSAGE, tuple(args.items())),)),)),
-            {SEND_MESSAGE: binding})
+            command_requests=(InvokeTool(SEND_COLLEAGUE_MESSAGE, tuple(args.items())),)),)),
+            {SEND_COLLEAGUE_MESSAGE: binding})
         await runtime.receive_user_message("Lin", "继续", delivery_id="limit")
         advanced = await runtime.advance("Lin")
         async with asyncio.timeout(3):
@@ -243,14 +264,14 @@ class AgentMessagesTest(unittest.IsolatedAsyncioTestCase):
 
             async def interrupted(context, arguments):
                 if delivered:
-                    await send_message(self.transport, context.session_id, context.command_id, arguments)
+                    await send_colleague_message(self.transport, context.session_id, context.command_id, arguments)
                 entered.set()
                 await asyncio.Event().wait()
 
             journal = self.journal(session_id)
             runtime = AgentRuntime(journal, ScriptedDecisionMaker((lambda _: ModelDecision(command_requests=(
-                InvokeTool(SEND_MESSAGE, (("recipient", "Lin"), ("text", "recover me"))),)),)),
-                {SEND_MESSAGE: ToolBinding(interrupted)})
+                InvokeTool(SEND_COLLEAGUE_MESSAGE, (("recipient", "Lin"), ("text", "recover me"))),)),)),
+                {SEND_COLLEAGUE_MESSAGE: ToolBinding(interrupted)})
             await runtime.advance(session_id)
             await runtime.dispatcher.start_pending(session_id)
             await asyncio.wait_for(entered.wait(), 3)
@@ -268,6 +289,7 @@ class AgentMessagesTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(matching), 1)
             self.assertEqual(command.outcome.value["data"]["message_id"], matching[0].message_id)
 
+    @patch.dict(os.environ, KONDEN_PROACTIVE_DAILY="1", KONDEN_QUIET_HOURS="0-0")
     async def test_lost_user_receipt_preserves_one_visible_message(self):
         journal = self.journal("Ada")
         delivered = asyncio.Event()
@@ -284,7 +306,8 @@ class AgentMessagesTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(delivered.wait(), 3)
         await runtime.dispatcher.close()
         await journal.prepare_recovery("Ada")
-        await recover_message_attempts(journal, "Ada", self.transport)
+        with patch.dict(os.environ, KONDEN_PROACTIVE_DAILY="0"):
+            await recover_message_attempts(journal, "Ada", self.transport)
         events = await journal.snapshot("Ada")
         state = replay("Ada", events).state
         command, = state.commands
@@ -296,7 +319,7 @@ class AgentMessagesTest(unittest.IsolatedAsyncioTestCase):
     async def test_one_origin_bounds_new_chains_and_the_replies_it_drives(self):
         async def decide(session_id, *decisions):
             runtime = AgentRuntime(self.journal(session_id), ScriptedDecisionMaker(decisions),
-                                   {SEND_MESSAGE: ToolBinding(AsyncMock(return_value=None))})
+                                   {SEND_COLLEAGUE_MESSAGE: ToolBinding(AsyncMock(return_value=None))})
             for _ in decisions:
                 step = (await runtime.advance(session_id)).step
             while runtime.dispatcher.active_count:
@@ -305,22 +328,22 @@ class AgentMessagesTest(unittest.IsolatedAsyncioTestCase):
 
         def tasks(_):
             return ModelDecision(command_requests=tuple(
-                    InvokeTool(SEND_MESSAGE, (("recipient", "Lin"), ("text", f"任务{index}"))) for index in range(4)))
+                    InvokeTool(SEND_COLLEAGUE_MESSAGE, (("recipient", "Lin"), ("text", f"任务{index}"))) for index in range(4)))
         await AgentRuntime(self.journal("Ada"), None, {}).receive_user_message("Ada", "分头去做", delivery_id="human")
         commands = await decide("Ada", lambda _: ModelDecision(content="你好"), tasks)
         with patch("konden.assistant.host.agent_messages.MAX_MESSAGES_PER_ORIGIN", 3):
-            codes = [(await send_message(self.transport, "Ada", command.command_id,
+            codes = [(await send_colleague_message(self.transport, "Ada", command.command_id,
                                          {"recipient": recipient, "text": "新话题"}))["code"]
                      for command, recipient in zip(commands, ("Lin", "Third", "Lin", "Third"), strict=True)]
             # New chains cannot escape the budget of the human message that drove them.
             self.assertEqual(codes, ["DELIVERED"] * 3 + ["ORIGIN_LIMIT_REACHED"])
             reply, = await decide("Lin", lambda _: ModelDecision(content="你好"), lambda _: ModelDecision(
-                command_requests=(InvokeTool(SEND_MESSAGE, (("recipient", "Ada"), ("text", "收到"))),)))
-            result = await send_message(self.transport, "Lin", reply.command_id, {"recipient": "Ada", "text": "收到"})
+                command_requests=(InvokeTool(SEND_COLLEAGUE_MESSAGE, (("recipient", "Ada"), ("text", "收到"))),)))
+            result = await send_colleague_message(self.transport, "Lin", reply.command_id, {"recipient": "Ada", "text": "收到"})
             self.assertEqual(result["code"], "ORIGIN_LIMIT_REACHED")
             await AgentRuntime(self.journal("Third"), None, {}).receive_user_message("Third", "问问 Ada", delivery_id="human")
             # The human input overtakes Ada's pending message and has its own budget.
             fresh, = await decide("Third", lambda _: ModelDecision(
-                command_requests=(InvokeTool(SEND_MESSAGE, (("recipient", "Ada"), ("text", "在吗"))),)))
-            result = await send_message(self.transport, "Third", fresh.command_id, {"recipient": "Ada", "text": "在吗"})
+                command_requests=(InvokeTool(SEND_COLLEAGUE_MESSAGE, (("recipient", "Ada"), ("text", "在吗"))),)))
+            result = await send_colleague_message(self.transport, "Third", fresh.command_id, {"recipient": "Ada", "text": "在吗"})
             self.assertEqual(result["code"], "DELIVERED")

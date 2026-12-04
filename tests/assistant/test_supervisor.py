@@ -783,7 +783,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
                     await release.wait()
                     response = LLMResponse(content="NEW_DIRECTION_DONE")
                 elif client.target is None:
-                    response = LLMResponse(calls=(ToolCall("delegate-one", "delegate", '{"task":"旧调查方向"}'),))
+                    response = LLMResponse(calls=(ToolCall("delegate-one", "delegate", '{"task":"旧调查方向","handoff":"只读调查，保留现有要求。"}'),))
                 elif client.phase not in client.sent:
                     client.sent.add(client.phase)
                     response = LLMResponse(calls=(ToolCall(f"instruct-{client.phase}", INSTRUCT, json.dumps({
@@ -899,7 +899,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
                         await finish.wait()
                         response = LLMResponse(content="FINAL_DONE")
                 elif client.target is None:
-                    response = LLMResponse(calls=(ToolCall("delegate-one", "delegate", '{"task":"持续调查"}'),))
+                    response = LLMResponse(calls=(ToolCall("delegate-one", "delegate", '{"task":"持续调查","handoff":"只读调查，持续向主线交回进展。"}'),))
                 elif client.phase not in client.asked:
                     client.asked.add(client.phase)
                     response = LLMResponse(calls=(ToolCall(f"ask-{client.phase}", "instruct_subagent", json.dumps({

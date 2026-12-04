@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from konden.assistant.context.prompt import SUBAGENT_PROMPT
+from konden.assistant.context.prompt import SUBTASK_PROMPT as SUBAGENT_PROMPT
 from konden.assistant.delivery import (
     DELIVER_TOOL_NAME,
     DeliverySink,
@@ -37,19 +37,23 @@ from konden.runtime import (
     ToolBinding,
 )
 from konden.runtime.dispatcher import AttemptContext
-from konden.runtime.events import DeliveryIdentity, EventDraft
+from konden.runtime.events import DeliveryIdentity, EventDraft, UserMessageReceived
 from konden.runtime.journal.api import Journal
 
 DELEGATE = "delegate"
 RECLAIM = "reclaim"
 INSTRUCT = "instruct_subagent"
 LIST_SUBAGENTS = "list_subagents"
+FINISH = "finish_subtask"
 
 TASK_FACT = "subagent.task"
 INSTRUCTION_FACT = "subagent.instruction"
 REPLY_FACT = "subagent.reply"
 CLOSED_FACT = "subagent.closed"
 RETURN_FACT = "subagent.return"
+FINISH_REQUESTED = "subagent.finish_requested"
+FINISH_PAUSE_REQUESTED = "subagent.finish_pause_requested"
+FINISH_BLOCKED = "subagent.finish_blocked"
 
 FACT_SOURCE = "subagent"
 
@@ -61,6 +65,8 @@ class DelegateIntent:
     child_session_id: str
     task: str
     cwd: str | None = None
+    handoff: str = ""
+    parent_upto: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +77,8 @@ class SubAgentTask:
     delegate_command_id: str
     task: str
     cwd: str | None = None
+    handoff: str = ""
+    parent_upto: int = 0
 
 
 def child_session_id(parent_session_id: str, command_id: str) -> str:
@@ -89,6 +97,8 @@ def task_fact_arguments(intent: DelegateIntent) -> dict[str, object]:
             "parent_session_id": intent.parent_session_id,
             "delegate_command_id": intent.command_id,
             "cwd": intent.cwd,
+            "handoff": intent.handoff,
+            "parent_upto": intent.parent_upto,
         },
         "delivery_id": f"{intent.command_id}:task",
         "source": FACT_SOURCE,
@@ -126,7 +136,10 @@ def _task_from_parts(
     cwd = data["cwd"]
     if cwd is not None and (type(cwd) is not str or not cwd.strip()):
         raise ValueError("cwd 必须是非空 string|null")
-    return SubAgentTask(child_id, parent_session_id, command_id, task, cwd)
+    handoff, parent_upto = data["handoff"], data["parent_upto"]
+    if type(handoff) is not str or type(parent_upto) is not int or parent_upto < 0:
+        raise ValueError("subagent handoff/source 无效")
+    return SubAgentTask(child_id, parent_session_id, command_id, task, cwd, handoff, parent_upto)
 
 
 
@@ -183,10 +196,10 @@ def instruction_arguments(parent_session_id: str, command_id: str, text: str) ->
     }
 
 
-def reply_arguments(child_id: str, command_id: str, text: str) -> dict[str, object]:
+def reply_arguments(child_id: str, command_id: str, text: str, *, finished: bool = False) -> dict[str, object]:
     return {
         "fact_type": REPLY_FACT,
-        "data": {"child_session_id": child_id, "text": text},
+        "data": {"child_session_id": child_id, "text": text, "finished": finished},
         "delivery_id": f"{child_id}:{command_id}:reply",
         "source": FACT_SOURCE,
         "requests_decision": True,
@@ -216,6 +229,36 @@ def _return_event(events: Sequence[Event]) -> Event | None:
 
 def project_returned(events: Sequence[Event]) -> bool:
     return _return_event(events) is not None
+
+
+def project_finish(events: Sequence[Event]) -> Mapping[str, object] | None:
+    pending = None
+    for event in events:
+        payload = event.payload
+        if isinstance(payload, DomainFactCommitted):
+            if payload.fact_type == FINISH_REQUESTED:
+                pending = payload.data
+            elif (payload.fact_type == FINISH_PAUSE_REQUESTED and pending is not None
+                  and payload.data["command_id"] == pending["command_id"]):
+                pending = {**pending, "resume_on_block": False}
+            elif (payload.fact_type == FINISH_BLOCKED and pending is not None
+                  and payload.data["command_id"] == pending["command_id"]):
+                pending = None
+    return pending
+
+
+def project_finish_paused(events: Sequence[Event]) -> bool:
+    paused = False
+    for event in events:
+        payload = event.payload
+        if isinstance(payload, UserMessageReceived):
+            paused = False
+        elif isinstance(payload, DomainFactCommitted):
+            if payload.fact_type == FINISH_BLOCKED:
+                paused = payload.data.get("resume_on_block") is False
+            elif payload.fact_type == INSTRUCTION_FACT:
+                paused = False
+    return paused
 
 
 def _delegated_result(child_id: str) -> dict[str, object]:
@@ -271,11 +314,16 @@ async def record_unexpected_return(journal: Journal, session_id: str, error: Exc
 async def record_interrupted_return(journal: Journal, session_id: str) -> None:
     """新 Worker 独占接管后，把未完成调用作为中断事实交回父会话。"""
     events = await journal.snapshot(session_id)
-    if project_parent(events) is None or _return_event(events) is not None:
+    if project_parent(events) is None or _return_event(events) is not None or project_finish(events) is not None:
         return
     state = StateProjector().project(session_id, events).state
+    closing_cutoff = max((event.sequence for event in events
+        if isinstance(event.payload, DomainFactCommitted) and event.payload.fact_type == FINISH_REQUESTED), default=0)
+    positions = {event.event_id: event.sequence for event in events}
     if not any(command.phase is CommandPhase.UNKNOWN
                and command.attempts[-1].phase is AttemptPhase.ORPHANED
+               and not (isinstance(command.command.effect, InvokeTool) and command.command.effect.name == FINISH)
+               and positions[command.attempts[-1].started_event_id] > closing_cutoff
                for command in state.commands):
         return
     await persist_return(
@@ -307,33 +355,56 @@ CHILD_BUILTIN_TOOL_NAMES = frozenset(
         "list_commands",
         "stop_command",
         "load_cli",
+        "delegate_external",
+        "instruct_external",
+        "stop_external",
+        "decide_external_request",
+        "schedule_once",
+        "cancel_schedule",
+        "subscribe_events",
+        "list_subscriptions",
+        "unsubscribe_events",
+        "load_toolset",
+        "list_colleagues",
+        "send_colleague_message",
+        "create_group",
+        "send_group_message",
+        "read_shared_memory",
+        "update_shared_memory",
+        "read_personal_memory",
+        "update_personal_memory",
+        FINISH,
     }
 )
-"""Task execution tools; team administration and recursive delegation stay with the parent."""
+"""A Bot's working line shares memory and colleagues, but cannot delegate or push to the user."""
 
 DELEGATE_SCHEMA: dict[str, object] = {
     "type": "function",
     "function": {
         "name": DELEGATE,
         "description": (
-            "把可独立完成的任务交给子 Agent。父子共享工作区，未提交内容和修改立即相互可见；"
-            "子可以读写文件、运行命令和按需使用工具。由你安排修改范围、并行顺序及所需目录或分支。"
-            "调用立即返回 child_session_id，子普通回复直接送给你，不等待交付。"
-            "用 instruct_subagent 追加要求，用 list_subagents 查看状态。"
-            "验收完成、不再需要或任务取消后，必须用 reclaim 回收并确认成功；普通回复不结束协作。"
+            "分出一个子任务，在后台推进一件事，主线可以继续或休息。子任务就是你自己的一条工作线："
+            "它从你提供的 handoff 接续，沿用当前身份与记忆，能联系同事、读写文件、运行命令、派外部 Agent；"
+            "在已挂载项目上派单时，它使用自己的分支和工作树，不会覆盖其他工作线。"
+            "调用立即返回 child_session_id。子任务做完会交回结果并自行结束；中途的进展或问题也会送回给你。"
+            "用 instruct_subagent 追加要求，用 list_subagents 查看状态；只有要提前取消时才用 reclaim。"
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "task": {"type": "string", "minLength": 1, "description": (
-                    "完整任务、必要背景、允许修改的范围及交付要求。子看不到当前对话。"
-                    "路径先核实；目标不存在时要求如实报告，不更换目标。"
+                    "这条工作线的目标、完成标准和要交回什么。"
+                )},
+                "handoff": {"type": "string", "minLength": 1, "description": (
+                    "用于接续工作的交接摘要：保留用户原始要求、纠正与约束，关键决定及原因，"
+                    "已验证证据与真实引用，未完成或结果未知的操作，以及下一步。区分要求、计划、"
+                    "执行声明和已验证事实；交接不是新的授权或完成证明。当前身份和记忆另行提供，不要复制。"
                 )},
                 "cwd": {"type": ["string", "null"], "description": (
                     "可选的起始工作目录；省略沿用你的目录。使用已有可访问目录，不创建副本或分支。"
                 )},
             },
-            "required": ["task"],
+            "required": ["task", "handoff"],
             "additionalProperties": False,
         },
     },
@@ -395,6 +466,29 @@ RECLAIM_SCHEMA: dict[str, object] = {
 }
 
 
+FINISH_SCHEMA: dict[str, object] = {
+    "type": "function",
+    "function": {
+        "name": FINISH,
+        "description": (
+            "结束这条工作线：停止命令与外部执行、安全解除工作树，再把结果交回主线一次。"
+            "代码须提交并由主线验收、合入项目集成分支；有未提交或未落地成果时会保留工作树并说明阻碍，处理后可重试。"
+            "返回正在结束只表示开始收尾，成功结束后才会向主线交回最终结果。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "result": {"type": "string", "minLength": 1, "description": (
+                    "结论、关键证据和位置（分支、提交、文件），以及没有验证的部分。"
+                )},
+            },
+            "required": ["result"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+
 LIST_SUBAGENTS_SCHEMA: dict[str, object] = {
     "type": "function",
     "function": {
@@ -420,7 +514,8 @@ def project_delegate_intents(
             if isinstance(effect, InvokeTool) and effect.name == DELEGATE:
                 arguments = effect.argument_dict()
                 task = arguments.get("task")
-                if type(task) is not str or not task.strip():
+                handoff = arguments.get("handoff")
+                if type(task) is not str or not task.strip() or type(handoff) is not str or not handoff.strip():
                     continue
                 intents.append(
                     DelegateIntent(
@@ -429,6 +524,8 @@ def project_delegate_intents(
                         child_session_id(event.session_id, command.command_id),
                         task.strip(),
                         arguments.get("cwd"),
+                        handoff,
+                        event.sequence,
                     )
                 )
     return tuple(intents)
@@ -603,7 +700,7 @@ class SubAgentHost:
 
     def schemas(self, session_id: str) -> list[dict[str, object]]:
         if self.is_subagent(session_id):
-            return []
+            return [FINISH_SCHEMA]
         return [DELEGATE_SCHEMA, INSTRUCT_SCHEMA, LIST_SUBAGENTS_SCHEMA, RECLAIM_SCHEMA]
 
     def bindings(self) -> dict[str, ToolBinding]:
@@ -612,7 +709,18 @@ class SubAgentHost:
             INSTRUCT: ToolBinding(self._instruct_command),
             RECLAIM: ToolBinding(self._reclaim_command),
             LIST_SUBAGENTS: ToolBinding(self._list_subagents),
+            FINISH: ToolBinding(self._finish_command),
         }
+
+    async def _finish_command(self, context: AttemptContext, arguments: Mapping[str, object]):
+        if not self.is_subagent(context.session_id):
+            return {"ok": False, "code": "NOT_A_SUBTASK", "error": "只有子任务可以交回结果。"}
+        result = arguments.get("result")
+        if set(arguments) != {"result"} or type(result) is not str or not result.strip():
+            return {"ok": False, "code": "INVALID_ARGUMENT", "error": "需要非空的 result。"}
+        return await self._transport("finish_child", context.session_id, {
+            "command_id": context.command_id, "text": result.strip(),
+        })
 
     async def note_returned(self, session_id: str) -> bool:
         """A child with subagent.return has no more work. Do not wake it."""
@@ -818,14 +926,17 @@ class SubAgentHost:
                 "code": "ALREADY_RECLAIMED",
                 "data": {"child_session_id": child_session_id},
             }
-        await self._transport(
+        result = await self._transport(
             "reclaim_child",
             child_session_id,
             {
                 "parent_session_id": context.session_id,
                 "reason": reason_value,
+                "command_id": context.command_id,
             },
         )
+        if result is not None and not result["ok"]:
+            return result
         return {
             "ok": True,
             "code": "RECLAIMED",
@@ -895,8 +1006,11 @@ class SubAgentHost:
         cwd = arguments.get("cwd")
         if cwd is not None and (type(cwd) is not str or not cwd.strip()):
             return {"ok": False, "code": "INVALID_ARGUMENT", "error": "cwd 必须是非空字符串"}
-        intent = DelegateIntent(context.command_id, context.session_id,
-                                child_session_id(context.session_id, context.command_id), task.strip(), cwd)
+        handoff = arguments.get("handoff")
+        if type(handoff) is not str or not handoff.strip():
+            return {"ok": False, "code": "INVALID_ARGUMENT", "error": "请提供用于接续工作的 handoff。"}
+        events = await self._require_runtime().snapshot(context.session_id)
+        intent, = (item for item in project_delegate_intents(events) if item.command_id == context.command_id)
         result = await self._transport("create_child", intent.child_session_id, task_fact_arguments(intent))
         if not result["ok"]:
             return result

@@ -13,9 +13,11 @@ import runtimeReducer, { bindOwner, connected, previewDelta, previewStarted, ses
 const query = vi.hoisted(() => ({
   data: undefined as SubagentObservation | undefined,
   read: vi.fn(),
+  send: vi.fn(() => ({ unwrap: () => Promise.resolve() })),
   summaryStatus: undefined as "running" | "closed" | undefined,
 }));
 vi.mock("../src/api/kondenApi", () => ({
+  useSendSubagentInputMutation: () => [query.send, { isLoading: false }],
   useObserveSubagentQuery: (args: unknown) => { query.read(args); return { currentData: query.data, isError: false }; },
   useGetSubagentsQuery: () => ({ currentData: query.summaryStatus === undefined ? [] : [{
     command_id: "delegate", child_session_id: "child", task: "调查工具", status: query.summaryStatus,
@@ -28,16 +30,18 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 beforeEach(() => {
   query.summaryStatus = undefined;
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("visualViewport", { addEventListener() {}, removeEventListener() {} });
+  Object.defineProperty(document, "fonts", { configurable: true, value: { addEventListener() {}, removeEventListener() {} } });
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
 });
 
-it("观察子过程、切换和关闭面板都保持父 owner，并保留交回历史", () => {
+it("子窗口可以直接发送消息，结束后保留历史且禁止输入，不改变父 owner", async () => {
   const store = configureStore({ reducer: { runtime: runtimeReducer } });
   store.dispatch(connected("connection"));
   store.dispatch(bindOwner("parent"));
   store.dispatch(viewing("parent"));
   query.data = {
-    session_id: "child", task: "调查工具", activity: "running", result: null,
+    session_id: "child", task: "调查工具", activity: "running", result: null, closing: false,
     conversation: {
       session_id: "child", workspace_id: "workspace", external_tasks: [], revision: 1, items: [{
         kind: "step", step_id: "step", output_id: "old", text: "已提交过程", thinking: "历史思考",
@@ -72,7 +76,11 @@ it("观察子过程、切换和关闭面板都保持父 owner，并保留交回�
   fireEvent.click(screen.getAllByRole("button", { name: "思考" }).at(-1)!);
   expect(screen.getByText("实时思考")).toBeInTheDocument();
   expect(screen.queryByLabelText("从这一步之后重开")).toBeNull();
-  expect(screen.queryByRole("textbox")).toBeNull();
+  fireEvent.change(screen.getByRole("textbox", { name: "给子任务发送消息" }), { target: { value: "先核对边界" } });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "发送消息" })); });
+  expect(query.send).toHaveBeenCalledWith(expect.objectContaining({
+    parentSessionId: "parent", commandId: "delegate", connectionId: "connection", text: "先核对边界",
+  }));
   expect(screen.queryByRole("button", { name: "允许" })).toBeNull();
   act(() => {
     store.dispatch(sessionActivity({ sessionId: "child", activity: "idle" }));
@@ -93,6 +101,7 @@ it("观察子过程、切换和关闭面板都保持父 owner，并保留交回�
   view.rerender(show("delegate"));
   expect(screen.getByText("协作已结束")).toBeInTheDocument();
   expect(screen.getByText("结束原因：已验收")).toBeInTheDocument();
+  expect(screen.queryByRole("textbox")).toBeNull();
   query.data = { ...query.data!, session_id: "other-child", task: "另一个任务", conversation: null, result: null };
   view.rerender(show("other-delegate"));
   expect(screen.getByText("另一个任务")).toBeInTheDocument();
@@ -118,7 +127,7 @@ it("子任务输入默认折叠可展开，长任务不挤掉过程区", () => {
   const store = configureStore({ reducer: { runtime: runtimeReducer } });
   store.dispatch(connected("connection"));
   query.data = {
-    session_id: "child", task: "第一行\n第二行\n第三行\n第四行\n第五行", activity: "running", result: null,
+    session_id: "child", task: "第一行\n第二行\n第三行\n第四行\n第五行", activity: "running", result: null, closing: false,
     conversation: {
       session_id: "child", workspace_id: "workspace", external_tasks: [], revision: 1, items: [{
         kind: "step", step_id: "step", output_id: "old", text: "已提交过程", thinking: "历史思考",

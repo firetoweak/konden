@@ -13,7 +13,8 @@ export function ExternalTasks({ tasks, sessionId, connectionId, disabled }: {
   if (tasks.length === 0) return null;
   return <ScrollArea.Autosize mah="40dvh" mb={8} type="auto" aria-label="外部执行任务">
     <Accordion multiple defaultValue={tasks.filter((task) => task.status !== "ended").map((task) => task.task)} variant="contained">
-      {tasks.map((task) => <Task key={task.task} task={task} sessionId={sessionId} connectionId={connectionId} disabled={disabled} />)}
+      {tasks.map((task) => <Task key={`${task.session_id ?? sessionId}:${task.task}`} task={task}
+        sessionId={task.session_id ?? sessionId} connectionId={connectionId} disabled={disabled} />)}
     </Accordion>
   </ScrollArea.Autosize>;
 }
