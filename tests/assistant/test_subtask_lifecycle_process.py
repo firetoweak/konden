@@ -81,8 +81,9 @@ def test_finish_blocks_without_losing_work_and_replay_keeps_the_same_result(tmp_
             assert path.exists() and (path / "note").read_text() == "changed"
             assert (await host._finish_child(child, first))["code"] == "SUBTASK_WORKTREE_BLOCKED"
             # Refused close does not leave a permanently disabled working line.
-            output = await host.commands.manager.execute(child, "repair", "Write-Output REOPENED", path, 30)
+            output = await host.commands.manager.execute(child, "repair", "echo REOPENED", path, 30)
             assert output["exit_code"] == 0
+            assert output["stdout"]["content"].strip() == "REOPENED"
             git(path, "add", ".")
             git(path, "commit", "-m", "child work")
             await host._finish_child(child, {"command_id": "second", "text": "已提交"})

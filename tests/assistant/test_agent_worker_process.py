@@ -335,7 +335,7 @@ class AgentWorkerTest(unittest.IsolatedAsyncioTestCase):
                 for request in llm.requests:
                     names = {tool["function"]["name"] for tool in request["tools"]}
                     # Without a project the Bot can still link one mid-conversation.
-                    self.assertTrue({"list_colleagues", "link_project"} <= names)
+                    self.assertTrue({"load_toolset", "link_project"} <= names)
                 self.assertTrue(current.failures.empty())
             finally:
                 await current.close()
