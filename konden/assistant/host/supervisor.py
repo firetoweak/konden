@@ -75,7 +75,7 @@ from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.spawn import start_worker, terminate_worker
 from konden.assistant.host.worker import worker_main
 from konden.assistant.sessions import session_view
-from konden.assistant.subagent.subagent import (
+from konden.assistant.subtasks import (
     CLOSED_FACT,
     FINISH_BLOCKED,
     FINISH_PAUSE_REQUESTED,
@@ -155,7 +155,7 @@ class Worker:
     failure: WorkerFailed | None = None
     transition: asyncio.Event = field(default_factory=asyncio.Event)
     changed: asyncio.Event = field(default_factory=asyncio.Event)
-    idle_has_open_subagents: bool = False
+    idle_has_open_subtasks: bool = False
     running: bool = False
     returned: tuple[str, dict] | None = None
     intentionally_stopped: bool = False
@@ -187,7 +187,7 @@ class HostSupervisor:
         tool_progress_sink=None,
         preview_sink=None,
         thinking_sink=None,
-        subagent_output_sink=None,
+        subtask_output_sink=None,
         session_activity_sink=None,
         session_failed_sink=None,
         schedule_changed_sink=None,
@@ -209,7 +209,7 @@ class HostSupervisor:
         self.tool_progress_sink = tool_progress_sink
         self.preview_sink = preview_sink
         self.thinking_sink = thinking_sink
-        self.subagent_output_sink = subagent_output_sink
+        self.subtask_output_sink = subtask_output_sink
         self.session_activity_sink = session_activity_sink
         self.session_failed_sink = session_failed_sink
         self.schedule_changed_sink = schedule_changed_sink
@@ -337,7 +337,7 @@ class HostSupervisor:
         return None if agent is None else GitWorkspace(agent.name)
 
     async def has_active_children(self, session_id: str, workspace_id: str) -> bool:
-        # Children share all the parent's project files; unlink only after reclaim.
+        # Children share all the parent's project files; unlink only after stop_subtask.
         return bool(project_pending(await self.store.journal(session_id).snapshot(session_id))) or any(
             live.owner == session_id for live in self.external_execution.live.values())
 
@@ -480,10 +480,10 @@ class HostSupervisor:
             return await self.compact.boundary(session_id, arguments)
         if operation == "compact_complete":
             return await self.compact.complete(session_id, arguments)
-        if operation in {"output", "subagent_output"}:
+        if operation in {"output", "subtask_output"}:
             if self.compact.store.reader_job(session_id) is not None:
                 return None
-            sink = self.sink if operation == "output" else self.subagent_output_sink
+            sink = self.sink if operation == "output" else self.subtask_output_sink
             if sink is not None:
                 await _emit(sink(session_id, arguments["output_id"], arguments["text"]))
             if worker is not None and worker.active_preview == arguments["output_id"]:
@@ -525,13 +525,13 @@ class HostSupervisor:
                     ).snapshot(session_id)
                     if project_task(events) != expected_task:
                         raise ValueError(
-                            "existing child Session does not match delegate intent"
+                            "existing child Session does not match start_subtask intent"
                         )
                     if bound_workspace_id(events) != child_workspace_id or bound_directory(events) != child_directory:
                         raise ValueError(
                             "existing child Session workspace does not match parent"
                         )
-            # delegate acknowledges durable creation, not successful initialization.
+            # start_subtask acknowledges durable creation, not successful initialization.
             activation = asyncio.create_task(
                 self.request("fact", session_id, initial_fact)
             )
@@ -547,8 +547,8 @@ class HostSupervisor:
             return await self._finish_child(session_id, arguments)
         if operation in EVENT_TOOLS:
             return await self._event_operation(operation, session_id, arguments)
-        if operation == "list_subagents":
-            return await self._list_subagents(session_id)
+        if operation == "list_subtasks":
+            return await self._list_subtasks(session_id)
         return await self.request(operation, session_id, arguments)
 
     def start_automation(self, group: asyncio.TaskGroup) -> None:
@@ -776,7 +776,7 @@ class HostSupervisor:
     async def _start(self, session_id):
         path = self.store.require(session_id)
         events = await SqliteJournal(path).snapshot(session_id)
-        is_subagent = project_parent(events) is not None
+        is_subtask = project_parent(events) is not None
         reader_job = self.compact.store.reader_job(session_id)
         # Background compaction keeps the source's execution root and assembly.
         git_workspace = await self._git_workspace(session_id if reader_job is None else reader_job["source"])
@@ -815,7 +815,7 @@ class HostSupervisor:
                     if isawaitable(emitted):
                         await emitted
             elif kind == "preview":
-                if is_subagent and self.subagent_output_sink is None:
+                if is_subtask and self.subtask_output_sink is None:
                     return
                 _, phase, output_id, _ = values
                 if phase == "started":
@@ -828,7 +828,7 @@ class HostSupervisor:
                 ):
                     await _emit(self.preview_sink(*values))
             elif kind == "thinking":
-                if is_subagent and self.subagent_output_sink is None:
+                if is_subtask and self.subtask_output_sink is None:
                     return
                 _, phase, output_id, _ = values
                 if phase == "started":
@@ -845,7 +845,7 @@ class HostSupervisor:
             elif kind == "idle":
                 was_running = worker.running
                 worker.idle_revision = values[0]
-                worker.idle_has_open_subagents = values[1]
+                worker.idle_has_open_subtasks = values[1]
                 worker.running = False
                 worker.changed.set()
                 await self._stop_idle(session_id, worker)
@@ -854,7 +854,7 @@ class HostSupervisor:
             elif kind == "busy":
                 self._current_failures.pop(session_id, None)
                 worker.idle_revision = None
-                worker.idle_has_open_subagents = False
+                worker.idle_has_open_subtasks = False
                 worker.running = True
                 worker.stopping = False
                 worker.transition.set()
@@ -1064,7 +1064,7 @@ class HostSupervisor:
             return "running"
         return "waiting"
 
-    async def list_subagents(self, parent_id):
+    async def list_subtasks(self, parent_id):
         """Read every delegation and its current execution state without waking Sessions."""
         events = await self.store.journal(parent_id).snapshot(parent_id)
         children = []
@@ -1081,10 +1081,10 @@ class HostSupervisor:
                              "task": intent.task, "status": status})
         return children
 
-    async def _list_subagents(self, parent_id):
+    async def _list_subtasks(self, parent_id):
         children = [{key: value for key, value in child.items() if key != "command_id"}
-                    for child in await self.list_subagents(parent_id)]
-        return {"ok": True, "code": "SUBAGENTS_READ", "data": {"subagents": children}}
+                    for child in await self.list_subtasks(parent_id)]
+        return {"ok": True, "code": "SUBTASKS_READ", "data": {"subtasks": children}}
 
     async def _child_message(self, session_id, arguments):
         events = await SqliteJournal(self.store.require(session_id)).snapshot(session_id)
@@ -1104,7 +1104,7 @@ class HostSupervisor:
 
     async def child_fact(self, session_id, kind, identity, data, *, wake=False):
         await AgentRuntime(self.store.journal(session_id), None, {}).receive_domain_fact(
-            session_id, kind, data, source="subagent", delivery_id=f"{kind}:{identity}", requests_decision=wake)
+            session_id, kind, data, source="subtask", delivery_id=f"{kind}:{identity}", requests_decision=wake)
 
     async def _finish_child(self, session_id, arguments):
         async with self.turn_locks.setdefault(session_id, asyncio.Lock()):
@@ -1177,7 +1177,7 @@ class HostSupervisor:
             events = await self.store.journal(session_id).snapshot(session_id)
             task = project_task(events)
             if task is None or task.parent_session_id != arguments["parent_session_id"]:
-                raise ValueError("reclaim parent does not own child")
+                raise ValueError("stop_subtask parent does not own child")
             identity = f"reclaim:{arguments.get('command_id', 'user')}"
             blocked = next((event.payload.data for event in events if isinstance(event.payload, DomainFactCommitted)
                 and event.payload.fact_type == FINISH_BLOCKED and event.payload.data["command_id"] == identity), None)
@@ -1252,7 +1252,7 @@ class HostSupervisor:
                     raise worker.failure
                 events = await self.store.journal(session_id).snapshot(session_id)
                 for event in events:
-                    if not isinstance(event.payload, DomainFactCommitted) or event.payload.fact_type != "subagent.worktree":
+                    if not isinstance(event.payload, DomainFactCommitted) or event.payload.fact_type != "subtask.worktree":
                         continue
                     linked = ProjectLinked.model_validate(dict(event.payload.data))
                     project = self.workspaces.get(linked.workspace_id)
@@ -1536,7 +1536,7 @@ class HostSupervisor:
                 state,
                 control_approvals=pending_approval_views(events),
                 control_message=project_control_message(events),
-                has_open_subagents=bool(project_pending(events)),
+                has_open_subtasks=bool(project_pending(events)),
             ),
             session_id,
         )
@@ -1653,7 +1653,7 @@ class HostSupervisor:
     async def _interrupt_turn(self, session_id):
         await self.compact.application("cancel_turn", session_id, {})
         # Settle direct commands before accepting new input or reclaiming:
-        # a committed delegate may still be creating its Session.
+        # a committed start_subtask may still be creating its Session.
         worker = self.workers.get(session_id)
         if worker is not None:
             while True:

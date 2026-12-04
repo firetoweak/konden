@@ -15,7 +15,7 @@ from konden.assistant.context.projection import MESSAGE_EXTENSIONS
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.model_trace import MODEL_RESPONSE_REJECTED
 from konden.assistant.runner import SessionNotFoundError
-from konden.assistant.subagent.subagent import project_delegate_intents, project_task
+from konden.assistant.subtasks import project_delegate_intents, project_task
 from konden.runtime.events import (
     DomainFactCommitted,
     StepCommitted,
@@ -156,9 +156,9 @@ def _index(events, state, compacts):
                 entries.append(entry)
                 intent = delegates.get(request.command_id)
                 if intent is not None:
-                    entries.append(_entry("subagent", event, "子 Agent", start=_at(anchor), step=ordinal,
+                    entries.append(_entry("subtask", event, "子任务", start=_at(anchor), step=ordinal,
                                           preview=_preview(intent.task), branch=intent.command_id) |
-                                   {"id": f"subagent:{event.sequence}:{index}"})
+                                   {"id": f"subtask:{event.sequence}:{index}"})
         elif isinstance(payload, DomainFactCommitted) and payload.fact_type == MODEL_RESPONSE_REJECTED:
             title = "缺少工具调用 · 将纠正一次" if payload.data["correcting"] else "缺少工具调用"
             entries.append(_entry("input", event, title))
@@ -198,7 +198,7 @@ class ExecutionTraceQueries:
             registered = project_task(events)
             if (registered is None or registered.parent_session_id != intent.parent_session_id
                     or registered.delegate_command_id != command_id):
-                raise ValueError("Subagent Journal does not match the committed delegation")
+                raise ValueError("Subtask Journal does not match the committed delegation")
         return session_id, events, task
 
     async def session(self, session_id, branch):

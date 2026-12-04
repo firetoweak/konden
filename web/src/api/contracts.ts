@@ -63,7 +63,7 @@ const sessionViewSchema = z
     status: z.string().min(1),
     waiting_for: z.array(z.string().min(1)),
     should_wake: z.boolean(),
-    has_open_subagents: z.boolean(),
+    has_open_subtasks: z.boolean(),
     control_approvals: z.array(controlApprovalSchema),
     control_message: z.string().nullable(),
     last_error: z.string().nullable(),
@@ -299,7 +299,7 @@ export const conversationViewSchema = z
       step_id: z.string().min(1),
       plan: workPlanSchema.nullable(),
     }).strict()),
-    subagent_terminals: z.array(z.object({
+    subtask_terminals: z.array(z.object({
       command_id: z.string().min(1),
       child_session_id: z.string().min(1),
       failure: z.string().nullable(),
@@ -468,15 +468,15 @@ export const conversationStatusEventSchema = z
   })
   .strict();
 
-export const subagentSummarySchema = z.object({
+export const subtaskSummarySchema = z.object({
   command_id: z.string().min(1),
   child_session_id: z.string().min(1),
   task: z.string().min(1),
   status: z.enum(["creating", "running", "waiting", "closed", "failed"]),
 }).strict();
-export type SubagentSummary = z.infer<typeof subagentSummarySchema>;
+export type SubtaskSummary = z.infer<typeof subtaskSummarySchema>;
 
-export const subagentObservationSchema = z.object({
+export const subtaskObservationSchema = z.object({
   session_id: z.string().min(1),
   task: z.string().min(1),
   activity: z.enum(["running", "idle"]),
@@ -487,7 +487,7 @@ export const subagentObservationSchema = z.object({
   }).strict().nullable(),
 }).strict();
 
-export type SubagentObservation = z.infer<typeof subagentObservationSchema>;
+export type SubtaskObservation = z.infer<typeof subtaskObservationSchema>;
 export type ConversationView = z.infer<typeof conversationViewSchema>;
 export type ConversationItem = ConversationView["items"][number];
 export type ToolStatus = z.infer<typeof toolStatusSchema>;

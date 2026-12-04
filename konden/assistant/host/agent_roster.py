@@ -3,7 +3,7 @@ import asyncio
 from dataclasses import replace
 
 from konden.assistant.agents import AgentRecord, project_agent
-from konden.assistant.subagent.subagent import project_task
+from konden.assistant.subtasks import project_task
 from konden.runtime import SqliteJournal
 
 

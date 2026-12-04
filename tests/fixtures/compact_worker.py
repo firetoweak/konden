@@ -8,7 +8,7 @@ from pathlib import Path
 from konden.config import AssistantConfig
 from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
 from tests.fixtures.rest import finish
-from tests.fixtures.session_worker import is_subagent_request
+from tests.fixtures.session_worker import is_subtask_request
 
 HANDOFF = """## 用户要什么
 用户要求讨论并保留 TAIL_KEEP。
@@ -111,7 +111,7 @@ class ChildCompactLlm(CompactLlm):
                 on_content_delta=on_content_delta,
                 on_reasoning_delta=on_reasoning_delta,
             )
-        if is_subagent_request(tools):
+        if is_subtask_request(tools):
             has_tools = any(message["role"] == "tool" for message in messages)
             used = 10 if any(HANDOFF in str(m["content"]) for m in messages) else 60000
             while has_tools and (self.workspace / "hold_child").exists() and not (self.workspace / "release_child").exists():

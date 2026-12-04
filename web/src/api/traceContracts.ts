@@ -9,7 +9,7 @@ export function traceParams(branch: string[], entry?: string) {
   return params;
 }
 
-const traceKind = z.enum(["input", "model", "tool", "user", "catalog", "compact", "subagent"]);
+const traceKind = z.enum(["input", "model", "tool", "user", "catalog", "compact", "subtask"]);
 const callStatus = z.enum(["passed", "failed", "unknown", "pending", "not_applicable"]);
 const usage = z.object({
   input_tokens: z.number().optional(), output_tokens: z.number().optional(),

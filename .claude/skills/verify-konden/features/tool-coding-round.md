@@ -6,7 +6,7 @@
 
 ## Sub-features
 
-- `host-directory-access`：Bot 及其子任务默认可以使用当前系统账户可访问的目录。创建页与资料页没有目录权限选择；文件工具可通过绝对路径读写个人目录外的文件，`execute_command.cwd` 和 `delegate.cwd` 也可指定外部目录。同事目录与材料仍按文件工具的只读规则处理，不代表命令进程沙箱。
+- `host-directory-access`：Bot 及其子任务默认可以使用当前系统账户可访问的目录。创建页与资料页没有目录权限选择；文件工具可通过绝对路径读写个人目录外的文件，`execute_command.cwd` 和 `start_subtask.cwd` 也可指定外部目录。同事目录与材料仍按文件工具的只读规则处理，不代表命令进程沙箱。
 
 - `coding-tools`：一条消息内跑 `read_file` → `apply_patch` → `execute_command`。
 - `command-exit-codes`：`execute_command` 退出码 0 → `code=COMMAND_COMPLETED`；非 0 → `code=COMMAND_EXIT_NONZERO`（`ok=true`，工具状态仍为 `succeeded`/「完成」而非工具失败），`hint` 含「退出码非零」/「不要当作成功」，`data.exit_code` 为实际退出码。

@@ -2,7 +2,7 @@
 
 Not a test. Builds a real SQLite session store with several Agents whose
 timelines hold many colleague messages, plus non-Agent Journals standing in
-for Compact readers and SubAgent children, then times the paths production
+for Compact readers and Subtask children, then times the paths production
 takes:
 
 - roster listing (every send, group call and inbox read goes through it):

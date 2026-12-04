@@ -25,7 +25,6 @@
 | 类型 | 对照 | 验收处理 |
 |---|---|---|
 | 已登记设计例外 | [通用工具 handler](tool-coding-round.md#gotchas) 在架构测试中明确登记，允许转为可见 `TOOL_HANDLER_ERROR` | 按该显式例外验收，不误报为 Worker 故障；不得扩展到其他内部异常。 |
-| 依据冲突 | [运行指南](../../../../docs/运行指南.md#运行环境)仍提“只读子 Agent”，[当前 SubAgent](../../../../docs/架构/运行/SubAgent.md#执行能力)与委派入口没有此模式 | 当前父子按实际可达的读写能力验收；受限目录过滤与不存在的只读子模式分开，不凭此报浏览器回归。 |
 | 依据冲突 | [Web](../../../../docs/架构/入口/Web.md#对话与操作)仍定义回复耗时，地图和界面已只显示提交时间 | 时间来源继续核对；是否恢复耗时未作需求决定。 |
 | 依据冲突 | [模型配置指南](../../../../docs/模型配置.md)称首次准备自动进入终端向导，[运行指南](../../../../docs/运行指南.md#准备选项)规定默认网页、显式选项才进向导 | 分别记录实际默认流程与显式向导范围，不误报默认不进向导为产品失败。 |
 
@@ -100,7 +99,7 @@ Bot 可不挂项目独立使用；代码任务需显式选择项目。名册以 
 | tool-coding-round | [tool-coding-round.md](./tool-coding-round.md) | 文件工具、前台/后台命令与退出结果 | 真实 read_file、write_file 和 execute_command 成功，过程与磁盘一致，无通用批准条。后台组合与非零退出未重验。 |
 | execution-trace | [execution-trace.md](./execution-trace.md) | Bot 执行轨迹、模型输入、工具结果和子轨迹 | 打开真实模型记录，输出 JSON、工具记录及缓存统计可读。纠正分支、日期筛选和 Compact 未重验。 |
 | run-control | [run-control.md](./run-control.md) | 运行中继续发送、停止、失败再试与后台命令停止 | 失败消息提供重试／放回／删除，刷新保留已上传附件；父停止结束两子协作。前台长命令与独立后台组合未重验。 |
-| subagents | [subagents.md](./subagents.md) | 委派、追加指令、查看过程、共享文件与回收 | 打开真实子过程，普通回复后等待，父停止后协作结束且共享文件保留。追加指令与附件隔离未重验。 |
+| subtasks | [subtasks.md](./subtasks.md) | 委派、追加指令、查看过程、共享文件与回收 | 打开真实子过程，普通回复后等待，父停止后协作结束且共享文件保留。追加指令与附件隔离未重验。 |
 | work-plan | [work-plan.md](./work-plan.md) | 计划创建、状态标记、回收与完成归档 | 两步计划实际更新并完成，已完成计划可展开。清除、目标变化、压缩与子计划未重验。 |
 | work-plan-and-usage | [work-plan-and-usage.md](./work-plan-and-usage.md) | 消息时间、`上下文用量` 和 compact | 上下文环与 GET 对照；新勾选模型阈值 500000，撤销未保存草稿。真实 compact 与交接未重验。 |
 | model-settings | [model-settings.md](./model-settings.md) | `设置 → 模型配置`、连接测试、保存及会话选择 | 目录有效低档真实测试通过；草稿勾选／撤销与保存分开。预置失效 none 被校验拒绝；其他供应商和在途切换未重验。 |
@@ -110,7 +109,7 @@ Bot 可不挂项目独立使用；代码任务需显式选择项目。名册以 
 | extensions | [extensions.md](./extensions.md) | 侧栏 `能力` 清单、MCP / Skill / CLI 的管理与检测 | 同批双 Skill 提案后继续读文件；只批准第二项并取消第一项，仅第二项安装。MCP、CLI 与其他扩展未重验。 |
 | realtime-events | [realtime-events.md](./realtime-events.md) | `/api/events` SSE、连接状态、多标签页同步 | Doctor connected 与消息、计划、提醒实时更新通过。双标签、重连和旧响应交错未重验。 |
 | layout-appearance | [layout-appearance.md](./layout-appearance.md) | 三栏布局、资料栏、`外观`、侧栏宽度与窄屏名册 | 桌面三栏、深色和 390px 名册入口可用，页面宽度未溢出；已恢复亮色和原视口。触屏、拖宽和减少动画未重验。 |
-| subagents-parallel | [subagents-parallel.md](./subagents-parallel.md) | 并行委派、共享文件、选择性回收与父会话控制 | 两子并行写各自文件、执行 20 秒命令；父停止后均结束。选择性回收与失败分支未重验。 |
+| subtasks-parallel | [subtasks-parallel.md](./subtasks-parallel.md) | 并行委派、共享文件、选择性回收与父会话控制 | 两子并行写各自文件、执行 20 秒命令；父停止后均结束。选择性回收与失败分支未重验。 |
 | crash-recovery | [crash-recovery.md](./crash-recovery.md) | 进程、网络与模型故障恢复、重试与去重 | 无效 Key 触发回合失败，刷新保留；恢复连接再试成功，原输入一条。杀进程、429、断流和未知恢复未重验。 |
 | setup-and-launch | [setup-and-launch.md](./setup-and-launch.md) | `setup.sh`/`setup.ps1` 四步准备、模型向导、`start.sh`/`dev.sh` | Windows setup 四步、--check、Doctor、空首页通过；三项旧 Codex 配置升级路径实跑。交互向导和其他平台未验。 |
 
@@ -154,7 +153,7 @@ Bot 可不挂项目独立使用；代码任务需显式选择项目。名册以 
 | `PUT /api/sessions/{id}/clarifications/{question_id}/answer` | web-session-chat |
 | `POST .../control` | extensions、inbox |
 | `POST .../cancel`、`POST .../retry` | run-control、crash-recovery（故障后重试） |
-| `GET .../subagents`、`GET .../subagents/{command_id}` | subagents、subagents-parallel |
+| `GET .../subtasks`、`GET .../subtasks/{command_id}` | subtasks、subtasks-parallel |
 | `/assets/*`、`/` 静态挂载与前端回落 | web-session-chat |
 
 ### 模型可调用的工具（Assistant 能力，经对话触发）
@@ -162,7 +161,7 @@ Bot 可不挂项目独立使用；代码任务需显式选择项目。名册以 
 | 工具 | 来源 | 条目 |
 |---|---|---|
 | `read_file` `glob` `grep` `write_file` `apply_patch` `replace_all` `execute_command` | `konden/tools/builtin/` | tool-coding-round |
-| `delegate` `instruct_subagent` `list_subagents` `reclaim` | `konden/assistant/subagent/subagent.py` | subagents、subagents-parallel |
+| `start_subtask` `instruct_subtask` `list_subtasks` `stop_subtask` | `konden/assistant/subtasks.py` | subtasks、subtasks-parallel |
 | `read_image` | `konden/assistant/attachments.py` | composer-attachments |
 | `update_plan` | `konden/assistant/work_plan.py` | work-plan |
 | `find_history`（`model_usage` 不是工具，是用量元数据键，模型调不到） | `konden/assistant/compact/core.py` | work-plan-and-usage |
@@ -199,7 +198,7 @@ Bot 可不挂项目独立使用；代码任务需显式选择项目。名册以 
 | 未完成命令 `CommandPhase.UNKNOWN` / `NO_RESULT_YET` | `runtime/state.py`、`assistant/context/projection.py`、`assistant/conversations.py` | crash-recovery |
 | 模型错误分类与重试 | `thinllm/chat_completions.py`、`assistant/failures.py` | crash-recovery |
 | 输入去重 `delivery_id` | `runtime/journal/sqlite.py` | crash-recovery |
-| 子 Agent 重启接管与中断回传 | `assistant/subagent/subagent.py` `rehydrate`、`record_interrupted_return` | subagents-parallel、crash-recovery |
+| 子任务重启接管与中断回传 | `assistant/subtasks.py` `rehydrate`、`record_interrupted_return` | subtasks-parallel、crash-recovery |
 | compact 窗口继承 | `assistant/compact/core.py` | work-plan-and-usage |
 
 ### 有意不覆盖
@@ -223,7 +222,7 @@ Bot 可不挂项目独立使用；代码任务需显式选择项目。名册以 
 
 ## 2026-10-18 源码核对轮次
 
-源码基线 `main@b7a21c3`。25 个功能文件逐个对照源码核对并改写，**没有驱动 Web 页面**：表中「live 验证状态」沿用旧记录，各文件 `Gotchas` 里的历史验证条目注明「2026-10-18 按源码改写，未 live 复跑」。主要漂移来自统一内容页（`文件改动`、`子 Agent`）、停止与再试语义、模型可见文案压缩、回滚结果提示上线和 `skill_help` 删除。各文件原有的额外 H2（`Live status` 等）已并入 `Gotchas`。
+源码基线 `main@b7a21c3`。25 个功能文件逐个对照源码核对并改写，**没有驱动 Web 页面**：表中「live 验证状态」沿用旧记录，各文件 `Gotchas` 里的历史验证条目注明「2026-10-18 按源码改写，未 live 复跑」。主要漂移来自统一内容页（`文件改动`、`子任务`）、停止与再试语义、模型可见文案压缩、回滚结果提示上线和 `skill_help` 删除。各文件原有的额外 H2（`Live status` 等）已并入 `Gotchas`。
 
 Harness 修正已在 Windows 上按 `../SKILL.md` 原文实跑 Launch → Doctor → Cleanup：`doctor.py` 在 Windows 上不再用 `os.kill(pid, 0)`（该调用在 Windows 等于发送 Ctrl+C），改为查询进程状态并核对命令行，并检查 Windows 命令执行组件；Windows 启动片段改为可直接运行的 PowerShell。Linux 上的 Doctor 路径未改动、未在本轮复跑。
 
@@ -241,7 +240,7 @@ Harness 修正已在 Windows 上按 `../SKILL.md` 原文实跑 Launch → Doctor
 
 | 结果 | 功能 |
 |---|---|
-| 通过 | web-session-chat、session-file-changes、run-control、subagents、subagents-parallel（并行派发）、scheduling、model-settings、session-sidebar、realtime-events、work-plan、work-plan-and-usage |
+| 通过 | web-session-chat、session-file-changes、run-control、subtasks、subtasks-parallel（并行派发）、scheduling、model-settings、session-sidebar、realtime-events、work-plan、work-plan-and-usage |
 | 失败（产品缺口） | tool-coding-round（Windows 退出码折叠为 1）、crash-recovery（Worker 崩溃后会话永久卡死） |
 | 走不到 | workspace-management（重命名/移除）、layout-appearance（外观菜单）、composer-attachments、extensions、console-chat——中途浏览器面板隐藏后 `requestAnimationFrame`/`ResizeObserver` 不触发（实测 0 次），弹窗、菜单与虚拟时间线无法渲染；console-chat 需要交互终端 |
 

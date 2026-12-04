@@ -353,7 +353,7 @@ def identity_for_model(events) -> dict | None:
 PROJECT_LINKED_NOTICE = (
     "这个项目已关联给你。directory 是你可读写的项目工作目录。"
     "使用它下面的路径，执行命令时把 cwd 设为它。"
-    "在 land_branch、sync_branch 和 delegate 中用 project 指明这个项目。")
+    "在 land_branch、sync_branch 和 start_subtask 中用 project 指明这个项目。")
 
 
 def agent_fact_for_model(payload: DomainFactCommitted) -> dict:

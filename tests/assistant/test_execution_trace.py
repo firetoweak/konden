@@ -10,7 +10,7 @@ from konden.assistant.artifacts import FileArtifactGateway
 from konden.assistant.execution_trace import ExecutionTraceQueries
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.runner import SessionNotFoundError
-from konden.assistant.subagent.subagent import (
+from konden.assistant.subtasks import (
     project_delegate_intents,
     task_fact_arguments,
 )
@@ -160,19 +160,19 @@ def test_model_trace_shows_content_and_complete_tool_calls(tmp_path, recorded):
     asyncio.run(exercise())
 
 
-def test_subagent_trace_follows_the_committed_parent_command(tmp_path):
+def test_subtask_trace_follows_the_committed_parent_command(tmp_path):
     async def exercise():
         parent, other = "parent", "other"
         store = SessionStore(tmp_path / "sessions")
         await make_bot(store, parent, tmp_path)
         await make_bot(store, other, tmp_path)
 
-        async def delegate(_context, _arguments):
+        async def start_subtask(_context, _arguments):
             return {"ok": True}
 
         runtime = AgentRuntime(store.journal(parent), ScriptedDecisionMaker((lambda _: ModelDecision(
-            command_requests=(InvokeTool("delegate", (("task", "check the result"), ("handoff", "继续已授权的任务，保留原约束。"))),),
-        ),)), {"delegate": ToolBinding(delegate)}, SequentialIds())
+            command_requests=(InvokeTool("start_subtask", (("task", "check the result"), ("handoff", "继续已授权的任务，保留原约束。"))),),
+        ),)), {"start_subtask": ToolBinding(start_subtask)}, SequentialIds())
         await runtime.advance(parent)
         async with asyncio.timeout(5):
             while runtime.dispatcher.active_count:

@@ -218,19 +218,19 @@ class WebChannel:
             raise ValueError("session_id must be a non-empty str")
         return await self._queries.conversation(session_id)
 
-    async def list_subagents(self, parent_session_id: str):
-        return await self._sessions.list_subagents(parent_session_id)
+    async def list_subtasks(self, parent_session_id: str):
+        return await self._sessions.list_subtasks(parent_session_id)
 
-    async def observe_subagent(self, parent_session_id: str, command_id: str):
-        return await self._queries.observe_subagent(parent_session_id, command_id)
+    async def observe_subtask(self, parent_session_id: str, command_id: str):
+        return await self._queries.observe_subtask(parent_session_id, command_id)
 
-    async def subagent_input(self, parent_session_id, command_id, body):
-        child = await self._queries.observe_subagent(parent_session_id, command_id)
+    async def subtask_input(self, parent_session_id, command_id, body):
+        child = await self._queries.observe_subtask(parent_session_id, command_id)
         return await self.accept_input(body.connection_id, child.session_id, body.text,
                                        body.delivery_id, tuple(body.artifact_refs), interrupt=body.interrupt)
 
-    async def subagent_external_action(self, parent_session_id, command_id, connection_id, operation, arguments):
-        child = await self._queries.observe_subagent(parent_session_id, command_id)
+    async def subtask_external_action(self, parent_session_id, command_id, connection_id, operation, arguments):
+        child = await self._queries.observe_subtask(parent_session_id, command_id)
         return await self.external_action(connection_id, child.session_id, operation, arguments)
 
     async def execution_trace(self, session_id: str, branch: list[str]):

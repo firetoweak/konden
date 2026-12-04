@@ -45,7 +45,7 @@ it("私信留在原线程，用户能看到正文和新消息提醒", async () =
     deleted: false, agent_name: "Atlas",
     session: {
       status: "waiting", waiting_for: ["external_fact"],
-      should_wake: false, has_open_subagents: false, control_approvals: [],
+      should_wake: false, has_open_subtasks: false, control_approvals: [],
       control_message: null, last_error: null,
     },
     items: [

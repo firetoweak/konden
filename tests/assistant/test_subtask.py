@@ -10,15 +10,15 @@ from konden.assistant.control import AssistantControlPlane
 from konden.assistant.decision import JournalBackedLlmDecisionMaker
 from konden.assistant.delivery import PreviewEmitter, ensure_deliver
 from konden.assistant.loop_guard import LoopGuard
-from konden.assistant.subagent.subagent import (
+from konden.assistant.subtasks import (
     CLOSED_FACT,
     DELEGATE,
     INSTRUCT,
-    LIST_SUBAGENTS,
+    LIST_SUBTASKS,
     RECLAIM,
     REPLY_FACT,
     RETURN_FACT,
-    SubAgentHost,
+    SubtaskTools,
     closed_arguments,
     instructed_result,
     instruction_arguments,
@@ -235,7 +235,7 @@ def _decision_maker(runtime, llm, host):
         cli_tools=_NoCliTools(),
         control=AssistantControlPlane(()),
         management=_NoManagement(),
-        subagents=host,
+        subtasks=host,
         projector=ModelContextProjector(gateway=MemoryArtifactGateway()),
         loop_guard=LoopGuard(),
         preview=PreviewEmitter(),
@@ -243,11 +243,11 @@ def _decision_maker(runtime, llm, host):
 
 
 
-class SubAgentDelegationTest(unittest.IsolatedAsyncioTestCase):
+class SubtaskDelegationTest(unittest.IsolatedAsyncioTestCase):
     PARENT = "parent-session"
 
     def build(self, parent_scripts, child_scripts):
-        host = SubAgentHost()
+        host = SubtaskTools()
         model = _ParentChildDecisions(parent_scripts, child_scripts)
         runtime = AgentRuntime(MemoryJournal(), model, {
             **host.bindings(), **host.delivery_binding(lambda *_args: None),
@@ -300,7 +300,7 @@ class SubAgentDelegationTest(unittest.IsolatedAsyncioTestCase):
             before = await runtime.snapshot(child_id)
             self.assertEqual(_facts(before, RETURN_FACT), [])
             self.assertEqual((await runtime.state(child_id)).waiting_for, ("external_fact",))
-            restarted = SubAgentHost()
+            restarted = SubtaskTools()
             restarted.attach(runtime, local_transport(runtime, router, restarted))
             self.assertEqual(await restarted.rehydrate(self.PARENT), (child_id,))
             await router.join()
@@ -328,7 +328,7 @@ class SubAgentDelegationTest(unittest.IsolatedAsyncioTestCase):
             await router.close()
 
 
-class SubAgentUnknownCreationRecoveryTest(unittest.IsolatedAsyncioTestCase):
+class SubtaskUnknownCreationRecoveryTest(unittest.IsolatedAsyncioTestCase):
     async def test_unknown_delegate_replays_only_its_stable_child_creation(self):
         blocked = asyncio.Event()
 
@@ -368,7 +368,7 @@ class SubAgentUnknownCreationRecoveryTest(unittest.IsolatedAsyncioTestCase):
         async def transport(operation, session_id, arguments):
             calls.append((operation, session_id, arguments))
 
-        host = SubAgentHost()
+        host = SubtaskTools()
         host.attach(runtime, transport)
         pending = await host.rehydrate(parent)
 
@@ -445,12 +445,12 @@ class SubAgentUnknownCreationRecoveryTest(unittest.IsolatedAsyncioTestCase):
             await scheduler.close()
 
 
-class SubAgentPolicyTest(unittest.IsolatedAsyncioTestCase):
+class SubtaskPolicyTest(unittest.IsolatedAsyncioTestCase):
     def test_subtask_finishes_itself_and_cannot_delegate_again(self):
-        host = SubAgentHost()
+        host = SubtaskTools()
         host._parents["child"] = "parent"
-        self.assertEqual([schema["function"]["name"] for schema in host.schemas("child")], ["finish_subtask"])
-        self.assertTrue({DELEGATE, INSTRUCT, RECLAIM, LIST_SUBAGENTS}.isdisjoint(host.tool_names("child")))
+        self.assertEqual([schema["function"]["name"] for schema in host.schemas("child", ())], ["finish_subtask"])
+        self.assertTrue({DELEGATE, INSTRUCT, RECLAIM, LIST_SUBTASKS}.isdisjoint(host.tool_names("child")))
 
     async def test_instruction_rejects_invalid_arguments_and_unowned_child(self):
         from unittest.mock import AsyncMock
@@ -458,7 +458,7 @@ class SubAgentPolicyTest(unittest.IsolatedAsyncioTestCase):
         runtime = AgentRuntime(MemoryJournal(), None, {})
         await runtime.create_session("parent")
         transport = AsyncMock()
-        host = SubAgentHost()
+        host = SubtaskTools()
         host.attach(runtime, transport)
         for arguments in (
             {"child_session_id": "other/sub-child", "text": " "},
@@ -486,7 +486,7 @@ class SubAgentPolicyTest(unittest.IsolatedAsyncioTestCase):
         surface.attach(runtime)
         surface.apply_catalog("child", surface.registry_descriptors())
         await surface.load("child", "demo")
-        host = SubAgentHost()
+        host = SubtaskTools()
         host._parents["child"] = "parent"
         maker = _decision_maker(runtime, None, host)
         maker._surface = surface
@@ -498,10 +498,10 @@ class SubAgentPolicyTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("execute_command", names)
 
     def test_unknown_session_has_no_policy(self):
-        host = SubAgentHost()
+        host = SubtaskTools()
         self.assertIsNone(host.tool_names("plain-session"))
         self.assertIsNone(host.system_prompt("plain-session"))
         self.assertEqual(
-            [schema["function"]["name"] for schema in host.schemas("plain")],
-            [DELEGATE, INSTRUCT, LIST_SUBAGENTS, RECLAIM],
+            [schema["function"]["name"] for schema in host.schemas("plain", ())],
+            [DELEGATE],
         )

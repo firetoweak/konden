@@ -17,7 +17,7 @@ from konden.assistant.compact.core import (
 )
 from konden.assistant.compact.store import CompactStore
 from konden.assistant.host.spawn import terminate_worker
-from konden.assistant.subagent.subagent import project_parent, project_returned
+from konden.assistant.subtasks import project_parent, project_returned
 from konden.assistant.workspaces import bound_directory, bound_workspace_id
 from konden.runtime import SqliteJournal
 

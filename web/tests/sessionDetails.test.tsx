@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BackgroundCommands } from "../src/features/conversation/BackgroundCommands";
 import { BotDetailsPanel } from "../src/features/conversation/BotDetailsPanel";
 import { SessionConversation } from "../src/features/conversation/SessionConversation";
-import { SubagentList } from "../src/features/conversation/SubagentList";
+import { SubtaskList } from "../src/features/conversation/SubtaskList";
 import runtimeReducer, { connected } from "../src/realtime/runtimeSlice";
 
 const commands = vi.hoisted(() => ({
@@ -21,7 +21,7 @@ const memory = vi.hoisted(() => ({
   } as Record<string, { version: number; content: string; updated_by: string | null }>,
   save: vi.fn(), refetch: vi.fn(), reset: vi.fn(),
 }));
-const subagents = vi.hoisted(() => ({
+const subtasks = vi.hoisted(() => ({
   observe: vi.fn(),
   isError: false,
   isLoading: false,
@@ -36,8 +36,8 @@ const subagents = vi.hoisted(() => ({
 }));
 
 vi.mock("../src/features/conversation/Conversation", () => ({
-  Conversation: ({ ref }: { ref?: Ref<{ observeSubagent: (commandId: string) => void }> }) => {
-    useImperativeHandle(ref, () => ({ observeSubagent: subagents.observe }), []);
+  Conversation: ({ ref }: { ref?: Ref<{ observeSubtask: (commandId: string) => void }> }) => {
+    useImperativeHandle(ref, () => ({ observeSubtask: subtasks.observe }), []);
     return <p>对话内容</p>;
   },
 }));
@@ -64,11 +64,11 @@ vi.mock("../src/api/kondenApi", () => ({
     { routine_id: "r-pr", name: "检查 PR", intent: "看评审", schedule: "@every 10m", state: "active", next_run: null, last_run: null },
   ] }),
   useGetRoutineFiresQuery: () => ({ currentData: [] }),
-  useGetSubagentsQuery: (sessionId: string) => ({
-    currentData: subagents.pendingSessionId === sessionId ? undefined : sessionId === "ada" ? subagents.items : [],
-    data: subagents.items,
-    isError: subagents.isError,
-    isLoading: subagents.isLoading,
+  useGetSubtasksQuery: (sessionId: string) => ({
+    currentData: subtasks.pendingSessionId === sessionId ? undefined : sessionId === "ada" ? subtasks.items : [],
+    data: subtasks.items,
+    isError: subtasks.isError,
+    isLoading: subtasks.isLoading,
   }),
   useSetRoutineStateMutation: () => [() => undefined, { isLoading: false }],
   useGetBackgroundCommandsQuery: (sessionId: string) => ({ currentData: [
@@ -93,9 +93,9 @@ beforeEach(() => {
   }));
   commands.state = "running";
   commands.isError = false;
-  subagents.isError = false;
-  subagents.isLoading = false;
-  subagents.pendingSessionId = null;
+  subtasks.isError = false;
+  subtasks.isLoading = false;
+  subtasks.pendingSessionId = null;
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   Object.defineProperty(document, "fonts", { configurable: true, value: new EventTarget() });
@@ -151,10 +151,10 @@ it("桌面资料默认详情，页签往返保留例行任务打开项，切 Bot
   expect(background.getByText("download release.zip")).toBeVisible();
   expect(background.getByText("1 项运行中")).toBeVisible();
   expect(background.getByText("1 分 5 秒")).toBeVisible();
-  const children = within(details.getByRole("region", { name: "子智能体" }));
+  const children = within(details.getByRole("region", { name: "子任务" }));
   expect(children.getByText("检查登录页面")).toBeVisible();
-  fireEvent.click(children.getByRole("button", { name: "查看子智能体过程：检查登录页面" }));
-  expect(subagents.observe).toHaveBeenCalledWith("review-child");
+  fireEvent.click(children.getByRole("button", { name: "查看子任务过程：检查登录页面" }));
+  expect(subtasks.observe).toHaveBeenCalledWith("review-child");
   for (const state of ["completed", "stopped", "unknown"]) expect(background.queryByText(`${state} command`)).not.toBeInTheDocument();
   fireEvent.click(background.getByRole("button", { name: "停止命令" }));
   expect(commands.stop).toHaveBeenCalledWith({ sessionId: "ada", connectionId: "connection", commandId: "download" });
@@ -174,7 +174,7 @@ it("桌面资料默认详情，页签往返保留例行任务打开项，切 Bot
   fireEvent.click(screen.getByRole("button", { name: "显示 Bot 资料" }));
   fireEvent.click(screen.getByRole("tab", { name: "例行任务" }));
   expect(screen.getByRole("tab", { name: "例行任务" })).toHaveAttribute("aria-selected", "true");
-  subagents.pendingSessionId = "lin";
+  subtasks.pendingSessionId = "lin";
   fireEvent.click(screen.getByRole("link", { name: "切换到 Lin" }));
   const next = within(screen.getByRole("complementary", { name: "Agent 资料" }));
   await waitFor(() => expect(next.getByRole("tab", { name: "详情" })).toHaveAttribute("aria-selected", "true"));
@@ -203,10 +203,10 @@ it("普通 HTTP 窄屏资料可打开详情、子过程和例行任务，关闭�
   const details = within(screen.getByRole("dialog", { name: "Agent 资料" }));
   expect(details.getByRole("tab", { name: "详情" })).toHaveAttribute("aria-selected", "true");
   expect(details.getByText("download release.zip")).toBeVisible();
-  expect(details.getByRole("region", { name: "子智能体" })).toBeVisible();
+  expect(details.getByRole("region", { name: "子任务" })).toBeVisible();
   expect(details.getByText("检查登录页面")).toBeVisible();
-  fireEvent.click(details.getByRole("button", { name: "查看子智能体过程：检查登录页面" }));
-  expect(subagents.observe).toHaveBeenCalledWith("review-child");
+  fireEvent.click(details.getByRole("button", { name: "查看子任务过程：检查登录页面" }));
+  expect(subtasks.observe).toHaveBeenCalledWith("review-child");
   expect(screen.queryByRole("dialog", { name: "Agent 资料" })).not.toBeInTheDocument();
   fireEvent.click(within(screen.getByRole("banner")).getByRole("button", { name: "显示 Bot 资料" }));
   const reopened = within(screen.getByRole("dialog", { name: "Agent 资料" }));
@@ -221,54 +221,54 @@ it("普通 HTTP 窄屏资料可打开详情、子过程和例行任务，关闭�
   expect(screen.queryByRole("separator", { name: "调节 Bot 资料宽度" })).not.toBeInTheDocument();
 });
 
-it("子智能体列表呈现实际协作状态，所有状态的过程入口都使用委派 command_id", () => {
+it("子任务列表呈现实际协作状态，所有状态的过程入口都使用委派 command_id", () => {
   const onObserve = vi.fn();
-  render(<MantineProvider env="test"><SubagentList sessionId="ada" onObserve={onObserve} /></MantineProvider>);
-  const list = within(screen.getByRole("region", { name: "子智能体" }));
+  render(<MantineProvider env="test"><SubtaskList sessionId="ada" onObserve={onObserve} /></MantineProvider>);
+  const list = within(screen.getByRole("region", { name: "子任务" }));
   for (const label of ["创建中", "运行中", "等待中", "已结束", "失败"]) {
     expect(list.getByText(label)).toBeVisible();
   }
-  for (const item of subagents.items) {
+  for (const item of subtasks.items) {
     expect(list.getByText(item.task)).toBeVisible();
-    fireEvent.click(list.getByRole("button", { name: `查看子智能体过程：${item.task}` }));
+    fireEvent.click(list.getByRole("button", { name: `查看子任务过程：${item.task}` }));
     expect(onObserve).toHaveBeenLastCalledWith(item.command_id);
   }
-  expect(onObserve).toHaveBeenCalledTimes(subagents.items.length);
+  expect(onObserve).toHaveBeenCalledTimes(subtasks.items.length);
 });
 
 it("子列表错误时不显示缓存任务，切到无子任务的 Bot 显示空态", () => {
-  subagents.isError = true;
-  const show = (sessionId: string) => <MantineProvider env="test"><SubagentList sessionId={sessionId} onObserve={() => {}} /></MantineProvider>;
+  subtasks.isError = true;
+  const show = (sessionId: string) => <MantineProvider env="test"><SubtaskList sessionId={sessionId} onObserve={() => {}} /></MantineProvider>;
   const view = render(show("ada"));
   expect(screen.getByRole("alert")).toBeVisible();
   expect(screen.queryByText("检查登录页面")).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "查看子智能体过程：检查登录页面" })).not.toBeInTheDocument();
-  subagents.isError = false;
+  expect(screen.queryByRole("button", { name: "查看子任务过程：检查登录页面" })).not.toBeInTheDocument();
+  subtasks.isError = false;
   view.rerender(show("lin"));
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  expect(screen.getByText("无运行中的子智能体")).toBeVisible();
+  expect(screen.getByText("无运行中的子任务")).toBeVisible();
   expect(screen.queryByText("检查登录页面")).not.toBeInTheDocument();
 });
 
-it("只能从列表删除结束或失败的子智能体，重新打开后保持删除且仍可观察进行中的协作", () => {
+it("只能从列表删除结束或失败的子任务，重新打开后保持删除且仍可观察进行中的协作", () => {
   const onObserve = vi.fn();
-  const show = () => <MantineProvider env="test"><SubagentList sessionId="ada" onObserve={onObserve} /></MantineProvider>;
+  const show = () => <MantineProvider env="test"><SubtaskList sessionId="ada" onObserve={onObserve} /></MantineProvider>;
   const view = render(show());
-  const list = within(screen.getByRole("region", { name: "子智能体" }));
-  expect(list.getAllByRole("button", { name: /^删除子智能体：/ })).toHaveLength(2);
-  fireEvent.click(list.getByRole("button", { name: "删除子智能体：已验收的检查" }));
-  fireEvent.click(list.getByRole("button", { name: "删除子智能体：无法启动的检查" }));
+  const list = within(screen.getByRole("region", { name: "子任务" }));
+  expect(list.getAllByRole("button", { name: /^删除子任务：/ })).toHaveLength(2);
+  fireEvent.click(list.getByRole("button", { name: "删除子任务：已验收的检查" }));
+  fireEvent.click(list.getByRole("button", { name: "删除子任务：无法启动的检查" }));
   expect(list.getByText("3 项")).toBeVisible();
   expect(list.queryByText("已验收的检查")).not.toBeInTheDocument();
   expect(list.queryByText("无法启动的检查")).not.toBeInTheDocument();
   view.unmount();
   render(show());
-  const reopened = within(screen.getByRole("region", { name: "子智能体" }));
+  const reopened = within(screen.getByRole("region", { name: "子任务" }));
   expect(reopened.getByText("3 项")).toBeVisible();
-  expect(reopened.queryByRole("button", { name: /^删除子智能体：/ })).not.toBeInTheDocument();
+  expect(reopened.queryByRole("button", { name: /^删除子任务：/ })).not.toBeInTheDocument();
   for (const task of ["准备检查服务", "检查登录页面", "补充接口证据"]) {
     expect(reopened.getByText(task)).toBeVisible();
-    fireEvent.click(reopened.getByRole("button", { name: `查看子智能体过程：${task}` }));
+    fireEvent.click(reopened.getByRole("button", { name: `查看子任务过程：${task}` }));
   }
   expect(onObserve).toHaveBeenCalledTimes(3);
 });

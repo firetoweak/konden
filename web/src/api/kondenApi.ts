@@ -42,8 +42,8 @@ import {
   inboxItemSchema,
   routineFireSchema,
   routineSchema,
-  subagentObservationSchema,
-  subagentSummarySchema,
+  subtaskObservationSchema,
+  subtaskSummarySchema,
   workspaceSchema,
   type AgentRosterEntry,
   type ConversationView,
@@ -57,8 +57,8 @@ import {
   type InboxItem,
   type Routine,
   type RoutineFire,
-  type SubagentObservation,
-  type SubagentSummary,
+  type SubtaskObservation,
+  type SubtaskSummary,
   type Workspace,
 } from "./contracts";
 
@@ -143,15 +143,15 @@ export const kondenApi = createApi({
           const parent = encodeURIComponent(input.sessionId.slice(0, marker));
           const command = encodeURIComponent(input.sessionId.slice(marker + 5));
           if (input.action === "decide") return {
-            url: `/sessions/${parent}/subagents/${command}/external-requests/${encodeURIComponent(input.request)}/decide`,
+            url: `/sessions/${parent}/subtasks/${command}/external-requests/${encodeURIComponent(input.request)}/decide`,
             method: "POST", body: { connection_id: input.connectionId, option: input.option },
           };
           if (input.action === "instruct") return {
-            url: `/sessions/${parent}/subagents/${command}/external-tasks/${encodeURIComponent(input.task)}/instruct`,
+            url: `/sessions/${parent}/subtasks/${command}/external-tasks/${encodeURIComponent(input.task)}/instruct`,
             method: "POST", body: { connection_id: input.connectionId, text: input.text },
           };
           return {
-            url: `/sessions/${parent}/subagents/${command}/external-tasks/${encodeURIComponent(input.task)}/stop`,
+            url: `/sessions/${parent}/subtasks/${command}/external-tasks/${encodeURIComponent(input.task)}/stop`,
             method: "POST", body: { connection_id: input.connectionId },
           };
         }
@@ -576,26 +576,26 @@ export const kondenApi = createApi({
       providesTags: (_result, _error, { observedSession, entry }) =>
         entry.startsWith("tool:") ? [{ type: "Conversation", id: observedSession }] : [],
     }),
-    getSubagents: build.query<SubagentSummary[], string>({
-      query: (sessionId) => `/sessions/${encodeURIComponent(sessionId)}/subagents`,
-      transformResponse: (value: unknown) => subagentSummarySchema.array().parse(value),
+    getSubtasks: build.query<SubtaskSummary[], string>({
+      query: (sessionId) => `/sessions/${encodeURIComponent(sessionId)}/subtasks`,
+      transformResponse: (value: unknown) => subtaskSummarySchema.array().parse(value),
       providesTags: (result, _error, sessionId) => [
         { type: "Conversation", id: sessionId },
         ...(result ?? []).map((child) => ({ type: "Conversation" as const, id: child.child_session_id })),
       ],
     }),
-    observeSubagent: build.query<SubagentObservation, { parentSessionId: string; commandId: string }>({
+    observeSubtask: build.query<SubtaskObservation, { parentSessionId: string; commandId: string }>({
       query: ({ parentSessionId, commandId }) =>
-        `/sessions/${encodeURIComponent(parentSessionId)}/subagents/${encodeURIComponent(commandId)}`,
-      transformResponse: (value: unknown) => subagentObservationSchema.parse(value),
+        `/sessions/${encodeURIComponent(parentSessionId)}/subtasks/${encodeURIComponent(commandId)}`,
+      transformResponse: (value: unknown) => subtaskObservationSchema.parse(value),
       providesTags: (result, _error, { parentSessionId }) => [
         { type: "Conversation", id: parentSessionId },
         ...(result === undefined ? [] : [{ type: "Conversation" as const, id: result.session_id }]),
       ],
     }),
-    sendSubagentInput: build.mutation<ConversationView, { parentSessionId: string; commandId: string; connectionId: string; deliveryId: string; text: string }>({
+    sendSubtaskInput: build.mutation<ConversationView, { parentSessionId: string; commandId: string; connectionId: string; deliveryId: string; text: string }>({
       query: ({ parentSessionId, commandId, connectionId, deliveryId, text }) => ({
-        url: `/sessions/${encodeURIComponent(parentSessionId)}/subagents/${encodeURIComponent(commandId)}/inputs`,
+        url: `/sessions/${encodeURIComponent(parentSessionId)}/subtasks/${encodeURIComponent(commandId)}/inputs`,
         method: "POST", body: { connection_id: connectionId, delivery_id: deliveryId, text },
       }),
       transformResponse: (value: unknown) => conversationViewSchema.parse(value),
@@ -767,9 +767,9 @@ export const {
   useGetConversationQuery,
   useGetExecutionTraceQuery,
   useGetExecutionTraceDetailQuery,
-  useGetSubagentsQuery,
-  useObserveSubagentQuery,
-  useSendSubagentInputMutation,
+  useGetSubtasksQuery,
+  useObserveSubtaskQuery,
+  useSendSubtaskInputMutation,
   useSelectSessionMutation,
   useSendInputMutation,
   useAnswerClarificationMutation,

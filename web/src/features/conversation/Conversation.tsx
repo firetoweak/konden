@@ -65,7 +65,7 @@ import { ScheduledWait } from "./ScheduledWait";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { WorkPlanPanel } from "./WorkPlanPanel";
 import { completedPlanForTurn, isPlanCompleted } from "./workPlanPlacement";
-import { turnNeedsSubagentHint } from "./subagent";
+import { turnNeedsSubtaskHint } from "./subtask";
 import {
   timelineTurns,
   turnIsSettled,
@@ -77,7 +77,7 @@ import {
 import { ConversationTimeline } from "./ConversationTimeline";
 import { registerTimelineFocus } from "./timelineFocus";
 import { visibleTimeline } from "./visibleTimeline";
-import { SubagentPanel } from "./SubagentPanel";
+import { SubtaskPanel } from "./SubtaskPanel";
 import { BotAvatar, ChatPresentation, MessageMenu, type MessageReference } from "./ChatPresentation";
 
 const privateReading = new Map<string, { following: boolean; count: number }>();
@@ -93,14 +93,14 @@ function enqueueSend(key: string, task: () => Promise<void>): Promise<void> {
   return next;
 }
 
-type OpenPage = { kind: "subagent"; commandId: string }
+type OpenPage = { kind: "subtask"; commandId: string }
   | { kind: "error"; title: string; message: string };
 
 function turnHasOutput(turn: TimelineTurn, outputId: string): boolean {
   return [turn.active, turn.final, ...turn.process].some((step) => step?.outputId === outputId);
 }
 
-export type ConversationHandle = { observeSubagent: (commandId: string) => void };
+export type ConversationHandle = { observeSubtask: (commandId: string) => void };
 
 export function Conversation({ agentName, agentNames = [], ref }: {
   agentName?: string; agentNames?: string[]; ref?: Ref<ConversationHandle>;
@@ -113,7 +113,7 @@ export function Conversation({ agentName, agentNames = [], ref }: {
   const sessionId = routeId;
   const [openPage, setOpenPage] = useState<OpenPage | null>(null);
   useImperativeHandle(ref, () => ({
-    observeSubagent: (commandId) => setOpenPage({ kind: "subagent", commandId }),
+    observeSubtask: (commandId) => setOpenPage({ kind: "subtask", commandId }),
   }), []);
   const runtime = useAppSelector((state) => state.runtime.sessions[sessionId]);
   const selected = useGetConversationQuery(sessionId, {
@@ -282,7 +282,7 @@ export function Conversation({ agentName, agentNames = [], ref }: {
     runtime?.conversationStatus?.compactPhase ?? conversation.compact_phase;
   const lastTurnKey = turns.at(-1)?.key;
   const awaitingControl = conversation.session.control_approvals.length > 0;
-  const subagentsOpen = conversation.session.has_open_subagents;
+  const subtasksOpen = conversation.session.has_open_subtasks;
   const activePlan = conversation.work_plan !== null && !isPlanCompleted(conversation.work_plan)
     ? conversation.work_plan : null;
 
@@ -440,7 +440,7 @@ export function Conversation({ agentName, agentNames = [], ref }: {
                   {!hasTools ? null : (
                     <ExecutionProcess
                       steps={turn.process}
-                      onObserveSubagent={(commandId) => setOpenPage({ kind: "subagent", commandId })}
+                      onObserveSubtask={(commandId) => setOpenPage({ kind: "subtask", commandId })}
                     />
                   )}
                   {thinking === null ? null : (
@@ -488,20 +488,20 @@ export function Conversation({ agentName, agentNames = [], ref }: {
                 {latest && notice !== null && !noticeDismissed ? (
                   <ControlNotice message={notice} onClose={() => setNoticeDismissed(true)} />
                 ) : null}
-                {turnNeedsSubagentHint(
+                {turnNeedsSubtaskHint(
                   turn.key === lastTurnKey,
-                  subagentsOpen,
+                  subtasksOpen,
                 ) ? (
-                  <Text c="dimmed" size="sm">有未结束的子 Agent 协作</Text>
+                  <Text c="dimmed" size="sm">有未结束的子任务协作</Text>
                 ) : null}
                 {turn.key === lastTurnKey
-                  ? (conversation.subagent_terminals ?? []).map((terminal) => (
+                  ? (conversation.subtask_terminals ?? []).map((terminal) => (
                     terminal.failure === null ? null : (
                       <Alert
                         key={terminal.command_id}
                         color="red"
                         icon={<IconAlertCircle size={16} />}
-                        title="子 Agent 执行失败"
+                        title="子任务执行失败"
                       >
                         <Text className="pre-wrap" size="sm">{terminal.failure}</Text>
                       </Alert>
@@ -592,7 +592,7 @@ export function Conversation({ agentName, agentNames = [], ref }: {
           connectionId={connectionId}
           disabled={connectionId === null}
           running={running}
-          canStop={running || subagentsOpen}
+          canStop={running || subtasksOpen}
           stopBusy={stopping.isLoading}
           inputTokens={conversation.context_input_tokens}
           restoredDraft={restoredDraft}
@@ -612,9 +612,9 @@ export function Conversation({ agentName, agentNames = [], ref }: {
       </Box>
     </Box>
     {openPage === null ? null : (
-      <ContentPage title={openPage.kind === "subagent" ? "子 Agent" : `${openPage.title} · 错误详情`}
+      <ContentPage title={openPage.kind === "subtask" ? "子任务" : `${openPage.title} · 错误详情`}
         onClose={() => setOpenPage(null)}>
-        {openPage.kind === "subagent" ? <SubagentPanel key={openPage.commandId}
+        {openPage.kind === "subtask" ? <SubtaskPanel key={openPage.commandId}
             parentSessionId={sessionId} commandId={openPage.commandId} />
           : <ErrorDetails message={openPage.message} />}
       </ContentPage>

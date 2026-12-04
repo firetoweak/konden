@@ -21,7 +21,7 @@ from konden.assistant.external_execution import (
 )
 from konden.assistant.host.agent_roster import AgentDeletedError
 from konden.assistant.host.ipc import WorkerFailed
-from konden.assistant.subagent.subagent import (
+from konden.assistant.subtasks import (
     project_finish,
     project_returned,
     project_task,
@@ -200,7 +200,7 @@ class ExternalExecution:
             directory = project.worktree
             if parent is not None:
                 directory, branch = subtask_worktree_location(Path(project.worktree), owner)
-                await self.host.child_fact(owner, "subagent.worktree", project.workspace_id, {
+                await self.host.child_fact(owner, "subtask.worktree", project.workspace_id, {
                     "workspace_id": project.workspace_id, "name": project.name,
                     "worktree": str(directory), "branch": branch})
                 try:

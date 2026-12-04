@@ -11,7 +11,7 @@ from konden.assistant.context.projection import ModelContextSettings
 from konden.assistant.decision import bind_executor_tools
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.supervisor import HostSupervisor
-from konden.assistant.subagent.subagent import DelegateIntent, task_fact_arguments
+from konden.assistant.subtasks import DelegateIntent, task_fact_arguments
 from konden.config import AssistantConfig
 from konden.filesystem.registry import WorkspaceRecord
 from konden.filesystem.workspace import FileWorkspace

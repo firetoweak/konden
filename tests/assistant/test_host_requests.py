@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 from konden.assistant.host.ipc import PipePeer, ProcessFailure, WorkerFailed
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.supervisor import HostSupervisor, Worker
-from konden.assistant.subagent.subagent import RETURN_FACT
+from konden.assistant.subtasks import RETURN_FACT
 from konden.runtime import DomainFactCommitted
 
 

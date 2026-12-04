@@ -19,9 +19,9 @@ import { useState } from "react";
 
 import type { ToolStatus } from "../../api/contracts";
 import {
-  subagentChildSessionId,
-  subagentTask,
-} from "./subagent";
+  subtaskChildSessionId,
+  subtaskTask,
+} from "./subtask";
 import type { VisibleTool } from "./visibleTimeline";
 
 const STATUS_LABEL: Record<ToolStatus, string> = {
@@ -40,17 +40,17 @@ const STATUS_COLOR: Record<ToolStatus, string> = {
   unknown: "yellow",
 };
 
-export function SubagentCallCard({ tool, onObserve }: {
+export function SubtaskCallCard({ tool, onObserve }: {
   tool: VisibleTool;
   onObserve?: (commandId: string) => void;
 }) {
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const task = subagentTask(tool);
-  const childId = subagentChildSessionId(tool);
+  const task = subtaskTask(tool);
+  const childId = subtaskChildSessionId(tool);
   const hasDetails = task !== null || childId !== null;
 
   return (
-    <Paper className="tool-card subagent-call" px="sm" py={6} radius="sm" withBorder>
+    <Paper className="tool-card subtask-call" px="sm" py={6} radius="sm" withBorder>
       <UnstyledButton
         className="tool-toggle"
         onClick={() => {
@@ -89,11 +89,11 @@ export function SubagentCallCard({ tool, onObserve }: {
             size="xs"
             variant="light"
           >
-            {tool.name === "delegate" && tool.status === "succeeded" ? "已派出" : STATUS_LABEL[tool.status]}
+            {tool.name === "start_subtask" && tool.status === "succeeded" ? "已派出" : STATUS_LABEL[tool.status]}
           </Badge>
         </Group>
       </UnstyledButton>
-      {tool.name === "delegate" && onObserve !== undefined ? (
+      {tool.name === "start_subtask" && onObserve !== undefined ? (
         <Group justify="space-between" gap="xs" mt={6} wrap="nowrap">
           <Text c="dimmed" fz={12} truncate>{task}</Text>
           <Button size="compact-xs" variant="subtle"

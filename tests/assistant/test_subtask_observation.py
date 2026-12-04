@@ -8,7 +8,7 @@ from konden.assistant.conversations import AssistantQueries
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.supervisor import HostSupervisor
 from konden.assistant.runner import SessionNotFoundError
-from konden.assistant.subagent.subagent import (
+from konden.assistant.subtasks import (
     DELEGATE,
     child_session_id,
     persist_return,
@@ -27,7 +27,7 @@ from tests.assistant.test_runner import ScriptedDecisionMaker
 from tests.session_scheduler import settle_session
 
 
-class SubagentObservationTest(unittest.IsolatedAsyncioTestCase):
+class SubtaskObservationTest(unittest.IsolatedAsyncioTestCase):
     async def test_summary_lists_old_and_failed_delegations_without_waking_or_selecting(self):
         with TemporaryDirectory() as directory:
             home = KondenHome(Path(directory) / "home")
@@ -35,7 +35,7 @@ class SubagentObservationTest(unittest.IsolatedAsyncioTestCase):
             await store.create("parent")
             tasks = ("创建中", "后台执行", "等待消息", "已结束", "子执行失败", "创建失败")
 
-            async def delegate(_context, arguments):
+            async def start_subtask(_context, arguments):
                 if arguments["task"] == "创建失败":
                     return {"ok": False, "code": "CREATE_FAILED", "error": "未能创建子任务"}
                 return {"ok": True, "code": "DELEGATED"}
@@ -45,7 +45,7 @@ class SubagentObservationTest(unittest.IsolatedAsyncioTestCase):
                     InvokeTool(DELEGATE, (("task", task), ("handoff", "继续已授权的任务，保留原约束。"))) for task in tasks
                 )),
                 lambda _: ModelDecision(content="稍后的普通对话"),
-            )), {DELEGATE: ToolBinding(delegate, decision_on_outcome=False)})
+            )), {DELEGATE: ToolBinding(start_subtask, decision_on_outcome=False)})
             await parent.receive_user_message("parent", "委派任务", delivery_id="tasks")
             first = await settle_session(parent, "parent")
             commands = first.state.steps[0].commands
@@ -71,7 +71,7 @@ class SubagentObservationTest(unittest.IsolatedAsyncioTestCase):
                 patch.object(host, "request", new=AsyncMock()) as request,
                 patch.object(host, "select", new=AsyncMock()) as select,
             ):
-                summaries = await channel.list_subagents("parent")
+                summaries = await channel.list_subtasks("parent")
                 self.assertEqual(summaries, [
                     {"command_id": command.command.command_id, "child_session_id": child_id,
                      "task": task, "status": status}
@@ -79,9 +79,9 @@ class SubagentObservationTest(unittest.IsolatedAsyncioTestCase):
                         "creating", "running", "waiting", "closed", "failed", "failed",
                     ), strict=True)
                 ])
-                legacy = await host._list_subagents("parent")
-                self.assertEqual(legacy, {"ok": True, "code": "SUBAGENTS_READ", "data": {
-                    "subagents": [{key: value for key, value in child.items() if key != "command_id"}
+                legacy = await host._list_subtasks("parent")
+                self.assertEqual(legacy, {"ok": True, "code": "SUBTASKS_READ", "data": {
+                    "subtasks": [{key: value for key, value in child.items() if key != "command_id"}
                                   for child in summaries],
                 }})
                 request.assert_not_awaited()
@@ -94,11 +94,11 @@ class SubagentObservationTest(unittest.IsolatedAsyncioTestCase):
         with TemporaryDirectory() as directory:
             store = SessionStore(Path(directory))
             await store.create("parent", workspace_id="workspace")
-            async def delegate(_context, _arguments):
+            async def start_subtask(_context, _arguments):
                 return "派出"
             parent = AgentRuntime(SqliteJournal(store.require("parent")), ScriptedDecisionMaker((
                 lambda _: ModelDecision(command_requests=(InvokeTool(DELEGATE, (("task", "调查问题"), ("handoff", "继续已授权的任务，保留原约束。"))),)),
-            )), {DELEGATE: ToolBinding(delegate)})
+            )), {DELEGATE: ToolBinding(start_subtask)})
             await parent.receive_user_message("parent", "调查", delivery_id="user")
             advance = await parent.advance("parent")
             command_id = advance.step.commands[0].command_id
@@ -111,7 +111,7 @@ class SubagentObservationTest(unittest.IsolatedAsyncioTestCase):
                 next_scheduled_check=lambda _: None,
             )
             queries = AssistantQueries(store, host)
-            pending = await queries.observe_subagent("parent", command_id)
+            pending = await queries.observe_subtask("parent", command_id)
             self.assertEqual(pending.session_id, child_id)
             self.assertIsNone(pending.conversation)
             await store.create(child_id, workspace_id="workspace")
@@ -122,7 +122,7 @@ class SubagentObservationTest(unittest.IsolatedAsyncioTestCase):
             await child.advance(child_id)
             before_parent = await parent.snapshot("parent")
             before_child = await child.snapshot(child_id)
-            observation = await queries.observe_subagent("parent", command_id)
+            observation = await queries.observe_subtask("parent", command_id)
             self.assertEqual(observation.task, "调查问题")
             self.assertEqual(observation.conversation.items[-1].text, "调查过程")
             self.assertIsNone(observation.result)
@@ -131,8 +131,8 @@ class SubagentObservationTest(unittest.IsolatedAsyncioTestCase):
             await persist_return(SqliteJournal(store.require(child_id)), child_id, return_data(
                 child_id, failure=None, reason="父收回",
             ))
-            returned = await queries.observe_subagent("parent", command_id)
+            returned = await queries.observe_subtask("parent", command_id)
             self.assertIsNone(returned.result.failure)
             self.assertEqual(returned.result.reason, "父收回")
             with self.assertRaises(SessionNotFoundError):
-                await queries.observe_subagent("parent", "不是委派")
+                await queries.observe_subtask("parent", "不是委派")

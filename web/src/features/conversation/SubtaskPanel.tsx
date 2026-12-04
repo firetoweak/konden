@@ -2,7 +2,7 @@ import { Alert, Badge, Button, Center, Group, Loader, Paper, ScrollArea, Stack, 
 import { IconArrowDown, IconChevronDown, IconChevronUp } from "@tabler/icons-react";
 import { useState } from "react";
 
-import { useGetSubagentsQuery, useObserveSubagentQuery, useSendSubagentInputMutation } from "../../api/kondenApi";
+import { useGetSubtasksQuery, useObserveSubtaskQuery, useSendSubtaskInputMutation } from "../../api/kondenApi";
 import { useAppSelector } from "../../app/hooks";
 import { StepDisclosure } from "./ExecutionProcess";
 import { ExternalTasks } from "./ExternalTasks";
@@ -12,17 +12,17 @@ import { PrivateMessageNotice } from "./PrivateMessageNotice";
 import { useFollowOutput } from "./useFollowOutput";
 import { visibleTimeline } from "./visibleTimeline";
 
-export function SubagentPanel({ parentSessionId, commandId }: {
+export function SubtaskPanel({ parentSessionId, commandId }: {
   parentSessionId: string; commandId: string;
 }) {
-  const query = useObserveSubagentQuery({ parentSessionId, commandId });
-  const subagents = useGetSubagentsQuery(parentSessionId);
-  const status = subagents.currentData?.find((item) => item.command_id === commandId)?.status;
+  const query = useObserveSubtaskQuery({ parentSessionId, commandId });
+  const subtasks = useGetSubtasksQuery(parentSessionId);
+  const status = subtasks.currentData?.find((item) => item.command_id === commandId)?.status;
   const [taskOpened, setTaskOpened] = useState(false);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [deliveryId, setDeliveryId] = useState(() => createClientId());
-  const [send, sending] = useSendSubagentInputMutation();
+  const [send, sending] = useSendSubtaskInputMutation();
   const observation = query.currentData;
   const runtime = useAppSelector((state) => observation === undefined ? undefined : state.runtime.sessions[observation.session_id]);
   const connectionId = useAppSelector((state) => state.runtime.connectionId);
@@ -51,8 +51,8 @@ export function SubagentPanel({ parentSessionId, commandId }: {
     : observation?.closing === true ? "正在结束" : !connected ? "连接中断" : status === "failed" ? "执行失败" : status === "closed" ? "协作已结束"
       : conversation === null ? "正在创建" : activity === "running" || status === "running" ? "运行中" : "等待中";
 
-  return <div className="subagent-page">
-    <Stack className="subagent-panel-header" gap={8}>
+  return <div className="subtask-page">
+    <Stack className="subtask-panel-header" gap={8}>
       <Group justify="space-between" wrap="nowrap">
         <Badge variant="light">{label}</Badge>
         {observation === undefined ? null : <Button
@@ -65,25 +65,25 @@ export function SubagentPanel({ parentSessionId, commandId }: {
         >{taskOpened ? "收起任务" : "展开任务"}</Button>}
       </Group>
       {observation === undefined ? null : taskOpened
-        ? <ScrollArea.Autosize className="subagent-task-scroll" mah="40vh" type="hover">
+        ? <ScrollArea.Autosize className="subtask-task-scroll" mah="40vh" type="hover">
           <Text className="pre-wrap" fz={12} c="dimmed">{observation.task}</Text>
         </ScrollArea.Autosize>
         : <Text className="pre-wrap" fz={12} c="dimmed" lineClamp={3}>{observation.task}</Text>}
     </Stack>
     {query.isError ? <Alert color="red" m="md">无法读取子任务过程</Alert>
       : observation === undefined ? <Center><Loader size="sm" /></Center>
-      : <ScrollArea className="subagent-panel-scroll" viewportRef={follow.viewportRef} type="hover">
-        <Stack className="subagent-panel-content" gap="md" ref={follow.contentRef}>
+      : <ScrollArea className="subtask-panel-scroll" viewportRef={follow.viewportRef} type="hover">
+        <Stack className="subtask-panel-content" gap="md" ref={follow.contentRef}>
           {conversation == null || observation === undefined ? null : <ExternalTasks tasks={conversation.external_tasks}
             sessionId={observation.session_id} connectionId={connectionId} disabled={closed} />}
           {items.length === 0 ? <Text c="dimmed" size="sm">{conversation === null && status !== "failed" ? "正在创建子任务…" : "尚无执行记录"}</Text> : null}
-          {items.length === 0 ? null : <Paper className="execution-process subagent-process" withBorder radius="md">
+          {items.length === 0 ? null : <Paper className="execution-process subtask-process" withBorder radius="md">
             <Stack className="execution-steps" gap={4}>
               {items.map((item, index) => item.kind === "user"
                 ? <Stack key={item.key} gap={4}><Text size="xs" c="dimmed">你</Text><MarkdownMessage content={item.text} streaming={false} /></Stack>
                 : item.kind === "step" ? <StepDisclosure key={item.key} step={item} index={index} expandRunning />
                 : <PrivateMessageNotice key={item.key} communication={{ key: item.key, message: item, bidirectional: false, messages: [item] }}
-                    agentName={conversation?.agent_name ?? "子 Agent"} />)}
+                    agentName={conversation?.agent_name ?? "子任务"} />)}
             </Stack>
           </Paper>}
           {runtime?.lastError == null ? null : <Alert color="red">{runtime.lastError}</Alert>}
@@ -91,7 +91,7 @@ export function SubagentPanel({ parentSessionId, commandId }: {
           {result?.reason == null ? null : <Text c="dimmed" size="sm">结束原因：{result.reason}</Text>}
         </Stack>
       </ScrollArea>}
-    {follow.following ? null : <Button className="subagent-jump" size="compact-sm" variant="light"
+    {follow.following ? null : <Button className="subtask-jump" size="compact-sm" variant="light"
       leftSection={<IconArrowDown size={14} />} onClick={follow.scrollToBottom}>回到最新</Button>}
     <Stack gap="xs" p="md">
       {closed ? <Text size="sm" c="dimmed">{observation?.closing ? "正在收尾，暂时不能发送消息。" : "这条工作线已结束，历史仍可查看。"}</Text>

@@ -48,7 +48,7 @@ function densityMarks(marks: Mark[], bounds: Range, width: number, selected: str
   const visible: DrawMark[] = [];
   for (const mark of marks) {
     const entry = mark.entry;
-    if (entry.kind === "subagent" || entry.kind === "catalog") {
+    if (entry.kind === "subtask" || entry.kind === "catalog") {
       visible.push({ mark, count: 0, failed: 0, uncertain: 0 });
       continue;
     }
@@ -287,8 +287,8 @@ export function TraceChart({ axis, window: viewport, setWindow, range, setRange,
             "trace-mark", entry.kind, entry.status, active && "selected", muted && "muted",
             entry.user && "has-user", mixed && "mixed", unreported && "cache-unreported",
           ].filter(Boolean).join(" ");
-          const content = entry.user ? <IconMessageFilled size={11} aria-hidden="true" /> : entry.kind === "subagent" ? <span>↳</span> : null;
-          if (dense && !active && entry.kind !== "subagent" && entry.kind !== "catalog") {
+          const content = entry.user ? <IconMessageFilled size={11} aria-hidden="true" /> : entry.kind === "subtask" ? <span>↳</span> : null;
+          if (dense && !active && entry.kind !== "subtask" && entry.kind !== "catalog") {
             return <span key={entry.id} className={className} style={style} aria-hidden="true">{content}</span>;
           }
           const title = markLabel(mark);

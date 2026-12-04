@@ -29,7 +29,7 @@ from konden.assistant.host.session_store import SessionStore
 from konden.assistant.rest import REST
 from konden.assistant.runner import SessionNotFoundError
 from konden.assistant.sessions import SessionView, session_view
-from konden.assistant.subagent.subagent import (
+from konden.assistant.subtasks import (
     RETURN_FACT,
     UnreportedChildReturn,
     project_delegate_intents,
@@ -183,24 +183,24 @@ class ConversationView:
     work_plan: dict | None = None
     work_plan_updates: tuple[WorkPlanUpdate, ...] = ()
     context_input_tokens: int | None = None
-    subagent_terminals: tuple[UnreportedChildReturn, ...] = ()
+    subtask_terminals: tuple[UnreportedChildReturn, ...] = ()
     deleted: bool = False
     agent_name: str | None = None
     external_tasks: tuple[dict, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
-class SubagentResult:
+class SubtaskResult:
     failure: str | None
     reason: str | None
 
 
 @dataclass(frozen=True, slots=True)
-class SubagentObservation:
+class SubtaskObservation:
     session_id: str
     task: str
     activity: SessionActivity
-    result: SubagentResult | None
+    result: SubtaskResult | None
     conversation: ConversationView | None
     closing: bool = False
 
@@ -213,7 +213,7 @@ class AssistantQueries:
         self._sessions = sessions
         self.trace = ExecutionTraceQueries(store)
 
-    async def observe_subagent(self, parent_session_id: str, command_id: str) -> SubagentObservation:
+    async def observe_subtask(self, parent_session_id: str, command_id: str) -> SubtaskObservation:
         events = await self._store.journal(parent_session_id).snapshot(parent_session_id)
         intent = next((item for item in project_delegate_intents(events) if item.command_id == command_id), None)
         if intent is None:
@@ -221,14 +221,14 @@ class AssistantQueries:
         child_id = intent.child_session_id
         # 委派已提交，但 Host 尚未物化子 Journal 时，仍可打开任务说明。
         if not self._store.path(child_id).parent.exists():
-            return SubagentObservation(child_id, intent.task, "idle", None, None)
+            return SubtaskObservation(child_id, intent.task, "idle", None, None)
         child_events, child_state = await self._store.projected(child_id)
         returned = next((event.payload.data for event in child_events
                          if isinstance(event.payload, DomainFactCommitted) and event.payload.fact_type == RETURN_FACT), None)
-        result = None if returned is None else SubagentResult(
+        result = None if returned is None else SubtaskResult(
             failure=returned["failure"], reason=returned["reason"],
         )
-        return SubagentObservation(
+        return SubtaskObservation(
             child_id, intent.task, self._sessions.activity(child_id), result,
             await self._conversation(child_id, child_events, child_state),
             closing=project_finish(child_events) is not None and returned is None,
@@ -327,13 +327,13 @@ class AssistantQueries:
         if view is None:
             view = session_view(
                 state,
-                has_open_subagents=still_open,
+                has_open_subtasks=still_open,
                 control_approvals=pending_approval_views(events),
                 control_message=project_control_message(events),
                 last_error=self._sessions.current_failure(session_id),
             )
         else:
-            view = replace(view, has_open_subagents=still_open,
+            view = replace(view, has_open_subtasks=still_open,
                            last_error=self._sessions.current_failure(session_id))
         status = self._sessions.conversation_status(session_id)
         scheduled = self._sessions.next_scheduled_check(session_id)
@@ -355,7 +355,7 @@ class AssistantQueries:
             compact_count=status.compact_count,
             compact_phase=status.compact_phase,
             waiting_until=None if scheduled is None else scheduled.due_at,
-            subagent_terminals=terminals,
+            subtask_terminals=terminals,
             external_tasks=(*conversation.external_tasks, *await self._subtask_external_tasks(events)),
         )
 
