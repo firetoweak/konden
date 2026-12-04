@@ -13,9 +13,9 @@ from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
 from tests.fixtures.rest import finish
 
 
-def is_subagent_request(tools):
-    """Child requests cannot delegate, including after their history is compacted."""
-    return not any(tool["function"]["name"] == "delegate" for tool in tools)
+def is_subtask_request(tools):
+    """Child requests cannot start_subtask, including after their history is compacted."""
+    return not any(tool["function"]["name"] == "start_subtask" for tool in tools)
 
 
 class ProcessLlm:
@@ -44,12 +44,12 @@ class ProcessLlm:
         text = json.dumps(messages)
         if "CRASH_PROCESS" in text:
             raise RuntimeError("intentional worker crash")
-        if "BLOCK_PROCESS" in text or is_subagent_request(tools):
+        if "BLOCK_PROCESS" in text or is_subtask_request(tools):
             (self.workspace / f"blocked-{uuid4().hex}").touch()
             while not (self.workspace / "release").exists():
                 await asyncio.sleep(0.02)
         calls = ()
-        if is_subagent_request(tools):
+        if is_subtask_request(tools):
             if "READ_THEN_REPORT" in text and not any(
                 m["role"] == "assistant" for m in messages
             ):
@@ -64,13 +64,13 @@ class ProcessLlm:
             m["role"] == "assistant" for m in messages
         ):
             calls = tuple(
-                ToolCall(f"delegate-{i}", "delegate", '{"task":"read something","handoff":"Read only; report evidence."}')
+                ToolCall(f"start_subtask-{i}", "start_subtask", '{"task":"read something","handoff":"Read only; report evidence."}')
                 for i in range(2)
             )
         if calls:
             response = LLMResponse(calls=calls)
         else:
-            response = finish(tools, "child done" if is_subagent_request(tools) else "done")
+            response = finish(tools, "child done" if is_subtask_request(tools) else "done")
         if response.content and on_content_delta is not None:
             emitted = on_content_delta(response.content)
             if isawaitable(emitted):
@@ -117,7 +117,7 @@ def interrupted_read_config(workspace: Path):
     from konden.assistant.host import worker
     from konden.assistant.host.ipc import PipePeer
     from konden.assistant.sessions import AssistantSessions
-    from konden.assistant.subagent.subagent import project_parent
+    from konden.assistant.subtasks import project_parent
     from konden.runtime import ToolBinding
 
     build = worker.build_assistant_assembly
@@ -192,7 +192,7 @@ def blocking_tool_config(workspace: Path):
 
 
 def worker_child_config(workspace: Path):
-    """Keep a real Worker child alive so Host death must reclaim its process tree."""
+    """Keep a real Worker child alive so Host death must stop_subtask its process tree."""
     from konden.assistant.assembly import _with_tool_progress
     from konden.assistant.host import worker
     from konden.runtime import ToolBinding

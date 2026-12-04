@@ -85,10 +85,10 @@
 .trace-plot button.trace-mark { --mark-min: 9px; }
 .trace-plot button.trace-mark::after { content: ""; position: absolute; inset: 0 -6px; }
 .trace-plot .trace-mark.has-user { --mark-min: 12px; --mark-color: var(--trace-user); justify-items: center; }
-.trace-mark.has-user::before, .trace-mark.subagent::before { display: none; }
+.trace-mark.has-user::before, .trace-mark.subtask::before { display: none; }
 .trace-mark.has-user svg { color: var(--trace-user); }
-.trace-plot .trace-mark.subagent { --mark-min: 15px; color: var(--trace-user); justify-items: center; }
-.trace-mark.subagent span { min-width: 13px; border: 1px solid currentColor; text-align: center; font-size: 10px; font-weight: 650; line-height: 10px; background: var(--konden-hover); }
+.trace-plot .trace-mark.subtask { --mark-min: 15px; color: var(--trace-user); justify-items: center; }
+.trace-mark.subtask span { min-width: 13px; border: 1px solid currentColor; text-align: center; font-size: 10px; font-weight: 650; line-height: 10px; background: var(--konden-hover); }
 .trace-mark.muted { opacity: .35; }
 .trace-mark:is(.selected, :hover)::before, .trace-mark:is(.selected, :hover) > :is(svg, span) { outline: 1px solid var(--trace-accent); outline-offset: 1px; }
 .trace-plot .trace-mark.selected { z-index: 2; }

@@ -39,7 +39,7 @@ it.each([0, 1, 2, 3, 4])("重连后最终快照插在第 %i 个流事件前，�
     deleted: false, agent_name: null,
     session: {
       status: "runnable", waiting_for: [],
-      should_wake: true, has_open_subagents: false, control_approvals: [], control_message: null,
+      should_wake: true, has_open_subtasks: false, control_approvals: [], control_message: null,
  last_error: null,
     },
     items: [{ kind: "user", message_id: "user", text: "你好", images: [], files: [], occurred_at: "2026-10-23T00:00:00Z" }],

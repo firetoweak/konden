@@ -21,7 +21,7 @@ from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.supervisor import HostSupervisor
 from konden.assistant.personal_memory import UpdatePersonalMemory, personal_memory_store
 from konden.assistant.shared_memory import SharedMemoryStore, UpdateSharedMemory
-from konden.assistant.subagent.subagent import DelegateIntent, task_fact_arguments
+from konden.assistant.subtasks import DelegateIntent, task_fact_arguments
 from konden.filesystem.registry import WorkspaceRegistry
 from konden.paths import KondenHome
 from konden.runtime import DomainFactCommitted, SqliteJournal, StepCommitted
@@ -316,7 +316,7 @@ class CompactTest(unittest.IsolatedAsyncioTestCase):
         ), 1)
         self.assertEqual(sum(
             isinstance(e.payload, DomainFactCommitted)
-            and e.payload.fact_type == "subagent.reply"
+            and e.payload.fact_type == "subtask.reply"
             and e.payload.data["text"] == "已完成子任务"
             for e in parent_events
         ), 1)
@@ -331,7 +331,7 @@ class CompactTest(unittest.IsolatedAsyncioTestCase):
         await until(lambda: self.host.compact.store.reader_job(job["reader"])["published"] == 2)
         (self.root / "release_compact").touch()
         await until(lambda: job["reader"] not in self.host.workers)
-        # Simulate a restart after subagent.return was committed but before job retirement.
+        # Simulate a restart after subtask.return was committed but before job retirement.
         with closing(self.host.compact.store.connect()) as db, db:
             db.execute("UPDATE compactions SET published=0 WHERE reader=?", (job["reader"],))
         await self.host.compact.application("view", child, {})
@@ -353,7 +353,7 @@ class CompactTest(unittest.IsolatedAsyncioTestCase):
                     e.payload.data["text"]
                     for e in parent_events
                     if isinstance(e.payload, DomainFactCommitted)
-                    and e.payload.fact_type == "subagent.reply"
+                    and e.payload.fact_type == "subtask.reply"
                 ]
                 if failures:
                     break

@@ -152,10 +152,10 @@ class RuntimeSemanticSliceTest(unittest.IsolatedAsyncioTestCase):
         await runtime.create_session("session")
         await runtime.receive_domain_fact(
             "session",
-            "subagent.closed",
+            "subtask.closed",
             {"child_session_id": "child-1"},
             delivery_id="report-1",
-            source="subagent",
+            source="subtask",
             requests_decision=True,
         )
 
@@ -163,7 +163,7 @@ class RuntimeSemanticSliceTest(unittest.IsolatedAsyncioTestCase):
         await runtime.advance("session")
 
         self.assertEqual(len(model.frames), 1)
-        self.assertEqual(model.frames[0].trigger_event.payload.fact_type, "subagent.closed")
+        self.assertEqual(model.frames[0].trigger_event.payload.fact_type, "subtask.closed")
 
     async def test_domain_fact_without_decision_request_stays_quiet(self):
         runtime = AgentRuntime(
@@ -172,10 +172,10 @@ class RuntimeSemanticSliceTest(unittest.IsolatedAsyncioTestCase):
         await runtime.create_session("session")
         await runtime.receive_domain_fact(
             "session",
-            "subagent.progress",
+            "subtask.progress",
             {"note": "still running"},
             delivery_id="progress-1",
-            source="subagent",
+            source="subtask",
         )
 
         state = await runtime.state("session")
@@ -267,10 +267,10 @@ class RuntimeSemanticSliceTest(unittest.IsolatedAsyncioTestCase):
         for index in (1, 2):
             await runtime.receive_domain_fact(
                 "session",
-                "subagent.closed",
+                "subtask.closed",
                 {"child_session_id": f"child-{index}"},
                 delivery_id=f"report-{index}",
-                source="subagent",
+                source="subtask",
                 requests_decision=True,
             )
         tool.release.set()

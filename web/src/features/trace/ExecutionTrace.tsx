@@ -9,7 +9,7 @@ import { buildAxis, clamp, dated, elapsed, interval, overlaps, type Range } from
 import "./trace.css";
 
 const roles: Record<TraceEntry["kind"], string> = {
-  user: "用户", input: "输入", model: "助手", tool: "工具", catalog: "目录", compact: "Compact", subagent: "Subagent",
+  user: "用户", input: "输入", model: "助手", tool: "工具", catalog: "目录", compact: "Compact", subtask: "子任务",
 };
 const filters = [["all", "调用"], ["failed", "失败"], ["unknown", "结果未知"]] as const;
 
@@ -107,7 +107,7 @@ function TraceWorkspace({ index, scope, openBranch, back }: {
     const visibleCalls = rangeEntries.filter((entry) => entry.kind === "tool" && toolMatches(entry, tool, status));
     const visibleSteps = new Set(visibleCalls.map((entry) => entry.step));
     const rows = rangeEntries.filter((entry) => {
-      if (entry.kind === "input" || entry.kind === "subagent") return false;
+      if (entry.kind === "input" || entry.kind === "subtask") return false;
       if (entry.kind === "tool") return toolMatches(entry, tool, status);
       if (entry.kind === "model" && entry.status === "failed" && status === "failed" && tool === "") return true;
       return !filtered || (entry.kind === "model" && visibleSteps.has(entry.step));

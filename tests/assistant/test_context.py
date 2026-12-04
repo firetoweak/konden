@@ -93,16 +93,16 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
     async def test_new_progress_question_keeps_delegated_child_addressable(self):
         child_id = "ctx-session/sub-task"
 
-        async def delegate(_context, _arguments):
+        async def start_subtask(_context, _arguments):
             return {"ok": True, "code": "DELEGATED", "data": {"child_session_id": child_id}}
 
         runtime = AgentRuntime(
             MemoryJournal(),
             ScriptedDecisionMaker((
-                lambda _frame: ModelDecision(command_requests=(InvokeTool("delegate"),)),
+                lambda _frame: ModelDecision(command_requests=(InvokeTool("start_subtask"),)),
                 lambda _frame: _deliver("已委派"),
             )),
-            {"delegate": ToolBinding(delegate), **deliver_binding(lambda *_values: None)},
+            {"start_subtask": ToolBinding(start_subtask), **deliver_binding(lambda *_values: None)},
             SequentialIds(),
         )
         await runtime.receive_user_message(self.SESSION, "委派任务", delivery_id="task")

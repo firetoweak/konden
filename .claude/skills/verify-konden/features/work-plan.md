@@ -21,7 +21,7 @@
 - `create`：首次 `update_plan` 产生计划。
 - `mark`：修改事项状态。
 - `update`：增、删、改名、重排事项；改 objective/note；整份替换。
-- `recycle`：模型 `plan=null` 结束；停止/取消/compact/新会话/子 Agent 时计划的去向。
+- `recycle`：模型 `plan=null` 结束；停止/取消/compact/新会话/子任务时计划的去向。
 - `complete`：全部 `completed` → `已完成计划` 归档到该轮。
 
 ## How to get to it (user POV)
@@ -54,7 +54,7 @@
 - **回收：失败或被拒绝的更新**：(a) 工具失败/校验错误的调用不改变 `work_plan`。
 - **回收：compact**：建计划后把 compact 阈值调小触发 compact。(a) compact 后 `work_plan` 不变（来源是 journal 事件）。(b) compact 后的第一次决策步骤带 `work_plan_context`，当前窗口内最近一块 `<work_plan>` 是 compact 前的当前版本；问模型「现在计划的第二项是什么」能答对。(d) 若新窗口里没有任何 `<work_plan>` 块，判失败。
 - **回收：另一个 Agent**：再从名册 `新建 Bot`（项目可选） → 新会话的 `work_plan` 为 `null`，面板不显示；计划不跨 Agent 继承。
-- **子 Agent 的计划**：让父委派一个子 Agent 并要求子也用 `update_plan`。(a) 子会话 `GET /api/sessions/<子 id>` 有自己的 `work_plan`；父的 `work_plan` 不变。(b) 子计划不出现在父的 `当前计划`；点子 Agent 调用卡打开的 `子 Agent` 页（`ContentPage` 内的 `SubagentPanel`）不渲染计划，子计划只能经子会话的 `GET` 读到。(c) 子被收回/交回后父计划不受影响。
+- **子任务的计划**：让父委派一个子任务并要求子也用 `update_plan`。(a) 子会话 `GET /api/sessions/<子 id>` 有自己的 `work_plan`；父的 `work_plan` 不变。(b) 子计划不出现在父的 `当前计划`；点子任务调用卡打开的 `子任务` 页（`ContentPage` 内的 `SubtaskPanel`）不渲染计划，子计划只能经子会话的 `GET` 读到。(c) 子被收回/交回后父计划不受影响。
 - **完成与归档**：模型把所有项标 `completed`。(a) `work_plan` 全为 `completed`。(b) 输入框上方面板消失；该轮下方出现可访问名称为 `已完成计划` 的按钮，显示勾选图标、目标、`模型标记` 与 `m/m`，节点全部勾选，不带 `执行已停止`。(c) 当前窗口内最近一块 `<work_plan>` 是这份全部完成的版本（全部完成的计划不会自动清除，直到模型提交 `null` 或新计划）。(d) 同一轮内先完成计划 A、再建并完成计划 B → 该轮下方只显示最后一份完成的计划（`completedPlanForTurn` 取最后一次），A 不再显示——记为观察项。
 
 - **最新要求与成果核验**：建“生成指定内容文件”的计划，随后由用户修改目标；模型更新计划并完成后，实际读取成果对照最新要求。即使事项全部勾选，文件不符也不能判任务通过；缺证据时继续验证或写明未验证范围。计划和记忆都不能扩大用户限定的任务范围。

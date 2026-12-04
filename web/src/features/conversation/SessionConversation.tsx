@@ -15,7 +15,7 @@ import { BotAvatar } from "./ChatPresentation";
 import { BotAvatarPicker } from "./BotAvatarPicker";
 import { BackgroundCommands } from "./BackgroundCommands";
 import { BotDetailsPanel } from "./BotDetailsPanel";
-import { SubagentList } from "./SubagentList";
+import { SubtaskList } from "./SubtaskList";
 import { PersonalMemoryPanel } from "./PersonalMemoryPanel";
 
 const ExecutionTrace = lazy(async () => ({ default: (await import("../trace/ExecutionTrace")).ExecutionTrace }));
@@ -93,9 +93,9 @@ export function SessionConversation() {
         </Link>)}
       </div>}
         <BackgroundCommands key={`commands-${agent.session_id}`} sessionId={agent.session_id} connectionId={connectionId} />
-        <SubagentList sessionId={agent.session_id}
+        <SubtaskList sessionId={agent.session_id}
           onObserve={(commandId) => {
-            conversationRef.current?.observeSubagent(commandId);
+            conversationRef.current?.observeSubtask(commandId);
             if (narrow) setDetailsOpened(false);
           }} />
       </div>

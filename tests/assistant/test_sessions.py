@@ -10,7 +10,7 @@ from konden.assistant.delivery import DELIVER_TOOL_NAME, deliver_binding
 from konden.assistant.management import ManagementSurface
 from konden.assistant.runner import SessionNotFoundError
 from konden.assistant.sessions import AssistantSessions
-from konden.assistant.subagent.subagent import CLOSED_FACT, DELEGATE, child_session_id
+from konden.assistant.subtasks import CLOSED_FACT, DELEGATE, child_session_id
 from konden.assistant.toolsets import (
     LOAD_TOOLSET,
     ToolSurface,
@@ -49,17 +49,17 @@ class AssistantSessionResumeTest(unittest.IsolatedAsyncioTestCase):
     SESSION_ID = "resume-session"
 
     async def test_idle_session_keeps_child_active_until_parent_receives_report(self):
-        async def delegate(context, _arguments):
+        async def start_subtask(context, _arguments):
             return {"ok": True, "code": "DELEGATED", "data": {
                 "child_session_id": child_session_id(context.session_id, context.command_id),
             }}
 
         runtime = AgentRuntime(MemoryJournal(), ScriptedDecisionMaker((
             lambda _: ModelDecision(command_requests=(InvokeTool(DELEGATE, (("task", "调查"), ("handoff", "继续已授权的任务，保留原约束。"))),)),
-        )), {DELEGATE: ToolBinding(delegate, decision_on_outcome=False)})
+        )), {DELEGATE: ToolBinding(start_subtask, decision_on_outcome=False)})
         scheduler = RecordingScheduler(runtime, self.SESSION_ID)
         sessions, _ = self._sessions(runtime, scheduler)
-        sessions._subagents = SimpleNamespace()
+        sessions._subtasks = SimpleNamespace()
         try:
             await runtime.receive_user_message(self.SESSION_ID, "调查", delivery_id="ask")
             issued = await runtime.advance(self.SESSION_ID)
@@ -67,12 +67,12 @@ class AssistantSessionResumeTest(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0)
             view = await sessions.view(self.SESSION_ID)
             self.assertEqual(view.status, "waiting")
-            self.assertTrue(view.has_open_subagents)
+            self.assertTrue(view.has_open_subtasks)
             self.assertFalse(view.should_wake)
             child = child_session_id(self.SESSION_ID, issued.step.commands[0].command_id)
             await runtime.receive_domain_fact(self.SESSION_ID, CLOSED_FACT, {"child_session_id": child},
-                                              source="subagent", delivery_id="report", requests_decision=True)
-            self.assertFalse((await sessions.view(self.SESSION_ID)).has_open_subagents)
+                                              source="subtask", delivery_id="report", requests_decision=True)
+            self.assertFalse((await sessions.view(self.SESSION_ID)).has_open_subtasks)
         finally:
             await scheduler.close()
             await runtime.dispatcher.close()

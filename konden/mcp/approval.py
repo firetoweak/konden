@@ -45,7 +45,7 @@ class McpInstallProposalInput(BaseModel):
     server_id: str
     display_name: str
     description: str = ""
-    read_only: bool = Field(default=False, description="仅当该 Server 的工具都不修改任何状态时设为 true；为 true 时子 Agent 也可使用它。")
+    read_only: bool = Field(default=False, description="仅当该 Server 的所有工具都只读时设为 true。")
     transport: Literal["stdio", "streamable_http"]
     command: str | None = None
     args: list[str] = Field(default_factory=list)

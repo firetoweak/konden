@@ -308,7 +308,7 @@ def create_web_app(
             workspace_path=workspace_path,
             preview_sink=events.preview,
             thinking_sink=events.thinking,
-            subagent_output_sink=events.output_final,
+            subtask_output_sink=events.output_final,
             session_activity_sink=events.session_activity,
             session_failed_sink=events.session_failed,
             schedule_changed_sink=events.schedule_changed,
@@ -765,31 +765,31 @@ def create_web_app(
     async def set_routine_state(session_id: str, routine_id: str, body: RoutineStateRequest, request: Request):
         return await _channel(request).set_routine_state(body.connection_id, session_id, routine_id, body.state)
 
-    @app.get("/api/sessions/{session_id}/subagents")
-    async def list_subagents(session_id: str, request: Request):
-        return await _channel(request).list_subagents(session_id)
+    @app.get("/api/sessions/{session_id}/subtasks")
+    async def list_subtasks(session_id: str, request: Request):
+        return await _channel(request).list_subtasks(session_id)
 
-    @app.get("/api/sessions/{session_id}/subagents/{command_id}")
-    async def observe_subagent(session_id: str, command_id: str, request: Request):
-        return await _channel(request).observe_subagent(session_id, command_id)
+    @app.get("/api/sessions/{session_id}/subtasks/{command_id}")
+    async def observe_subtask(session_id: str, command_id: str, request: Request):
+        return await _channel(request).observe_subtask(session_id, command_id)
 
-    @app.post("/api/sessions/{session_id}/subagents/{command_id}/inputs")
-    async def subagent_input(session_id: str, command_id: str, body: InputRequest, request: Request):
-        return await _channel(request).subagent_input(session_id, command_id, body)
+    @app.post("/api/sessions/{session_id}/subtasks/{command_id}/inputs")
+    async def subtask_input(session_id: str, command_id: str, body: InputRequest, request: Request):
+        return await _channel(request).subtask_input(session_id, command_id, body)
 
-    @app.post("/api/sessions/{session_id}/subagents/{command_id}/external-tasks/{task_id}/instruct")
-    async def subagent_external_instruct(session_id: str, command_id: str, task_id: str, body: ExternalInstructionRequest, request: Request):
-        return await _channel(request).subagent_external_action(session_id, command_id, body.connection_id,
+    @app.post("/api/sessions/{session_id}/subtasks/{command_id}/external-tasks/{task_id}/instruct")
+    async def subtask_external_instruct(session_id: str, command_id: str, task_id: str, body: ExternalInstructionRequest, request: Request):
+        return await _channel(request).subtask_external_action(session_id, command_id, body.connection_id,
             INSTRUCT, {"task": task_id, "text": body.text})
 
-    @app.post("/api/sessions/{session_id}/subagents/{command_id}/external-tasks/{task_id}/stop")
-    async def subagent_external_stop(session_id: str, command_id: str, task_id: str, body: ConnectionRequest, request: Request):
-        return await _channel(request).subagent_external_action(session_id, command_id, body.connection_id,
+    @app.post("/api/sessions/{session_id}/subtasks/{command_id}/external-tasks/{task_id}/stop")
+    async def subtask_external_stop(session_id: str, command_id: str, task_id: str, body: ConnectionRequest, request: Request):
+        return await _channel(request).subtask_external_action(session_id, command_id, body.connection_id,
             STOP, {"task": task_id})
 
-    @app.post("/api/sessions/{session_id}/subagents/{command_id}/external-requests/{request_id}/decide")
-    async def subagent_external_decide(session_id: str, command_id: str, request_id: str, body: ExternalDecisionRequest, request: Request):
-        return await _channel(request).subagent_external_action(session_id, command_id, body.connection_id,
+    @app.post("/api/sessions/{session_id}/subtasks/{command_id}/external-requests/{request_id}/decide")
+    async def subtask_external_decide(session_id: str, command_id: str, request_id: str, body: ExternalDecisionRequest, request: Request):
+        return await _channel(request).subtask_external_action(session_id, command_id, body.connection_id,
             DECIDE, {"request": request_id, "decision": body.option, "reason": "用户在操作请求卡片上作出决定。"})
 
     @app.get("/api/sessions/{session_id}/trace")

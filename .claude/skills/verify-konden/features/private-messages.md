@@ -58,7 +58,7 @@ Bot 派单与执行验收见 [external-execution.md](external-execution.md)。�
 
 - 2026-11-10 需求对齐（`origin/main@bab1ca4b`，Windows 隔离 Web／Chrome、真实 DeepSeek；终端为独立 ConPTY）：Ada 向 Lin 显式送达回执，双方历史及来源可见。源头额度、发送确认丢失与授权转述未重验。证据与原始记录留在本地 `.tools/verification/requirements-20261110114551-evidence/`；本轮没有修改产品代码。
 
-- 私信只装配给有长期身份的 Agent。普通会话、子 Agent 没有 `send_message`。
+- 私信只装配给有长期身份的 Agent。普通会话、子任务没有 `send_message`。
 - 上限数字是起步值：回复链 10 跳，同一源头 20 条。
 - 历史 live：2026-10-20 Lin → Ada 私信送达、触发 Ada 普通回复，且无自动私信回发，证据见 [reply-delivery.md](./reply-delivery.md)。暂停、拒绝与交流上限尚未 live 重验。
 

@@ -19,7 +19,7 @@ from konden.assistant.host.spawn import (
     exit_worker_tree_with_parent,
     reclaim_worker_tree,
 )
-from konden.assistant.subagent.subagent import (
+from konden.assistant.subtasks import (
     project_parent,
     project_task,
     record_interrupted_return,
@@ -103,8 +103,8 @@ async def _run_session(connection, session_id, journal, config_factory, home_roo
                 await assembly.runtime.receive_domain_fact(session_id, **arguments)
                 parent = project_parent(await journal.snapshot(session_id))
                 if parent is not None:
-                    assembly.subagents._parents[session_id] = parent
-                if not await assembly.subagents.note_returned(session_id):
+                    assembly.subtasks._parents[session_id] = parent
+                if not await assembly.subtasks.note_returned(session_id):
                     await assembly.scheduler.wake(session_id)
                 result = None
             elif operation == "create":
@@ -159,8 +159,8 @@ async def _run_session(connection, session_id, journal, config_factory, home_roo
     async def preview_sink(target, phase, output_id, text):
         await peer.send(("preview", target, phase, output_id, text))
 
-    async def subagent_output_sink(target, output_id, text):
-        await peer.request("subagent_output", target, {"output_id": output_id, "text": text})
+    async def subtask_output_sink(target, output_id, text):
+        await peer.request("subtask_output", target, {"output_id": output_id, "text": text})
 
     async def thinking_sink(target, phase, output_id, text):
         await peer.send(("thinking", target, phase, output_id, text))
@@ -194,7 +194,7 @@ async def _run_session(connection, session_id, journal, config_factory, home_roo
         session_failed_sink=lambda *values: notify("session_failed", *values),
         preview_sink=preview_sink,
         thinking_sink=thinking_sink,
-        subagent_output_sink=subagent_output_sink,
+        subtask_output_sink=subtask_output_sink,
         session_transport=peer.request,
         model_selection_source=model_selection_source,
         home=home,
@@ -230,12 +230,12 @@ async def _run_session(connection, session_id, journal, config_factory, home_roo
             # let either model advance until its unknown sends are resolved.
             ready.set()
             await recover_message_attempts(journal, session_id, peer.request, sink)
-            await assembly.subagents.recover_messages(session_id)
+            await assembly.subtasks.recover_messages(session_id)
             await record_interrupted_return(journal, session_id)
             await assembly.sessions.recover_control(session_id)
             parent = project_parent(events)
             if parent is not None:
-                assembly.subagents._parents[session_id] = parent
+                assembly.subtasks._parents[session_id] = parent
             recovery_complete.set()
             while not stop.is_set():
                 changed = asyncio.create_task(assembly.scheduler.changed.wait())
@@ -274,7 +274,7 @@ async def _run_session(connection, session_id, journal, config_factory, home_roo
                         (
                             "idle",
                             observed_revision,
-                            view.has_open_subagents,
+                            view.has_open_subtasks,
                         )
                     )
             await peer.send(("stopping",))

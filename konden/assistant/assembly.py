@@ -83,8 +83,8 @@ from konden.assistant.shared_memory import (
     shared_memory_bindings,
 )
 from konden.assistant.skills import SkillToolAdapter
-from konden.assistant.subagent.subagent import (
-    SubAgentHost,
+from konden.assistant.subtasks import (
+    SubtaskTools,
     project_finish,
     project_finish_paused,
     project_returned,
@@ -142,7 +142,7 @@ class AssistantAssembly:
     skills: SkillAssembly
     cli: CliAssembly
     control: AssistantControlPlane
-    subagents: SubAgentHost
+    subtasks: SubtaskTools
     catalog: CapabilityCatalog
     read_attachment: Callable[[str], bytes]
     compact: CompactBoundary | None = None
@@ -160,7 +160,7 @@ async def build_assistant_assembly(
     tool_progress_sink=None,
     preview_sink=None,
     thinking_sink=None,
-    subagent_output_sink=None,
+    subtask_output_sink=None,
     session_failed_sink: Callable[[str, str], Awaitable[None] | None] | None = None,
     scheduler_factory=SessionScheduler,
     session_transport=None,
@@ -266,13 +266,13 @@ async def build_assistant_assembly(
     skill_tools = SkillToolAdapter(skills, gateway, settings,
                                   project_root=workspace.task_root)
     cli_tools = CliToolAdapter(cli, gateway, settings)
-    subagents = SubAgentHost()
+    subtasks = SubtaskTools()
     if task is not None:
-        subagents._parents[session_id] = task.parent_session_id
+        subtasks._parents[session_id] = task.parent_session_id
     preview = PreviewEmitter(preview_sink if agent is None else None, thinking_sink)
 
     async def report_session_failed(session_id: str, text: str) -> None:
-        if subagents.is_subagent(session_id) or session_failed_sink is None:
+        if subtasks.is_subtask(session_id) or session_failed_sink is None:
             return
         observed = session_failed_sink(session_id, text)
         if isinstance(observed, Awaitable):
@@ -317,7 +317,7 @@ async def build_assistant_assembly(
             ASK_USER,
             REST,
             DELIVER_TOOL_NAME,
-            *subagents.bindings(),
+            *subtasks.bindings(),
             FIND_HISTORY,
             SUBMIT,
             *management.names(),
@@ -365,13 +365,13 @@ async def build_assistant_assembly(
         ),
         **read_image_binding(journal, attachments),
         UPDATE_PLAN: update_plan_binding(),
-        **subagents.delivery_binding(sink, subagent_output_sink, preview),
+        **subtasks.delivery_binding(sink, subtask_output_sink, preview),
         **load_toolset_binding(surface),
         **skill_tools.bindings(),
         **cli_tools.bindings(),
         **management.bindings(),
         **control.bindings(journal),
-        **subagents.bindings(),
+        **subtasks.bindings(),
         **compact_context.bindings(),
     }
     if "execute_command" in bindings:
@@ -402,7 +402,7 @@ async def build_assistant_assembly(
         compact_threshold_tokens=config.compact_threshold_tokens,
         reasoning_effort=config.reasoning_effort,
         context_usage_sink=context_usage_sink,
-        subagents=subagents,
+        subtasks=subtasks,
         compact=compact_context,
         explicit_messages=agent is not None,
         external_execution=external_capable,
@@ -418,7 +418,7 @@ async def build_assistant_assembly(
         runtime,
         session_id,
         # 子 Session 失败提示不外露：用户该看到的是父转述后的判断。
-        on_failed=subagents.on_failed,
+        on_failed=subtasks.on_failed,
         session_failed=report_session_failed,
         preview=preview,
     )
@@ -432,7 +432,7 @@ async def build_assistant_assembly(
         compact.scheduler = scheduler
 
         scheduler.propagate_failures = compact_context.is_reader
-    subagents.attach(runtime, session_transport)
+    subtasks.attach(runtime, session_transport)
     sessions = AssistantSessions(
         runtime,
         surface,
@@ -440,7 +440,7 @@ async def build_assistant_assembly(
         control=control,
         management=management,
         catalog=catalog,
-        subagents=subagents,
+        subtasks=subtasks,
     )
 
     async def before_advance():
@@ -460,10 +460,10 @@ async def build_assistant_assembly(
                 parent = await SessionStore(sessions_root).journal(task.parent_session_id).snapshot(task.parent_session_id)
                 current = identity_for_model(parent)
                 observed = next((thaw_value(e.payload.data) for e in reversed(await runtime.snapshot(session_id))
-                    if isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == "subagent.bot_context"), None)
+                    if isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == "subtask.bot_context"), None)
                 if current != observed:
-                    await runtime.receive_domain_fact(session_id, "subagent.bot_context", current,
-                        source="subagent.bot_context", delivery_id=str(parent[-1].sequence), requests_decision=False)
+                    await runtime.receive_domain_fact(session_id, "subtask.bot_context", current,
+                        source="subtask.bot_context", delivery_id=str(parent[-1].sequence), requests_decision=False)
         return True if compact is None else await compact.before_advance()
 
     scheduler.before_advance = before_advance
@@ -487,7 +487,7 @@ async def build_assistant_assembly(
         skills=skills,
         cli=cli,
         control=control,
-        subagents=subagents,
+        subtasks=subtasks,
         catalog=catalog,
         read_attachment=(
             compact_context.read_attachment

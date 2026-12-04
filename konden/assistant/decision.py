@@ -40,7 +40,7 @@ from konden.assistant.model_trace import (
 )
 from konden.assistant.rest import REST
 from konden.assistant.skills import SkillToolAdapter
-from konden.assistant.subagent.subagent import SubAgentHost
+from konden.assistant.subtasks import SubtaskTools
 from konden.assistant.team import schemas as team_schemas
 from konden.assistant.toolsets import ToolSurface
 from konden.assistant.work_plan import WORK_PLAN_CONTEXT
@@ -231,7 +231,7 @@ class JournalBackedLlmDecisionMaker:
         compact_threshold_tokens: int,
         reasoning_effort: str | None = None,
         context_usage_sink: Callable[[str, int, int], None] | None = None,
-        subagents: SubAgentHost | None = None,
+        subtasks: SubtaskTools | None = None,
         compact: CompactContext | None = None,
         loop_guard: LoopGuard,
         preview: PreviewEmitter,
@@ -256,7 +256,7 @@ class JournalBackedLlmDecisionMaker:
         self._management = management
         self._context_usage_sink = context_usage_sink
         self._compact_threshold_tokens = compact_threshold_tokens
-        self._subagents = subagents
+        self._subtasks = subtasks
         self._compact = compact
         self._loop_guard = loop_guard
         self._preview = preview
@@ -296,10 +296,10 @@ class JournalBackedLlmDecisionMaker:
         schemas = [*schemas, *control_schemas]
         if self._compact is not None:
             schemas = [*schemas, *self._compact.schemas()]
-        if self._subagents is not None:
+        if self._subtasks is not None:
             session_id = state.session_id
-            schemas = [*schemas, *self._subagents.schemas(session_id)]
-            allowed = self._subagents.tool_names(session_id)
+            schemas = [*schemas, *self._subtasks.schemas(session_id, events)]
+            allowed = self._subtasks.tool_names(session_id)
             if allowed is not None:
                 schemas = [
                     schema for schema in schemas if _schema_name(schema) in allowed
@@ -319,8 +319,8 @@ class JournalBackedLlmDecisionMaker:
         if self._compact is not None and self._compact.is_reader:
             return self._compact.request["messages"][0]["content"]
         prompt = self._system_prompt
-        if self._subagents is not None:
-            override = self._subagents.system_prompt(session_id)
+        if self._subtasks is not None:
+            override = self._subtasks.system_prompt(session_id)
             if override is not None:
                 # 子使用独立提示词；能力目录仍由自己的 Journal 提供。
                 prompt = override

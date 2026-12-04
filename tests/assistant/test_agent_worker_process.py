@@ -24,7 +24,7 @@ from konden.runtime.json_values import thaw_value
 from tests.assistant.test_agent_worktrees_process import tree
 from tests.fixtures.compact_worker import HANDOFF
 from tests.fixtures.rest import finish
-from tests.fixtures.session_worker import ProcessLlm, config_for, is_subagent_request
+from tests.fixtures.session_worker import ProcessLlm, config_for, is_subtask_request
 
 pytestmark = pytest.mark.process
 
@@ -64,7 +64,7 @@ class WorktreeLlm(ProcessLlm):
 
     async def chat(self, messages, model, *, tools=None, **kwargs):
         self.requests.append({"messages": messages, "tools": tools})
-        if is_subagent_request(tools) and "DELETE_CHILD" in str(messages):
+        if is_subtask_request(tools) and "DELETE_CHILD" in str(messages):
             self.child_started.set()
             await self.read_release.wait()
         if any("<self_handoff>" in str(message["content"]) for message in messages):
@@ -111,8 +111,8 @@ class WorktreeLlm(ProcessLlm):
             arguments = json.dumps({"project": project})
             calls = (ToolCall("agent-land", "land_branch", arguments),
                      ToolCall("agent-sync", "sync_branch", arguments))
-        elif text == "DELEGATE_FOR_DELETE" and "delegate" not in results:
-            calls = (ToolCall("child-delete", "delegate", json.dumps({"handoff": "继续已授权的任务。", "task": "DELETE_CHILD"})),)
+        elif text == "DELEGATE_FOR_DELETE" and "start_subtask" not in results:
+            calls = (ToolCall("child-delete", "start_subtask", json.dumps({"handoff": "继续已授权的任务。", "task": "DELETE_CHILD"})),)
         elif text == "READ_AGENT" and "read_file" not in results:
             self.read_started.set()
             await self.read_release.wait()
@@ -274,7 +274,7 @@ class AgentWorkerTest(unittest.IsolatedAsyncioTestCase):
                                         for request in llm.requests for message in request["messages"]))
                     for request in llm.requests:
                         names = {tool["function"]["name"] for tool in request["tools"]}
-                        self.assertTrue({"land_branch", "sync_branch", "delegate"} <= names)
+                        self.assertTrue({"land_branch", "sync_branch", "start_subtask"} <= names)
                         self.assertNotIn(workspace.workspace_id, json.dumps(request["messages"]))
                         for agent in agents:
                             self.assertNotIn(agent.session_id, json.dumps(request["messages"]))

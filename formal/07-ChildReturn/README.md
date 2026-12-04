@@ -22,7 +22,9 @@
 
 ## 实现与范围
 
-`Delegate` 表示父 Step 已提交带稳定身份的委派命令，`CreateChild` 和 `Start` 分别建立子任务和启动执行。子回复命令或结束事实先留在子时间线，`Deliver` 与父的 `Accept` 可以隔着父进程故障。普通回复和结束通知使用不同投递身份。对应 [委派投影、回传身份与 rehydrate](../../konden/assistant/subagent/subagent.py)、[Host 的进程与消息路由](../../konden/assistant/host/supervisor.py) 和 [Worker 的中断恢复](../../konden/assistant/host/worker.py)。
+切换到子任务入口后，恢复仍沿用原命令、工作线和投递身份。现有模型的九项性质和五个模型负对照均已复核。另在真实 SQLite 记录上核对了交接范围和重复投递，故意保留旧的投递指纹会使迁移回归失败。模型本身不检查磁盘格式转换。
+
+`Delegate` 表示父 Step 已提交带稳定身份的委派命令，`CreateChild` 和 `Start` 分别建立子任务和启动执行。子回复命令或结束事实先留在子时间线，`Deliver` 与父的 `Accept` 可以隔着父进程故障。普通回复和结束通知使用不同投递身份。对应 [委派投影、回传身份与 rehydrate](../../konden/assistant/subtasks.py)、[Host 的进程与消息路由](../../konden/assistant/host/supervisor.py) 和 [Worker 的中断恢复](../../konden/assistant/host/worker.py)。
 
 一个父、一个子、一次普通回复，最多一次父崩溃或子操作中断。父的待协作关系从已提交委派和结束事实恢复，子可以空闲；显式回收和中断通知都经过子的结束事实。实际中断通知使用 `failure` 字段说明存在结果未取得的操作，模型用 `unknown` 保留这个含义。多轮指令、已识别的业务失败、工作区内容与父的成果验收均在边界之外。
 

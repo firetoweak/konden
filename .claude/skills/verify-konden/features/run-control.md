@@ -2,7 +2,7 @@
 
 控制正在执行的回合。来源：`Composer.tsx`（运行中 `停止`、`发送`）、`Conversation.tsx`（新消息接 `POST .../inputs`，携带 `interrupt=false`；`停止` 接 `POST .../cancel`；模型失败横幅 `执行已停止` 带 `查看详情`/`再试`；请求失败横幅 `操作失败`）、`ErrorNotice.tsx`、`ExecutionProcess.tsx`（结果不确定的调用显示 `中断`）、`konden/tools/builtin/command_execution.py`（`COMMAND_INTERRUPTED`）、`konden/assistant/host/supervisor.py`（`cancel_turn`/`retry`/`accept_input`）。用户侧没有「停止执行」按钮。
 
-需求依据：[Web：对话与操作](../../../../docs/架构/入口/Web.md#对话与操作)、[平台与回收边界](../../../../docs/架构/能力/执行环境.md#平台与回收边界)、[子协作回收](../../../../docs/架构/运行/SubAgent.md#回收与资源)。输入接纳、当前轮停止、后台命令和子协作各有范围，停止不回退成果。
+需求依据：[Web：对话与操作](../../../../docs/架构/入口/Web.md#对话与操作)、[平台与回收边界](../../../../docs/架构/能力/执行环境.md#平台与回收边界)、[子协作回收](../../../../docs/架构/运行/子任务.md#回收与资源)。输入接纳、当前轮停止、后台命令和子协作各有范围，停止不回退成果。
 
 ## Sub-features
 
@@ -38,9 +38,9 @@
   - (a) 新消息入历史；已有子任务未被标为收回，不等子任务完成就能处理新指令。
   - (b) 入口始终为 `发送`。父回复 `PARENT_INTERVENED`；子任务仍能正常交回。
   - (c) 子任务去留由父的工具调用决定；独立 `停止` 仍收回全部未完成子任务。
-  - (d) 改为要求父收回指定任务，核对实际 `reclaim` 调用及子会话出现结束事实并保留父给出的原因，普通回复和等待不代表结束；必须确认实际收回。
+  - (d) 改为要求父收回指定任务，核对实际 `stop_subtask` 调用及子会话出现结束事实并保留父给出的原因，普通回复和等待不代表结束；必须确认实际收回。
 
-- **停止范围对照**：父有独立后台命令、子有前后台命令并写出标记时，再让父执行前台长命令。点父 `停止` 应结束父前台并回收子资源，父独立后台继续，已写标记保留；回收失败须暴露。最后单独停止父后台，按精确进程身份核对，不能只看按钮消失；见 [subagents-parallel](subagents-parallel.md)。macOS 只承诺进程组范围，主动脱离的程序不能据此声称已收回。
+- **停止范围对照**：父有独立后台命令、子有前后台命令并写出标记时，再让父执行前台长命令。点父 `停止` 应结束父前台并回收子资源，父独立后台继续，已写标记保留；回收失败须暴露。最后单独停止父后台，按精确进程身份核对，不能只看按钮消失；见 [subtasks-parallel](subtasks-parallel.md)。macOS 只承诺进程组范围，主动脱离的程序不能据此声称已收回。
 
 ## Gotchas
 
@@ -49,7 +49,7 @@
 - 2026-10-26 增量：Windows Chrome 1440×900、独立 home/端口、受控本地模型。长命令工具返回前的两次插话均已回复，旧进程继续；释放后真实完成通知与最终报告各一次。结果在插话生成期间到达、连续插话后的结果保护、停止与未知结果恢复由自动化验证。未调用真实供应商模型，未重验窄屏、TUI、macOS/Linux。证据 `.tools/human-input/ui-run/evidence/`。
 
 - 2026-10-22 打断并发送增量：Windows Chrome、隔离 home、真实 DeepSeek，1440×900 点击和 390×844 回车均在前台长命令运行中提交新指令。旧命令留下 `COMMAND_INTERRUPTED`，后续文件未生成；模型直接回复指定标记，`paused=false`，不需要继续。窄屏无页面横向溢出。重投不再次打断及冲突输入由进程测试验证；未验证 Linux、MCP 长调用或独立后台命令停止。完整证据留在本地 `.tools/interrupt-evidence/`。
-- 2026-10-22 子任务保留增量（旧显式报告协议的历史记录，状态字段与报告方式已被自然回复协议替换）：同样使用隔离 Web、Windows Chrome 与真实 DeepSeek，等待子任务时从 `打断并发送` 提交保留要求，父约 1.5 秒后回复 `PARENT_INTERVENED`，同时 `has_active_subagents=true`、`paused=false`，子任务未被收回。另一次在新子任务运行中要求收回，父实际调用 `reclaim`，观察页与 GET 均显示已收回和用户给出的原因，`cancelled=true`。首次收回尝试撞上子自然结束，不计作收回通过。选择性收回一个、另一个正常报告和独立停止全部收回由进程测试验证；本轮未重验代码项目写入、后台命令停止与其他平台。证据留在 `.tools/interrupt-adjust-evidence/`。
+- 2026-10-22 子任务保留增量（旧显式报告协议的历史记录，状态字段与报告方式已被自然回复协议替换）：同样使用隔离 Web、Windows Chrome 与真实 DeepSeek，等待子任务时从 `打断并发送` 提交保留要求，父约 1.5 秒后回复 `PARENT_INTERVENED`，同时 `has_active_subtasks=true`、`paused=false`，子任务未被收回。另一次在新子任务运行中要求收回，父实际调用 `stop_subtask`，观察页与 GET 均显示已收回和用户给出的原因，`cancelled=true`。首次收回尝试撞上子自然结束，不计作收回通过。选择性收回一个、另一个正常报告和独立停止全部收回由进程测试验证；本轮未重验代码项目写入、后台命令停止与其他平台。证据留在 `.tools/interrupt-adjust-evidence/`。
 
 - 进程级中断按平台核对：Linux／macOS 在 `konden/execution/process_posix.py`（`os.killpg(..., SIGKILL)`），Windows Host 命令在 `konden/execution/process_win.py`（`TerminateJobObject`），分别实机验；macOS 仅承诺进程组范围。
 - `重试` 分别用于失败消息接纳和附件上传；回合执行失败的入口是 `再试`，三者不要混淆。

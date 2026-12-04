@@ -12,6 +12,7 @@ from konden.assistant.conversations import AssistantQueries
 from konden.assistant.host.data_root import hold_data_root
 from konden.assistant.host.process_env import install_host_environment
 from konden.assistant.host.session_store import SessionStore
+from konden.assistant.host.subtask_upgrade import upgrade_subtask_journals
 from konden.assistant.host.supervisor import HostSupervisor
 from konden.config import (
     AppConfig,
@@ -63,7 +64,7 @@ async def bootstrap_assistant(
     tool_progress_sink=None,
     preview_sink=None,
     thinking_sink=None,
-    subagent_output_sink=None,
+    subtask_output_sink=None,
     session_activity_sink=None,
     session_failed_sink=None,
     schedule_changed_sink=None,
@@ -79,6 +80,7 @@ async def bootstrap_assistant(
         config = load_app_config() if app_config is None else app_config
         home.initialize()
         store = SessionStore(home.runtime_sessions_root)
+        upgrade_subtask_journals(store)
         if app_config is not None and not config_path().exists():
             write_json(config_path(), app_config.to_dict())
         models = ModelSettings(home, store.root)
@@ -102,7 +104,7 @@ async def bootstrap_assistant(
             tool_progress_sink=tool_progress_sink,
             preview_sink=preview_sink,
             thinking_sink=thinking_sink,
-            subagent_output_sink=subagent_output_sink,
+            subtask_output_sink=subtask_output_sink,
             session_activity_sink=session_activity_sink,
             session_failed_sink=session_failed_sink,
             schedule_changed_sink=schedule_changed_sink,

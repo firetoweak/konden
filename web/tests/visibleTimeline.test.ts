@@ -15,7 +15,7 @@ const session = {
   status: "waiting",
   waiting_for: ["external_fact"],
   should_wake: false,
-  has_open_subagents: false,
+  has_open_subtasks: false,
   control_approvals: [],
   control_message: null,
   last_error: null,

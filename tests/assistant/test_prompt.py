@@ -15,12 +15,12 @@ from konden.assistant.context.projection import externalize_payload
 from konden.assistant.context.prompt import (
     BOT_PROMPT,
     DEFAULT_ASSISTANT_PROMPT,
-    SUBAGENT_PROMPT,
+    SUBTASK_PROMPT,
     TEAM_PROMPT,
 )
 from konden.assistant.personal_memory import PERSONAL_MEMORY_SCHEMAS
 from konden.assistant.shared_memory import SHARED_MEMORY_SCHEMAS
-from konden.assistant.subagent.subagent import (
+from konden.assistant.subtasks import (
     CHILD_BUILTIN_TOOL_NAMES,
     CLOSED_FACT,
     TASK_FACT,
@@ -180,7 +180,7 @@ class PromptVocabularyTests(unittest.IsolatedAsyncioTestCase):
             *decision._cli_tools.schemas(),
             *decision._management.schemas(session_id),
             *assembly.control.schemas(decision._management.control_names(session_id)),
-            *assembly.subagents.schemas(session_id),
+            *assembly.subtasks.schemas(session_id, ()),
             *decision._compact.schemas(),
         ]
 
@@ -221,17 +221,17 @@ class PromptVocabularyTests(unittest.IsolatedAsyncioTestCase):
                 f"prompt 指向了不存在的工具名或字段名: {sorted(unknown)}",
             )
 
-    def test_subagent_prompt_names_only_real_tools_and_fields(self):
+    def test_subtask_prompt_names_only_real_tools_and_fields(self):
         session_id = "parent/sub-vocabulary"
-        self._assembly.subagents._parents[session_id] = "parent"
+        self._assembly.subtasks._parents[session_id] = "parent"
         unknown = (
-            _prompt_references(SUBAGENT_PROMPT)
+            _prompt_references(SUBTASK_PROMPT)
             - self._known_names(session_id)
         )
         self.assertEqual(
             unknown,
             set(),
-            f"子 Agent prompt 指向了不存在的工具名或字段名: {sorted(unknown)}",
+            f"子任务 prompt 指向了不存在的工具名或字段名: {sorted(unknown)}",
         )
 
     def test_decision_prompt_tells_model_its_workspace(self):
@@ -250,20 +250,20 @@ class PromptVocabularyTests(unittest.IsolatedAsyncioTestCase):
         for item in decision._skill_tools._catalog.bundled_skills:
             self.assertNotIn(item.bundle.main_instructions, before)
 
-    def test_subagent_prompt_names_no_tool_it_cannot_call(self):
+    def test_subtask_prompt_names_no_tool_it_cannot_call(self):
         """子 Session 的工具名单比主对话窄，prompt 不能许诺名单外的动作。"""
 
-        mentioned = _ascii_tokens(SUBAGENT_PROMPT) & self._tool_names("vocabulary")
+        mentioned = _ascii_tokens(SUBTASK_PROMPT) & self._tool_names("vocabulary")
         self.assertEqual(
             mentioned - CHILD_BUILTIN_TOOL_NAMES - {LOAD_TOOLSET},
             set(),
-            "子 Agent prompt 提到了它调不到的工具: "
+            "子任务 prompt 提到了它调不到的工具: "
             f"{sorted(mentioned - CHILD_BUILTIN_TOOL_NAMES - {LOAD_TOOLSET})}",
         )
 
 
-class SubagentProjectInstructionsTests(unittest.IsolatedAsyncioTestCase):
-    async def test_shared_subagent_has_the_same_on_demand_knowledge_boundary(self):
+class SubtaskProjectInstructionsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_shared_subtask_has_the_same_on_demand_knowledge_boundary(self):
         from datetime import datetime
 
         from konden.runtime.events import (
@@ -278,20 +278,20 @@ class SubagentProjectInstructionsTests(unittest.IsolatedAsyncioTestCase):
             (root / "workspace" / "AGENTS.md").write_text("父工作区约定", encoding="utf-8")
             workspace = workspace_record(root / "workspace")
             home = KondenHome(root / ".konden")
-            child = "parent/sub-delegate-1"
+            child = "parent/sub-start_subtask-1"
             from konden.assistant.host.session_store import SessionStore
             await SessionStore(home.runtime_sessions_root).create("parent", directory=workspace.task_root)
 
             journal = MemoryJournal()
             await journal.accept_delivery(EventDraft(
                 event_id="task", session_id=child,
-                payload=DomainFactCommitted("subagent.task", {
+                payload=DomainFactCommitted("subtask.task", {
                     "task": "read", "parent_session_id": "parent",
-                    "delegate_command_id": "delegate-1", "cwd": None,
+                    "delegate_command_id": "start_subtask-1", "cwd": None,
                     "handoff": "只读核对已有材料。", "parent_upto": 1,
                 }, requests_decision=True),
                 occurred_at=datetime.now(UTC),
-                delivery=DeliveryIdentity("subagent", "delegate-1:task"),
+                delivery=DeliveryIdentity("subtask", "start_subtask-1:task"),
             ))
             with patch("konden.assistant.assembly.runtime_data_root", return_value=root / "runtime"):
                 assembly = await build_assistant_assembly(
@@ -303,10 +303,10 @@ class SubagentProjectInstructionsTests(unittest.IsolatedAsyncioTestCase):
                 decision = assembly.runtime.step_runner._decision_maker
                 state = SimpleNamespace(session_id=child)
                 prompt = decision.prompt_for(state)
-                self.assertTrue(prompt.startswith(SUBAGENT_PROMPT))
+                self.assertTrue(prompt.startswith(SUBTASK_PROMPT))
                 self.assertNotIn("父工作区约定", prompt)
                 self.assertIn(str(workspace.task_root), prompt)
-                self.assertIn(LOAD_SKILL, assembly.subagents.tool_names(child))
+                self.assertIn(LOAD_SKILL, assembly.subtasks.tool_names(child))
             finally:
                 await assembly.scheduler.close()
 

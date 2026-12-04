@@ -12,7 +12,7 @@ from konden.assistant.commands import (
 )
 from konden.assistant.host.agent_roster import AgentDeletedError
 from konden.assistant.host.ipc import WorkerFailed
-from konden.assistant.subagent.subagent import project_returned
+from konden.assistant.subtasks import project_returned
 from konden.execution.command import CommandStartError, ShellNotFoundError
 from konden.execution.processes import CommandManager
 from konden.runtime import CommandOutcomeReceived, SqliteJournal

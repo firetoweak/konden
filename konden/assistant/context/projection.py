@@ -39,7 +39,7 @@ from konden.assistant.external_execution import fact_for_model
 from konden.assistant.file_attachments import is_file_attachment_id
 from konden.assistant.model_trace import MODEL_RESPONSE_REJECTED
 from konden.assistant.retired_facts import FACTS as RETIRED_FACTS
-from konden.assistant.subagent.subagent import (
+from konden.assistant.subtasks import (
     FINISH_BLOCKED,
     FINISH_PAUSE_REQUESTED,
     FINISH_REQUESTED,
@@ -354,13 +354,13 @@ def _translate_visible_events(
             elif payload.fact_type == FINISH_BLOCKED:
                 shown_data = {"error": shown_data["error"], "worktree": shown_data["data"],
                               "notice": "工作已停止，成果仍保留。处理阻碍后可以重新请求结束。"}
-            elif payload.fact_type == "subagent.worktree":
+            elif payload.fact_type == "subtask.worktree":
                 shown_data = {"project": shown_data["name"], "directory": shown_data["worktree"], "branch": shown_data["branch"]}
             elif payload.fact_type == REPLY_FACT:
                 finished = shown_data.get("finished") is True
                 shown_data = {"child_session_id": shown_data["child_session_id"], "text": shown_data["text"],
                               "notice": ("子任务交回了结果并已结束，不需要回收。核对结果后决定下一步。" if finished else
-                                         "子任务发来的进展或问题。需要时用 instruct_subagent 回复它。")}
+                                         "子任务发来的进展或问题。需要时用 instruct_subtask 回复它。")}
             elif payload.fact_type in CONTROL_FACTS:
                 shown_data = replace(
                     controls[shown_data["request_id"]],

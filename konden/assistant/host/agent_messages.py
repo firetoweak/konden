@@ -20,7 +20,7 @@ from konden.assistant.agents import (
 )
 from konden.assistant.conversations import project_agent_roster_entry
 from konden.assistant.host.agent_roster import AgentDeletedError, AgentNotFound
-from konden.assistant.subagent.subagent import project_finish, project_returned
+from konden.assistant.subtasks import project_finish, project_returned
 from konden.runtime import DomainFactCommitted, SqliteJournal
 
 # The Web roster tells "waiting for the person" apart from idle; to a colleague both

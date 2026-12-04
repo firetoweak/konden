@@ -11,7 +11,7 @@ import pytest
 from konden.assistant.commands import COMMAND_FINISHED
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.supervisor import HostSupervisor
-from konden.assistant.subagent.subagent import (
+from konden.assistant.subtasks import (
     project_delegate_intents,
     project_reclaimed,
 )
@@ -21,7 +21,7 @@ from konden.runtime import StepCommitted
 from tests.assistant.test_agent_worktrees_process import git, tree
 from tests.execution.test_host_process_process import shell, until
 from tests.fixtures.rest import finish
-from tests.fixtures.session_worker import config_for, is_subagent_request
+from tests.fixtures.session_worker import config_for, is_subtask_request
 
 pytestmark = pytest.mark.process
 
@@ -36,7 +36,7 @@ class DelegatingLlm:
         text = json.dumps(messages, ensure_ascii=False)
         names = [call["function"]["name"] for message in messages for call in message.get("tool_calls", ())]
         call = None
-        if is_subagent_request(tools):
+        if is_subtask_request(tools):
             if "execute_command" not in names:
                 code = "from pathlib import Path;import time;assert Path('note.txt').read_text()=='uncommitted';Path('child.txt').write_text('shared');print('VERIFIED',flush=True)"
                 if self.long:
@@ -47,12 +47,12 @@ class DelegatingLlm:
                 return self.reply(tools, "CHILD_DONE verified shared files")
             else:
                 return self.reply(tools, "子任务命令正在执行")
-        elif "delegate" not in names:
-            call = ToolCall("delegate", "delegate", json.dumps({"handoff": "继续已授权的任务。", "task": "验证共享文件并执行命令", "cwd": str(self.directory)}))
-        elif "CHILD_DONE" in text and "reclaim" not in names:
+        elif "start_subtask" not in names:
+            call = ToolCall("start_subtask", "start_subtask", json.dumps({"handoff": "继续已授权的任务。", "task": "验证共享文件并执行命令", "cwd": str(self.directory)}))
+        elif "CHILD_DONE" in text and "stop_subtask" not in names:
             child = next(json.loads(message["content"])["data"]["child_session_id"] for message in messages
                          if message["role"] == "tool" and '"DELEGATED"' in str(message.get("content")))
-            call = ToolCall("end", "reclaim", json.dumps({"child_session_id": child, "reason": "验证已验收"}))
+            call = ToolCall("end", "stop_subtask", json.dumps({"child_session_id": child, "reason": "验证已验收"}))
         if call is not None:
             return LLMCallResult(LLMResponse(content="", calls=(call,)), LLMUsage(input_tokens=1, output_tokens=1))
         self.parent_replies.append("PARENT_RESPONSIVE")
@@ -101,14 +101,14 @@ def test_child_executes_in_shared_uncommitted_files_and_reclaim_releases_command
                     return len(llm.parent_replies) >= 2
                 await until(answered)
                 assert any(command["state"] == "running" for command in await host.list_commands(child))
-                listing = await host._list_subagents(parent.session_id)
-                assert listing["data"]["subagents"][0]["status"] == "running"
+                listing = await host._list_subtasks(parent.session_id)
+                assert listing["data"]["subtasks"][0]["status"] == "running"
                 await host._route("reclaim_child", child, {"parent_session_id": parent.session_id, "reason": "测试回收"})
                 assert all(command["state"] != "running" for command in await host.list_commands(child))
                 assert not (execution_root / "late").exists()
                 from konden.execution.command import CommandStartError
                 with pytest.raises(CommandStartError):
-                    await host.commands.manager.execute(child, "after-reclaim", "echo should-not-run", root, 0)
+                    await host.commands.manager.execute(child, "after-stop_subtask", "echo should-not-run", root, 0)
             else:
                 async def reclaimed():
                     return child in project_reclaimed(await host.store.journal(parent.session_id).snapshot(parent.session_id))

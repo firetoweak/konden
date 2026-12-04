@@ -45,7 +45,7 @@ it("已完成计划留在对应回复之后，新计划固定在输入区域且�
     deleted: false, agent_name: null,
     session: {
       status: "waiting", waiting_for: ["external_fact"],
- should_wake: false, has_open_subagents: false,
+ should_wake: false, has_open_subtasks: false,
       control_approvals: [], control_message: null, last_error: null,
     },
     items: [

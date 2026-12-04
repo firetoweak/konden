@@ -21,7 +21,7 @@ from konden.assistant.context.projection import (
     catalog_for_model,
 )
 from konden.assistant.control import project_control
-from konden.assistant.subagent.subagent import project_parent, project_returned
+from konden.assistant.subtasks import project_parent, project_returned
 from konden.assistant.workspaces import SESSION_DIRECTORY_FACT, SESSION_WORKSPACE_FACT
 from konden.llm.api import InvalidLLMResponse
 from konden.runtime import (
@@ -597,7 +597,7 @@ class CompactBoundary:
             events, StateProjector().project_visible(sid, events)
         )
         prompt = self.decision.prompt_for(state)
-        tools = self.decision.schemas_for(state)
+        tools = self.decision.schemas_for(state, events)
         prepared = self.context.projector.prepare(
             events,
             visible,
@@ -642,7 +642,7 @@ class CompactBoundary:
         identity = identity_for_model(events)
         if identity is None and self.context.inherited is not None:
             return next((thaw_value(e.payload.data) for e in reversed(events)
-                         if isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == "subagent.bot_context"), None)
+                         if isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == "subtask.bot_context"), None)
         if identity is not None and self.transport is not None:
             listed = await self.transport("list_routines", self.context.session_id, {})
             identity["routines"] = listed["data"]["routines"]

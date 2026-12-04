@@ -4,23 +4,23 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { Provider } from "react-redux";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import type { SubagentObservation } from "../src/api/contracts";
-import { SubagentPanel } from "../src/features/conversation/SubagentPanel";
+import type { SubtaskObservation } from "../src/api/contracts";
+import { SubtaskPanel } from "../src/features/conversation/SubtaskPanel";
 import { ContentPage } from "../src/features/conversation/ContentPage";
-import { SubagentCallCard } from "../src/features/conversation/SubagentCallCard";
+import { SubtaskCallCard } from "../src/features/conversation/SubtaskCallCard";
 import runtimeReducer, { bindOwner, connected, previewDelta, previewStarted, sessionActivity, thinkingDelta, thinkingStarted, toolProgress, viewing } from "../src/realtime/runtimeSlice";
 
 const query = vi.hoisted(() => ({
-  data: undefined as SubagentObservation | undefined,
+  data: undefined as SubtaskObservation | undefined,
   read: vi.fn(),
   send: vi.fn(() => ({ unwrap: () => Promise.resolve() })),
   summaryStatus: undefined as "running" | "closed" | undefined,
 }));
 vi.mock("../src/api/kondenApi", () => ({
-  useSendSubagentInputMutation: () => [query.send, { isLoading: false }],
-  useObserveSubagentQuery: (args: unknown) => { query.read(args); return { currentData: query.data, isError: false }; },
-  useGetSubagentsQuery: () => ({ currentData: query.summaryStatus === undefined ? [] : [{
-    command_id: "delegate", child_session_id: "child", task: "调查工具", status: query.summaryStatus,
+  useSendSubtaskInputMutation: () => [query.send, { isLoading: false }],
+  useObserveSubtaskQuery: (args: unknown) => { query.read(args); return { currentData: query.data, isError: false }; },
+  useGetSubtasksQuery: () => ({ currentData: query.summaryStatus === undefined ? [] : [{
+    command_id: "start_subtask", child_session_id: "child", task: "调查工具", status: query.summaryStatus,
   }] }),
 }));
 vi.mock("../src/features/conversation/MarkdownMessage", () => ({
@@ -50,7 +50,7 @@ it("子窗口可以直接发送消息，结束后保留历史且禁止输入，�
       }],
       deleted: false, agent_name: null,
       session: { status: "waiting", waiting_for: ["external_fact"],
- should_wake: false, has_open_subagents: false,
+ should_wake: false, has_open_subtasks: false,
         control_approvals: [], control_message: null, last_error: null },
       compact_count: 0, compact_phase: null, context_input_tokens: null, waiting_until: null,
       work_plan: null, work_plan_updates: [],
@@ -64,12 +64,12 @@ it("子窗口可以直接发送消息，结束后保留历史且禁止输入，�
   store.dispatch(thinkingDelta({ sessionId: "child", outputId: "live", text: "实时思考" }));
   const onClose = vi.fn();
   const show = (commandId: string) => <Provider store={store}><MantineProvider>
-    <ContentPage title="子 Agent" onClose={onClose}>
-      <SubagentPanel parentSessionId="parent" commandId={commandId} />
+    <ContentPage title="子任务" onClose={onClose}>
+      <SubtaskPanel parentSessionId="parent" commandId={commandId} />
     </ContentPage>
   </MantineProvider></Provider>;
-  const view = render(show("delegate"));
-  expect(query.read).toHaveBeenLastCalledWith({ parentSessionId: "parent", commandId: "delegate" });
+  const view = render(show("start_subtask"));
+  expect(query.read).toHaveBeenLastCalledWith({ parentSessionId: "parent", commandId: "start_subtask" });
   expect(screen.getByRole("button", { name: /1.*已提交过程/ })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /2.*正在输出/ })).toBeInTheDocument();
   expect(screen.queryByText("实时思考")).not.toBeInTheDocument();
@@ -79,7 +79,7 @@ it("子窗口可以直接发送消息，结束后保留历史且禁止输入，�
   fireEvent.change(screen.getByRole("textbox", { name: "给子任务发送消息" }), { target: { value: "先核对边界" } });
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "发送消息" })); });
   expect(query.send).toHaveBeenCalledWith(expect.objectContaining({
-    parentSessionId: "parent", commandId: "delegate", connectionId: "connection", text: "先核对边界",
+    parentSessionId: "parent", commandId: "start_subtask", connectionId: "connection", text: "先核对边界",
   }));
   expect(screen.queryByRole("button", { name: "允许" })).toBeNull();
   act(() => {
@@ -87,7 +87,7 @@ it("子窗口可以直接发送消息，结束后保留历史且禁止输入，�
     query.data = { ...query.data!, activity: "idle" };
     query.summaryStatus = "running";
   });
-  view.rerender(show("delegate"));
+  view.rerender(show("start_subtask"));
   const header = within(screen.getByRole("button", { name: "展开任务" }).parentElement!);
   expect(header.getByText("运行中")).toBeInTheDocument();
   expect(header.queryByText("等待中")).not.toBeInTheDocument();
@@ -98,12 +98,12 @@ it("子窗口可以直接发送消息，结束后保留历史且禁止输入，�
     }};
     query.summaryStatus = "closed";
   });
-  view.rerender(show("delegate"));
+  view.rerender(show("start_subtask"));
   expect(screen.getByText("协作已结束")).toBeInTheDocument();
   expect(screen.getByText("结束原因：已验收")).toBeInTheDocument();
   expect(screen.queryByRole("textbox")).toBeNull();
   query.data = { ...query.data!, session_id: "other-child", task: "另一个任务", conversation: null, result: null };
-  view.rerender(show("other-delegate"));
+  view.rerender(show("other-start_subtask"));
   expect(screen.getByText("另一个任务")).toBeInTheDocument();
   expect(screen.queryByText("正在输出")).toBeNull();
   fireEvent.click(screen.getByLabelText("关闭内容页"));
@@ -115,12 +115,12 @@ it("子窗口可以直接发送消息，结束后保留历史且禁止输入，�
 
 it("派出回执提供观察入口，使用已提交的 Command 身份", () => {
   const onObserve = vi.fn();
-  render(<MantineProvider><SubagentCallCard tool={{
-    commandId: "delegate", name: "delegate", status: "succeeded", error: null, arguments: { task: "调查工具" },
+  render(<MantineProvider><SubtaskCallCard tool={{
+    commandId: "start_subtask", name: "start_subtask", status: "succeeded", error: null, arguments: { task: "调查工具" },
   }} onObserve={onObserve} /></MantineProvider>);
   expect(screen.getByText("已派出")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "查看过程" }));
-  expect(onObserve).toHaveBeenCalledWith("delegate");
+  expect(onObserve).toHaveBeenCalledWith("start_subtask");
 });
 
 it("子任务输入默认折叠可展开，长任务不挤掉过程区", () => {
@@ -136,24 +136,24 @@ it("子任务输入默认折叠可展开，长任务不挤掉过程区", () => {
       }],
       deleted: false, agent_name: null,
       session: { status: "waiting", waiting_for: ["external_fact"],
- should_wake: false, has_open_subagents: false,
+ should_wake: false, has_open_subtasks: false,
         control_approvals: [], control_message: null, last_error: null },
       compact_count: 0, compact_phase: null, context_input_tokens: null, waiting_until: null,
       work_plan: null, work_plan_updates: [],
     },
   };
   render(<Provider store={store}><MantineProvider>
-    <ContentPage title="子 Agent" onClose={() => {}}>
-      <SubagentPanel parentSessionId="parent" commandId="delegate" />
+    <ContentPage title="子任务" onClose={() => {}}>
+      <SubtaskPanel parentSessionId="parent" commandId="start_subtask" />
     </ContentPage>
   </MantineProvider></Provider>);
   expect(screen.getByRole("button", { name: /1.*已提交过程/ })).toBeInTheDocument();
   const expand = screen.getByRole("button", { name: "展开任务" });
   expect(expand).toHaveAttribute("aria-expanded", "false");
-  expect(document.querySelector(".subagent-task-scroll")).toBeNull();
+  expect(document.querySelector(".subtask-task-scroll")).toBeNull();
   fireEvent.click(expand);
   expect(screen.getByRole("button", { name: "收起任务" })).toHaveAttribute("aria-expanded", "true");
-  expect(document.querySelector(".subagent-task-scroll")?.textContent).toContain("第五行");
+  expect(document.querySelector(".subtask-task-scroll")?.textContent).toContain("第五行");
   fireEvent.click(screen.getByRole("button", { name: "收起任务" }));
   expect(screen.getByRole("button", { name: "展开任务" })).toHaveAttribute("aria-expanded", "false");
 });

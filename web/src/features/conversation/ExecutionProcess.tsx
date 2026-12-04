@@ -26,8 +26,8 @@ import type { ToolStatus } from "../../api/contracts";
 import { attachmentUrl } from "./AttachmentTile";
 import { FileAttachmentTile } from "./FileAttachmentTile";
 import { stepHeading } from "./stepHeading";
-import { isSubagentTool } from "./subagent";
-import { SubagentCallCard } from "./SubagentCallCard";
+import { isSubtaskTool } from "./subtask";
+import { SubtaskCallCard } from "./SubtaskCallCard";
 import type { VisibleStep, VisibleTool } from "./visibleTimeline";
 import { MarkdownMessage } from "./MarkdownMessage";
 import { ThinkingBlock } from "./ThinkingBlock";
@@ -50,12 +50,12 @@ const STATUS_COLOR: Record<ToolStatus, string> = {
 
 interface ExecutionProcessProps {
   steps: VisibleStep[];
-  onObserveSubagent?: (commandId: string) => void;
+  onObserveSubtask?: (commandId: string) => void;
 }
 
 export function ExecutionProcess({
   steps,
-  onObserveSubagent,
+  onObserveSubtask,
 }: ExecutionProcessProps) {
   const [opened, setOpened] = useState(false);
   const running = steps.some(stepStatusIsRunning);
@@ -75,8 +75,8 @@ export function ExecutionProcess({
       </Tooltip>
       <Collapse expanded={opened}>
         <Stack className="execution-steps" gap={4}>
-          {opened ? tools.map((tool) => isSubagentTool(tool.name)
-            ? <SubagentCallCard key={tool.commandId} tool={tool} onObserve={onObserveSubagent} />
+          {opened ? tools.map((tool) => isSubtaskTool(tool.name)
+            ? <SubtaskCallCard key={tool.commandId} tool={tool} onObserve={onObserveSubtask} />
             : <ToolCard key={tool.commandId} tool={tool} />) : null}
         </Stack>
       </Collapse>
@@ -87,13 +87,13 @@ export function ExecutionProcess({
 export function StepDisclosure({
   index,
   step,
-  onObserveSubagent,
+  onObserveSubtask,
   sessionId,
   expandRunning = false,
 }: {
   index: number;
   step: VisibleStep;
-  onObserveSubagent?: (commandId: string) => void;
+  onObserveSubtask?: (commandId: string) => void;
   sessionId?: string;
   expandRunning?: boolean;
 }) {
@@ -102,7 +102,7 @@ export function StepDisclosure({
   const [opened, setOpened] = useState(autoOpened);
 
   useEffect(() => {
-    // 主会话只由用户展开；子 Agent 观察端展开正在执行的步骤。
+    // 主会话只由用户展开；子任务观察端展开正在执行的步骤。
     setOpened(autoOpened);
   }, [autoOpened]);
 
@@ -135,17 +135,17 @@ export function StepDisclosure({
       </Group>
       <Collapse expanded={opened}>
         {opened ? (
-          <StepContent step={step} sessionId={sessionId} onObserveSubagent={onObserveSubagent} />
+          <StepContent step={step} sessionId={sessionId} onObserveSubtask={onObserveSubtask} />
         ) : null}
       </Collapse>
     </div>
   );
 }
 
-function StepContent({ step, sessionId, onObserveSubagent }: {
+function StepContent({ step, sessionId, onObserveSubtask }: {
   step: VisibleStep;
   sessionId?: string;
-  onObserveSubagent?: (commandId: string) => void;
+  onObserveSubtask?: (commandId: string) => void;
 }) {
   return <Stack className="step-content" gap="xs">
     {step.thinking === null ? null : <ThinkingBlock streaming={step.thinkingPending} text={step.thinking} />}
@@ -162,8 +162,8 @@ function StepContent({ step, sessionId, onObserveSubagent }: {
         ))}
       </Group>
     )}
-    {step.tools.map((tool) => isSubagentTool(tool.name)
-      ? <SubagentCallCard key={tool.commandId} tool={tool} onObserve={onObserveSubagent} />
+    {step.tools.map((tool) => isSubtaskTool(tool.name)
+      ? <SubtaskCallCard key={tool.commandId} tool={tool} onObserve={onObserveSubtask} />
       : <ToolCard key={tool.commandId} tool={tool} />)}
   </Stack>;
 }

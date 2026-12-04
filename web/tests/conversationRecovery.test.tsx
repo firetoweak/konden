@@ -37,7 +37,7 @@ it("逐项裁决多个提案，慢请求不禁用其他项，迟到响应不恢�
     compact_count: 0, compact_phase: null, waiting_until: null, work_plan: null, work_plan_updates: [], context_input_tokens: null,
     deleted: false, agent_name: null,
     session: { status: "waiting", waiting_for: ["external_fact"], should_wake: false,
-      has_open_subagents: false, control_approvals: [first, second], control_message: null, last_error: null },
+      has_open_subtasks: false, control_approvals: [first, second], control_message: null, last_error: null },
     items: [],
   };
   let release: (() => void) | undefined;
@@ -115,7 +115,7 @@ it("recovers a model failure from the conversation after refresh and retries wit
     deleted: false, agent_name: null,
     session: {
       status: "runnable", waiting_for: [],
-      should_wake: true, has_open_subagents: false, control_approvals: [], control_message: null,
+      should_wake: true, has_open_subtasks: false, control_approvals: [], control_message: null,
  last_error: "供应商暂时不可用，请稍后再试。",
     },
     items: [{ kind: "user", message_id: "user", text: "原始请求", occurred_at: "2026-10-12T00:00:00Z", images: [], files: [] }],
@@ -175,7 +175,7 @@ it("关闭操作结果只影响当前提示，同文案的新结果仍可关闭"
     deleted: false, agent_name: null,
     session: {
       status: "waiting", waiting_for: ["external_fact"],
-      should_wake: false, has_open_subagents: false, control_approvals: [], control_message: message,
+      should_wake: false, has_open_subtasks: false, control_approvals: [], control_message: message,
  last_error: null,
     },
     items: [{ kind: "user", message_id: "user", text: "安装 Skill", occurred_at: "2026-10-12T00:00:00Z", images: [], files: [] }],

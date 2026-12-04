@@ -207,8 +207,8 @@ class AgentProjects:
             linked = self._require(agent, name)
             if await self.host.has_active_children(session_id, linked.workspace_id):
                 raise ProjectLinkRefused(
-                    "CHILDREN_ACTIVE", "还有共享工作区的子 Agent 没有回收。",
-                    hint="先用 reclaim 回收子 Agent，再解除项目。")
+                    "CHILDREN_ACTIVE", "还有共享工作区的子任务没有回收。",
+                    hint="先用 stop_subtask 回收子任务，再解除项目。")
             project = self.host.workspaces.get(linked.workspace_id)
             pending = self._pending(session_id)
             if pending.exists():

@@ -3,9 +3,9 @@ import type { TraceEntry } from "../../api/traceContracts";
 export type Range = [number, number];
 export type Mark = { entry: TraceEntry; anchor: number; plot: Range };
 export const minimumView = 0.25;
-export const lanes = ["输入", "模型", "工具", "Compact", "Subagent"];
-export const lane: Record<TraceEntry["kind"], number> = { input: 0, user: 0, model: 1, tool: 2, catalog: 2, compact: 3, subagent: 4 };
-const widths: Record<TraceEntry["kind"], number> = { input: 1.25, user: 1.25, model: 3.2, tool: 1, catalog: 0.9, compact: 1.8, subagent: 1 };
+export const lanes = ["输入", "模型", "工具", "Compact", "子任务"];
+export const lane: Record<TraceEntry["kind"], number> = { input: 0, user: 0, model: 1, tool: 2, catalog: 2, compact: 3, subtask: 4 };
+const widths: Record<TraceEntry["kind"], number> = { input: 1.25, user: 1.25, model: 3.2, tool: 1, catalog: 0.9, compact: 1.8, subtask: 1 };
 
 export const span = ([start, end]: Range) => end - start;
 export const overlaps = ([start, end]: Range, range: Range) => start <= range[1] && end >= range[0];

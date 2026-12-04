@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.supervisor import HostSupervisor, Worker
-from konden.assistant.subagent.subagent import (
+from konden.assistant.subtasks import (
     DELEGATE,
     DelegateIntent,
     child_session_id,
@@ -65,12 +65,12 @@ class HostStopChildrenTest(unittest.IsolatedAsyncioTestCase):
         attempted = []
         failure = OSError("child teardown failed")
 
-        async def reclaim(child, _arguments):
+        async def stop_subtask(child, _arguments):
             attempted.append(child)
             if child == "child-1":
                 raise failure
 
-        host._request_child_reclaim = reclaim
+        host._request_child_reclaim = stop_subtask
         with self.assertRaises(OSError) as caught:
             await host.cancel_turn("parent")
         self.assertIs(caught.exception, failure)
@@ -218,7 +218,7 @@ class QuiescentDespiteUnreportedChildTest(unittest.IsolatedAsyncioTestCase):
             try:
                 await store.create("parent", workspace_id=workspace.workspace_id)
 
-                async def delegate(_context, _arguments):
+                async def start_subtask(_context, _arguments):
                     return "派出"
 
                 runtime = AgentRuntime(
@@ -228,7 +228,7 @@ class QuiescentDespiteUnreportedChildTest(unittest.IsolatedAsyncioTestCase):
                             InvokeTool(DELEGATE, (("task", "调查问题"), ("handoff", "继续已授权的任务，保留原约束。"))),
                         )),
                     )),
-                    {DELEGATE: ToolBinding(delegate)},
+                    {DELEGATE: ToolBinding(start_subtask)},
                 )
                 await runtime.receive_user_message("parent", "调查", delivery_id="user")
                 advance = await runtime.advance("parent")
@@ -245,7 +245,7 @@ class QuiescentDespiteUnreportedChildTest(unittest.IsolatedAsyncioTestCase):
                     peer=object(),
                 )
                 worker.idle_revision = 1
-                worker.idle_has_open_subagents = True
+                worker.idle_has_open_subtasks = True
                 host.workers["parent"] = worker
                 host.view = AsyncMock(return_value="quiet")
 

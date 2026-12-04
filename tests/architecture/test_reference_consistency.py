@@ -97,7 +97,7 @@ class ReferenceConsistencyTest(unittest.TestCase):
 
     def test_map_notation_preserves_each_documented_method_and_path(self):
         text = """## Driving it with the browser
-`POST .../control` and `GET /api/sessions/<父 id>/subagents/<delegate command id>`
+`POST .../control` and `GET /api/sessions/<父 id>/subtasks/<start_subtask command id>`
 GET/PUT `/api/shared-memory`
 `curl -X POST .../inputs`
 ## Gotchas
@@ -105,7 +105,7 @@ GET/PUT `/api/shared-memory`
 """
         self.assertEqual(list(map_route_references(text, "map.md")), [
             ("map.md:2", "POST", "/api/sessions/{id}/control"),
-            ("map.md:2", "GET", "/api/sessions/<父 id>/subagents/<delegate command id>"),
+            ("map.md:2", "GET", "/api/sessions/<父 id>/subtasks/<start_subtask command id>"),
             ("map.md:3", "GET", "/api/shared-memory"),
             ("map.md:3", "PUT", "/api/shared-memory"),
             ("map.md:4", "POST", "/api/sessions/{id}/inputs"),

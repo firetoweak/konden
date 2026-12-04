@@ -24,7 +24,7 @@ function step(key: string, text: string, files: VisibleStep["files"] = []): Visi
   };
 }
 
-it("带附件的消息单独成气泡，子 Agent 执行步骤里也能下载", async () => {
+it("带附件的消息单独成气泡，子任务执行步骤里也能下载", async () => {
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   const turns = timelineTurns([
     { ...step("send", ""), text: null, tools: [{

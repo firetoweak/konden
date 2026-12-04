@@ -8,7 +8,7 @@ from konden.assistant.agents import AgentCreated, ProjectLinked, fact_arguments
 from konden.assistant.host.external_execution import subtask_worktree
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.supervisor import HostSupervisor
-from konden.assistant.subagent.subagent import (
+from konden.assistant.subtasks import (
     FINISH_REQUESTED,
     REPLY_FACT,
     DelegateIntent,
@@ -52,7 +52,7 @@ async def setup(tmp_path):
         environment.setenv("GIT_CONFIG_KEY_0", "core.hooksPath")
         environment.delenv("GIT_CONFIG_VALUE_0", raising=False)
         path, branch = await subtask_worktree(bot_tree, child, host.agent_worktrees.git)
-    await host.child_fact(child, "subagent.worktree", workspace.workspace_id, {
+    await host.child_fact(child, "subtask.worktree", workspace.workspace_id, {
         "workspace_id": workspace.workspace_id, "name": workspace.name, "worktree": str(path), "branch": branch})
     async def deliver(operation, session_id, arguments):
         assert operation == "fact"

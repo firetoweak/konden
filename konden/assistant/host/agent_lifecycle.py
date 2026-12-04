@@ -6,7 +6,7 @@ import asyncio
 from konden.assistant.agents import AgentDeleted, fact_arguments
 from konden.assistant.host.agent_roster import AgentNotFound
 from konden.assistant.host.spawn import terminate_worker
-from konden.assistant.subagent.subagent import project_delegate_intents
+from konden.assistant.subtasks import project_delegate_intents
 from konden.runtime import AgentRuntime, SqliteJournal
 
 

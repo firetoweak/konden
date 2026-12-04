@@ -128,7 +128,7 @@ class AgentMessagesTest(unittest.IsolatedAsyncioTestCase):
                                {"recipient": "Lin", "text": "different"})
 
     async def test_child_sends_as_bot_and_replies_return_to_the_original_line_after_restart(self):
-        from konden.assistant.subagent.subagent import (
+        from konden.assistant.subtasks import (
             DelegateIntent,
             task_fact_arguments,
         )

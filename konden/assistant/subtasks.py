@@ -1,4 +1,4 @@
-"""SubAgent 委派、父子交流与回收。
+"""Subtask 委派、父子交流与回收。
 
 子 Session 是普通独立 Session：同一套 create / advance / recover，自己的
 Journal 与判定。父子关系只存在于 Assistant 侧，用因果事实表达，Runtime 不
@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from konden.assistant.context.prompt import SUBTASK_PROMPT as SUBAGENT_PROMPT
+from konden.assistant.context.prompt import SUBTASK_PROMPT
 from konden.assistant.delivery import (
     DELIVER_TOOL_NAME,
     DeliverySink,
@@ -40,22 +40,22 @@ from konden.runtime.dispatcher import AttemptContext
 from konden.runtime.events import DeliveryIdentity, EventDraft, UserMessageReceived
 from konden.runtime.journal.api import Journal
 
-DELEGATE = "delegate"
-RECLAIM = "reclaim"
-INSTRUCT = "instruct_subagent"
-LIST_SUBAGENTS = "list_subagents"
+DELEGATE = "start_subtask"
+RECLAIM = "stop_subtask"
+INSTRUCT = "instruct_subtask"
+LIST_SUBTASKS = "list_subtasks"
 FINISH = "finish_subtask"
 
-TASK_FACT = "subagent.task"
-INSTRUCTION_FACT = "subagent.instruction"
-REPLY_FACT = "subagent.reply"
-CLOSED_FACT = "subagent.closed"
-RETURN_FACT = "subagent.return"
-FINISH_REQUESTED = "subagent.finish_requested"
-FINISH_PAUSE_REQUESTED = "subagent.finish_pause_requested"
-FINISH_BLOCKED = "subagent.finish_blocked"
+TASK_FACT = "subtask.task"
+INSTRUCTION_FACT = "subtask.instruction"
+REPLY_FACT = "subtask.reply"
+CLOSED_FACT = "subtask.closed"
+RETURN_FACT = "subtask.return"
+FINISH_REQUESTED = "subtask.finish_requested"
+FINISH_PAUSE_REQUESTED = "subtask.finish_pause_requested"
+FINISH_BLOCKED = "subtask.finish_blocked"
 
-FACT_SOURCE = "subagent"
+FACT_SOURCE = "subtask"
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,7 +70,7 @@ class DelegateIntent:
 
 
 @dataclass(frozen=True, slots=True)
-class SubAgentTask:
+class Subtask:
     """A task shares its parent's files and may choose a starting directory."""
     child_session_id: str
     parent_session_id: str
@@ -85,7 +85,7 @@ def child_session_id(parent_session_id: str, command_id: str) -> str:
     if type(parent_session_id) is not str or not parent_session_id:
         raise ValueError("parent Session id must be a non-empty str")
     if type(command_id) is not str or not command_id:
-        raise ValueError("delegate command id must be a non-empty str")
+        raise ValueError("start_subtask command id must be a non-empty str")
     return f"{parent_session_id}/sub-{command_id}"
 
 
@@ -113,42 +113,42 @@ def _task_from_parts(
     delivery_id: str,
     source: str,
     requests_decision: object,
-) -> SubAgentTask:
+) -> Subtask:
     """Parse self-written task identity; contract breaks raise, no field-set walls."""
 
     if source != FACT_SOURCE:
-        raise ValueError("subagent task source 无效")
+        raise ValueError("subtask task source 无效")
     if requests_decision is not True:
-        raise ValueError("subagent task 必须请求首次决策")
+        raise ValueError("subtask task 必须请求首次决策")
     task = data["task"]
     parent_session_id = data["parent_session_id"]
     command_id = data["delegate_command_id"]
     if type(task) is not str or not task:
-        raise ValueError("subagent 任务事实 task 无效")
+        raise ValueError("subtask 任务事实 task 无效")
     if type(parent_session_id) is not str or not parent_session_id:
-        raise ValueError("subagent 任务事实 parent_session_id 无效")
+        raise ValueError("subtask 任务事实 parent_session_id 无效")
     if type(command_id) is not str or not command_id:
-        raise ValueError("subagent 任务事实 delegate_command_id 无效")
+        raise ValueError("subtask 任务事实 delegate_command_id 无效")
     if child_id != child_session_id(parent_session_id, command_id):
-        raise ValueError("subagent task 的 child identity 与 delegate Command 不一致")
+        raise ValueError("subtask task 的 child identity 与 start_subtask Command 不一致")
     if delivery_id != f"{command_id}:task":
-        raise ValueError("subagent task delivery identity 无效")
+        raise ValueError("subtask task delivery identity 无效")
     cwd = data["cwd"]
     if cwd is not None and (type(cwd) is not str or not cwd.strip()):
         raise ValueError("cwd 必须是非空 string|null")
     handoff, parent_upto = data["handoff"], data["parent_upto"]
     if type(handoff) is not str or type(parent_upto) is not int or parent_upto < 0:
-        raise ValueError("subagent handoff/source 无效")
-    return SubAgentTask(child_id, parent_session_id, command_id, task, cwd, handoff, parent_upto)
+        raise ValueError("subtask handoff/source 无效")
+    return Subtask(child_id, parent_session_id, command_id, task, cwd, handoff, parent_upto)
 
 
 
 def task_from_arguments(
     child_id: str,
     arguments: Mapping[str, object],
-) -> SubAgentTask:
+) -> Subtask:
     if arguments["fact_type"] != TASK_FACT:
-        raise ValueError("subagent task fact_type 无效")
+        raise ValueError("subtask task fact_type 无效")
     return _task_from_parts(
         child_id,
         arguments["data"],
@@ -207,12 +207,12 @@ def reply_arguments(child_id: str, command_id: str, text: str, *, finished: bool
 
 
 def instructed_result(child_id: str) -> dict[str, object]:
-    return {"ok": True, "code": "SUBAGENT_INSTRUCTED", "data": {"child_session_id": child_id}}
+    return {"ok": True, "code": "SUBTASK_INSTRUCTED", "data": {"child_session_id": child_id}}
 
 
 def child_finished_result(child_id: str) -> dict[str, object]:
     return {"ok": False, "code": "CHILD_FINISHED", "data": {"child_session_id": child_id},
-            "error": "子 Agent 的协作已结束，不能追加指令。需要时重新 delegate。"}
+            "error": "子任务的协作已结束，不能追加指令。需要时重新 start_subtask。"}
 
 
 def _return_event(events: Sequence[Event]) -> Event | None:
@@ -270,7 +270,7 @@ async def persist_return(
     session_id: str,
     data: Mapping[str, object],
 ) -> Event:
-    """Write subagent.return once. The first durable fact wins."""
+    """Write subtask.return once. The first durable fact wins."""
 
     existing = _return_event(await journal.snapshot(session_id))
     if existing is not None:
@@ -331,7 +331,7 @@ async def record_interrupted_return(journal: Journal, session_id: str) -> None:
         session_id,
         return_data(
             session_id,
-            failure="子 Agent 执行中断，存在未取得结果的操作。需要时重新 delegate。",
+            failure="子任务执行中断，存在未取得结果的操作。需要时重新 start_subtask。",
         ),
     )
 
@@ -376,7 +376,7 @@ CHILD_BUILTIN_TOOL_NAMES = frozenset(
         FINISH,
     }
 )
-"""A Bot's working line shares memory and colleagues, but cannot delegate or push to the user."""
+"""A Bot's working line shares memory and colleagues, but cannot start_subtask or push to the user."""
 
 DELEGATE_SCHEMA: dict[str, object] = {
     "type": "function",
@@ -387,7 +387,7 @@ DELEGATE_SCHEMA: dict[str, object] = {
             "它从你提供的 handoff 接续，沿用当前身份与记忆，能联系同事、读写文件、运行命令、派外部 Agent；"
             "在已挂载项目上派单时，它使用自己的分支和工作树，不会覆盖其他工作线。"
             "调用立即返回 child_session_id。子任务做完会交回结果并自行结束；中途的进展或问题也会送回给你。"
-            "用 instruct_subagent 追加要求，用 list_subagents 查看状态；只有要提前取消时才用 reclaim。"
+            "用 instruct_subtask 追加要求，用 list_subtasks 查看状态；只有要提前取消时才用 stop_subtask。"
         ),
         "parameters": {
             "type": "object",
@@ -416,19 +416,19 @@ INSTRUCT_SCHEMA: dict[str, object] = {
     "function": {
         "name": INSTRUCT,
         "description": (
-            "给自己委派、尚未结束的子 Agent 追加指令、询问进展或调整方向。"
+            "给自己委派、尚未结束的子任务追加指令、询问进展或调整方向。"
             "打断它当前的思考，保留历史与工作目录，按新指令继续；已发生的改动不会回退，"
             "尚未返回的工具先收尾。返回接纳结果，不等待答复。"
-            "子普通回复会送给你，回复或等待消息不结束协作，由你判断继续还是用 reclaim 结束。"
-            "协作已经结束的子 Agent 不能继续，需要时重新 delegate。"
+            "子任务的进展会送回主线，做完后会自行交回结果。"
+            "协作已经结束的子任务不能继续，需要时重新 start_subtask。"
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "child_session_id": {"type": "string", "minLength": 1,
-                                     "description": "先前 delegate 返回的 child_session_id。"},
+                                     "description": "先前 start_subtask 返回的 child_session_id。"},
                 "text": {"type": "string", "minLength": 1,
-                         "description": "完整的新指令与所需背景；子 Agent 看不到你的当前对话。"},
+                         "description": "写明新增要求，并补充分出之后才出现的背景。"},
             },
             "required": ["child_session_id", "text"],
             "additionalProperties": False,
@@ -442,9 +442,9 @@ RECLAIM_SCHEMA: dict[str, object] = {
     "function": {
         "name": RECLAIM,
         "description": (
-            "结束自己与一个子 Agent 的协作。验收完成、不再需要或任务取消时使用。"
-            "停止子执行及其前后台命令，关闭它持有的连接；成功才表示回收完成，历史与文件改动保留。结束后需要重新 delegate。"
-            "重复结束同一个子 Agent 没有效果。"
+            "结束自己与一个子任务的协作。需要提前取消时使用。"
+            "停止子执行及其前后台命令，关闭它持有的连接；成功才表示回收完成，历史与文件改动保留。结束后需要重新 start_subtask。"
+            "重复结束同一个子任务没有效果。"
         ),
         "parameters": {
             "type": "object",
@@ -452,7 +452,7 @@ RECLAIM_SCHEMA: dict[str, object] = {
                 "child_session_id": {
                     "type": "string",
                     "description": (
-                        "要收回的子 Agent，来自先前 delegate 返回的 child_session_id。"
+                        "要收回的子任务，来自先前 start_subtask 返回的 child_session_id。"
                     ),
                 },
                 "reason": {
@@ -489,11 +489,11 @@ FINISH_SCHEMA: dict[str, object] = {
 }
 
 
-LIST_SUBAGENTS_SCHEMA: dict[str, object] = {
+LIST_SUBTASKS_SCHEMA: dict[str, object] = {
     "type": "function",
     "function": {
-        "name": LIST_SUBAGENTS,
-        "description": "查看自己委派的子 Agent 及其当前状态：creating（创建中）、running（正在执行）、waiting（等待消息）、closed（协作结束）、failed（执行失败）。状态不代表任务完成程度；需要进展时直接用 instruct_subagent 询问。",
+        "name": LIST_SUBTASKS,
+        "description": "查看自己委派的子任务及其当前状态：creating（创建中）、running（正在执行）、waiting（等待消息）、closed（协作结束）、failed（执行失败）。状态不代表任务完成程度；需要进展时直接用 instruct_subtask 询问。",
         "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
     },
 }
@@ -502,7 +502,7 @@ LIST_SUBAGENTS_SCHEMA: dict[str, object] = {
 def project_delegate_intents(
     events: Sequence[Event],
 ) -> tuple[DelegateIntent, ...]:
-    """从父 Step 已提交的 delegate Command 派生全部 child identity。"""
+    """从父 Step 已提交的 start_subtask Command 派生全部 child identity。"""
 
     intents: list[DelegateIntent] = []
     for event in events:
@@ -532,13 +532,13 @@ def project_delegate_intents(
 
 
 def project_delegations(events: Sequence[Event]) -> tuple[str, ...]:
-    """父 Session 已提交的有效 delegate Command 所确定的 child ids。"""
+    """父 Session 已提交的有效 start_subtask Command 所确定的 child ids。"""
 
     return tuple(intent.child_session_id for intent in project_delegate_intents(events))
 
 
 def project_failed_delegations(events: Sequence[Event]) -> frozenset[str]:
-    """已经得到确定失败 Outcome 的 delegate；unknown 不在这里。"""
+    """已经得到确定失败 Outcome 的 start_subtask；unknown 不在这里。"""
 
     by_command = {
         intent.command_id: intent for intent in project_delegate_intents(events)
@@ -557,20 +557,20 @@ def project_failed_delegations(events: Sequence[Event]) -> frozenset[str]:
             continue
         value = payload.outcome.value
         if not isinstance(value, Mapping) or type(value.get("ok")) is not bool:
-            raise ValueError("delegate outcome 必须是带 ok 的 object")
+            raise ValueError("start_subtask outcome 必须是带 ok 的 object")
         if value["ok"] is False:
             if type(value["code"]) is not str or not value["code"]:
-                raise ValueError("delegate failure outcome code 无效")
+                raise ValueError("start_subtask failure outcome code 无效")
             if type(value["error"]) is not str or not value["error"]:
-                raise ValueError("delegate failure outcome error 无效")
+                raise ValueError("start_subtask failure outcome error 无效")
             failed.add(intent.child_session_id)
             continue
         if value["code"] != "DELEGATED":
-            raise ValueError("delegate success outcome code 无效")
+            raise ValueError("start_subtask success outcome code 无效")
     return frozenset(failed)
 
 
-def project_task(events: Sequence[Event]) -> SubAgentTask | None:
+def project_task(events: Sequence[Event]) -> Subtask | None:
     """从子 Journal 读取唯一的委派身份（与 task_from_arguments 共用解析）。"""
 
     tasks = [
@@ -582,11 +582,11 @@ def project_task(events: Sequence[Event]) -> SubAgentTask | None:
     if not tasks:
         return None
     if len(tasks) != 1:
-        raise ValueError("subagent Journal 必须只有一条 task 事实")
+        raise ValueError("subtask Journal 必须只有一条 task 事实")
     event = tasks[0]
     delivery = event.delivery
     if delivery is None:
-        raise ValueError("subagent task delivery identity 无效")
+        raise ValueError("subtask task delivery identity 无效")
     return _task_from_parts(
         event.session_id,
         event.payload.data,
@@ -662,12 +662,12 @@ def project_reclaimed(events: Sequence[Event]) -> frozenset[str]:
             continue
         data = payload.data
         if not isinstance(data, Mapping):
-            raise ValueError("subagent 回收事实 data 无效")
+            raise ValueError("subtask 回收事实 data 无效")
         reclaimed.add(data["child_session_id"])
     return frozenset(reclaimed)
 
 
-class SubAgentHost:
+class SubtaskTools:
     """委派、父子交流、回收，以及子 Session 的策略边界。"""
 
     def __init__(self) -> None:
@@ -680,7 +680,7 @@ class SubAgentHost:
         self._runtime = runtime
         self._transport = transport
 
-    def is_subagent(self, session_id: str) -> bool:
+    def is_subtask(self, session_id: str) -> bool:
         return session_id in self._parents
 
     def has_returned(self, session_id: str) -> bool:
@@ -689,31 +689,33 @@ class SubAgentHost:
     def tool_names(self, session_id: str) -> frozenset[str] | None:
         """本 Session 允许出现的工具名；None 表示不设限。"""
 
-        if not self.is_subagent(session_id):
+        if not self.is_subtask(session_id):
             return None
         return CHILD_BUILTIN_TOOL_NAMES
 
     def system_prompt(self, session_id: str) -> str | None:
-        if not self.is_subagent(session_id):
+        if not self.is_subtask(session_id):
             return None
-        return SUBAGENT_PROMPT
+        return SUBTASK_PROMPT
 
-    def schemas(self, session_id: str) -> list[dict[str, object]]:
-        if self.is_subagent(session_id):
+    def schemas(self, session_id: str, events: Sequence[Event]) -> list[dict[str, object]]:
+        if self.is_subtask(session_id):
             return [FINISH_SCHEMA]
-        return [DELEGATE_SCHEMA, INSTRUCT_SCHEMA, LIST_SUBAGENTS_SCHEMA, RECLAIM_SCHEMA]
+        if project_pending(events):
+            return [DELEGATE_SCHEMA, INSTRUCT_SCHEMA, LIST_SUBTASKS_SCHEMA, RECLAIM_SCHEMA]
+        return [DELEGATE_SCHEMA]
 
     def bindings(self) -> dict[str, ToolBinding]:
         return {
             DELEGATE: ToolBinding(self._delegate, decision_on_outcome=False),
             INSTRUCT: ToolBinding(self._instruct_command),
             RECLAIM: ToolBinding(self._reclaim_command),
-            LIST_SUBAGENTS: ToolBinding(self._list_subagents),
+            LIST_SUBTASKS: ToolBinding(self._list_subtasks),
             FINISH: ToolBinding(self._finish_command),
         }
 
     async def _finish_command(self, context: AttemptContext, arguments: Mapping[str, object]):
-        if not self.is_subagent(context.session_id):
+        if not self.is_subtask(context.session_id):
             return {"ok": False, "code": "NOT_A_SUBTASK", "error": "只有子任务可以交回结果。"}
         result = arguments.get("result")
         if set(arguments) != {"result"} or type(result) is not str or not result.strip():
@@ -723,7 +725,7 @@ class SubAgentHost:
         })
 
     async def note_returned(self, session_id: str) -> bool:
-        """A child with subagent.return has no more work. Do not wake it."""
+        """A child with subtask.return has no more work. Do not wake it."""
 
         if session_id in self._returned:
             return True
@@ -735,14 +737,14 @@ class SubAgentHost:
     def delivery_binding(self, sink: DeliverySink, observation_sink=None, preview=None):
         """A child's ordinary speech is a durable message to its parent."""
         async def routed(session_id, output_id, text):
-            target = observation_sink if self.is_subagent(session_id) else sink
+            target = observation_sink if self.is_subtask(session_id) else sink
             if target is not None:
                 await emit_delivery(target, session_id, output_id, text)
 
         binding = deliver_binding(routed, preview)[DELIVER_TOOL_NAME]
 
         async def handler(context, arguments):
-            if self.is_subagent(context.session_id):
+            if self.is_subtask(context.session_id):
                 await self.send_reply(context, arguments["text"])
             return await binding.handler(context, arguments)
 
@@ -753,10 +755,10 @@ class SubAgentHost:
             "command_id": context.command_id, "text": text,
         })
 
-    async def _list_subagents(self, context, arguments):
+    async def _list_subtasks(self, context, arguments):
         if arguments:
             return {"ok": False, "code": "INVALID_ARGUMENT", "error": "此工具不接受参数。"}
-        return await self._transport("list_subagents", context.session_id, {})
+        return await self._transport("list_subtasks", context.session_id, {})
 
     async def rehydrate(self, session_id: str) -> tuple[str, ...]:
         """重启后认回父子关系，并唤醒还没回收的子 Session。
@@ -884,12 +886,12 @@ class SubAgentHost:
         context: AttemptContext,
         arguments: Mapping[str, object],
     ) -> dict[str, object]:
-        if self.is_subagent(context.session_id):
+        if self.is_subtask(context.session_id):
             return {
                 "ok": False,
                 "code": "RECLAIM_NOT_ALLOWED",
                 "data": {"session_id": context.session_id},
-                "error": "子 Agent 不能收回其他子 Agent",
+                "error": "子任务不能收回其他子任务",
             }
         child_session_id = arguments.get("child_session_id")
         if type(child_session_id) is not str or not child_session_id.strip():
@@ -918,7 +920,7 @@ class SubAgentHost:
                 "ok": False,
                 "code": "UNKNOWN_CHILD",
                 "data": {"child_session_id": child_session_id},
-                "error": "不是当前会话委派的子 Agent",
+                "error": "不是当前会话委派的子任务",
             }
         if child_session_id in project_reclaimed(events):
             return {
@@ -944,8 +946,8 @@ class SubAgentHost:
         }
 
     async def _instruct_command(self, context: AttemptContext, arguments: Mapping[str, object]):
-        if self.is_subagent(context.session_id):
-            return {"ok": False, "code": "INSTRUCT_NOT_ALLOWED", "error": "子 Agent 不能指挥其他子 Agent。"}
+        if self.is_subtask(context.session_id):
+            return {"ok": False, "code": "INSTRUCT_NOT_ALLOWED", "error": "子任务不能指挥其他子任务。"}
         child_id = arguments.get("child_session_id")
         text = arguments.get("text")
         if (set(arguments) != {"child_session_id", "text"}
@@ -955,7 +957,7 @@ class SubAgentHost:
         child_id, text = child_id.strip(), text.strip()
         events = await self._require_runtime().snapshot(context.session_id)
         if child_id not in project_delegations(events) or child_id in project_failed_delegations(events):
-            return {"ok": False, "code": "UNKNOWN_CHILD", "error": "不是当前会话委派的子 Agent。"}
+            return {"ok": False, "code": "UNKNOWN_CHILD", "error": "不是当前会话委派的子任务。"}
         return await self._transport("instruct_child", child_id, {
             "parent_session_id": context.session_id, "command_id": context.command_id, "text": text,
         })
@@ -968,7 +970,7 @@ class SubAgentHost:
             name = command.command.effect.name
             if command.phase is not CommandPhase.UNKNOWN:
                 continue
-            if name != INSTRUCT and not (name == DELIVER_TOOL_NAME and self.is_subagent(session_id)):
+            if name != INSTRUCT and not (name == DELIVER_TOOL_NAME and self.is_subtask(session_id)):
                 continue
             attempt = command.attempts[-1]
             context = AttemptContext(session_id, command.command.command_id, attempt.attempt_id, len(command.attempts))
@@ -996,12 +998,12 @@ class SubAgentHost:
                 "data": {"task": task},
                 "error": "task 必须是非空字符串",
             }
-        if self.is_subagent(context.session_id):
+        if self.is_subtask(context.session_id):
             return {
                 "ok": False,
                 "code": "DELEGATION_NOT_ALLOWED",
                 "data": {"session_id": context.session_id},
-                "error": "子 Agent 不能再委派",
+                "error": "子任务不能再委派",
             }
         cwd = arguments.get("cwd")
         if cwd is not None and (type(cwd) is not str or not cwd.strip()):
@@ -1018,5 +1020,5 @@ class SubAgentHost:
 
     def _require_runtime(self) -> AgentRuntime:
         if self._runtime is None:
-            raise RuntimeError("SubAgentHost 尚未绑定 Runtime")
+            raise RuntimeError("SubtaskTools 尚未绑定 Runtime")
         return self._runtime

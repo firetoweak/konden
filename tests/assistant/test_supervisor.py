@@ -14,7 +14,7 @@ import pytest
 
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.supervisor import HostSupervisor
-from konden.assistant.subagent.subagent import (
+from konden.assistant.subtasks import (
     DelegateIntent,
     project_delegations,
     project_reclaimed,
@@ -30,7 +30,7 @@ from tests.fixtures.session_worker import (
     failing_request_config,
     failing_startup_config,
     interrupted_read_config,
-    is_subagent_request,
+    is_subtask_request,
 )
 
 pytestmark = pytest.mark.process
@@ -271,13 +271,13 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
                 event_id="task-event",
                 session_id=CHILD,
                 payload=DomainFactCommitted(
-                    "subagent.task",
+                    "subtask.task",
                     child_task("read")["data"],
                     requests_decision=True,
                 ),
                 occurred_at=datetime.now(UTC),
                 delivery=DeliveryIdentity(
-                    "subagent",
+                    "subtask",
                     f"{MANUAL_CHILD_COMMAND}:task",
                 ),
             )
@@ -296,7 +296,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
             e.payload
             for e in events
             if isinstance(e.payload, DomainFactCommitted)
-            and e.payload.fact_type == "subagent.closed"
+            and e.payload.fact_type == "subtask.closed"
         ]
         self.assertEqual(len(reports), 1)
         self.assertIn(message, reports[0].data["failure"])
@@ -529,7 +529,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         class StreamingChildLlm(ProcessLlm):
             async def chat(client, messages, model, *, tools=None,
                            on_content_delta=None, on_reasoning_delta=None, session_id=None):
-                if not is_subagent_request(tools):
+                if not is_subtask_request(tools):
                     return await super().chat(
                         messages, model, tools=tools,
                         on_content_delta=on_content_delta,
@@ -543,7 +543,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
                 )
 
         self.host.llm = StreamingChildLlm(self.root)
-        self.host.subagent_output_sink = lambda *values: observed.append(values)
+        self.host.subtask_output_sink = lambda *values: observed.append(values)
         self.host.thinking_sink = lambda *values: thoughts.append(values)
         await self.host.store.create(PARENT, workspace_id=self.workspace.workspace_id)
         await self.persist_child()
@@ -611,11 +611,11 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(events[-1].payload, DecisionCancelled)
 
     async def test_cancel_parent_reclaims_all_children_and_later_input_can_continue(self):
-        from konden.assistant.subagent.subagent import project_pending, project_returned
+        from konden.assistant.subtasks import project_pending, project_returned
 
         await self.host.store.create(PARENT, workspace_id=self.workspace.workspace_id)
         await self.host.select("web", PARENT)
-        await self.host.accept_input(PARENT, "DELEGATE_CHILDREN", delivery_id="delegate")
+        await self.host.accept_input(PARENT, "DELEGATE_CHILDREN", delivery_id="start_subtask")
         await until(lambda: len(list(self.root.glob("blocked-*"))) == 2)
         before = await SqliteJournal(self.store.require(PARENT)).snapshot(PARENT)
         children = project_pending(before)
@@ -623,14 +623,14 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
 
         view = await self.host.cancel_turn(PARENT)
 
-        self.assertFalse(view.has_open_subagents)
+        self.assertFalse(view.has_open_subtasks)
         self.assertEqual(self.host.activity(PARENT), "idle")
         for child in children:
             self.assertNotIn(child, self.host.workers)
             child_events = await SqliteJournal(self.store.require(child)).snapshot(child)
             self.assertTrue(project_returned(child_events))
             self.assertEqual(child_events[-1].payload.data["reason"], "用户中断父会话")
-        # Viewing/resuming a stopped parent must not turn reclaim into new work.
+        # Viewing/resuming a stopped parent must not turn stop_subtask into new work.
         stopped_outputs = list(self.output)
         await self.host.resume(PARENT)
         await self.host.wait_quiescent(PARENT)
@@ -685,7 +685,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.host.failures.empty())
 
     async def test_interrupt_input_preserves_children_for_parent_to_reclaim_selectively(self):
-        from konden.assistant.subagent.subagent import project_pending, project_returned
+        from konden.assistant.subtasks import project_pending, project_returned
         from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
 
         deciding, release = asyncio.Event(), asyncio.Event()
@@ -695,14 +695,14 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
             reclaimed = False
 
             async def chat(client, messages, model, **kwargs):
-                if client.target is None or is_subagent_request(kwargs["tools"]):
+                if client.target is None or is_subtask_request(kwargs["tools"]):
                     return await super().chat(messages, model, **kwargs)
                 deciding.set()
                 await release.wait()
                 if not client.reclaimed:
                     client.reclaimed = True
                     response = LLMResponse(calls=(ToolCall(
-                        "reclaim-selected", "reclaim",
+                        "stop_subtask-selected", "stop_subtask",
                         json.dumps({"child_session_id": client.target, "reason": "新要求不再需要"}),
                     ),))
                 else:
@@ -712,7 +712,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         self.host.llm = client = SelectiveLlm(self.root)
         await self.host.store.create(PARENT, workspace_id=self.workspace.workspace_id)
         await self.host.select("web", PARENT)
-        await self.host.accept_input(PARENT, "DELEGATE_CHILDREN", delivery_id="delegate")
+        await self.host.accept_input(PARENT, "DELEGATE_CHILDREN", delivery_id="start_subtask")
         await until(lambda: len(list(self.root.glob("blocked-*"))) == 2)
         await until(lambda: self.host.workers[PARENT].idle_revision is not None)
         before = await SqliteJournal(self.store.require(PARENT)).snapshot(PARENT)
@@ -749,7 +749,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.host.failures.empty())
 
     async def test_parent_instruction_redirects_child_once_even_after_parent_crash(self):
-        from konden.assistant.subagent.subagent import (
+        from konden.assistant.subtasks import (
             INSTRUCT,
             INSTRUCTION_FACT,
             project_pending,
@@ -760,7 +760,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
 
         old_started, old_cancelled, redirected, release, accepted = (asyncio.Event() for _ in range(5))
         observed = []
-        self.host.subagent_output_sink = lambda sid, _out, text: observed.append((sid, text))
+        self.host.subtask_output_sink = lambda sid, _out, text: observed.append((sid, text))
 
         class InstructionLlm(ProcessLlm):
             target = None
@@ -770,7 +770,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
             child_messages = None
 
             async def chat(client, messages, model, **kwargs):
-                if is_subagent_request(kwargs["tools"]):
+                if is_subtask_request(kwargs["tools"]):
                     if INSTRUCTION_FACT not in json.dumps(messages):
                         old_started.set()
                         try:
@@ -783,7 +783,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
                     await release.wait()
                     response = LLMResponse(content="NEW_DIRECTION_DONE")
                 elif client.target is None:
-                    response = LLMResponse(calls=(ToolCall("delegate-one", "delegate", '{"task":"旧调查方向","handoff":"只读调查，保留现有要求。"}'),))
+                    response = LLMResponse(calls=(ToolCall("start_subtask-one", "start_subtask", '{"task":"旧调查方向","handoff":"只读调查，保留现有要求。"}'),))
                 elif client.phase not in client.sent:
                     client.sent.add(client.phase)
                     response = LLMResponse(calls=(ToolCall(f"instruct-{client.phase}", INSTRUCT, json.dumps({
@@ -796,12 +796,12 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         self.host.llm = client = InstructionLlm(self.root)
         await self.host.store.create(PARENT, workspace_id=self.workspace.workspace_id)
         await self.host.select("web", PARENT)
-        await self.host.accept_input(PARENT, "开始调查", delivery_id="delegate")
+        await self.host.accept_input(PARENT, "开始调查", delivery_id="start_subtask")
         await asyncio.wait_for(old_started.wait(), 30)
         events = await SqliteJournal(self.store.require(PARENT)).snapshot(PARENT)
         (client.target,) = project_pending(events)
         child_journal = SqliteJournal(self.store.require(client.target))
-        self.assertEqual((await self.host._list_subagents(PARENT))["data"]["subagents"][0]["status"], "running")
+        self.assertEqual((await self.host._list_subtasks(PARENT))["data"]["subtasks"][0]["status"], "running")
         child_before = await child_journal.snapshot(client.target)
         instruct = self.host._instruct_child
 
@@ -844,9 +844,9 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         await until(lambda: client.target not in self.host.workers)
         child_events = await child_journal.snapshot(client.target)
         self.assertFalse(project_returned(child_events))
-        self.assertTrue((await self.host.view(PARENT)).has_open_subagents)
-        status = await self.host._list_subagents(PARENT)
-        self.assertEqual(status["data"]["subagents"][0]["status"], "waiting")
+        self.assertTrue((await self.host.view(PARENT)).has_open_subtasks)
+        status = await self.host._list_subtasks(PARENT)
+        self.assertEqual(status["data"]["subtasks"][0]["status"], "waiting")
         client.phase = "late"
         await self.host.accept_input(PARENT, "普通回复后继续调整", delivery_id="late")
         await until(lambda: client.new_calls == 2)
@@ -854,8 +854,8 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         await self.host._route("reclaim_child", client.target, {"parent_session_id": PARENT, "reason": "验收完成"})
         child_events = await child_journal.snapshot(client.target)
         self.assertTrue(project_returned(child_events))
-        self.assertFalse((await self.host.view(PARENT)).has_open_subagents)
-        self.assertEqual((await self.host._list_subagents(PARENT))["data"]["subagents"][0]["status"], "closed")
+        self.assertFalse((await self.host.view(PARENT)).has_open_subtasks)
+        self.assertEqual((await self.host._list_subtasks(PARENT))["data"]["subtasks"][0]["status"], "closed")
         late = await self.host._route("instruct_child", client.target, {
             "parent_session_id": PARENT, "command_id": "after-close", "text": "不能重开已结束协作",
         })
@@ -864,7 +864,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.host.failures.empty())
 
     async def test_parent_can_ask_twice_and_child_reply_recovery_does_not_finish_task(self):
-        from konden.assistant.subagent.subagent import (
+        from konden.assistant.subtasks import (
             CLOSED_FACT,
             REPLY_FACT,
             RETURN_FACT,
@@ -884,7 +884,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
 
             async def chat(client, messages, model, **kwargs):
                 text = json.dumps(messages)
-                if is_subagent_request(kwargs["tools"]):
+                if is_subtask_request(kwargs["tools"]):
                     if "QUESTION_ONE" not in text:
                         started.set()
                         await asyncio.Event().wait()
@@ -899,10 +899,10 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
                         await finish.wait()
                         response = LLMResponse(content="FINAL_DONE")
                 elif client.target is None:
-                    response = LLMResponse(calls=(ToolCall("delegate-one", "delegate", '{"task":"持续调查","handoff":"只读调查，持续向主线交回进展。"}'),))
+                    response = LLMResponse(calls=(ToolCall("start_subtask-one", "start_subtask", '{"task":"持续调查","handoff":"只读调查，持续向主线交回进展。"}'),))
                 elif client.phase not in client.asked:
                     client.asked.add(client.phase)
-                    response = LLMResponse(calls=(ToolCall(f"ask-{client.phase}", "instruct_subagent", json.dumps({
+                    response = LLMResponse(calls=(ToolCall(f"ask-{client.phase}", "instruct_subtask", json.dumps({
                         "child_session_id": client.target, "text": f"QUESTION_{client.phase}，说明进度后继续原任务",
                     })),))
                 else:
@@ -913,7 +913,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         self.host.llm = client = InteractiveLlm(self.root)
         await self.host.store.create(PARENT, workspace_id=self.workspace.workspace_id)
         await self.host.select("web", PARENT)
-        await self.host.accept_input(PARENT, "委派调查", delivery_id="delegate")
+        await self.host.accept_input(PARENT, "委派调查", delivery_id="start_subtask")
         await asyncio.wait_for(started.wait(), 30)
         events = await SqliteJournal(self.store.require(PARENT)).snapshot(PARENT)
         (client.target,) = project_pending(events)
@@ -929,7 +929,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         await self.host.accept_input(PARENT, "先问一次进度", delivery_id="ask-one", interrupt=True)
         await asyncio.wait_for(accepted.wait(), 30)
         await until(lambda: (PARENT, "PARENT_SAW_ONE") in self.output)
-        self.assertTrue((await self.host.view(PARENT)).has_open_subagents)
+        self.assertTrue((await self.host.view(PARENT)).has_open_subtasks)
         child_journal = SqliteJournal(self.store.require(client.target))
         self.assertFalse(project_returned(await child_journal.snapshot(client.target)))
 
@@ -951,9 +951,9 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         client.phase = "TWO"
         await self.host.accept_input(PARENT, "再问一次进度", delivery_id="ask-two", interrupt=True)
         await until(lambda: (PARENT, "PARENT_SAW_TWO") in self.output)
-        self.assertTrue((await self.host.view(PARENT)).has_open_subagents)
+        self.assertTrue((await self.host.view(PARENT)).has_open_subtasks)
         await until(lambda: client.target not in self.host.workers)
-        self.assertEqual((await self.host._list_subagents(PARENT))["data"]["subagents"][0]["status"], "waiting")
+        self.assertEqual((await self.host._list_subtasks(PARENT))["data"]["subtasks"][0]["status"], "waiting")
         await self.host._route("reclaim_child", client.target, {"parent_session_id": PARENT, "reason": "两次问答已验收"})
         child_events = await child_journal.snapshot(client.target)
         self.assertFalse(any(isinstance(e.payload, UserMessageReceived) for e in child_events))
@@ -1062,7 +1062,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         events = await SqliteJournal(self.store.require("parent")).snapshot("parent")
         self.assertEqual(len(project_reclaimed(events)), 0)
         self.assertEqual(len(project_delegations(events)), 2)
-        self.assertEqual(len([e for e in events if getattr(e.payload, "fact_type", None) == "subagent.reply"]), 2)
+        self.assertEqual(len([e for e in events if getattr(e.payload, "fact_type", None) == "subtask.reply"]), 2)
         unrelated = await SqliteJournal(
             self.store.require("unrelated")
         ).snapshot("unrelated")
@@ -1105,7 +1105,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(after[:len(before)], before)
         self.assertIn(started, {e.event_id for e in after})
         self.assertFalse((self.root / "read-retried").exists())
-        from konden.assistant.subagent.subagent import CLOSED_FACT, RETURN_FACT
+        from konden.assistant.subtasks import CLOSED_FACT, RETURN_FACT
         from konden.runtime import CommandPhase, DomainFactCommitted, StateProjector
         state = StateProjector().project(CHILD, after).state
         self.assertEqual(state.commands[0].phase, CommandPhase.UNKNOWN)
@@ -1130,7 +1130,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.host.failures.empty())
 
     async def test_child_unexpected_crash_is_reported_then_still_exposed(self):
-        from konden.assistant.subagent.subagent import CLOSED_FACT
+        from konden.assistant.subtasks import CLOSED_FACT
         from konden.runtime import DomainFactCommitted
 
         await self.host.store.create("parent", workspace_id=self.workspace.workspace_id)
@@ -1154,7 +1154,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Traceback", report.data["failure"])
 
     async def test_parent_reclaim_stops_child_and_does_not_resume_it(self):
-        from konden.assistant.subagent.subagent import CLOSED_FACT, RETURN_FACT
+        from konden.assistant.subtasks import CLOSED_FACT, RETURN_FACT
         from konden.runtime import DomainFactCommitted
 
         await self.host.store.create("parent", workspace_id=self.workspace.workspace_id)

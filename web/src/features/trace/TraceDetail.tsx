@@ -7,7 +7,7 @@ import { statusLabel } from "./TraceChart";
 import { cacheLabel, dated, elapsed, interval } from "./traceAxis";
 
 const headings: Record<TraceEntry["kind"], string> = {
-  input: "输入详情", model: "模型详情", tool: "调用详情", user: "用户消息", catalog: "工具目录详情", compact: "Compact 详情", subagent: "子 Agent",
+  input: "输入详情", model: "模型详情", tool: "调用详情", user: "用户消息", catalog: "工具目录详情", compact: "Compact 详情", subtask: "子任务",
 };
 
 function Code({ value }: { value: unknown }) {

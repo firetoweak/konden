@@ -23,7 +23,7 @@ from konden.assistant.runner import (
     SessionScheduler,
     resume_session,
 )
-from konden.assistant.subagent.subagent import SubAgentHost, project_pending
+from konden.assistant.subtasks import SubtaskTools, project_pending
 from konden.assistant.toolsets import ToolSurface
 from konden.runtime import AgentRuntime, DeliveryConflictError, RuntimeStatus
 from konden.runtime.model import CanonicalState, CommandPhase
@@ -34,7 +34,7 @@ class SessionView:
     status: str
     waiting_for: tuple[str, ...]
     should_wake: bool
-    has_open_subagents: bool = False
+    has_open_subtasks: bool = False
     control_approvals: tuple[ControlApprovalView, ...] = ()
     control_message: str | None = None
     last_error: str | None = None
@@ -45,7 +45,7 @@ def session_view(
     *,
     control_approvals: tuple[ControlApprovalView, ...] = (),
     control_message: str | None = None,
-    has_open_subagents: bool = False,
+    has_open_subtasks: bool = False,
     last_error: str | None = None,
 ) -> SessionView:
     return SessionView(
@@ -57,7 +57,7 @@ def session_view(
                 command.phase is CommandPhase.PENDING for command in state.commands
             )
         ),
-        has_open_subagents=has_open_subagents,
+        has_open_subtasks=has_open_subtasks,
         control_approvals=control_approvals,
         control_message=control_message,
         last_error=last_error,
@@ -76,7 +76,7 @@ class AssistantSessions:
         control: AssistantControlPlane,
         management: ManagementSurface,
         catalog: CapabilityCatalog,
-        subagents: SubAgentHost | None = None,
+        subtasks: SubtaskTools | None = None,
     ) -> None:
         self._runtime = runtime
         self._surface = surface
@@ -84,7 +84,7 @@ class AssistantSessions:
         self._control = control
         self._management = management
         self._catalog = catalog
-        self._subagents = subagents
+        self._subtasks = subtasks
         self._control_locks: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
 
     def _view(
@@ -92,13 +92,13 @@ class AssistantSessions:
         state: CanonicalState,
         events,
         *,
-        has_open_subagents: bool = False,
+        has_open_subtasks: bool = False,
     ) -> SessionView:
         return session_view(
             state,
             control_approvals=pending_approval_views(events),
             control_message=project_control_message(events),
-            has_open_subagents=has_open_subagents,
+            has_open_subtasks=has_open_subtasks,
         )
 
     async def create(self, session_id: str) -> SessionView:
@@ -116,31 +116,31 @@ class AssistantSessions:
             self._catalog,
         )
         await self.recover_control(session_id)
-        pending_subagents: tuple[str, ...] = ()
-        if self._subagents is not None:
-            pending_subagents = await self._subagents.rehydrate(session_id)
+        pending_subtasks: tuple[str, ...] = ()
+        if self._subtasks is not None:
+            pending_subtasks = await self._subtasks.rehydrate(session_id)
         events = await self._runtime.snapshot(session_id)
         state = await self._runtime.state(session_id)
-        if self._subagents is not None and self._subagents.has_returned(session_id):
+        if self._subtasks is not None and self._subtasks.has_returned(session_id):
             return self._view(state, events)
         if self._view(state, events).should_wake:
             await self._scheduler.wake(session_id)
         return self._view(
             state,
             events,
-            has_open_subagents=bool(pending_subagents),
+            has_open_subtasks=bool(pending_subtasks),
         )
 
     async def view(self, session_id: str) -> SessionView:
         events = await self._runtime.snapshot(session_id)
         state = await self._runtime.state(session_id)
-        has_open_subagents = False
-        if self._subagents is not None:
-            has_open_subagents = bool(project_pending(events))
+        has_open_subtasks = False
+        if self._subtasks is not None:
+            has_open_subtasks = bool(project_pending(events))
         return self._view(
             state,
             events,
-            has_open_subagents=has_open_subagents,
+            has_open_subtasks=has_open_subtasks,
         )
 
     async def resolve_control(
