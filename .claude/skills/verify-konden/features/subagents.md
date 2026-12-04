@@ -4,7 +4,7 @@
 
 来源：`assistant/subagent/subagent.py`、`host/supervisor.py`、`host/worker.py`、`assembly.py`、`conversations.py`、`SubagentPanel.tsx`、`SubagentList.tsx`、`SubagentCallCard.tsx`、`Conversation.tsx`。
 
-需求依据：[SubAgent](../../../../docs/架构/运行/SubAgent.md)、[附件引用边界](../../../../docs/架构/上下文/多模态附件.md#回读与请求边界)；本轮子任务 PoC 增量见 [HANDOFF](../../../../HANDOFF-poc.md)。普通回复不自动结束协作，子任务可明确交回结束，父也可提前结束。
+需求依据：[SubAgent](../../../../docs/架构/运行/SubAgent.md)、[附件引用边界](../../../../docs/架构/上下文/多模态附件.md#回读与请求边界)；子任务实验实现见 SubAgent 文档开头一节，设计依据见[子任务简报](https://github.com/firetoweak/konden/issues/337)。普通回复不自动结束协作，子任务可明确交回结束，父也可提前结束。
 
 ## Sub-features
 
