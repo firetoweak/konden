@@ -1,4 +1,4 @@
-"""Subscription tools: what changes should wake this Session."""
+"""Subscription tools: what external changes the Bot should receive."""
 from __future__ import annotations
 
 from konden.runtime import ToolBinding
@@ -12,10 +12,10 @@ SCHEMAS = [
     {"type": "function", "function": {
         "name": SUBSCRIBE,
         "description": (
-            "订阅一类外部变化，变化发生时会叫醒你，不必自己反复去查。"
+            "订阅一类外部变化。本 Bot 的主线收到匹配的变化，由主线决定是否通知用户。"
             "github：某个仓库的 PR 变化（opened、pushed、checks_finished、conflicting、merged、closed），可只看一个 PR；"
             "git：已挂载项目某个本地分支有新提交（branch_updated）。"
-            "这条工作线自己分支上的 PR 变化会自动送到这里，不需要订阅；你自己的推送不会叫醒你。"
+            "子任务也可以登记订阅，订阅在子任务结束时失效。"
             "订阅从现在开始生效，不补送以前的变化；不需要时取消。"
         ),
         "parameters": {
@@ -27,7 +27,7 @@ SCHEMAS = [
                 "project": {"type": "string", "description": "git 用：已挂载的项目名称。"},
                 "branch": {"type": "string", "description": "git 用：分支名，例如 main。"},
                 "kinds": {"type": "array", "items": {"type": "string"}, "description": "可选：只要这些变化。"},
-                "note": {"type": "string", "description": "给以后的自己：为什么订阅、收到后打算做什么。"},
+                "note": {"type": "string", "description": "告诉主线为什么关注这类变化。"},
             },
             "required": ["source"],
             "additionalProperties": False,
@@ -35,12 +35,12 @@ SCHEMAS = [
     }},
     {"type": "function", "function": {
         "name": LIST,
-        "description": "列出你当前的事件订阅，以及来源暂时读取失败的原因。",
+        "description": "列出这条工作线登记的事件订阅，以及来源暂时读取失败的原因。",
         "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
     }},
     {"type": "function", "function": {
         "name": UNSUBSCRIBE,
-        "description": "取消一条你的事件订阅。",
+        "description": "取消这条工作线登记的一条事件订阅。",
         "parameters": {
             "type": "object",
             "properties": {"subscription_id": {"type": "string", "minLength": 1}},

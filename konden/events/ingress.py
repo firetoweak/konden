@@ -1,7 +1,6 @@
 """Subscriptions, per-source snapshots and routing of external changes to Sessions.
 
-A source snapshot is saved only after every change computed from it has been accepted;
-a crash replays the same changes and the Journal delivery identity keeps acceptance exactly once.
+Matched deliveries retain their contents until the source snapshot can advance.
 """
 from __future__ import annotations
 
@@ -125,7 +124,17 @@ class EventIngress:
             with suppress(TimeoutError):
                 await asyncio.wait_for(self.changed.wait(), timeout=self.interval)
 
+    async def _deliver_pending(self) -> None:
+        pending = self.state["pending"]
+        for bot, fact in pending["deliveries"]:
+            await self.deliver(bot, fact)
+        self.state["snapshots"][pending["key"]] = pending["snapshot"]
+        del self.state["pending"]
+        self._save()
+
     async def poll_once(self) -> None:
+        if "pending" in self.state:
+            await self._deliver_pending()
         keys = {json.dumps(subscription["key"]) for subscription in self.state["subscriptions"].values()
                 if not subscription["paused"]}
         for encoded in sorted(keys):
@@ -139,9 +148,15 @@ class EventIngress:
                 continue
             self.state["errors"].pop(encoded, None)
             previous = self.state["snapshots"].get(encoded)
+            deliveries = []
             if previous is not None:
                 for change in await asyncio.to_thread(self._changes, key, previous, current):
-                    await self._route(key, change)
+                    deliveries.extend(await self._deliveries(key, change))
+            if deliveries:
+                self.state["pending"] = {"key": encoded, "snapshot": current, "deliveries": deliveries}
+                self._save()
+                await self._deliver_pending()
+                continue
             self.state["snapshots"][encoded] = current
             self._save()
 
@@ -155,40 +170,38 @@ class EventIngress:
             return github.changes(key[1], previous, current)
         return localgit.changes(key[1], key[2], previous, current)
 
-    async def _route(self, key: list, change: dict) -> None:
+    async def _deliveries(self, key: list, change: dict) -> list[tuple[str, dict]]:
         event = github.event_id(change) if key[0] == "github" else localgit.event_id(change)
-        candidates: list[tuple[int, str, str, dict | None]] = []
-        owner = self.state["branches"].get(change.get("branch") or "")
-        if owner is not None:
-            candidates.append((3, owner, "ownership", None))
-        for identity, subscription in self.state["subscriptions"].items():
+        by_bot: dict[str, list[dict]] = {}
+        owner = self.state["branches"].get(change.get("branch"))
+        owner_info = await self.describe(owner) if owner is not None else None
+        if owner_info is not None and not owner_info.finished:
+            by_bot[owner_info.bot] = []
+
+        for identity, subscription in tuple(self.state["subscriptions"].items()):
             if subscription["paused"] or subscription["key"] != key:
                 continue
             if subscription["kinds"] and change["kind"] not in subscription["kinds"]:
                 continue
             if subscription["pr"] is not None and subscription["pr"] != change.get("pr"):
                 continue
-            candidates.append((2 if subscription["pr"] is not None else 1, subscription["session_id"],
-                               "subscription", {"subscription_id": identity, "note": subscription["note"]}))
-        by_bot: dict[str, list[tuple[int, str, str, dict | None]]] = {}
-        echo_bot = None
-        for candidate in candidates:
-            info = await self.describe(candidate[1])
-            if info is None:
-                continue
-            if candidate[2] == "ownership" and change["kind"] in ECHO_KINDS:
-                echo_bot = info.bot
-            if info.finished:
-                continue
-            by_bot.setdefault(info.bot, []).append(candidate)
-        for bot, options in by_bot.items():
-            if bot == echo_bot:
-                continue
-            _specificity, session_id, route, extra = max(options, key=lambda option: option[0])
-            await self.deliver(session_id, {
-                "fact_type": EVENT_FACT,
-                "data": {"route": route, **(extra or {}), **change},
-                "delivery_id": f"{event}:{session_id}",
-                "source": SOURCE,
-                "requests_decision": True,
-            })
+            session_id = subscription["session_id"]
+            info = await self.describe(session_id)
+            if info is not None and not info.finished:
+                by_bot.setdefault(info.bot, []).append({
+                    "subscription_id": identity, "session_id": session_id, "note": subscription["note"],
+                })
+
+        if owner_info is not None and change["kind"] in ECHO_KINDS:
+            by_bot.pop(owner_info.bot, None)
+
+        deliveries = []
+        for bot, subscriptions in by_bot.items():
+            data = {**change, "subscriptions": subscriptions}
+            if owner_info is not None and not owner_info.finished and owner_info.bot == bot:
+                data["branch_owner"] = owner
+            deliveries.append((bot, {
+                "fact_type": EVENT_FACT, "data": data, "delivery_id": f"{event}:{bot}",
+                "source": SOURCE, "requests_decision": True,
+            }))
+        return deliveries

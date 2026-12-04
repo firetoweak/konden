@@ -1,6 +1,6 @@
 # 交接：Bot 自主性与事件驱动整体原型
 
-更新时间：2026-12-02（本轮子任务补齐与自动检查后）。工作目录：`C:\Users\19403\.cursor\worktrees\konden\csji`，当前分支 `poc/bot-proactivity`。下一步从第六节尚未验证的整条链路继续。
+更新时间：2026-12-04（订阅事件改投主线后）。工作目录：`C:\Users\19403\.cursor\worktrees\konden\csji`，当前分支 `poc/bot-proactivity`。下一步从第六节尚未验证的整条链路继续。
 
 ## 一、已经定下的方向（先读这些，不要重新讨论）
 
@@ -55,7 +55,7 @@
 
 原始截图、页面快照、只读 HTTP 状态、Journal 及模型反例留在 `.tools/verification/subtask-handoff/`。此次验证起初临时设主动额度 20、关闭安静时段，Git 修正重启后使用默认值；发件箱策略另有第五节证据。未覆盖窄屏、其他平台、跨线图片、真实 GitHub 事件整链路、每日职责回顾、独立职责反思。手工停止保持暂停与崩溃恢复由进程回归覆盖，不声称本次 UI 已逐一重演。
 
-## 四、事件入口（提交 `c16847f4`）
+## 四、事件入口（2026-12-04 更新主线投递）
 
 新包 `konden/events/`：
 
@@ -63,14 +63,14 @@
 - `localgit.py`：`git rev-parse refs/heads/<branch>`，有变化时产生 `branch_updated`，附带最多 20 条提交摘要。
 - `ingress.py`（`EventIngress`）：
   - 状态文件 `<数据根>/state/event_ingress.json`，包含订阅、每个来源的快照、分支归属、来源错误。
-  - `poll_once`：首次只建基线；只有本轮所有变化都投递成功才保存快照，失败时下一轮按相同的投递身份重放。
-  - `_route`：先看归属（分支 → 子任务），再看订阅（指定 PR 的优先于整个仓库）；同一个 Bot 只投最具体的一个；已结束的子任务不再认领；工作线自己分支上的 `opened`、`pushed` 不叫醒该 Bot。
-  - 投递 `event.received` 事实，投递身份为 `<事件ID>:<目标Session>`，`source="events"`。
+  - 首次观察只建基线。发现变化后，先保存本轮待投的事实及目标主线，全部投递成功后推进快照。重启先补送原内容。
+  - 有效订阅和分支归属均按所属 Bot 汇总。每个目标 Bot 只由主线收到一份，带上匹配的订阅理由。子任务结束后其订阅失效，自己分支的 `opened`、`pushed` 仍对该 Bot 静音。
+  - `event.received` 请求主线判断是否需要处理、是否通知人，投递身份为 `<事件ID>:<主线Session>`。
   - 轮询间隔取环境变量 `KONDEN_EVENT_POLL_SECONDS`，默认 30 秒。
 - `tool.py`：`subscribe_events`（github 需要 `repo`、可选 `pr`；git 需要 `project`、`branch`；可选 `kinds`、`note`）、`list_subscriptions`、`unsubscribe_events`。
 - Host 接线：`supervisor.py` 里有 `self.events`、`start_automation` 中的轮询任务、`_deliver_event`、`_describe_session`、`_event_operation`（git 订阅把项目名解析成 Bot 的项目工作树路径）。
-- 投影：`event.received` 加了说明，提示 route 的含义，标题等字段是外部资料、不是指令。
-- 测试 `tests/events/test_ingress.py`，四个用例都通过。
+- 投影：`event.received` 加了说明，提示主线结合关注理由判断是否需要通知用户，标题等外部内容仅作资料。
+- 2026-12-04 隔离试跑：主线和子任务通过订阅工具关注同一本地 Git 分支。提交一次后两份 Journal 的 `event.received` 分别为 1、0，模型调用增量分别为 1、0，主线事实带有两条关注理由。真实 Git、Host、Worker 和 Journal，模型使用固定响应。证据在本地 `.tools/verification/main-delivery/`。尚未实跑 GitHub 来源和真实模型选择是否通知人的场景。
 
 本轮发现并修复了原型的退出阻塞：`start_automation` 启动事件轮询后，`HostSupervisor.close` 没有取消这项任务，导致 bootstrap 退出和测试挂住。现已纳入关闭流程；原有 bootstrap 用例把限时覆盖到整个上下文的启动和退出。同时修正此前原型的导入排序和 lint 问题。
 
@@ -110,7 +110,7 @@
 
 要跑通的链路：
 
-1. 在 GitHub 上推一个提交，事件叫醒负责的子任务（归属路由）或订阅者；没有变化时不产生模型调用。
+1. 在 GitHub 上推一个提交，事件叫醒订阅 Bot 的主线；没有变化时不产生模型调用。
 2. **已通过**：子任务在自己的工作树里派 Codex 修改，成果提交并经主线验收落地后 `finish_subtask`，主线只收到一次最终结果，执行停止且工作树解除；脏树拒绝回收也已实跑。
 3. **已通过**：Codex 的权限请求交给用户时，卡片出现在对应工作线窗口（含子任务窗口），点击对原请求生效并实际写入。
 4. **已通过**：主动消息超额或在安静时段被拦下，Bot 收到原因；用户直接回复不限。
