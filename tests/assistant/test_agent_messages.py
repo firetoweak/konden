@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -25,7 +24,9 @@ from konden.assistant.agents import (
     fact_arguments,
     parse_agent_fact,
 )
+from konden.assistant.commands import COMMAND_FINISHED
 from konden.assistant.conversations import project_conversation
+from konden.assistant.delivery import USER_MESSAGE_SENT
 from konden.assistant.host.agent_messages import AgentMessages
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.supervisor import HostSupervisor
@@ -44,6 +45,7 @@ from konden.runtime import (
 )
 from konden.runtime.dispatcher import AttemptContext
 from tests.assistant.test_runner import ScriptedDecisionMaker
+from tests.fixtures.memory_journal import MemoryJournal
 
 
 class AgentMessagesTest(unittest.IsolatedAsyncioTestCase):
@@ -289,7 +291,6 @@ class AgentMessagesTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(matching), 1)
             self.assertEqual(command.outcome.value["data"]["message_id"], matching[0].message_id)
 
-    @patch.dict(os.environ, KONDEN_PROACTIVE_DAILY="1", KONDEN_QUIET_HOURS="0-0")
     async def test_lost_user_receipt_preserves_one_visible_message(self):
         journal = self.journal("Ada")
         delivered = asyncio.Event()
@@ -306,8 +307,7 @@ class AgentMessagesTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(delivered.wait(), 3)
         await runtime.dispatcher.close()
         await journal.prepare_recovery("Ada")
-        with patch.dict(os.environ, KONDEN_PROACTIVE_DAILY="0"):
-            await recover_message_attempts(journal, "Ada", self.transport)
+        await recover_message_attempts(journal, "Ada", self.transport)
         events = await journal.snapshot("Ada")
         state = replay("Ada", events).state
         command, = state.commands
@@ -315,6 +315,39 @@ class AgentMessagesTest(unittest.IsolatedAsyncioTestCase):
         view = project_conversation("Ada", events, state.steps, session=session_view(state))
         assert [(i.output_id, i.text) for i in view.items if i.kind == "step" and i.text] == [
             (command.command.command_id, "报价已到")]
+
+    async def test_background_reports_are_delivered_regardless_of_input_order(self):
+        reports = ("复制已完成", "校验一致", "切换受阻，原件保留", "最终结果：未删除原件")
+        for inputs in (("background",), ("background", "user"), ("user", "background")):
+            with self.subTest(inputs=inputs):
+                journal = MemoryJournal()
+                sink = AsyncMock()
+                runtime = AgentRuntime(journal, ScriptedDecisionMaker((
+                    lambda _: ModelDecision(content="开始处理用户交办的迁移"),
+                    lambda _: ModelDecision(command_requests=tuple(
+                        InvokeTool(SEND_MESSAGE, (("recipient", "user"), ("text", text))) for text in reports)),
+                )), message_bindings(None, journal, sink))
+                await runtime.create_session("bot")
+                await runtime.receive_user_message("bot", "迁移后告诉我结果", delivery_id="request")
+                await runtime.advance("bot")
+                for source in inputs:
+                    if source == "user":
+                        await runtime.receive_user_message("bot", "进展如何？", delivery_id="follow-up")
+                    else:
+                        await runtime.receive_domain_fact("bot", COMMAND_FINISHED, {}, source="commands",
+                                                          delivery_id="finished", requests_decision=True)
+                step = (await runtime.advance("bot")).step
+                await runtime.dispatcher.start_pending("bot")
+                while runtime.dispatcher.active_count:
+                    await asyncio.sleep(0)
+                state = await runtime.state("bot")
+                self.assertEqual([state.command(command.command_id).outcome.value["code"]
+                                  for command in step.commands], ["USER_MESSAGE_SENT"] * len(reports))
+                events = await journal.snapshot("bot")
+                self.assertCountEqual([event.payload.data["text"] for event in events
+                                       if isinstance(event.payload, DomainFactCommitted)
+                                       and event.payload.fact_type == USER_MESSAGE_SENT], reports)
+                self.assertCountEqual([call.args[2] for call in sink.await_args_list], reports)
 
     async def test_one_origin_bounds_new_chains_and_the_replies_it_drives(self):
         async def decide(session_id, *decisions):

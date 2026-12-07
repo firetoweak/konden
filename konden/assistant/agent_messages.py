@@ -1,7 +1,6 @@
 """Model tools and narrow recovery for durable peer and group messages."""
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Mapping
 from datetime import UTC, datetime
 
@@ -9,13 +8,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from konden.assistant.agents import CommunicationLimitReached, fact_arguments
 from konden.assistant.delivery import USER_MESSAGE_SENT, emit_delivery
-from konden.assistant.outbox import rejection as outbox_rejection
 from konden.runtime import (
     AgentRuntime,
     CommandOutcome,
     CommandOutcomeReceived,
     CommandPhase,
-    DeliveryIdentity,
     EventDraft,
     OutcomeStatus,
     ToolBinding,
@@ -137,7 +134,7 @@ MESSAGE_SCHEMAS = [
     }},
     {"type": "function", "function": {
         "name": SEND_MESSAGE,
-        "description": "给用户发私信，用户会在与你的私聊里看到正文。非用户唤起时的主动消息受每日额度和安静时段限制；未发送时返回原因。",
+        "description": "给用户发私信，用户会在与你的私聊里看到正文。",
         "parameters": {"type": "object", "properties": {
             "recipient": {"type": "string", "enum": ["user"], "description": "用户的地址，固定填 user。"},
             "text": {"type": "string", "minLength": 1, "description": "要交给用户的消息正文。"},
@@ -226,8 +223,6 @@ async def record_limit(journal, session_id, command_id, result):
 
 
 def _message_transport(transport, journal, sink):
-    sending = asyncio.Lock()
-
     async def deliver(operation, session_id, arguments):
         if operation != SEND_MESSAGE or arguments["recipient"] != USER_RECIPIENT:
             if transport is None:
@@ -237,16 +232,9 @@ def _message_transport(transport, journal, sink):
             return {"ok": False, "code": "INVALID_REPLY", "error": "给用户发私信时请省略 reply_to。"}
         identity = arguments["command_id"]
         text = arguments["text"]
-        async with sending:
-            events = await journal.snapshot(session_id)
-            delivered = any(event.delivery == DeliveryIdentity(SEND_MESSAGE, identity) for event in events)
-            if not delivered:
-                rejected = outbox_rejection(events, identity, datetime.now(UTC).astimezone())
-                if rejected is not None:
-                    return rejected
-            await AgentRuntime(journal, None, {}).receive_domain_fact(
-                session_id, USER_MESSAGE_SENT, {"text": text}, source=SEND_MESSAGE, delivery_id=identity,
-            )
+        await AgentRuntime(journal, None, {}).receive_domain_fact(
+            session_id, USER_MESSAGE_SENT, {"text": text}, source=SEND_MESSAGE, delivery_id=identity,
+        )
         if sink is not None:
             await emit_delivery(sink, session_id, identity, text)
         return {"ok": True, "code": "USER_MESSAGE_SENT", "data": {"message_id": identity, "recipient": USER_RECIPIENT}}
