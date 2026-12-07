@@ -17,6 +17,7 @@ import { BackgroundCommands } from "./BackgroundCommands";
 import { BotDetailsPanel } from "./BotDetailsPanel";
 import { SubtaskList } from "./SubtaskList";
 import { PersonalMemoryPanel } from "./PersonalMemoryPanel";
+import { ProactivePanel } from "./ProactivePanel";
 
 const ExecutionTrace = lazy(async () => ({ default: (await import("../trace/ExecutionTrace")).ExecutionTrace }));
 
@@ -60,6 +61,7 @@ export function SessionConversation() {
       </div>
       <Tabs.List aria-label="Bot 资料分页">
         <Tabs.Tab value="details">详情</Tabs.Tab>
+        <Tabs.Tab value="proactive">职责与议程</Tabs.Tab>
         <Tabs.Tab value="memory">个人记忆</Tabs.Tab>
         <Tabs.Tab value="routines">例行任务</Tabs.Tab>
       </Tabs.List>
@@ -99,6 +101,11 @@ export function SessionConversation() {
             if (narrow) setDetailsOpened(false);
           }} />
       </div>
+      </Tabs.Panel>
+      <Tabs.Panel value="proactive">
+        <div className="agent-details-section">
+          <ProactivePanel sessionId={agent.session_id} active={detailsOpened && detailsTab === "proactive"} />
+        </div>
       </Tabs.Panel>
       <Tabs.Panel value="memory">
         <div className="agent-details-section">

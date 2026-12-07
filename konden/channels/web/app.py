@@ -40,6 +40,7 @@ from konden.assistant.host.supervisor import HostSupervisor
 from konden.assistant.inputs import InputConflict
 from konden.assistant.model_connection import check_model_connection
 from konden.assistant.personal_memory import UpdatePersonalMemory
+from konden.assistant.proactive_records import RecordUpdate
 from konden.assistant.runner import SessionNotFoundError
 from konden.assistant.shared_memory import SharedMemoryStore, UpdateSharedMemory
 from konden.automation.routines import RoutineNotFound
@@ -146,6 +147,10 @@ class SharedMemoryRequest(ConnectionRequest, UpdateSharedMemory):
 
 
 class PersonalMemoryRequest(ConnectionRequest, UpdatePersonalMemory):
+    delivery_id: str = Field(min_length=1)
+
+
+class ProactiveRecordRequest(ConnectionRequest, RecordUpdate):
     delivery_id: str = Field(min_length=1)
 
 
@@ -582,6 +587,19 @@ def create_web_app(
     @app.put("/api/agents/{session_id}/memory")
     async def save_personal_memory(session_id: str, body: PersonalMemoryRequest, request: Request):
         result = await _channel(request).update_personal_memory(
+            body.connection_id, session_id, body, body.delivery_id,
+        )
+        if not result["ok"]:
+            return JSONResponse(status_code=409, content={"detail": result["error"], "current": result["data"]})
+        return result["data"]
+
+    @app.get("/api/agents/{session_id}/proactive")
+    async def read_proactive_records(session_id: str, request: Request):
+        return await _channel(request).read_proactive_records(session_id)
+
+    @app.put("/api/agents/{session_id}/proactive")
+    async def save_proactive_record(session_id: str, body: ProactiveRecordRequest, request: Request):
+        result = await _channel(request).update_proactive_record(
             body.connection_id, session_id, body, body.delivery_id,
         )
         if not result["ok"]:

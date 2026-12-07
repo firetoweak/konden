@@ -42,6 +42,7 @@ vi.mock("../src/features/conversation/Conversation", () => ({
   },
 }));
 vi.mock("../src/api/kondenApi", () => ({
+  useGetProactiveRecordsQuery: () => ({ currentData: undefined }),
   useGetPersonalMemoryQuery: (sessionId: string) => ({ currentData: memory.notes[sessionId], refetch: memory.refetch }),
   useSavePersonalMemoryMutation: () => [memory.save, { isLoading: false, error: undefined, reset: memory.reset }],
   useGetConversationQuery: () => ({ currentData: undefined }),

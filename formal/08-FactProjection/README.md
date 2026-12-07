@@ -14,6 +14,10 @@
 
 ## 实现与范围
 
+2026-12-07，#345 在 `938a024a` 基线上增加职责文件观察。`ProactiveRecords.observe` 先追加变化事实，模型投影与压缩只重述读取入口，当前正文仍由普通文件拥有，历史观察不反写正文。对应 `Commit`、`Replay` 与 `WriteCurrent` 的边界，未改变模型动作或范围。统一 TLC 与 `$statechart` 正向通过 96,506 个状态和五条性质，超出 500 状态出图预算，未生成完整图。
+
+指定的旧响应接纳变异命中 `MonotonicProjection`，最短路径仍为读取旧版、提交、读取新版、先收到新版、再被旧版覆盖。`$statechart` 负对照的后续搜索达到 100,000 状态上限，其余四条性质未检查完毕。恢复后统一模型复跑通过。隔离源码将变化观察改成仅观察一次，主线与子任务的记录更新回归捕获旧观察未更新；恢复后回归通过。另移除文件版本检查，回归捕获旧摘要覆盖用户纠正。文件版本冲突、正文含义和 Web 草稿不在本模型范围，不能用模型通过代替这些实现证据。原始记录留任务 `.tools/formal-*` 与 `.tools/issue345-source-evidence/`。
+
 `Commit` 以增量归约推进状态，`Replay` 独立查询上次重置之后的增量及最后一次观察。`Capture` 产生有版本的响应，`Deliver` 可按任意顺序接纳。记忆当前值由独立写入动作拥有。对应 [Journal 的追加、快照及 Checkpoint](../../konden/runtime/journal/sqlite.py)、[运行态读取与重放](../../konden/runtime/runtime.py)、[状态归约](../../konden/runtime/state.py)、[Web 会话投影合并](../../web/src/api/kondenApi.ts) 和 [当前记忆存储](../../konden/assistant/memory.py)。
 
 最多三条会话事实、两个可乱序抵达的投影响应、一次缓存丢弃和两次记忆写入。用加一、重置与观察区分顺序，用新值和删除区分当前正文与历史。Journal 长度代表此模型的有序版本；源码还校验 Checkpoint 指纹，Web 使用正式 revision 并接纳同版本响应。模型假定同版本来自同一事实切面，持久格式损坏、版本构造和浏览器渲染留给实现检查。

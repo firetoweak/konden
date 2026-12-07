@@ -74,6 +74,11 @@ from konden.assistant.host.llm_port import complete_llm_chat
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.spawn import start_worker, terminate_worker
 from konden.assistant.host.worker import worker_main
+from konden.assistant.proactive_records import (
+    REVIEW_INTENT,
+    REVIEW_NAME,
+    ProactiveRecords,
+)
 from konden.assistant.sessions import session_view
 from konden.assistant.subtasks import (
     CLOSED_FACT,
@@ -288,6 +293,7 @@ class HostSupervisor:
                             if isinstance(event.payload, DomainFactCommitted)
                             and event.payload.fact_type == AGENT_CREATED)
                 agent_births[session_id] = (agent, born)
+                await self._ensure_proactive(agent)
             if agent is not None and ((path.parent / "agent-creation.json").exists() or not state.steps):
                 joining.append(agent)
                 continue
@@ -1439,7 +1445,16 @@ class HostSupervisor:
         await self.agents.add(agent)
         return await self._finish_agent_creation(agent)
 
+    async def _ensure_proactive(self, agent: AgentRecord) -> None:
+        await asyncio.to_thread(ProactiveRecords(agent.directory).initialize)
+        await asyncio.to_thread(
+            self.routines.store.ensure_default, f"proactive-review:{agent.session_id}", agent.session_id,
+            name=REVIEW_NAME, intent=REVIEW_INTENT, schedule="15 8 * * *",
+        )
+        self.routines.changed.set()
+
     async def _finish_agent_creation(self, agent: AgentRecord) -> AgentRecord:
+        await self._ensure_proactive(agent)
         session_id, identity = agent.session_id, agent.identity
         pending = self.store.require(session_id).parent / "agent-creation.json"
         creation = json.loads(pending.read_text(encoding="utf-8"))

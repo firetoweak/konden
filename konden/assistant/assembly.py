@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 import sys
@@ -74,6 +75,10 @@ from konden.assistant.personal_memory import (
     personal_memory_bindings,
     personal_memory_store,
 )
+from konden.assistant.proactive_records import ProactiveRecords
+from konden.assistant.proactive_tools import TOOLS as PROACTIVE_TOOLS
+from konden.assistant.proactive_tools import TOOLSET as PROACTIVE_TOOLSET
+from konden.assistant.proactive_tools import ProactiveToolsetProvider
 from konden.assistant.rest import REST, REST_SCHEMA, rest_binding
 from konden.assistant.runner import SessionScheduler
 from konden.assistant.sessions import AssistantSessions
@@ -178,6 +183,9 @@ async def build_assistant_assembly(
         file_owner = project_agent(parent_events)
         shared_root = bound_workspace(task.parent_session_id, parent_events, WorkspaceRegistry.load(home.workspaces_path)).task_root
     connected_agent = agent is not None and session_transport is not None
+    proactive = ProactiveRecords(file_owner.directory) if file_owner is not None else None
+    if proactive is not None:
+        await asyncio.to_thread(proactive.initialize)
     connected_line = file_owner is not None and session_transport is not None
     # PoC: a sub-task acts as its Bot for external work.
     external_capable = session_transport is not None and (agent is not None or task is not None)
@@ -281,8 +289,12 @@ async def build_assistant_assembly(
     question_model = TimedQuestion if session_transport is not None else Question
     surface = ToolSurface(
         providers=(McpToolsetAdapter(mcp, attachments),
+                   *((ProactiveToolsetProvider(proactive),) if proactive is not None else ()),
                    *((team.TeamToolsetProvider(session_transport, journal, session_id),) if connected_line else ())),
-        toolset_owners=dict.fromkeys(team.TOOLS, team.TOOLSET) if connected_line else {},
+        toolset_owners={
+            **(dict.fromkeys(team.TOOLS, team.TOOLSET) if connected_line else {}),
+            **(dict.fromkeys(PROACTIVE_TOOLS, PROACTIVE_TOOLSET) if proactive is not None else {}),
+        },
         base_schemas=[
             *builtin_tools.schemas,
             *([ask_user_schema(question_model), REST_SCHEMA] if agent is not None else []),
@@ -456,6 +468,8 @@ async def build_assistant_assembly(
                     ExternalAgentRegistry(home.state_root / "external_agents.json"))
             if memory is not None:
                 await memory.observe(runtime, session_id)
+            if proactive is not None:
+                await proactive.observe(runtime, session_id)
             if task is not None and file_owner is not None:
                 parent = await SessionStore(sessions_root).journal(task.parent_session_id).snapshot(task.parent_session_id)
                 current = identity_for_model(parent)
