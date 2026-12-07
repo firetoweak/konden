@@ -156,7 +156,7 @@
 
   <rect x="1242" y="156" width="318" height="78" rx="10" fill="#FFFFFF" stroke="#94A3B8"/>
   <text x="1256" y="178" font-size="14" font-weight="700" fill="#1F2937">回复与主动消息 → 你</text>
-  <text x="1256" y="199" font-size="12.5" fill="#5B21B6">主动消息先过发件箱（新）</text>
+  <text x="1256" y="199" font-size="12.5" fill="#475569">按用户要求与实际进展决定何时告知</text>
   <text x="1256" y="220" font-size="12.5" fill="#B45309">你的回复以“你的消息”回来</text>
 
   <rect x="1242" y="242" width="318" height="78" rx="10" fill="#FFFFFF" stroke="#94A3B8"/>
