@@ -1,6 +1,6 @@
 # Bot 名册
 
-侧栏列出全部 Bot 与群聊，不按代码项目分区。外部执行任务不进入侧栏，见 [external-execution.md](external-execution.md)。来源：`AgentSidebar.tsx`、`BotRoster.tsx`、`AgentHome.tsx`、`CreateAgentModal.tsx` 与 `/api/agents`。
+侧栏列出全部 Bot，以及常用、当前打开或最近七天活跃的群聊，不按代码项目分区。较早的临时群聊可从搜索或首页找回。外部执行任务不进入侧栏，见 [external-execution.md](external-execution.md)。来源：`AgentSidebar.tsx`、`BotRoster.tsx`、`AgentHome.tsx`、`CreateAgentModal.tsx` 与 `/api/agents`。
 
 需求依据：[成员身份](../../../../docs/架构/多智能体/成员身份.md)、[Web：使用边界与导航](../../../../docs/架构/入口/Web.md#使用边界与导航)。长期身份独立于名字和项目，首次使用不以项目为前提，删除永久退出并保留成果。
 

@@ -1,6 +1,6 @@
 # 私信
 
-Agent 用 `send_message` 按全局名册中同事的名字发私信。参数是 `recipient`、`text`，回复已有交流时加 `reply_to`。发送成功只表示已经进入对方时间线，不等待回复；对方离线时会拉起它的 Worker。人的 `停止` 只打断当前轮；后续私信仍触发处理。来源：`konden/assistant/agent_messages.py`、`konden/assistant/host/agent_messages.py`、`konden/assistant/agents.py`。普通回复展示见 [reply-delivery.md](./reply-delivery.md)。
+Agent 按需加载 `builtin:team` 后，用 `send_colleague_message` 按全局名册中同事的名字发私信。参数是 `recipient`、`text`，回复已有交流时加 `reply_to`。发送成功只表示已经进入对方时间线，不等待回复；对方离线时会拉起它的 Worker。人的 `停止` 只打断当前轮；后续私信仍触发处理。来源：`konden/assistant/agent_messages.py`、`konden/assistant/host/agent_messages.py`、`konden/assistant/agents.py`。普通回复展示见 [reply-delivery.md](./reply-delivery.md)。
 
 需求依据：[成员通信：通信边界与恢复](../../../../docs/架构/多智能体/成员通信.md#通信边界与恢复)、[多智能体作用域](../../../../docs/架构/运行语义规约.md#多智能体作用域)。送达与处理、验收分开，来源和投递身份明确，通信不产生人的授权。
 
@@ -21,9 +21,9 @@ Agent 用 `send_message` 按全局名册中同事的名字发私信。参数是 
 
 需要 `live_model_ready`。`code` 在发送方 journal 的命令结果里。已知失败（`ok: false`）的工具卡徽标仍是 `完成`，不要按 `失败` 去找。
 
-- **送达**：请 `Ada` `send_message`，`recipient` 为 `Lin`，正文为一句确定的话，不带 `reply_to`。
+- **送达**：请 `Ada` `send_colleague_message`，`recipient` 为 `Lin`，正文为一句确定的话，不带 `reply_to`。
   - (a) 结果 `code` 为 `DELIVERED`，`data.notice` 为 `已送达；不等待对方回复。`。`Lin` 的 journal 有 `bot.private_message`，`text` 是这句，`requests_decision` 为 true。双方的 `GET /api/sessions/<id>` 私信条目有相同的 `message_id` 和 `text`，方向分别为 `sent` 与 `received`。`Lin` 随后出现处理步骤；只有实际发给 user 的私信才显示为给人的回复。
-  - (b) 主聊天的单向私信入口显示方向，箭头可访问名称为“已发消息给”与“消息来自”；名字按钮声明 `aria-haspopup=dialog`，名称分别为“已发消息给 Lin，查看私聊”与“消息来自 Lin，查看私聊”。点击任一名字打开弹窗，可访问名称为“与 Lin 的私聊”，不显示标题栏、消息计数或底部链接。让双方沿 `reply_to` 连续往返四条，主聊天只显示一个头像与名字，方向箭头消失，按钮名称为“查看与 Lin 的私聊”。换同事、另起话题或进入新轮次后再次往来时显示新入口。点击同一话题的任一入口都显示该话题的完整记录，按“发送 → 回复 → 接着发送 → 再回复”连续显示。每条消息有发送者、时间和完整 Markdown。少量消息也保留大阅读区，长记录仅在阅读区内部滚动，关闭按钮始终可见。普通回复不会拆开弹窗内的这段私信，打开的弹窗收到后续消息时继续追加；发送确认晚于回复时仍把被回复的消息放在前面。不同 Bot 和另起的话题各有独立内容。Enter / Space 打开，关闭按钮、Esc 或遮罩关闭，焦点回到入口，草稿与主聊天阅读位置保留。工具卡名为 `send_message`，徽标 `完成`。`Lin` 的普通结尾仅保留在工作记录里；它不会自动私信回 `Ada`。刷新后弹窗关闭，再次打开仍有整段往来，不丢失或重复。
+  - (b) 主聊天的单向私信入口显示方向，箭头可访问名称为“已发消息给”与“消息来自”；名字按钮声明 `aria-haspopup=dialog`，名称分别为“已发消息给 Lin，查看私聊”与“消息来自 Lin，查看私聊”。点击任一名字打开弹窗，可访问名称为“与 Lin 的私聊”，不显示标题栏、消息计数或底部链接。让双方沿 `reply_to` 连续往返四条，主聊天只显示一个头像与名字，方向箭头消失，按钮名称为“查看与 Lin 的私聊”。换同事、另起话题或进入新轮次后再次往来时显示新入口。点击同一话题的任一入口都显示该话题的完整记录，按“发送 → 回复 → 接着发送 → 再回复”连续显示。每条消息有发送者、时间和完整 Markdown。少量消息也保留大阅读区，长记录仅在阅读区内部滚动，关闭按钮始终可见。普通回复不会拆开弹窗内的这段私信，打开的弹窗收到后续消息时继续追加；发送确认晚于回复时仍把被回复的消息放在前面。不同 Bot 和另起的话题各有独立内容。Enter / Space 打开，关闭按钮、Esc 或遮罩关闭，焦点回到入口，草稿与主聊天阅读位置保留。工具卡名为 `send_colleague_message`，徽标 `完成`。`Lin` 的普通结尾仅保留在工作记录里；它不会自动私信回 `Ada`。刷新后弹窗关闭，再次打开仍有整段往来，不丢失或重复。
   - (c) 人检出目录的 `note.txt` 不变。`GET /api/inbox` 不因这条私信多出条目。发送方不等 `Lin` 回完才结束这次工具调用。打开与关闭弹窗只改变阅读状态，不新增消息或推进会话；同一步向多人分别发信时，各自的连续交流保持独立。
   - (d) 见下方拒绝路径。
 - **打断后的收件人**：在 `Lin` 执行时点 `停止`，再请 `Ada` 发另一句。
@@ -31,7 +31,7 @@ Agent 用 `send_message` 按全局名册中同事的名字发私信。参数是 
   - (b) `GET /api/inbox` 不产生会话停止通知；原有当前轮取消事实保留。
 - **拒绝**：分别请 `Ada` 发给自己、发给名册不存在的名字，以及用一个不属于这两人的 `reply_to`。关联不同代码项目的 Bot 可以正常互发私信。
   - (a) 三次结果依次为 `SELF_MESSAGE` / `RECIPIENT_NOT_FOUND` / `INVALID_REPLY`，错误依次为 `不能给自己发私信。`、`没有这位同事，请用 list_colleagues 查看当前名字。`、`引用的消息必须是你与这位同事之间的私信。`。收件人 journal 不新增 `bot.private_message`。
-  - (b) 工具卡仍是 `send_message`，徽标 `完成`；不会为被拒绝的发送新增发出箭头标识。
+  - (b) 工具卡仍是 `send_colleague_message`，徽标 `完成`；不会为被拒绝的发送新增发出箭头标识。
   - (c) 已有私信不变。
   - (d) 空白 `recipient` 或 `text` → `INVALID_ARGUMENT`，同样不投递。
 - **上限**：沿 `reply_to` 把同一条交流回复到第 11 跳（第 1 条不算跳），或让同一条人的消息驱动超过 20 条 Agent 消息（私信与群发言合计数）。

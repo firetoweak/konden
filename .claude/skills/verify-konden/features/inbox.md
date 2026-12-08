@@ -6,6 +6,8 @@
 
 ## Sub-features
 
+- `external-request`：外部 Agent 的操作请求由 Bot 转交人后，也计入所属 Bot 的待处理提醒。详情、选项与原请求绑定，人的点击直接生效；验收见 [external-execution](external-execution.md)。
+
 - `empty`：没有事项时不额外显示通知区；侧栏不出现 `待处理` 按钮。
 - `control`：会话待处理条显示摘要和风险，`取消` / `确认` 走原控制接口。
 - `limit`：在所属会话显示交流上限报告；人在这个会话再发消息后消失。

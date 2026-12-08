@@ -14,9 +14,9 @@
 
 - `bundled-officecli`：空安装登记默认可见 `mcp:builtin-officecli`，通过上游 MCP 读取、创建和编辑 DOCX、XLSX、PPTX。服务自己的 `load_skill` 命令提供场景指南，不复制为 konden 的独立文档工具。普通文件与预览图沿用现有交付。
 
-- `deepseek-web-search`：在当前 home 的 `connections.json` 填写 `deepseek.api_key`，并从 `模型配置 → 网络搜索` 启用、选择 DeepSeek 后，只读 `mcp:builtin-deepseek` 可用，无安装登记或密钥副本。能力清单列为产品内置，启用状态由搜索配置与密钥共同决定，在能力清单没有独立开关；Bot 按需加载 `web_search`、`web_fetch`，来源与错误如实返回。修改密钥后下一次请求生效，清空后从模型目录移除。搜索优先用户配置的搜索 MCP，其次可用的 DeepSeek；浏览器按需补充动态内容、交互与视觉证据，也能在检索服务不可用时搜索。准备环境不探测外部检索服务。
+- `deepseek-web-search`：在当前 home 的 `connections.json` 填写 `deepseek.api_key`，并从 `模型配置 → 网络搜索` 启用、选择 DeepSeek 后，只读 `mcp:builtin-deepseek` 可用，无安装登记或密钥副本。能力清单列为产品内置，启用状态由搜索配置与密钥共同决定，在能力清单没有独立开关；Bot 按需加载 `web_search`、`web_fetch`，来源与错误如实返回。修改密钥后下一次请求生效，清空后从模型目录移除。搜索使用人保存的服务；DeepSeek、OpenAI 和 ChatGPT 订阅的选择、测试及 `searched=false` 的判据见 [model-settings](model-settings.md)。浏览器按需补充动态内容、交互与视觉证据，也能在检索服务不可用时搜索。准备环境不探测外部检索服务。
 
-- `bundled-skills`：空数据根无需安装即可在能力目录发现 `builtin:coding`、`builtin:git-collaboration`、`builtin:independent-verification` 与 `builtin:pdf-reading`，正文经 `load_skill` 读取，不注入系统提示，也不作为用户安装记录。工作目录的 `.claude/skills/` 在无 Git、无登记项目的 Bot 中同样可发现为 `project:` Skill。验证时让普通 Bot 按目录自定义 Skill 交付文件，并核对调用与真实文件。
+- `bundled-skills`：空数据根无需安装即可在能力目录发现 `builtin:coding`、`builtin:git-collaboration`、`builtin:independent-verification`、`builtin:pdf-reading`、`builtin:konden-guide` 与 `builtin:web-research`，正文经 `load_skill` 读取，不注入系统提示，也不作为用户安装记录。工作目录的 `.claude/skills/` 在无 Git、无登记项目的 Bot 中同样可发现为 `project:` Skill。验证时让普通 Bot 按目录自定义 Skill 交付文件，并核对调用与真实文件。
 
 - `load`：`load_management_tools`、`load_toolset`、`load_skill`、`read_skill_resource`、`load_cli`。
 - `inspect`：`list_mcp_servers`、`test_mcp_server`、`list_installed_skills`、`test_installed_skill`、`list_installed_clis`、`inspect_cli`、`test_cli`。

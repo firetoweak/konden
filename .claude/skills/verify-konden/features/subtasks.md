@@ -1,6 +1,6 @@
 # 子任务协作
 
-父用 `start_subtask` 委派、`instruct_subtask` 交流或调整、`list_subtasks` 看实际运行状态、`stop_subtask` 明确结束协作。子用普通回复对父说话，没有 `report` 或 `reply_parent` 工具；普通回复、停止输出和等待消息都不结束协作。
+父用 `start_subtask` 委派、`instruct_subtask` 交流或调整、`list_subtasks` 看实际运行状态、`stop_subtask` 提前结束协作。子用 `finish_subtask(result)` 自行交回结果并请求结束。子用普通回复对父说话，没有 `report` 或 `reply_parent` 工具；普通回复、停止输出和等待消息都不结束协作。
 
 来源：`assistant/subtasks.py`、`host/supervisor.py`、`host/worker.py`、`assembly.py`、`conversations.py`、`SubtaskPanel.tsx`、`SubtaskList.tsx`、`SubtaskCallCard.tsx`、`Conversation.tsx`。
 
@@ -32,6 +32,8 @@
 - 父已空闲、子仍在处理时重启 Web：不重新选中父，子也要继续并按原身份回传；父只在新消息到达后再决策。等待消息的协作不自动结束，再次重启不凭空增加父子模型决策或重复回复；已停止执行的父不自动恢复子任务。
 
 ### 状态与结束
+
+- 让子任务完成目标后自行交回。实际过程应有 `finish_subtask(result)`；`SUBTASK_FINISHING` 只证明已开始收尾。最终应看到 `协作已结束`、GET 状态 `closed`、主线只收到一次交回结果，且 `has_open_subtasks=false`。两者之间的收尾阶段不能提前判为完成。
 
 - 自然询问「子现在是在执行还是等消息，查一下状态」，父自主调用 `list_subtasks`。返回状态与实际执行一致：running / waiting / closed / failed / creating。状态不表示语义进度，不从完整过程生成摘要。
 - 进度内容仍直接问子，父根据普通答复向用户解释，不能拿委派目标或计划当进展。
