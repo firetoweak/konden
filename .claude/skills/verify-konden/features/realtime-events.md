@@ -6,8 +6,8 @@
 
 ## Sub-features
 
-- `connect`：首个事件 `connected` 带 `connection_id`；紧接着服务端补发一份当前运行态快照（运行中会话的 `session_activity`=`running`、运行中工具的 `tool_progress`=`running`、进行中的 `preview.started`/`preview.delta` 与 `thinking.started`/`thinking.delta`）；空闲时约每 15 秒有 keep-alive 注释，应用输出 `: keep-alive`，框架也可能输出 `: ping`，不把注释当业务事件。
-- `stream`：`preview.started/delta/aborted`、`thinking.started/delta/finished/aborted`、`output_final`、`tool_progress`、`session_activity`、`conversation_status`、`context_usage`、`schedule_changed`、`session_failed`、`group_changed`。
+- `connect`：首个事件 `connected` 带 `connection_id`；紧接着服务端补发一份当前运行态快照（运行中会话的 `session_activity`=`running`、运行中工具的 `tool_progress`=`running`、进行中的 `preview.started`/`preview.delta` 与 `thinking.started`/`thinking.delta`，以及在途外部任务的 `external_progress`）；空闲时约每 15 秒有 keep-alive 注释，应用输出 `: keep-alive`，框架也可能输出 `: ping`，不把注释当业务事件。
+- `stream`：`preview.started/delta/aborted`、`thinking.started/delta/finished/aborted`、`output_final`、`tool_progress`、`session_activity`、`conversation_status`、`context_usage`、`schedule_changed`、`session_failed`、`group_changed`、`avatars_changed`、`external_progress`。
 - `reconnect`：断线期间侧栏底部显示 `正在连接…`，输入框禁用且占位文字为 `正在连接…`；恢复后连接图标（`role="status"`）的可访问名称为 `已连接`，不常显文字。
 - `response-order`：同一会话的 GET 与操作响应交错时，正式投影保留较新的事实版本；旧连接或旧会话的选择确认不改变当前绑定。最终快照与同一输出的有序 SSE 交错，不产生重复回复或回退正文。
 - `multi-tab`：多个标签页同时连接，都能看到同一会话的更新。

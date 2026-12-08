@@ -12,6 +12,8 @@
 
 2026-11-29 维护以 `origin/main@5cbfef9f` 为基线：终端入口删除后现有 26 个功能文件均由独立只读子任务核对源码，同一隔离 Windows Web／Chrome 驱动每项至少一条入口路径，模型为真实 DeepSeek。功能覆盖不代表全部判据通过；外部 Codex 回复缺少隔离登录，浏览器实际下载未取证，范围见下表。证据在任务 worktree 的 `.tools/maintain-verification/20261129/evidence/<功能 id>/`，原始日志与源码报告留本地。本轮只修验证技能；隔离实例及其子进程已退出，运行目录删除，证据复查保留。
 
+2026-12-08 维护以 `origin/main@b26ddb98` 为基线：原有26个功能文件及新增的职责记录、外部事件功能均由独立只读子任务核对源码。同一隔离 Windows Web、Chrome 和真实 GPT-6.2-Sol 驱动每项至少一条路径；功能覆盖不表示全部子场景通过，范围见功能表。证据在任务 worktree 的 `.tools/maintain-verification/20261208/evidence/<功能 id>/`。本轮仅修改验证技能。
+
 ## 需求与验收怎么对齐
 
 每个功能文件开头的**需求依据**链接到应满足的现行规则，`Driving it with ...` 把规则落实为用户操作、可观察结果与不变量。产品目标先看[产品定位](../../../../docs/产品定位.md)，跨层边界先看[运行语义规约](../../../../docs/架构/运行语义规约.md)；项目约束及登记例外对照 [AGENTS.md](../../../../AGENTS.md) 与[异常边界登记](../../../../tests/architecture/test_exception_boundaries.py)；实现入口再用代码和测试核对。历史与后续方向不作为当前验收要求。
@@ -34,7 +36,7 @@
 
 编码 Skill 增量：编码方法与 Git 协作分别按需加载，普通目录支持自定义 Skill；验证见 tool-coding-round 与 extensions，既有记录不代表全部重验。
 
-Bot 可不挂项目独立使用；代码任务需显式选择项目。名册以 `projects` 列表描述挂载关系，落地、同步需要项目名；子任务共享父工作区，委派可选择已有工作目录。
+Bot 可不挂项目独立使用；代码任务需显式选择项目。名册以 `projects` 列表描述挂载关系，落地、同步需要项目名；子任务共享 Bot 个人目录，在挂载项目上派外部编码任务时使用各自的工作树。
 
 - 按 `../SKILL.md` 启动一个隔离实例：地址 `$KONDEN_VERIFY_URL`，数据目录 `$KONDEN_HOME`，临时工作区 `$SCRATCH_WORKSPACE`（内含 `note.txt`，内容为一行 `verify`）。
 - 第一次点击前 `doctor.py` 必须对该 pid 和 home 返回 0。
@@ -82,36 +84,38 @@ Bot 可不挂项目独立使用；代码任务需显式选择项目。名册以 
 
 每个功能文件：一个 H1、开场说明与需求依据，然后按顺序四个 H2：`Sub-features`、`How to get to it (user POV)`、`Driving it with <harness>`、`Gotchas`。
 
-## 功能列表（26 个）
+## 功能列表（28 个）
 
-| id | 文件 | 一句话 | 2026-11-29 实跑范围 |
-|---|---|---|---|
-| web-session-chat | [web-session-chat.md](./web-session-chat.md) | 空首页 → 新建 Bot → 发消息、引用、回答澄清 | 显式消息、短选项澄清与回答通过；失败消息刷新保留正文和已上传图片，再试接纳。引用、长历史未重验。 |
-| workspace-management | [workspace-management.md](./workspace-management.md) | 创建 Bot 同页选目录、按目录名展示、复用与后续关联 | 两位 Bot 关联同一隔离 Git 项目，各有独立 worktree；人的检出保持不变。原生选目录、解除与重挂未重验。 |
-| session-sidebar | [session-sidebar.md](./session-sidebar.md) | 全局 Bot 名册、创建、改名、删除与搜索 | 创建两位独立 Bot，工作、等人和待确认状态可见。改名、删除、搜索与头像未重验。 |
-| colleague-tools | [colleague-tools.md](./colleague-tools.md) | 名册工具、共同和个人记忆、主动检查 | 页面保存个人记忆，真实 list_colleagues 返回同事。共同记忆、冲突与主动检查未重验。 |
-| private-messages | [private-messages.md](./private-messages.md) | `send_message` 送达、同话题入口、交流边界 | 实际双向送达，私聊弹窗可读。样本未证明同话题 reply_to 合并，额度边界未重验。 |
-| external-execution | [external-execution.md](./external-execution.md) | Bot 派单、任务进度、停止续做与操作决定 | 2026-12-01 Windows 真实 Bot 与 Codex 的五轮同任务验证通过，桌面和窄屏取证；其他 Agent 与平台未验。 |
-| land-and-sync | [land-and-sync.md](./land-and-sync.md) | `land_branch`、`sync_branch`、提交与草稿边界 | 真实落地后由另一 Bot 同步并读回提交文件；草稿未落地，人的检出干净。冲突与未知恢复未重验。 |
-| composer-attachments | [composer-attachments.md](./composer-attachments.md) | 附件挂入、发送、图片预览与下载 | 粘贴有效 PNG，草稿预览和放大，失败消息刷新后保留并重试发送。本机选择、识图和实体触屏未重验。 |
-| inbox | [inbox.md](./inbox.md) | Bot 旁提示 → 对应对话处理控制提案、交流超限与无人查看询问 | 两项提案只归属 AuditAda，各自确认／取消后清除。交流超限和无人查看未重验。 |
-| group-chat | [group-chat.md](./group-chat.md) | 首页 `新建群聊`、群资料、常用切换、人发言与点名 | 页面建双成员常用群，刷新保留；@all 后两位 Bot 显式群回复。七天淡出与解散未重验。 |
-| tool-coding-round | [tool-coding-round.md](./tool-coding-round.md) | 文件工具、前台/后台命令与退出结果 | 真实 read_file、write_file 和 execute_command 成功，过程与磁盘一致，无通用批准条。后台组合与非零退出未重验。 |
-| execution-trace | [execution-trace.md](./execution-trace.md) | Bot 执行轨迹、模型输入、工具结果和子轨迹 | 打开真实模型记录，输出 JSON、工具记录及缓存统计可读。纠正分支、日期筛选和 Compact 未重验。 |
-| run-control | [run-control.md](./run-control.md) | 运行中继续发送、停止、失败再试与后台命令停止 | 失败消息提供重试／放回／删除，刷新保留已上传附件；父停止结束两子协作。前台长命令与独立后台组合未重验。 |
-| subtasks | [subtasks.md](./subtasks.md) | 委派、追加指令、查看过程、共享文件与回收 | 打开真实子过程，普通回复后等待，父停止后协作结束且共享文件保留。追加指令与附件隔离未重验。 |
-| work-plan | [work-plan.md](./work-plan.md) | 计划创建、状态标记、回收与完成归档 | 两步计划实际更新并完成，已完成计划可展开。清除、目标变化、压缩与子计划未重验。 |
-| work-plan-and-usage | [work-plan-and-usage.md](./work-plan-and-usage.md) | 消息时间、`上下文用量` 和 compact | 上下文环与 GET 对照；新勾选模型阈值 500000，撤销未保存草稿。真实 compact 与交接未重验。 |
-| model-settings | [model-settings.md](./model-settings.md) | `设置 → 模型配置`、连接测试、保存及会话选择 | 目录有效低档真实测试通过；草稿勾选／撤销与保存分开。预置失效 none 被校验拒绝；其他供应商和在途切换未重验。 |
-| scheduling | [scheduling.md](./scheduling.md) | `schedule_once` / `cancel_schedule` 定时唤醒 | 真实安排 20 秒提醒，无新输入收到显式 AUDIT_SCHEDULE_FIRED。取消与跨到期恢复未重验。 |
-| routines | [routines.md](./routines.md) | `Bot 资料 → 例行任务` 查看、暂停、恢复与删除 | 模型创建 AuditRoutine，人从页面暂停，状态人暂停、下次未安排。自然触发与无人查看未重验。 |
-| reply-delivery | [reply-delivery.md](./reply-delivery.md) | 长期 Bot 显式私信与群发言、`send_file` 文件交付 | 显式消息和文本／PNG 文件已交付，图片可预览放大；只读 GET 字节匹配。浏览器下载取证工具超时，实际下载未验证；图文混排未验。 |
-| extensions | [extensions.md](./extensions.md) | 侧栏 `能力` 清单、MCP / Skill / CLI 的管理与检测 | 同批双 Skill 提案后继续读文件；只批准第二项并取消第一项，仅第二项安装。MCP、CLI 与其他扩展未重验。 |
-| realtime-events | [realtime-events.md](./realtime-events.md) | `/api/events` SSE、连接状态、多标签页同步 | Doctor connected 与消息、计划、提醒实时更新通过。双标签、重连和旧响应交错未重验。 |
-| layout-appearance | [layout-appearance.md](./layout-appearance.md) | 三栏布局、资料栏、`外观`、侧栏宽度与窄屏名册 | 桌面三栏、深色和 390px 名册入口可用，页面宽度未溢出；已恢复亮色和原视口。触屏、拖宽和减少动画未重验。 |
-| subtasks-parallel | [subtasks-parallel.md](./subtasks-parallel.md) | 并行委派、共享文件、选择性回收与父会话控制 | 两子并行写各自文件、执行 20 秒命令；父停止后均结束。选择性回收与失败分支未重验。 |
-| crash-recovery | [crash-recovery.md](./crash-recovery.md) | 进程、网络与模型故障恢复、重试与去重 | 无效 Key 触发回合失败，刷新保留；恢复连接再试成功，原输入一条。杀进程、429、断流和未知恢复未重验。 |
-| setup-and-launch | [setup-and-launch.md](./setup-and-launch.md) | `setup.sh`/`setup.ps1` 四步准备、模型向导、`start.sh`/`dev.sh` | Windows setup 四步、--check、Doctor、空首页通过；三项旧 Codex 配置升级路径实跑。交互向导和其他平台未验。 |
+| id | 文件 | 一句话 | 2026-11-29 实跑范围 | 2026-12-08 实跑范围 |
+|---|---|---|---|---|
+| web-session-chat | [web-session-chat.md](./web-session-chat.md) | 空首页 → 新建 Bot → 发消息、引用、回答澄清 | 显式消息、短选项澄清与回答通过；失败消息刷新保留正文和已上传图片，再试接纳。引用、长历史未重验。 | 无项目首次创建、真实显式回复、图片插话与刷新通过。澄清、引用和长历史未重验。 |
+| workspace-management | [workspace-management.md](./workspace-management.md) | 创建 Bot 同页选目录、按目录名展示、复用与后续关联 | 两位 Bot 关联同一隔离 Git 项目，各有独立 worktree；人的检出保持不变。原生选目录、解除与重挂未重验。 | 页面创建并挂载隔离仓库；Bot 独立工作树、同步及落地可用，人的 master 保持不变。原生目录选择和解除未重验。 |
+| session-sidebar | [session-sidebar.md](./session-sidebar.md) | 全局 Bot 名册、创建、改名、删除与搜索 | 创建两位独立 Bot，工作、等人和待确认状态可见。改名、删除、搜索与头像未重验。 | 创建两位 Bot、切换、未读和待处理状态及群聊入口通过。删除、改名和七天淡出未重验。 |
+| colleague-tools | [colleague-tools.md](./colleague-tools.md) | 名册工具、共同和个人记忆、主动检查 | 页面保存个人记忆，真实 list_colleagues 返回同事。共同记忆、冲突与主动检查未重验。 | 实际查询同事；页面保存个人记忆并核对 GET。共同记忆、冲突与独立主动检查未重验。 |
+| private-messages | [private-messages.md](./private-messages.md) | `send_colleague_message` 送达、同话题入口、交流边界 | 实际双向送达，私聊弹窗可读。样本未证明同话题 reply_to 合并，额度边界未重验。 | 实际 send_colleague_message 往返、DELIVERED 与私聊弹窗通过。四条同话题合并和上限未重验。 |
+| external-execution | [external-execution.md](./external-execution.md) | Bot 派单、任务进度、停止续做与操作决定 | 2026-12-01 Windows 真实 Bot 与 Codex 的五轮同任务验证通过，桌面和窄屏取证；其他 Agent 与平台未验。 | 外部 Agent 配置及真实 Codex 空会话检测通过。任务派单、审批与子任务卡片未在本轮重验。 |
+| land-and-sync | [land-and-sync.md](./land-and-sync.md) | `land_branch`、`sync_branch`、提交与草稿边界 | 真实落地后由另一 Bot 同步并读回提交文件；草稿未落地，人的检出干净。冲突与未知恢复未重验。 | 真实 sync_branch、仅提交样例文件、land_branch 快进及 Git 现场核对通过。冲突和未知恢复未重验。 |
+| composer-attachments | [composer-attachments.md](./composer-attachments.md) | 附件挂入、发送、图片预览与下载 | 粘贴有效 PNG，草稿预览和放大，失败消息刷新后保留并重试发送。本机选择、识图和实体触屏未重验。 | 有效64×64 PNG 从剪贴板上传、草稿预览、发送与识色通过。大图归一化、本机选择和下载未重验。 |
+| inbox | [inbox.md](./inbox.md) | Bot 旁提示 → 对应对话处理控制提案、交流超限与无人查看询问 | 两项提案只归属 AuditAda，各自确认／取消后清除。交流超限和无人查看未重验。 | 本地样例 Skill 提交后继续工作，待处理条确认并安装成功。外部审批、交流上限和无人查看未重验。 |
+| group-chat | [group-chat.md](./group-chat.md) | 首页 `新建群聊`、群资料、常用切换、人发言与点名 | 页面建双成员常用群，刷新保留；@all 后两位 Bot 显式群回复。七天淡出与解散未重验。 | 页面建双 Bot 群、@all 后两位各回一条群消息通过。七天淡出、失败重试和解散未重验。 |
+| tool-coding-round | [tool-coding-round.md](./tool-coding-round.md) | 文件工具、前台/后台命令与退出结果 | 真实 read_file、write_file 和 execute_command 成功，过程与磁盘一致，无通用批准条。后台组合与非零退出未重验。 | 真实文件写入、读回、命令输出、交付与实际目录一致。非零退出、后台命令和取消副作用未重验。 |
+| execution-trace | [execution-trace.md](./execution-trace.md) | Bot 执行轨迹、模型输入、工具结果和子轨迹 | 打开真实模型记录，输出 JSON、工具记录及缓存统计可读。纠正分支、日期筛选和 Compact 未重验。 | 打开真实命令的参数和结果，与已提交工具结果一致。纠正、Compact、日期和子轨迹未重验。 |
+| run-control | [run-control.md](./run-control.md) | 运行中继续发送、停止、失败再试与后台命令停止 | 失败消息提供重试／放回／删除，刷新保留已上传附件；父停止结束两子协作。前台长命令与独立后台组合未重验。 | 模型运行中页面停止后恢复等人状态，原输入保留。未证明命令已开始，不计命令副作用取消通过。 |
+| subtasks | [subtasks.md](./subtasks.md) | 委派、追加指令、查看过程、共享文件与回收 | 打开真实子过程，普通回复后等待，父停止后协作结束且共享文件保留。追加指令与附件隔离未重验。 | 自然派出、过程页、finish_subtask、交回结果和已结束状态通过。工作树阻挡与人的审批未重验。 |
+| work-plan | [work-plan.md](./work-plan.md) | 计划创建、状态标记、回收与完成归档 | 两步计划实际更新并完成，已完成计划可展开。清除、目标变化、压缩与子计划未重验。 | 真实两步计划创建、更新、完成归档与展开通过。清除和压缩未重验。 |
+| work-plan-and-usage | [work-plan-and-usage.md](./work-plan-and-usage.md) | 消息时间、`上下文用量` 和 compact | 上下文环与 GET 对照；新勾选模型阈值 500000，撤销未保存草稿。真实 compact 与交接未重验。 | 真实输入用量、提交时间与 GET 对照通过。真实 Compact、检索分页未重验。 |
+| model-settings | [model-settings.md](./model-settings.md) | `设置 → 模型配置`、连接测试、保存及会话选择 | 目录有效低档真实测试通过；草稿勾选／撤销与保存分开。预置失效 none 被校验拒绝；其他供应商和在途切换未重验。 | ChatGPT 重新授权后目录可读，低档真实测试通过并保存。搜索、生图与其他供应商未重验。 |
+| scheduling | [scheduling.md](./scheduling.md) | `schedule_once` / `cancel_schedule` 定时唤醒 | 真实安排 20 秒提醒，无新输入收到显式 AUDIT_SCHEDULE_FIRED。取消与跨到期恢复未重验。 | 真实20秒一次性提醒，无新用户输入后显式 SCHEDULE_OK 通过。取消和跨到期重启未重验。 |
+| routines | [routines.md](./routines.md) | `Bot 资料 → 例行任务` 查看、暂停、恢复与删除 | 模型创建 AuditRoutine，人从页面暂停，状态人暂停、下次未安排。自然触发与无人查看未重验。 | 默认每日工作回顾存在；页面人暂停及重启后保持通过。实际每日触发与无人查看未重验。 |
+| reply-delivery | [reply-delivery.md](./reply-delivery.md) | 长期 Bot 显式私信与群发言、`send_file` 文件交付 | 显式消息和文本／PNG 文件已交付，图片可预览放大；只读 GET 字节匹配。浏览器下载取证工具超时，实际下载未验证；图文混排未验。 | 显式私信、文本与PNG交付、图片识色、rest和刷新通过。实体下载和图文混排未重验。 |
+| extensions | [extensions.md](./extensions.md) | 侧栏 `能力` 清单、MCP / Skill / CLI 的管理与检测 | 同批双 Skill 提案后继续读文件；只批准第二项并取消第一项，仅第二项安装。MCP、CLI 与其他扩展未重验。 | 本地样例 Skill 经提案确认安装，能力清单可见；内置指南和检索 Skill 可见。外部搜索和生图未重验。 |
+| realtime-events | [realtime-events.md](./realtime-events.md) | `/api/events` SSE、连接状态、多标签页同步 | Doctor connected 与消息、计划、提醒实时更新通过。双标签、重连和旧响应交错未重验。 | Doctor connected、真实消息更新与 Host 重启后的重连通过。外部进度、旧响应交错未重验。 |
+| layout-appearance | [layout-appearance.md](./layout-appearance.md) | 三栏布局、资料栏、`外观`、侧栏宽度与窄屏名册 | 桌面三栏、深色和 390px 名册入口可用，页面宽度未溢出；已恢复亮色和原视口。触屏、拖宽和减少动画未重验。 | 深浅主题、390px名册入口、无横向溢出与恢复桌面通过；资料四页签可见。触屏及拖宽未重验。 |
+| subtasks-parallel | [subtasks-parallel.md](./subtasks-parallel.md) | 并行委派、共享文件、选择性回收与父会话控制 | 两子并行写各自文件、执行 20 秒命令；父停止后均结束。选择性回收与失败分支未重验。 | 同轮两子任务并行写不同文件、各自交回，父核对共享文件通过。双外部 Agent 工作树及选择性停止未重验。 |
+| crash-recovery | [crash-recovery.md](./crash-recovery.md) | 进程、网络与模型故障恢复、重试与去重 | 无效 Key 触发回合失败，刷新保留；恢复连接再试成功，原输入一条。杀进程、429、断流和未知恢复未重验。 | 同 home 重启后历史、已结束子任务、个人记忆和暂停任务保持；旧进程退出。杀 Worker 和在途副作用未知未重验。 |
+| setup-and-launch | [setup-and-launch.md](./setup-and-launch.md) | `setup.sh`/`setup.ps1` 四步准备、模型向导、`start.sh`/`dev.sh` | Windows setup 四步、--check、Doctor、空首页通过；三项旧 Codex 配置升级路径实跑。交互向导和其他平台未验。 | 隔离启动、Doctor、setup --check、前端构建、外部执行依赖准备及空会话检测通过。完整首次安装与其他平台未重验。 |
+| proactive-records | [proactive-records.md](./proactive-records.md) | 职责和议程的查看、纠正与生效 | 本轮新增地图 | 职责纠正保存、用户原文留痕及模型读取后确认范围通过。议程和冲突未重验。 |
+| external-events | [external-events.md](./external-events.md) | 外部变化订阅、主线投递与取消 | 本轮新增地图 | 真实本地 master 提交触发主线报告，后续采样无重复；取消订阅通过。GitHub、跨投递中断和路由分歧未实跑。 |
 
 ## 入口 → 地图条目 覆盖表
 
@@ -144,6 +148,7 @@ Bot 可不挂项目独立使用；代码任务需显式选择项目。名册以 
 | `PUT /api/agents/{id}/name` | session-sidebar |
 | `GET/PUT /api/agents/{id}/memory` | colleague-tools |
 | `GET /api/inbox` | inbox |
+| `GET/PUT /api/agents/{id}/proactive` | proactive-records |
 | `GET/POST /api/groups`、`GET/DELETE /api/groups/{group_id}`、`POST /api/groups/{group_id}/messages`、`PUT /api/groups/{group_id}/favorite` | group-chat |
 | `GET/PUT /api/external-agents`、`POST /api/external-agents/check`、`POST /api/sessions/{id}/external-tasks/{task}/instruct`、`POST .../external-tasks/{task}/stop`、`POST .../external-requests/{request}/decide` | external-execution |
 | `POST /api/sessions/{id}/select` | session-sidebar、web-session-chat |
@@ -161,7 +166,7 @@ Bot 可不挂项目独立使用；代码任务需显式选择项目。名册以 
 | 工具 | 来源 | 条目 |
 |---|---|---|
 | `read_file` `glob` `grep` `write_file` `apply_patch` `replace_all` `execute_command` | `konden/tools/builtin/` | tool-coding-round |
-| `start_subtask` `instruct_subtask` `list_subtasks` `stop_subtask` | `konden/assistant/subtasks.py` | subtasks、subtasks-parallel |
+| `start_subtask` `instruct_subtask` `list_subtasks` `stop_subtask` `finish_subtask` | `konden/assistant/subtasks.py` | subtasks、subtasks-parallel |
 | `read_image` | `konden/assistant/attachments.py` | composer-attachments |
 | `update_plan` | `konden/assistant/work_plan.py` | work-plan |
 | `find_history`（`model_usage` 不是工具，是用量元数据键，模型调不到） | `konden/assistant/compact/core.py` | work-plan-and-usage |
@@ -170,7 +175,7 @@ Bot 可不挂项目独立使用；代码任务需显式选择项目。名册以 
 | `save_routine` `set_routine_state` `list_routines` | `konden/automation/routine_tool.py` | routines |
 | `list_colleagues` | `konden/assistant/agent_messages.py` | colleague-tools |
 | `read_shared_memory` `update_shared_memory`、`read_personal_memory` `update_personal_memory` | `konden/assistant/memory.py` | colleague-tools |
-| `send_message` | `konden/assistant/agent_messages.py` | private-messages |
+| `send_colleague_message`（按需加载 `builtin:team`） | `konden/assistant/agent_messages.py` | private-messages |
 | `ask_user` | `konden/assistant/clarification.py` | web-session-chat |
 | `delegate_external`、`instruct_external`、`stop_external`、`decide_external_request` | `konden/assistant/external_execution.py`、`konden/assistant/host/external_execution.py` | external-execution |
 | `create_group`、`send_group_message` | `konden/assistant/agent_messages.py` | group-chat |
@@ -178,6 +183,8 @@ Bot 可不挂项目独立使用；代码任务需显式选择项目。名册以 
 | `land_branch` `sync_branch` | `konden/assistant/agent_tools.py` | land-and-sync |
 | `send_message` 发给 `user`、`send_file`、`rest` | `konden/assistant/agent_messages.py`、`konden/assistant/rest.py` | reply-delivery |
 | `load_management_tools` `load_toolset` `list_mcp_servers` `test_mcp_server` `propose_mcp_*` `load_skill` `read_skill_resource` `list_installed_skills` `test_installed_skill` `propose_skill_*` `load_cli` `list_installed_clis` `inspect_cli` `test_cli` `propose_cli_*` | `konden/mcp/`、`konden/skills/`、`konden/cli/`、`konden/assistant/management.py` | extensions |
+| `subscribe_events` `list_subscriptions` `unsubscribe_events` | `konden/events/tool.py` | external-events |
+| `read_proactive_records` `update_proactive_record`（按需加载 `builtin:proactive`） | `konden/assistant/proactive_tools.py` | proactive-records |
 | `read_content` | `konden/assistant/content.py` | tool-coding-round（读取或检索工具结果/历史返回的真实引用） |
 
 ### 命令行与脚本

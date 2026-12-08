@@ -25,7 +25,7 @@
 
 ## Driving it with the browser
 
-- **列表**：(a) `GET /api/sessions/<id>/routines` 返回一项，`state=active`、`next_run` 非空；`sqlite3 $KONDEN_HOME/state/routines.sqlite 'select name,state,next_due from routines'` 一致。(b) 打开 `Agent 资料` 并切换 `例行任务` 页签，看到 `检查 PR`、`运行中`、`每 10 分钟`、`上次 … · 下次 …`，看不到原文 `@every 10m`。(c) 其他 Agent 的会话页不出现这一项。(d) 对不存在的会话 `GET /api/sessions/nope/routines` 返回 `[]`。
+- **列表**：(a) `GET /api/sessions/<id>/routines` 按任务 id 找到「检查 PR」，其 `state=active`、`next_run` 非空；新 Bot 另有默认「每日工作回顾」，不要断言列表只有一项；`sqlite3 $KONDEN_HOME/state/routines.sqlite 'select name,state,next_due from routines'` 一致。(b) 打开 `Agent 资料` 并切换 `例行任务` 页签，看到 `检查 PR`、`运行中`、`每 10 分钟`、`上次 … · 下次 …`，看不到原文 `@every 10m`。(c) 其他 Agent 的会话页不出现这一项。(d) 对不存在的会话 `GET /api/sessions/nope/routines` 返回 `[]`。
 - **暂停 / 恢复**：关掉开关 `暂停 检查 PR`。(a) `GET .../routines` 中 `state=paused_by_user`、`next_run=null`。(b) 状态变 `人暂停`，开关变为 `恢复 检查 PR`，下次显示 `未安排`；SSE `schedule_changed`。(c) 暂停期间到点不投递 `automation.routine_due`。(d) 接着发 `请用 set_routine_state 把「检查 PR」恢复为 active`：工具结果 `code=PAUSED_BY_USER`，状态仍是 `人暂停`。再打开 `恢复 检查 PR` → `state=active`、`next_run` 重新排上。
 - **删除**：点 `删除 检查 PR`，再点 `确认删除 检查 PR`。(a) `GET .../routines` 不再含这一项，sqlite 行 `state=deleted`。(b) 列表为空时这一节显示 `无例行任务`。(c) 点 `保留` 不发请求、状态不变。(d) 对已删除的一项 `PUT /api/sessions/<id>/routines/<routine_id>/state`（错误路径探测）→ 404 并带原因；`state` 传 `paused` → 422；失效的 `connection_id` → 409。
 - **详情与执行记录**：点 `查看 检查 PR`。(a) 看到意图全文；时间安排是 `每 10 分钟`，旁边仍有原文 `@every 10m`。(b) `GET /api/sessions/<id>/routines/<routine_id>/fires` 与页面顺序一致，新的在前；每条有 `planned_at`、`fired_at`，送达过的有 `delivered_at`，没送达的是 null。(c) 不存在或已删除的例行任务返回 404。(d) `返回例行任务` 回到列表。
