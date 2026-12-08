@@ -450,6 +450,31 @@ class WebFirstSliceTest(unittest.TestCase):
         cleared = self.client.put(url, json={**body, "delivery_id": "clear", "version": 2, "content": ""})
         self.assertEqual(cleared.json()["content"], "")
 
+    def test_proactive_correction_wakes_bot_and_stale_edit_preserves_new_file(self):
+        from konden.assistant.proactive_records import ProactiveRecords, RecordUpdate
+        directory = self.sessions.home.agent_directories_root / "ada"
+        self.sessions.agents.by_session.return_value.directory = directory
+        records = ProactiveRecords(directory)
+        records.initialize()
+        url = "/api/agents/ada/proactive"
+        current = self.client.get(url).json()
+        body = {"connection_id": self.connection.connection_id, "delivery_id": "role-correction",
+                "record": "role", "version": current["role"]["version"], "content": "用户确认的职责"}
+        saved = self.client.put(url, json=body)
+        self.assertEqual(saved.status_code, 200)
+        self.assertIn("职责", self.queries.accepted[-1][1])
+        correction = self.queries.accepted[-1][1]
+        self.assertIn("用户确认的职责", correction)
+        self.assertNotIn(str(directory), correction)
+        accepted = len(self.queries.accepted)
+        bot = records.update(RecordUpdate(record="role", version=saved.json()["version"], content="后续协作修改"))
+        stale = self.client.put(url, json={**body, "delivery_id": "stale"})
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(stale.json()["current"], bot["data"])
+        self.assertEqual(len(self.queries.accepted), accepted)
+        self.assertEqual(self.queries.accepted[-1][1], correction)
+        self.assertEqual(self.client.put(url, json={**body, "record": "../other"}).status_code, 422)
+
     def test_personal_memory_boundary_checks_bot_length_and_connection(self):
         self.sessions.agents.by_session.return_value.directory = self.sessions.home.agent_directories_root / "ada"
         url = "/api/agents/ada/memory"

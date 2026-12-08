@@ -21,6 +21,7 @@ from konden.assistant.context.projection import (
     catalog_for_model,
 )
 from konden.assistant.control import project_control
+from konden.assistant.proactive_records import latest_observation, records_message
 from konden.assistant.subtasks import project_parent, project_returned
 from konden.assistant.workspaces import SESSION_DIRECTORY_FACT, SESSION_WORKSPACE_FACT
 from konden.llm.api import InvalidLLMResponse
@@ -502,7 +503,8 @@ def frozen_bundle(projector, events, session_id, context, prepared=None):
     controls = [state.for_model() for state in project_control(events).states
                 if state.phase in {"proposed", "approved", "execution_started"}]
     return {"records": records, **bundle, "artifacts": sorted(artifacts),
-            "memories": memory_observations(events), "controls": controls}
+            "memories": memory_observations(events), "controls": controls,
+            "proactive": latest_observation(events)}
 
 
 def content_references(value):
@@ -551,7 +553,7 @@ def history_bundle(projector, events, session_id):
     return {"raw": raw, "timestamps": timestamps, "artifacts": sorted(artifacts)}
 
 
-def window_preamble(summary, upto, catalog, identity, memories, controls):
+def window_preamble(summary, upto, catalog, identity, memories, controls, proactive=None):
     """A new window restates what earlier facts established before the handoff text."""
     before = []
     if identity is not None:
@@ -570,6 +572,8 @@ def window_preamble(summary, upto, catalog, identity, memories, controls):
             + "\n</capability_catalog>",
         })
     before.extend(memory_message(kind, data) for kind, data in memories.items())
+    if proactive is not None:
+        before.append(records_message(proactive))
     if controls:
         before.append({"role": "user", "content": json.dumps(
             {"fact": "assistant.control.outstanding", "data": controls}, ensure_ascii=False)})

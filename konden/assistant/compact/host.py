@@ -196,6 +196,7 @@ class CompactHost:
         }
         before = window_preamble(
             job["summary"], p, snapshot["catalog"], snapshot["identity"], frozen["memories"], frozen["controls"],
+            frozen.get("proactive"),
         )
         after = projected_tail(bundle["records"], p, q)
         messages = [*before, *after]

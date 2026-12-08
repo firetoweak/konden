@@ -197,6 +197,26 @@ class RoutineStore:
                 )
                 return result
 
+    def ensure_default(self, command_id: str, session_id: str, *, name: str,
+                       intent: str, schedule: str) -> dict[str, object]:
+        """Adopt a matching routine once, including a user's deletion or pause."""
+        validate_schedule(schedule)
+
+        def apply(connection):
+            existing = connection.execute(
+                "SELECT routine_id FROM routines WHERE session_id = ? AND name = ? ORDER BY rowid LIMIT 1",
+                (session_id, name),
+            ).fetchone()
+            if existing is not None:
+                return {"ok": True, "routine_id": existing["routine_id"]}
+            connection.execute(
+                "INSERT INTO routines VALUES (?, ?, ?, ?, ?, ?, 1, ?, NULL)",
+                (command_id, session_id, name, intent, schedule, ACTIVE,
+                 next_run(schedule, datetime.now(UTC)).isoformat()),
+            )
+            return {"ok": True, "routine_id": command_id}
+        return self._once(command_id, session_id, apply)
+
     def save(self, command_id: str, session_id: str, *, routine_id: str | None,
              name: str, intent: str, schedule: str) -> dict[str, object]:
         def apply(connection):

@@ -1,6 +1,16 @@
 import { z } from "zod";
 import { externalTaskSchema } from "./externalContracts";
 
+export const proactiveRecordSchema = z.object({
+  path: z.string(), version: z.string(), content: z.string(),
+}).strict();
+export type ProactiveRecord = z.infer<typeof proactiveRecordSchema>;
+export const proactiveRecordsSchema = z.object({
+  role: proactiveRecordSchema, agenda: proactiveRecordSchema, notes_directory: z.string(),
+}).strict();
+export type ProactiveRecords = z.infer<typeof proactiveRecordsSchema>;
+export const proactiveConflictSchema = z.object({ detail: z.string(), current: proactiveRecordSchema }).strict();
+
 const memorySchema = z.object({
   version: z.number().int().nonnegative(),
   content: z.string(),

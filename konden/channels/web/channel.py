@@ -16,6 +16,7 @@ from konden.assistant.external_execution import DECIDE, INSTRUCT, STOP
 from konden.assistant.file_attachments import FileAttachment, is_file_attachment_id
 from konden.assistant.host.agent_roster import AgentDeletedError, AgentNotFound
 from konden.assistant.personal_memory import personal_memory_store
+from konden.assistant.proactive_records import ProactiveRecords
 from konden.automation.once import SOURCE as AUTOMATION_SOURCE
 from konden.channels.web.directory_picker import select_file
 
@@ -79,6 +80,32 @@ class WebChannel:
         return (await self._personal_memory(session_id)).update(
             change, author="用户", source="user", operation_id=operation_id,
         )
+
+    async def _proactive_records(self, session_id: str):
+        agent = await self._sessions.agents.by_session(session_id)
+        if agent is None:
+            raise AgentNotFound(session_id)
+        if agent.deleted:
+            raise AgentDeletedError(session_id)
+        return ProactiveRecords(agent.directory)
+
+    async def read_proactive_records(self, session_id: str):
+        records = await self._proactive_records(session_id)
+        return await asyncio.to_thread(records.all)
+
+    async def update_proactive_record(self, connection_id, session_id, change, delivery_id):
+        self._require_connection(connection_id)
+        records = await self._proactive_records(session_id)
+        result = await asyncio.to_thread(records.update, change)
+        if result["ok"]:
+            label = "职责" if change.record == "role" else "议程"
+            await self._sessions.accept_input(
+                session_id, f"我在「职责与议程」中更新了{label}，本次保存的内容：\n\n"
+                f"{change.content or '（已清空）'}\n\n"
+                "记录可能随后更新，请重新读取最新记录，按这次纠正继续相关工作。",
+                delivery_id=delivery_id, source="web",
+            )
+        return result
 
     async def create_agent(self, connection_id: str, path: str | None, name: str, model: str | None):
         connection = self._require_connection(connection_id)

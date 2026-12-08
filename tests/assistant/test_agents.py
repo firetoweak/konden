@@ -299,7 +299,8 @@ class AgentRosterTest(unittest.IsolatedAsyncioTestCase):
             "command_id": "cmd-routine", "routine_id": None, "name": "检查 PR",
             "intent": "按 watch-pull-requests 检查。", "schedule": "@every 10m"})
         self.assertEqual(saved["code"], "ROUTINE_SAVED")
-        routine, = self.host.list_routines(agent.session_id)
+        routine = next(item for item in self.host.list_routines(agent.session_id)
+                       if item.routine_id == "cmd-routine")
         fire = self.host.routines.store.fire(routine)
         self.request.reset_mock()
         await self.host._deliver_routine(fire)

@@ -54,6 +54,9 @@
 
 ## Gotchas
 
+- 2026-12-07 职责记录增量：Bot 资料新增「职责与议程」，分别编辑职责及议程，保存后把用户纠正原文留在会话并通知 Bot 读取当前文件。记录变化时保留当前编辑内容并提示核对，可选择「使用最新正文」。Windows 隔离 Host、Chrome 和真实 GPT-6.2-Sol 已验证职责纠正被采用、议程事项完成后更新正文并写入知识笔记，以及重启保持当前文件。冲突、草稿隔离与旧响应由组件和 API 回归覆盖；未测手机与其他浏览器。证据 `.tools/verification/proactive-combined/proactive-records/`。
+
+- 同轮主动接续对照：在隔离议程中预置已授权、无阻塞的记录维护事项，只从页面询问算术题。初版回答后未读取变化即休息；将更新提示明确为先读当前记录、再决定后续工作或休息后，模型先答复 63，随后写入知识文件并标记议程完成，最后休息。证据 `.tools/verification/proactive-combined/post-delivery/`。此为单次真实模型用例，不代表所有任务都能稳定主动接续。
 - 2026-11-21 主线增量（`129998ef`，Windows Chrome、隔离 Web、真实 DeepSeek）：在同一条消息内选中「隔离验证」，右键点「引用选中文字」，提交后的会话响应保留片段及原消息引用。真实 `ask_user` 发出短选项卡，点「青色」后原卡显示回答，刷新保持。证据 `.tools/verification/main-20261121/evidence/web-session-chat/`。长选项、到期补答、并发回答与跨消息选区未在浏览器重验。
 
 - 2026-11-10 需求对齐（`origin/main@bab1ca4b`，Windows 隔离 Web／Chrome、真实 DeepSeek；终端为独立 ConPTY）：无项目 Bot 创建、问候、真实发送和回复，刷新保留历史。引用往返、长历史与部署换版未重验。证据与原始记录留在本地 `.tools/verification/requirements-20261110114551-evidence/`；本轮没有修改产品代码。

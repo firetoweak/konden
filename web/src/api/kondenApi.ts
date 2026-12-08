@@ -13,6 +13,8 @@ import {
   type RuntimeState,
 } from "../realtime/runtimeSlice";
 import {
+  proactiveRecordSchema, proactiveRecordsSchema, proactiveConflictSchema,
+  type ProactiveRecord, type ProactiveRecords,
   agentRosterEntrySchema,
   attachmentRefSchema, type AttachmentRef,
   avatarSelectionSchema,
@@ -120,7 +122,7 @@ async function putConversation(
 export const kondenApi = createApi({
   reducerPath: "kondenApi",
   baseQuery: fetchBaseQuery({ baseUrl: "/api" }),
-  tagTypes: ["Agents", "Groups", "Inbox", "Workspaces", "Conversation", "ModelSettings", "SessionModel", "Routines", "SharedMemory", "PersonalMemory", "Avatars", "ExternalAgents", "Capabilities"],
+  tagTypes: ["Agents", "Groups", "Inbox", "Workspaces", "Conversation", "ModelSettings", "SessionModel", "Routines", "SharedMemory", "PersonalMemory", "ProactiveRecords", "Avatars", "ExternalAgents", "Capabilities"],
   endpoints: (build) => ({
     getExternalAgents: build.query<ExternalSettings, void>({
       query: () => "/external-agents",
@@ -228,6 +230,24 @@ export const kondenApi = createApi({
         && typeof response.data === "object" && response.data !== null && "current" in response.data
         ? personalMemoryConflictSchema.parse(response.data) : response,
       invalidatesTags: (_result, _error, { sessionId }) => [{ type: "PersonalMemory", id: sessionId }],
+    }),
+    getProactiveRecords: build.query<ProactiveRecords, string>({
+      query: (sessionId) => `/agents/${encodeURIComponent(sessionId)}/proactive`,
+      transformResponse: (value: unknown) => proactiveRecordsSchema.parse(value),
+      providesTags: (_result, _error, id) => [{ type: "ProactiveRecords", id }],
+    }),
+    saveProactiveRecord: build.mutation<ProactiveRecord, {
+      sessionId: string; connectionId: string; deliveryId: string;
+      record: "role" | "agenda"; version: string; content: string;
+    }>({
+      query: ({ sessionId, connectionId, deliveryId, ...change }) => ({
+        url: `/agents/${encodeURIComponent(sessionId)}/proactive`, method: "PUT",
+        body: { connection_id: connectionId, delivery_id: deliveryId, ...change },
+      }),
+      transformResponse: (value: unknown) => proactiveRecordSchema.parse(value),
+      transformErrorResponse: (response) => response.status === 409
+        ? proactiveConflictSchema.parse(response.data) : response,
+      invalidatesTags: (_result, _error, { sessionId }) => [{ type: "ProactiveRecords", id: sessionId }],
     }),
     getModelSettings: build.query<ModelSettings, void>({
       query: () => "/model-settings",
@@ -739,6 +759,8 @@ export const {
   useStartChatGPTAuthorizationMutation,
   useGetSharedMemoryQuery,
   useSaveSharedMemoryMutation,
+  useGetProactiveRecordsQuery,
+  useSaveProactiveRecordMutation,
   useGetPersonalMemoryQuery,
   useSavePersonalMemoryMutation,
   useSaveModelSettingsMutation,

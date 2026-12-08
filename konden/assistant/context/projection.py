@@ -38,6 +38,7 @@ from konden.assistant.external_execution import SOURCE as EXTERNAL_SOURCE
 from konden.assistant.external_execution import fact_for_model
 from konden.assistant.file_attachments import is_file_attachment_id
 from konden.assistant.model_trace import MODEL_RESPONSE_REJECTED
+from konden.assistant.proactive_records import RECORDS_FACT, records_message
 from konden.assistant.retired_facts import FACTS as RETIRED_FACTS
 from konden.assistant.subtasks import (
     FINISH_BLOCKED,
@@ -70,7 +71,7 @@ from konden.runtime.model import (
     argument_rejection,
 )
 
-PROJECTOR_VERSION = 31
+PROJECTOR_VERSION = 32
 MESSAGE_EXTENSIONS = "message_extensions"
 DEFAULT_SIZE_EXTERNALIZE_CHARS = 32_000
 DEFAULT_PREVIEW_CHARS = 2_000
@@ -378,6 +379,8 @@ def _translate_visible_events(
                 content = "<capability_catalog>\n" + content + "\n</capability_catalog>"
             elif payload.fact_type in MEMORY_FACTS:
                 content = memory_message(payload.fact_type, shown_data)["content"]
+            elif payload.fact_type == RECORDS_FACT:
+                content = records_message(shown_data)["content"]
             items.append(_Projected(
                 {"role": "user", "content": content},
                 "trigger" if payload.requests_decision else "fact",
