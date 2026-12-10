@@ -14,6 +14,7 @@ import {
 } from "../realtime/runtimeSlice";
 import {
   proactiveRecordSchema, proactiveRecordsSchema, proactiveConflictSchema,
+  eventSubscriptionSchema, eventSubscriptionsSchema, type EventSubscription, type EventSubscriptions,
   type ProactiveRecord, type ProactiveRecords,
   agentRosterEntrySchema,
   attachmentRefSchema, type AttachmentRef,
@@ -122,7 +123,7 @@ async function putConversation(
 export const kondenApi = createApi({
   reducerPath: "kondenApi",
   baseQuery: fetchBaseQuery({ baseUrl: "/api" }),
-  tagTypes: ["Agents", "Groups", "Inbox", "Workspaces", "Conversation", "ModelSettings", "SessionModel", "Routines", "SharedMemory", "PersonalMemory", "ProactiveRecords", "Avatars", "ExternalAgents", "Capabilities"],
+  tagTypes: ["Agents", "Groups", "Inbox", "Workspaces", "Conversation", "ModelSettings", "SessionModel", "Routines", "EventSubscriptions", "SharedMemory", "PersonalMemory", "ProactiveRecords", "Avatars", "ExternalAgents", "Capabilities"],
   endpoints: (build) => ({
     getExternalAgents: build.query<ExternalSettings, void>({
       query: () => "/external-agents",
@@ -457,6 +458,31 @@ export const kondenApi = createApi({
       transformResponse: (value: unknown) => routineSchema.array().parse(value),
       providesTags: (_result, _error, id) => [{ type: "Routines", id }],
     }),
+    getEventSubscriptions: build.query<EventSubscriptions, string>({
+      query: (sessionId) => `/sessions/${encodeURIComponent(sessionId)}/events`,
+      transformResponse: (value: unknown) => eventSubscriptionsSchema.parse(value),
+      providesTags: (_result, _error, id) => [{ type: "EventSubscriptions", id }],
+    }),
+    createEventSubscription: build.mutation<EventSubscription, SelectSession & { sender: string; note: string }>({
+      query: ({ sessionId, connectionId, sender, note }) => ({
+        url: `/sessions/${encodeURIComponent(sessionId)}/events`, method: "POST",
+        body: { connection_id: connectionId, source: "mail", sender, note },
+      }),
+      transformResponse: (value: unknown) => eventSubscriptionSchema.parse(value),
+      transformErrorResponse: (response) => apiErrorDetail(response.data) ?? response,
+      invalidatesTags: (_result, _error, { sessionId }) => [{ type: "EventSubscriptions", id: sessionId }],
+    }),
+    setEventSubscriptionState: build.mutation<
+      EventSubscription, SelectSession & { subscriptionId: string; action: "pause" | "resume" | "cancel" }
+    >({
+      query: ({ sessionId, connectionId, subscriptionId, action }) => ({
+        url: `/sessions/${encodeURIComponent(sessionId)}/events/${encodeURIComponent(subscriptionId)}/state`,
+        method: "POST", body: { connection_id: connectionId, action },
+      }),
+      transformResponse: (value: unknown) => eventSubscriptionSchema.parse(value),
+      transformErrorResponse: (response) => apiErrorDetail(response.data) ?? response,
+      invalidatesTags: (_result, _error, { sessionId }) => [{ type: "EventSubscriptions", id: sessionId }],
+    }),
     getRoutineFires: build.query<RoutineFire[], { sessionId: string; routineId: string }>({
       query: ({ sessionId, routineId }) =>
         `/sessions/${encodeURIComponent(sessionId)}/routines/${encodeURIComponent(routineId)}/fires`,
@@ -488,7 +514,7 @@ export const kondenApi = createApi({
         method: "POST",
         body: { connection_id: connectionId, session_id: sessionId, action },
       }),
-      invalidatesTags: ["Inbox", "Routines"],
+      invalidatesTags: ["Inbox", "Routines", "EventSubscriptions"],
     }),
     createAgent: build.mutation<
       AgentRosterEntry,
@@ -750,6 +776,9 @@ export const {
   useGetBackgroundCommandsQuery,
   useStopBackgroundCommandMutation,
   useGetRoutinesQuery,
+  useGetEventSubscriptionsQuery,
+  useCreateEventSubscriptionMutation,
+  useSetEventSubscriptionStateMutation,
   useGetRoutineFiresQuery,
   useSetRoutineStateMutation,
   useLinkProjectMutation,

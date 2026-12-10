@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from konden.assistant.agent_messages import SEND_FILE
 from konden.assistant.delivery import DELIVER_TOOL_NAME
 from konden.automation.routines import ROUTINE_DUE, AbsenceWatch
+from konden.events.ingress import EVENT_FACT
 from konden.runtime import (
     CommandOutcomeReceived,
     DomainFactCommitted,
@@ -26,9 +27,11 @@ ASK_GRACE = timedelta(hours=12)
 UNREAD_REPORTS = 3
 ROUTINE_TRIGGERS = 3
 ABSENCE_REVIEW_SECONDS = 60
+RESUME_REQUESTED = "automation.absence_resume_requested"
+RESUME_SOURCE = "absence"
 
-PAUSED_TEXT = "你离开后没有人查看，这些仍在运行的例行任务已暂停。人恢复后它们才会继续。不要自行恢复。"
-RESUMED_TEXT = "人选择让这些例行任务继续。被你自己或人另行暂停的不在其中。"
+PAUSED_TEXT = "你离开后没有人查看，这些仍在运行的例行任务和事件订阅已暂停。人恢复后它们才会继续。不要自行恢复。"
+RESUMED_TEXT = "人选择让这些例行任务和事件订阅继续。被你自己或人另行暂停的不在其中；事件订阅从恢复后开始接收新变化。"
 
 
 def away_long_enough(last_seen: datetime | None, now: datetime) -> bool:
@@ -68,7 +71,7 @@ def counts_since(session_id: str, events, since: datetime | None) -> tuple[int, 
         if since is not None and event.occurred_at <= since:
             continue
         payload = event.payload
-        if isinstance(payload, DomainFactCommitted) and payload.fact_type == ROUTINE_DUE:
+        if isinstance(payload, DomainFactCommitted) and payload.fact_type in {ROUTINE_DUE, EVENT_FACT}:
             triggers += 1
         elif (isinstance(payload, CommandOutcomeReceived) and payload.command_id in deliveries
               and payload.outcome.status is OutcomeStatus.SUCCEEDED):

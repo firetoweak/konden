@@ -207,7 +207,6 @@ class ExternalExecution:
                     directory, branch = await subtask_worktree(Path(project.worktree), owner, self.host.agent_worktrees.git)
                 except SubtaskWorktreeError as error:
                     return failure("SUBTASK_WORKTREE_FAILED", str(error))
-                self.host.events.register_branch(branch, owner)
             await self._fact(owner, identity[1], "delegated", {
                 "agent": agent.id, "agent_name": agent.name, "project": project.name,
                 "directory": str(directory), "brief": arguments["brief"]}, key="initial")

@@ -25,6 +25,7 @@ from konden.assistant.agent_messages import (
 from konden.assistant.agents import (
     AGENT_CREATED,
     AGENT_RENAMED,
+    ROUTINES_UNWATCHED,
     AgentCreated,
     AgentRecord,
     AgentRenamed,
@@ -33,6 +34,9 @@ from konden.assistant.agents import (
     fact_arguments,
     parse_agent_fact,
     project_agent,
+)
+from konden.assistant.agents import (
+    SOURCE as AGENT_SOURCE,
 )
 from konden.assistant.attachments import AttachmentGateway, AttachmentRejected
 from konden.assistant.builtin_tools import bind_files
@@ -111,6 +115,8 @@ from konden.automation.absence import (
     ABSENCE_REVIEW_SECONDS,
     AWAY_BEFORE_ASK,
     PAUSED_TEXT,
+    RESUME_REQUESTED,
+    RESUME_SOURCE,
     RESUMED_TEXT,
     counts_since,
     next_absence_action,
@@ -142,6 +148,7 @@ from konden.events.ingress import EventIngress, SessionInfo
 from konden.events.tool import LIST as EVENT_LIST
 from konden.events.tool import TOOLS as EVENT_TOOLS
 from konden.events.tool import UNSUBSCRIBE as EVENT_UNSUBSCRIBE
+from konden.events.types import DeliveryUnavailable, TargetDeleted
 from konden.execution.local.windows_job import WindowsJob
 from konden.filesystem.registry import WorkspaceRegistry
 from konden.filesystem.workspace import EnvironmentInputError
@@ -302,6 +309,7 @@ class HostSupervisor:
                     or any(control.phase == "approved" for control in controls)):
                 unfinished.append(session_id)
         await self.lifecycle.recover()
+        await self.review_absence()
         for session_id, events in command_sessions:
             if not await self.lifecycle.is_deleted(session_id) and await self.external_execution.restore(session_id, events):
                 unfinished.append(session_id)
@@ -574,8 +582,10 @@ class HostSupervisor:
     async def _deliver_event(self, session_id, fact):
         try:
             await self.request("fact", session_id, fact)
-        except AgentDeletedError:
-            return
+        except AgentDeletedError as error:
+            raise TargetDeleted(session_id) from error
+        except (WorkerFailed, ConnectionError) as error:
+            raise DeliveryUnavailable("目标 Bot 暂时无法接收事件，稍后重试。") from error
 
     async def _describe_session(self, session_id):
         if not self.store.path(session_id).is_file():
@@ -583,25 +593,21 @@ class HostSupervisor:
         events = await self.store.journal(session_id).snapshot(session_id)
         task = project_task(events)
         if task is None:
-            return SessionInfo(session_id, False)
+            agent = project_agent(events)
+            return SessionInfo(session_id, agent is not None and agent.deleted)
+        parent = await self.agents.by_session(task.parent_session_id)
+        if parent is None or parent.deleted:
+            return SessionInfo(task.parent_session_id, True)
         return SessionInfo(task.parent_session_id, project_returned(events))
 
     async def _event_operation(self, operation, session_id, arguments):
         if operation == EVENT_LIST:
-            return self.events.list(session_id)
+            return await self.events.list(session_id)
         if operation == EVENT_UNSUBSCRIBE:
-            return self.events.unsubscribe(session_id, arguments.get("subscription_id"))
-        git_repo = None
-        if arguments.get("source") == "git":
-            task = project_task(await self.store.journal(session_id).snapshot(session_id))
-            bot = await self.agents.by_session(session_id if task is None else task.parent_session_id)
-            project = None if bot is None else next(
-                (item for item in bot.projects if item.name == arguments.get("project")), None)
-            if project is None:
-                return {"ok": False, "code": "PROJECT_NOT_FOUND", "error": "请使用已挂载到这位 Bot 的项目名称。"}
-            git_repo = project.worktree
+            return await self.events.unsubscribe(session_id, arguments.get("subscription_id"),
+                                                 command_id=arguments["command_id"])
         fields = {key: value for key, value in arguments.items() if key != "command_id"}
-        return self.events.subscribe(arguments["command_id"], session_id, fields, git_repo=git_repo)
+        return await self.events.subscribe(arguments["command_id"], session_id, fields)
 
     async def _deliver_routine(self, fire: RoutineFire) -> None:
         try:
@@ -652,56 +658,84 @@ class HostSupervisor:
         return self.routines.store.watches()
 
     async def answer_absence(self, session_id: str, action: str) -> None:
-        """The person's inbox choice. Continue restores only this pause's routines."""
+        """The person's inbox choice restores only work paused for their absence."""
         if await self.agents.by_session(session_id) is None:
             raise AgentNotFound(session_id)
-        now = datetime.now(UTC)
-        if action == "stop":
-            watch = self.routines.store.pause_for_absence(session_id)
-            await self._tell_absence(session_id, "paused", watch.paused_ids, watch.asked_at)
-            self.routines.store.mark_absence_told(session_id)
-        elif action == "continue":
-            restored = self.routines.store.resume_absence(session_id, now)
-            if restored:
-                await self._tell_absence(session_id, "resumed", restored, now)
-        else:
+        if action not in {"stop", "continue"}:
             raise ValueError(action)
+        async with self.turn_locks.setdefault(session_id, asyncio.Lock()):
+            await self._complete_absence_resumes(session_id)
+            if action == "stop":
+                watch = self.routines.store.pause_for_absence(session_id)
+                await self._finish_absence_pause(watch)
+            else:
+                watch = self.routines.store.watch(session_id)
+                if watch is not None:
+                    if watch.phase == "paused" and not watch.fact_recorded:
+                        await self._finish_absence_pause(watch)
+                    await AgentRuntime(self.store.journal(session_id), None, {}).receive_domain_fact(
+                        session_id, RESUME_REQUESTED, {
+                            "resume_at": datetime.now(UTC).isoformat(), "routine_ids": list(watch.paused_ids),
+                            "subscription_ids": self.events.absence_paused(session_id),
+                        }, source=RESUME_SOURCE,
+                        delivery_id=f"absence:{session_id}:resume-request:{watch.asked_at.isoformat()}",
+                        requests_decision=False,
+                    )
+                    await self._complete_absence_resumes(session_id)
         self.routines.changed.set()
         await self._emit_schedule_changed(session_id)
 
     async def review_absence(self, now: datetime | None = None) -> None:
-        """One pass: finish an untold pause, then ask or pause while the person is away."""
+        """Finish committed choices before deciding whether to ask or pause."""
         now = now or datetime.now(UTC)
         store = self.routines.store
-        for watch in store.watches():
-            if watch.phase == "paused" and not watch.fact_recorded:
-                await self._tell_absence(watch.session_id, "paused", watch.paused_ids, watch.asked_at)
-                store.mark_absence_told(watch.session_id)
-                await self._emit_schedule_changed(watch.session_id)
         last_seen, connections = store.presence()
-        if connections > 0 or (last_seen is not None and now - last_seen < AWAY_BEFORE_ASK):
-            return
-        for watch in store.watches():
-            if next_absence_action(
-                present=False, now=now, last_seen=last_seen, watch=watch, reports=0, triggers=0,
-            ) == "pause":
-                paused = store.pause_for_absence(watch.session_id)
-                await self._tell_absence(watch.session_id, "paused", paused.paused_ids, paused.asked_at)
-                store.mark_absence_told(watch.session_id)
-                await self._emit_schedule_changed(watch.session_id)
-        watched = {item.session_id for item in store.watches()}
         for entry in await self.agents.list():
             session_id = entry.session_id
-            if session_id in watched:
+            async with self.turn_locks.setdefault(session_id, asyncio.Lock()):
+                await self._complete_absence_resumes(session_id)
+                watch = store.watch(session_id)
+                action = next_absence_action(
+                    present=connections > 0, now=now, last_seen=last_seen, watch=watch, reports=0, triggers=0)
+                if action in {"pause", "record_fact"}:
+                    await self._finish_absence_pause(store.pause_for_absence(session_id))
+                    await self._emit_schedule_changed(session_id)
+                if watch is not None or connections > 0 or (last_seen is not None and now - last_seen < AWAY_BEFORE_ASK):
+                    continue
+                if not (any(item.state == "active" for item in store.list(session_id))
+                        or self.events.has_active(session_id)):
+                    continue
+                events = await self.store.journal(session_id).snapshot(session_id)
+                reports, triggers = counts_since(session_id, events, last_seen)
+                if next_absence_action(
+                    present=False, now=now, last_seen=last_seen, watch=None, reports=reports, triggers=triggers,
+                ) == "ask":
+                    store.ask_absence(session_id, now)
+                    await self._emit_schedule_changed(session_id)
+
+    async def _complete_absence_resumes(self, session_id: str) -> None:
+        events = await self.store.journal(session_id).snapshot(session_id)
+        acknowledged = {event.delivery.delivery_id for event in events
+                        if event.delivery is not None and event.delivery.source == AGENT_SOURCE
+                        and isinstance(event.payload, DomainFactCommitted)
+                        and event.payload.fact_type == ROUTINES_UNWATCHED}
+        for event in events:
+            if not isinstance(event.payload, DomainFactCommitted) or event.payload.fact_type != RESUME_REQUESTED:
                 continue
-            events = await SqliteJournal(self.store.require(session_id)).snapshot(session_id)
-            reports, triggers = counts_since(session_id, events, last_seen)
-            if next_absence_action(
-                present=False, now=now, last_seen=last_seen, watch=None,
-                reports=reports, triggers=triggers,
-            ) != "ask":
+            if event.delivery is None or event.delivery.source != RESUME_SOURCE:
+                raise ValueError("absence resume request has no operation identity")
+            identity = event.delivery.delivery_id
+            if identity + ":resumed" in acknowledged:
                 continue
-            store.ask_absence(session_id, now)
+            data = event.payload.data
+            at = datetime.fromisoformat(data["resume_at"])
+            subscriptions = await self.events.resume_absence(
+                session_id, at, operation_id=identity, subscription_ids=tuple(data["subscription_ids"]))
+            restored = self.routines.store.resume_absence(
+                session_id, at, operation_id=identity, routine_ids=tuple(data["routine_ids"]))
+            await self._tell_absence(session_id, "resumed", restored, at, subscriptions,
+                                     delivery_id=identity + ":resumed")
+            self.routines.changed.set()
             await self._emit_schedule_changed(session_id)
 
     async def _review_absence_loop(self) -> None:
@@ -711,14 +745,32 @@ class HostSupervisor:
                 return
             await self.review_absence()
 
-    async def _tell_absence(self, session_id: str, action: str, routine_ids, asked_at: datetime) -> None:
+    async def _finish_absence_pause(self, watch) -> None:
+        if watch.fact_recorded:
+            return
+        identity = f"absence:{watch.session_id}:paused:{watch.asked_at.isoformat()}"
+        events = await self.store.journal(watch.session_id).snapshot(watch.session_id)
+        recorded = any(event.delivery is not None and event.delivery.source == AGENT_SOURCE
+                       and event.delivery.delivery_id == identity
+                       and isinstance(event.payload, DomainFactCommitted)
+                       and event.payload.fact_type == ROUTINES_UNWATCHED for event in events)
+        if not recorded:
+            await self.events.pause_for_absence(watch.session_id)
+            await self._tell_absence(watch.session_id, "paused", watch.paused_ids, watch.asked_at,
+                                     self.events.absence_paused(watch.session_id))
+        self.routines.store.mark_absence_told(watch.session_id)
+
+    async def _tell_absence(self, session_id: str, action: str, routine_ids, asked_at: datetime,
+                           subscription_ids=(), *, delivery_id: str | None = None) -> None:
         """Record the result on the Agent's timeline without starting a turn."""
         text = PAUSED_TEXT if action == "paused" else RESUMED_TEXT
         identity = asked_at.isoformat()
         await AgentRuntime(SqliteJournal(self.store.require(session_id)), None, {}).receive_domain_fact(
             session_id, **fact_arguments(
-                RoutinesUnwatched(action=action, routine_ids=list(routine_ids), text=text),
-                delivery_id=f"absence:{session_id}:{action}:{identity}",
+                RoutinesUnwatched(action=action, routine_ids=list(routine_ids),
+                                 subscription_ids=list(subscription_ids), text=text,
+                                 resumed_at=identity if action == "resumed" else None),
+                delivery_id=delivery_id or f"absence:{session_id}:{action}:{identity}",
             ),
         )
 
@@ -1019,6 +1071,7 @@ class HostSupervisor:
             if self.commands is not None:
                 await self.commands.manager.stop_session(session_id)
             await self.external_execution.stop_owner(session_id)
+            await self.events.expire_session(session_id)
             parent, arguments = worker.returned
             if not await self.lifecycle.is_deleted(parent):
                 await self.request("fact", parent, arguments)
@@ -1279,6 +1332,7 @@ class HostSupervisor:
                         reason=reason,
                     ),
                 )
+        await self.events.expire_session(session_id)
         await self.compact.retire(session_id)
         await self.request(
             "fact",

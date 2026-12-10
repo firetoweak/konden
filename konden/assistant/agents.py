@@ -190,10 +190,12 @@ class CommunicationLimitReached(_Fact):
 
 
 class RoutinesUnwatched(_Fact):
-    """The person was away, so the Host paused or restored this Agent's routines."""
+    """The person's absence paused or restored this Bot's routines and subscriptions."""
 
     action: Literal["paused", "resumed"]
     routine_ids: list[str]
+    subscription_ids: list[str] = Field(default_factory=list)
+    resumed_at: Text | None = None
     text: Text
 
 
@@ -392,7 +394,9 @@ def agent_fact_for_model(payload: DomainFactCommitted) -> dict:
     if isinstance(fact, CommunicationLimitReached):
         return {"recipient": fact.recipient, "text": fact.text}
     if isinstance(fact, RoutinesUnwatched):
-        return {"action": fact.action, "routine_ids": fact.routine_ids, "text": fact.text}
+        return {"action": fact.action, "routine_ids": fact.routine_ids,
+                "subscription_ids": fact.subscription_ids, "text": fact.text,
+                **({"resumed_at": fact.resumed_at} if fact.resumed_at is not None else {})}
     shown = {"message_id": fact.message_id, "sender": fact.sender.model_dump(),
              "reply_to": fact.reply_to, "text": fact.text}
     if isinstance(fact, PrivateMessage):

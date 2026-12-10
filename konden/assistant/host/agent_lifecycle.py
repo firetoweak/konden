@@ -56,6 +56,7 @@ class AgentLifecycle:
         self.host.automation.schedules.cancel_session(session_id)
         self.host.automation.changed.set()
         self.host.routines.store.delete_session(session_id)
+        await self.host.events.expire_session(session_id)
         self.host.routines.changed.set()
 
     async def delete(self, session_id: str) -> None:

@@ -18,6 +18,7 @@ import { BotDetailsPanel } from "./BotDetailsPanel";
 import { SubtaskList } from "./SubtaskList";
 import { PersonalMemoryPanel } from "./PersonalMemoryPanel";
 import { ProactivePanel } from "./ProactivePanel";
+import { EventSubscriptionsPanel } from "./EventSubscriptionsPanel";
 
 const ExecutionTrace = lazy(async () => ({ default: (await import("../trace/ExecutionTrace")).ExecutionTrace }));
 
@@ -64,6 +65,7 @@ export function SessionConversation() {
         <Tabs.Tab value="proactive">职责与议程</Tabs.Tab>
         <Tabs.Tab value="memory">个人记忆</Tabs.Tab>
         <Tabs.Tab value="routines">例行任务</Tabs.Tab>
+        <Tabs.Tab value="events">事件订阅</Tabs.Tab>
       </Tabs.List>
       <Tabs.Panel value="details">
       <div className="bot-details-sections">
@@ -115,6 +117,12 @@ export function SessionConversation() {
       <Tabs.Panel value="routines">
       <RoutineList key={agent.session_id} sessionId={agent.session_id} connectionId={connectionId}
         onOpenTimeline={narrow ? () => setDetailsOpened(false) : undefined} />
+      </Tabs.Panel>
+      <Tabs.Panel value="events">
+        <div className="agent-details-section">
+          <EventSubscriptionsPanel key={agent.session_id} sessionId={agent.session_id} connectionId={connectionId}
+            active={detailsOpened && detailsTab === "events"} />
+        </div>
       </Tabs.Panel>
     </Tabs>
   );

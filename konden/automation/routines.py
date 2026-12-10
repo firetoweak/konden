@@ -480,31 +480,37 @@ class RoutineStore:
                     (session_id,),
                 )
 
-    def resume_absence(self, session_id: str, now: datetime) -> tuple[str, ...]:
+    def resume_absence(self, session_id: str, now: datetime, *, operation_id: str | None = None,
+                       routine_ids: tuple[str, ...] | None = None) -> tuple[str, ...]:
         """Restore only routines this pause still holds, then clear the question."""
+        def apply(connection):
+            current = connection.execute(
+                "SELECT * FROM absence_watch WHERE session_id = ?", (session_id,),
+            ).fetchone()
+            selected = (routine_ids if routine_ids is not None else
+                        (() if current is None else json.loads(current["paused_ids"])))
+            restored = []
+            for routine_id in selected:
+                row = connection.execute(
+                    "SELECT * FROM routines WHERE routine_id = ? AND session_id = ? AND state = ?",
+                    (routine_id, session_id, PAUSED_UNWATCHED),
+                ).fetchone()
+                if row is None:
+                    continue
+                connection.execute(
+                    "UPDATE routines SET state = ?, next_due = ? WHERE routine_id = ?",
+                    (ACTIVE, next_run(row["schedule"], now).isoformat(), routine_id),
+                )
+                restored.append(routine_id)
+            connection.execute("DELETE FROM absence_watch WHERE session_id = ?", (session_id,))
+            return {"restored_ids": restored}
+
+        if operation_id is not None:
+            return tuple(self._once(operation_id, session_id, apply)["restored_ids"])
         with closing(self._connect()) as connection:
             with connection:
                 connection.execute("BEGIN IMMEDIATE")
-                current = connection.execute(
-                    "SELECT * FROM absence_watch WHERE session_id = ?", (session_id,),
-                ).fetchone()
-                if current is None:
-                    return ()
-                restored: list[str] = []
-                for routine_id in json.loads(current["paused_ids"]):
-                    row = connection.execute(
-                        "SELECT * FROM routines WHERE routine_id = ? AND state = ?",
-                        (routine_id, PAUSED_UNWATCHED),
-                    ).fetchone()
-                    if row is None:
-                        continue
-                    connection.execute(
-                        "UPDATE routines SET state = ?, next_due = ? WHERE routine_id = ?",
-                        (ACTIVE, next_run(row["schedule"], now).isoformat(), routine_id),
-                    )
-                    restored.append(routine_id)
-                connection.execute("DELETE FROM absence_watch WHERE session_id = ?", (session_id,))
-        return tuple(restored)
+                return tuple(apply(connection)["restored_ids"])
 
 
 @dataclass(frozen=True, slots=True)

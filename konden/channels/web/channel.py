@@ -211,6 +211,35 @@ class WebChannel:
             "last_run": None if routine.last_fired_at is None else routine.last_fired_at.isoformat(),
         } for routine in self._sessions.list_routines(session_id)]
 
+    async def _require_event_bot(self, session_id: str) -> None:
+        agent = await self._sessions.agents.by_session(session_id)
+        if agent is None:
+            raise AgentNotFound(session_id)
+        if agent.deleted:
+            raise AgentDeletedError(session_id)
+
+    async def event_subscriptions(self, session_id: str):
+        await self._require_event_bot(session_id)
+        return await self._sessions.events.web_state(session_id)
+
+    async def create_event_subscription(self, connection_id: str, session_id: str, arguments):
+        self._require_connection(connection_id)
+        await self._require_event_bot(session_id)
+        result = await self._sessions.events.create_by_user(session_id, arguments)
+        if not result["ok"]:
+            raise WebInputInvalid(result["error"])
+        return result["data"]
+
+    async def set_event_subscription_state(
+        self, connection_id: str, session_id: str, subscription_id: str, action: str,
+    ):
+        self._require_connection(connection_id)
+        await self._require_event_bot(session_id)
+        result = await self._sessions.events.set_state_by_user(session_id, subscription_id, action)
+        if not result["ok"]:
+            raise WebInputInvalid(result["error"])
+        return result["data"]
+
     async def routine_fires(self, session_id: str, routine_id: str):
         fires = self._sessions.routine_fires(session_id, routine_id)
         delivered = tuple(fire.fire_id for fire in fires if fire.delivered_at is not None)
