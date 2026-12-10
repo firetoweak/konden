@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 import sys
 
-from konden.assistant import external_execution, team
+from konden.assistant import event_tools, external_execution, team
 from konden.assistant.agent_messages import (
     MESSAGE_SCHEMAS,
     SEND_MESSAGE,
@@ -122,7 +122,6 @@ from konden.automation.tool import (
 )
 from konden.cli.composition import CliAssembly, build_cli
 from konden.config import AssistantConfig
-from konden.events.tool import SCHEMAS as EVENT_SCHEMAS
 from konden.events.tool import TOOLS as EVENT_TOOLS
 from konden.events.tool import bindings as event_bindings
 from konden.external_execution.registry import ExternalAgentRegistry
@@ -290,9 +289,11 @@ async def build_assistant_assembly(
     surface = ToolSurface(
         providers=(McpToolsetAdapter(mcp, attachments),
                    *((ProactiveToolsetProvider(proactive),) if proactive is not None else ()),
-                   *((team.TeamToolsetProvider(session_transport, journal, session_id),) if connected_line else ())),
+                   *((team.TeamToolsetProvider(session_transport, journal, session_id),) if connected_line else ()),
+                   *((event_tools.EventToolsetProvider(session_transport, session_id),) if external_capable else ())),
         toolset_owners={
             **(dict.fromkeys(team.TOOLS, team.TOOLSET) if connected_line else {}),
+            **(dict.fromkeys(EVENT_TOOLS, event_tools.TOOLSET) if external_capable else {}),
             **(dict.fromkeys(PROACTIVE_TOOLS, PROACTIVE_TOOLSET) if proactive is not None else {}),
         },
         base_schemas=[
@@ -302,7 +303,6 @@ async def build_assistant_assembly(
             *(SHARED_MEMORY_SCHEMAS if shared_memory is not None else []),
             *(PERSONAL_MEMORY_SCHEMAS if personal_memory is not None else []),
             *(ROUTINE_SCHEMAS if connected_agent else []),
-            *(EVENT_SCHEMAS if external_capable else []),
             *(AGENT_GIT_SCHEMAS if connected_agent else []),
             *(
                 [SCHEDULE_ONCE_SCHEMA, CANCEL_SCHEDULE_SCHEMA]
@@ -319,7 +319,6 @@ async def build_assistant_assembly(
             *(schema["function"]["name"] for schema in SHARED_MEMORY_SCHEMAS),
             *(schema["function"]["name"] for schema in PERSONAL_MEMORY_SCHEMAS),
             *ROUTINE_TOOLS,
-            *EVENT_TOOLS,
             *AGENT_GIT_TOOLS,
             SCHEDULE_ONCE,
             CANCEL_SCHEDULE,

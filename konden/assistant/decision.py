@@ -30,6 +30,7 @@ from konden.assistant.delivery import (
     PreviewEmitter,
     ensure_deliver,
 )
+from konden.assistant.event_tools import schemas as event_schemas
 from konden.assistant.external_execution import schemas as external_schemas
 from konden.assistant.loop_guard import NOTICE, LoopGuard
 from konden.assistant.management import ManagementSurface
@@ -308,6 +309,9 @@ class JournalBackedLlmDecisionMaker:
         if self._team_tools:
             loaded_names = {_schema_name(schema) for schema in loaded}
             schemas.extend(schema for schema in team_schemas(events) if _schema_name(schema) not in loaded_names)
+        if self._external_execution:
+            loaded_names = {_schema_name(schema) for schema in loaded}
+            schemas.extend(schema for schema in event_schemas(events) if _schema_name(schema) not in loaded_names)
         schemas = [*schemas, *loaded]
         return deepcopy(sorted(schemas, key=_schema_name))
 

@@ -28,6 +28,7 @@ class HostRequestFailureTest(unittest.IsolatedAsyncioTestCase):
                 host.compact = SimpleNamespace(retire=AsyncMock())
                 host.commands = SimpleNamespace(manager=SimpleNamespace(stop_session=AsyncMock()))
                 host.external_execution = SimpleNamespace(stop_owner=AsyncMock())
+                host.events = SimpleNamespace(expire_session=AsyncMock())
                 host.request = AsyncMock()
                 worker = Worker(None, SimpleNamespace())
                 worker.stopping = True
@@ -63,6 +64,7 @@ class HostRequestFailureTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(returned[0].data["failure"])
                 self.assertEqual(returned[0].data["reason"], "验收完成")
                 host.commands.manager.stop_session.assert_awaited_once_with(child)
+                host.events.expire_session.assert_awaited_once_with(child)
                 host.request.assert_awaited_once()
 
     async def test_peer_close_does_not_send_abort_back_to_exiting_worker(self):

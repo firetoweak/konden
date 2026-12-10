@@ -13,20 +13,15 @@ SCHEMAS = [
         "name": SUBSCRIBE,
         "description": (
             "订阅一类外部变化。本 Bot 的主线收到匹配的变化，由主线决定是否通知用户。"
-            "github：某个仓库的 PR 变化（opened、pushed、checks_finished、conflicting、merged、closed），可只看一个 PR；"
-            "git：已挂载项目某个本地分支有新提交（branch_updated）。"
+            "mail：本机已授权的 Agently 邮箱收到新邮件，可按发件人邮箱或域名筛选。"
             "子任务也可以登记订阅，订阅在子任务结束时失效。"
             "订阅从现在开始生效，不补送以前的变化；不需要时取消。"
         ),
         "parameters": {
             "type": "object",
             "properties": {
-                "source": {"type": "string", "enum": ["github", "git"]},
-                "repo": {"type": "string", "description": "github 用：owner/name。"},
-                "pr": {"type": "integer", "minimum": 1, "description": "github 可选：只看这个 PR。"},
-                "project": {"type": "string", "description": "git 用：已挂载的项目名称。"},
-                "branch": {"type": "string", "description": "git 用：分支名，例如 main。"},
-                "kinds": {"type": "array", "items": {"type": "string"}, "description": "可选：只要这些变化。"},
+                "source": {"type": "string", "enum": ["mail"]},
+                "sender": {"type": "string", "description": "可选：发件人完整邮箱或 @域名，大小写不敏感；留空接收全部新邮件。"},
                 "note": {"type": "string", "description": "告诉主线为什么关注这类变化。"},
             },
             "required": ["source"],
@@ -35,12 +30,12 @@ SCHEMAS = [
     }},
     {"type": "function", "function": {
         "name": LIST,
-        "description": "列出这条工作线登记的事件订阅，以及来源暂时读取失败的原因。",
+        "description": "主线列出本 Bot 主线与子任务的事件订阅；子任务只看自己登记的订阅。包含状态、关注理由与来源错误。",
         "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
     }},
     {"type": "function", "function": {
         "name": UNSUBSCRIBE,
-        "description": "取消这条工作线登记的一条事件订阅。",
+        "description": "取消一条事件订阅。主线可取消本 Bot 下的订阅，子任务只能取消自己的订阅；用户手动暂停的订阅不能由 Bot 取消或恢复。",
         "parameters": {
             "type": "object",
             "properties": {"subscription_id": {"type": "string", "minLength": 1}},

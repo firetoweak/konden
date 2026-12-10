@@ -651,6 +651,9 @@ class CompactBoundary:
             listed = await self.transport("list_routines", self.context.session_id, {})
             identity["routines"] = listed["data"]["routines"]
             identity["notice"] += "routines 列出了你当前的常设例行任务。"
+            subscriptions = await self.transport("list_subscriptions", self.context.session_id, {})
+            identity["subscriptions"] = subscriptions["data"]["subscriptions"]
+            identity["notice"] += "subscriptions 列出了本 Bot 当前的外部事件订阅及暂停状态。"
         return identity
 
     async def publish(self, arguments):

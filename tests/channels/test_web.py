@@ -488,6 +488,41 @@ class WebFirstSliceTest(unittest.TestCase):
         self.assertEqual(self.client.get(url).status_code, 404)
         self.assertEqual(self.client.put(url, json=body).status_code, 404)
 
+    def test_event_subscription_routes_preserve_scope_and_report_source_errors(self):
+        """Web 不能绕过 Bot 与连接边界；来源未就绪必须给可操作错误。"""
+        subscription = {"subscription_id": "mail-one", "status": "active"}
+        listing = {"subscriptions": [subscription], "recent_deliveries": [], "sources": []}
+        events = self.sessions.events = SimpleNamespace(
+            web_state=AsyncMock(return_value=listing),
+            create_by_user=AsyncMock(return_value={"ok": True, "data": subscription}),
+            set_state_by_user=AsyncMock(return_value={"ok": False, "error": "本 Bot 没有这条订阅。"}),
+        )
+        url = "/api/sessions/session-old/events"
+        body = {"connection_id": self.connection.connection_id, "source": "mail", "note": "关注测试"}
+        self.assertEqual(self.client.get(url).json(), listing)
+        events.web_state.assert_awaited_once_with("session-old")
+        self.assertEqual(self.client.post(url, json=body).json(), subscription)
+        events.create_by_user.assert_awaited_once_with("session-old", {
+            "source": "mail", "sender": "", "note": "关注测试",
+        })
+        foreign = self.client.post(url + "/other-bot-sub/state", json={
+            "connection_id": self.connection.connection_id, "action": "cancel",
+        })
+        self.assertEqual((foreign.status_code, foreign.json()), (422, {"detail": "本 Bot 没有这条订阅。"}))
+        events.set_state_by_user.assert_awaited_once_with("session-old", "other-bot-sub", "cancel")
+        events.create_by_user.return_value = {"ok": False, "error": "请在本机运行 agently-cli auth login。"}
+        unauthorized = self.client.post(url, json=body)
+        self.assertEqual(unauthorized.status_code, 422)
+        self.assertIn("agently-cli auth login", unauthorized.json()["detail"])
+        events.create_by_user.reset_mock()
+        self.assertEqual(self.client.post(url, json={**body, "connection_id": "gone"}).status_code, 409)
+        self.assertEqual(self.client.post(url, json={**body, "source": "github"}).status_code, 422)
+        self.assertEqual(self.client.post(url, json={**body, "bot_session_id": "other"}).status_code, 422)
+        events.create_by_user.assert_not_awaited()
+        self.sessions.agents.by_session.return_value = None
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.post(url, json=body).status_code, 404)
+
     def test_model_connection_reports_known_failure_without_echoing_credentials(self):
         self.model_llm.chat.side_effect = LLMAuthenticationError("private-test-key")
         response = self.client.post("/api/model-settings/test", json={

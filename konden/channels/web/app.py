@@ -249,6 +249,16 @@ class RoutineStateRequest(ConnectionRequest):
     state: Literal["active", "paused_by_user", "deleted"]
 
 
+class EventSubscriptionRequest(ConnectionRequest):
+    source: Literal["mail"]
+    sender: str = ""
+    note: str = ""
+
+
+class EventSubscriptionStateRequest(ConnectionRequest):
+    action: Literal["pause", "resume", "cancel"]
+
+
 class ClarificationAnswer(ConnectionRequest):
     text: str
 
@@ -766,6 +776,24 @@ def create_web_app(
     @app.get("/api/sessions/{session_id}/routines")
     async def routines(session_id: str, request: Request):
         return _channel(request).routines(session_id)
+
+    @app.get("/api/sessions/{session_id}/events")
+    async def event_subscriptions(session_id: str, request: Request):
+        return await _channel(request).event_subscriptions(session_id)
+
+    @app.post("/api/sessions/{session_id}/events")
+    async def create_event_subscription(session_id: str, body: EventSubscriptionRequest, request: Request):
+        return await _channel(request).create_event_subscription(
+            body.connection_id, session_id, body.model_dump(exclude={"connection_id"}),
+        )
+
+    @app.post("/api/sessions/{session_id}/events/{subscription_id}/state")
+    async def set_event_subscription_state(
+        session_id: str, subscription_id: str, body: EventSubscriptionStateRequest, request: Request,
+    ):
+        return await _channel(request).set_event_subscription_state(
+            body.connection_id, session_id, subscription_id, body.action,
+        )
 
     @app.get("/api/sessions/{session_id}/routines/{routine_id}/fires")
     async def routine_fires(session_id: str, routine_id: str, request: Request):
