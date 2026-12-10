@@ -14,7 +14,8 @@ import {
 } from "../realtime/runtimeSlice";
 import {
   proactiveRecordSchema, proactiveRecordsSchema, proactiveConflictSchema,
-  eventSubscriptionSchema, eventSubscriptionsSchema, type EventSubscription, type EventSubscriptions,
+  eventSubscriptionSchema, eventSubscriptionsSchema, type CreateEventSubscription,
+  type EventSubscription, type EventSubscriptions,
   type ProactiveRecord, type ProactiveRecords,
   agentRosterEntrySchema,
   attachmentRefSchema, type AttachmentRef,
@@ -463,10 +464,21 @@ export const kondenApi = createApi({
       transformResponse: (value: unknown) => eventSubscriptionsSchema.parse(value),
       providesTags: (_result, _error, id) => [{ type: "EventSubscriptions", id }],
     }),
-    createEventSubscription: build.mutation<EventSubscription, SelectSession & { sender: string; note: string }>({
-      query: ({ sessionId, connectionId, sender, note }) => ({
+    refreshEventSources: build.mutation<EventSubscriptions, string>({
+      query: (sessionId) => ({
+        url: `/sessions/${encodeURIComponent(sessionId)}/events`, params: { refresh: true },
+      }),
+      transformResponse: (value: unknown) => eventSubscriptionsSchema.parse(value),
+      transformErrorResponse: (response) => apiErrorDetail(response.data) ?? response,
+      async onQueryStarted(sessionId, { dispatch, queryFulfilled }) {
+        const result = await queryFulfilled.catch(() => null);
+        if (result !== null) await dispatch(kondenApi.util.upsertQueryData("getEventSubscriptions", sessionId, result.data));
+      },
+    }),
+    createEventSubscription: build.mutation<EventSubscription, SelectSession & CreateEventSubscription>({
+      query: ({ sessionId, connectionId, ...subscription }) => ({
         url: `/sessions/${encodeURIComponent(sessionId)}/events`, method: "POST",
-        body: { connection_id: connectionId, source: "mail", sender, note },
+        body: { connection_id: connectionId, ...subscription },
       }),
       transformResponse: (value: unknown) => eventSubscriptionSchema.parse(value),
       transformErrorResponse: (response) => apiErrorDetail(response.data) ?? response,
@@ -777,6 +789,7 @@ export const {
   useStopBackgroundCommandMutation,
   useGetRoutinesQuery,
   useGetEventSubscriptionsQuery,
+  useRefreshEventSourcesMutation,
   useCreateEventSubscriptionMutation,
   useSetEventSubscriptionStateMutation,
   useGetRoutineFiresQuery,

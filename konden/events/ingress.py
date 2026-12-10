@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from datetime import datetime
 import hashlib
 import json
+import math
+import os
 from pathlib import Path
 import re
 import uuid
@@ -33,6 +35,9 @@ Deliver = Callable[[str, dict], Awaitable[object]]
 Describe = Callable[[str], Awaitable[SessionInfo | None]]
 MAIL_KEY = "mail:agently"
 SENDER = re.compile(r"^(?:[^\s@<>]+)?@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]+$", re.I)
+REPO = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,38})/[a-z0-9_.-]{1,100}", re.I | re.ASCII)
+AUTHOR = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,38})(?:\[bot\])?", re.I | re.ASCII)
+AUTH_BLOCKS = {"unauthorized", "not_installed"}
 
 
 def _failure(code: str, error: str) -> dict:
@@ -40,12 +45,17 @@ def _failure(code: str, error: str) -> dict:
 
 
 class EventIngress:
-    def __init__(self, state_root: Path, deliver: Deliver, describe: Describe, *, adapter=None):
+    def __init__(self, state_root: Path, deliver: Deliver, describe: Describe, *, adapter=None, github=None):
+        from .github import GitHub
         from .mail_agently import AgentlyMail
 
         self.store = EventStore(state_root)
         self.deliver, self.describe = deliver, describe
         self.adapter = adapter if adapter is not None else AgentlyMail(state_root)
+        self.github = github if github is not None else GitHub(state_root)
+        self.poll_seconds = float(os.environ.get("KONDEN_GITHUB_POLL_SECONDS", "45"))
+        if not math.isfinite(self.poll_seconds) or self.poll_seconds <= 0:
+            raise ValueError("KONDEN_GITHUB_POLL_SECONDS must be positive and finite")
         self.changed = asyncio.Event()
         self._mutation = asyncio.Lock()
         self._reconciliation = asyncio.Lock()
@@ -63,17 +73,71 @@ class EventIngress:
         return info if bot is not None and not bot.finished else None
 
     @staticmethod
-    def _validate(arguments: dict) -> dict:
-        if not isinstance(arguments, dict) or set(arguments) - {"source", "sender", "note"}:
-            raise ValueError("只接受来源、发件人筛选与关注说明。")
-        if arguments.get("source") != "mail":
-            raise ValueError("当前支持邮箱来源 mail。")
-        sender, note = arguments.get("sender", ""), arguments.get("note", "")
-        if type(sender) is not str or (sender and not SENDER.fullmatch(sender.strip())):
-            raise ValueError("发件人须为完整邮箱或 @example.com 域名；留空接收全部。")
-        if type(note) is not str or len(note) > 2000 or len(sender) > 254:
-            raise ValueError("关注说明最多 2000 字，发件人筛选最多 254 字。")
-        return {"sender": sender.strip().lower()} if sender.strip() else {}
+    def _validate(arguments: dict) -> tuple[str, dict]:
+        from .github import KINDS
+
+        if not isinstance(arguments, dict):
+            raise ValueError("请提供订阅参数。")
+        note = arguments.get("note", "")
+        if type(note) is not str or len(note) > 2000:
+            raise ValueError("关注说明最多 2000 字。")
+        if arguments.get("source") == "mail":
+            if set(arguments) - {"source", "sender", "note"}:
+                raise ValueError("邮箱订阅只接受发件人筛选与关注说明。")
+            sender = arguments.get("sender", "")
+            if type(sender) is not str or len(sender) > 254 or (sender.strip() and not SENDER.fullmatch(sender.strip())):
+                raise ValueError("发件人须为完整邮箱或 @example.com 域名。留空接收全部。")
+            return MAIL_KEY, {"sender": sender.strip().lower()} if sender.strip() else {}
+        if arguments.get("source") != "github" or set(arguments) - {"source", "repo", "pr", "author", "kinds", "note"}:
+            raise ValueError("请选择邮箱或 GitHub，并提供该来源支持的参数。")
+        repo = arguments.get("repo")
+        if type(repo) is not str or not REPO.fullmatch(repo.strip()) or repo.strip().split("/")[1] in {".", ".."}:
+            raise ValueError("请输入 owner/name 格式的 GitHub 仓库。")
+        repo = repo.strip().lower()
+        filters = {"repo": repo}
+        if "pr" in arguments:
+            pr = arguments["pr"]
+            if type(pr) is not int or pr < 1:
+                raise ValueError("PR 编号须为正整数。")
+            filters["pr"] = pr
+        if "author" in arguments:
+            author = arguments["author"]
+            if type(author) is not str or not AUTHOR.fullmatch(author):
+                raise ValueError("请输入 GitHub PR 作者的登录名。")
+            filters["author"] = author.lower()
+        if "kinds" in arguments:
+            kinds = arguments["kinds"]
+            if type(kinds) is not list or any(type(kind) is not str or kind not in KINDS for kind in kinds):
+                raise ValueError("请选择支持的 GitHub 事件类型。")
+            filters["kinds"] = sorted(set(kinds))
+        return f"github:{repo}", filters
+
+    async def _readiness(self, key: str, *, refresh: bool) -> dict:
+        if key == MAIL_KEY:
+            return await self.adapter.readiness(refresh=refresh)
+        return await self.github.readiness(key, refresh=refresh)
+
+    async def _sources_ready(self, items: list[dict], *, refresh: bool = False) -> list[dict]:
+        keys = sorted({item["source_key"] for item in items
+                       if item["source"] == "github" and item["status"] not in {"expired", "cancelled"}})
+        readiness = await asyncio.gather(
+            self._readiness(MAIL_KEY, refresh=refresh),
+            self.github.readiness(refresh=refresh),
+            *(self._readiness(key, refresh=refresh) for key in keys),
+        )
+        for key, result in zip([MAIL_KEY, None, *keys], readiness, strict=True):
+            if key is None:
+                continue
+            error = self.store.source_state(key)
+            if error.get("error_kind") not in AUTH_BLOCKS:
+                continue
+            if refresh and result["ready"]:
+                self.store.error(key, None)
+                self._blocked.discard(key)
+                await self._changed()
+            else:
+                result.update(ready=False, status=error["error_kind"], message=error["last_error"])
+        return readiness
 
     async def subscribe(self, command_id: str, session_id: str, arguments: dict) -> dict:
         async with self._mutation:
@@ -89,29 +153,39 @@ class EventIngress:
 
     async def _create(self, session: str, arguments: dict, identity: str, *, command=None) -> dict:
         try:
-            filters = self._validate(arguments)
+            key, filters = self._validate(arguments)
         except ValueError as error:
             return _failure("INVALID_ARGUMENT", str(error))
         info = await self._owner(session)
         if info is None:
             return _failure("SESSION_FINISHED", "这条工作线已结束，无法创建订阅。")
-        readiness = await self.adapter.readiness(refresh=True)
+        readiness = await self._readiness(key, refresh=True)
         if not readiness["ready"]:
-            self.store.error(MAIL_KEY, readiness["message"], readiness["status"])
+            self.store.error(key, readiness["message"], readiness["status"])
             return _failure("SOURCE_UNAVAILABLE", readiness["message"])
+        if key != MAIL_KEY and self.store.poll_cursor(key) is None:
+            try:
+                initial = await self.github.poll(key, None)
+            except SourceUnavailable as error:
+                self.store.error(key, str(error), error.kind)
+                return _failure("SOURCE_UNAVAILABLE", str(error))
+            if initial is None or initial.events:
+                raise ValueError("first GitHub observation must establish a baseline")
+            self.store.stage_poll(key, initial.cursor, [])
         now = now_iso()
-        if not self.store.subscriptions(status="active"):
+        if key == MAIL_KEY and not self.store.subscriptions(status="active", source_key=key):
             if self.store.cursor(MAIL_KEY) is None:
                 self.store.baseline(MAIL_KEY, now)
             self._fresh.add(MAIL_KEY)
         result = self.store.create({
             "subscription_id": identity, "bot_session_id": info.bot, "owner_session_id": session,
             "owner": "main" if session == info.bot else session,
-            "created_by": "bot" if command else "user", "source": "mail", "source_key": MAIL_KEY,
+            "created_by": "bot" if command else "user", "source": arguments["source"], "source_key": key,
             "filters": filters, "note": arguments.get("note", ""), "status": "active",
             "effective_after": now, "created_at": now, "updated_at": now,
         }, command=command)
-        self.store.error(MAIL_KEY, None)
+        self.store.error(key, None)
+        self._blocked.discard(key)
         await self._changed()
         return result
 
@@ -125,7 +199,7 @@ class EventIngress:
             return _failure("SESSION_FINISHED", "这条工作线已结束。")
         items = self.store.subscriptions(info.bot, owner=None if session_id == info.bot else session_id)
         return {"ok": True, "code": "SUBSCRIPTIONS_READ", "data": {
-            "subscriptions": [self._shown(item) for item in items], "sources": [await self.adapter.readiness()],
+            "subscriptions": [self._shown(item) for item in items], "sources": await self._sources_ready(items),
         }}
 
     async def unsubscribe(self, session_id: str, identity: str, *, command_id: str | None = None) -> dict:
@@ -147,15 +221,10 @@ class EventIngress:
             await self._changed()
             return result
 
-    async def web_state(self, bot_session_id: str) -> dict:
-        readiness = await self.adapter.readiness()
-        # An authentication failure from the listener remains visible until explicit reconnect.
-        error = self.store.source_state(MAIL_KEY)
-        if error.get("error_kind") in {"unauthorized", "not_installed"}:
-            readiness = {**readiness, "message": error["last_error"]}
-        return {"subscriptions": [self._shown(item) for item in self.store.subscriptions(bot_session_id) if item["source"] == "mail"],
-                "recent_deliveries": [item for item in self.store.recent(bot_session_id) if item["source"] == "mail"],
-                "sources": [readiness]}
+    async def web_state(self, bot_session_id: str, *, refresh: bool = False) -> dict:
+        sources = await self._sources_ready(self.store.subscriptions(bot_session_id), refresh=refresh)
+        return {"subscriptions": [self._shown(item) for item in self.store.subscriptions(bot_session_id)],
+                "recent_deliveries": self.store.recent(bot_session_id), "sources": sources}
 
     async def set_state_by_user(self, bot: str, identity: str, action: str) -> dict:
         async with self._mutation:
@@ -171,13 +240,15 @@ class EventIngress:
                 if info is None:
                     await self._expire(item["owner_session_id"])
                     return _failure("SESSION_FINISHED", "这条工作线已结束。")
-                readiness = await self.adapter.readiness(refresh=True)
+                key = item["source_key"]
+                readiness = await self._readiness(key, refresh=True)
                 if not readiness["ready"]:
-                    self.store.error(MAIL_KEY, readiness["message"], readiness["status"])
+                    self.store.error(key, readiness["message"], readiness["status"])
                     return _failure("SOURCE_UNAVAILABLE", readiness["message"])
-                if not self.store.subscriptions(status="active"):
+                if key == MAIL_KEY and not self.store.subscriptions(status="active", source_key=key):
                     self._fresh.add(MAIL_KEY)
-                self.store.error(MAIL_KEY, None)
+                self.store.error(key, None)
+                self._blocked.discard(key)
             self.store.transition(identity, {"pause": "paused_by_user", "resume": "active", "cancel": "cancelled"}[action])
             await self._changed()
             return {"ok": True, "code": "SUBSCRIPTION_UPDATED", "data": self._shown(self.store.get(identity))}
@@ -202,14 +273,16 @@ class EventIngress:
             original = self.store.result(bot_session_id, command) if command else None
             if original is not None:
                 return original
-            was_active = bool(self.store.subscriptions(status="active"))
+            mail_was_active = bool(self.store.subscriptions(status="active", source_key=MAIL_KEY))
             eligible = set()
-            for item in self.store.subscriptions(bot_session_id, status="paused_for_absence"):
+            paused = self.store.subscriptions(bot_session_id, status="paused_for_absence")
+            for item in paused:
                 if await self._owner(item["owner_session_id"]) is not None:
                     eligible.add(item["subscription_id"])
             restored = self.store.resume_absence(bot_session_id, now.isoformat(), eligible,
                                                  command=command, targets=subscription_ids)
-            if restored and not was_active:
+            if not mail_was_active and any(item["source_key"] == MAIL_KEY and item["subscription_id"] in restored
+                                          for item in paused):
                 self._fresh.add(MAIL_KEY)
             await self._changed()
             return restored
@@ -229,26 +302,41 @@ class EventIngress:
             if item["status"] not in {"expired", "cancelled"} and await self._owner(item["owner_session_id"]) is None:
                 self.store.transition(item["subscription_id"], "expired")
 
-    async def accept(self, event: ExternalEvent) -> None:
-        by_bot: dict[str, list[dict]] = {}
-        for item in self.store.subscriptions(status="active"):
-            if item["source_key"] != event.source_key or event.occurred_at <= datetime.fromisoformat(item["effective_after"]):
-                continue
-            sender = item["filters"].get("sender", "")
+    @staticmethod
+    def _matches(event: ExternalEvent, filters: dict) -> bool:
+        if event.source == "mail":
+            sender = filters.get("sender")
             actual = event.fields["sender"].lower()
-            if sender and not (actual.endswith(sender) if sender.startswith("@") else actual == sender):
+            return not sender or (actual.endswith(sender) if sender.startswith("@") else actual == sender)
+        kinds = filters.get("kinds")
+        pr = filters.get("pr")
+        author = filters.get("author")
+        return (
+            (not kinds or event.kind in kinds)
+            and (pr is None or pr == event.fields.get("pr"))
+            and (not author or event.kind.startswith("main_ci_") or author == event.fields.get("author", "").lower())
+        )
+
+    def _deliveries(self, event: ExternalEvent, subscriptions: list[dict]) -> list[tuple[str, dict]]:
+        by_bot: dict[str, list[dict]] = {}
+        for item in subscriptions:
+            if event.occurred_at <= datetime.fromisoformat(item["effective_after"]):
+                continue
+            if not self._matches(event, item["filters"]):
                 continue
             by_bot.setdefault(item["bot_session_id"], []).append({
                 "subscription_id": item["subscription_id"], "session_id": item["owner_session_id"],
                 "owner": item["owner"], "note": item["note"],
             })
-        deliveries = [(bot, {"fact_type": EVENT_FACT, "source": SOURCE, "requests_decision": True,
+        return [(bot, {"fact_type": EVENT_FACT, "source": SOURCE, "requests_decision": True,
                              "delivery_id": f"{event.event_id}:{bot}", "data": {
                                  "source": event.source, "source_key": event.source_key, "event_id": event.event_id,
                                  "kind": event.kind, "occurred_at": event.occurred_at.isoformat(),
                                  "fields": event.fields, "payload": event.payload, "subscriptions": subscriptions,
                              }}) for bot, subscriptions in by_bot.items()]
-        self.store.stage(event, deliveries)
+    async def accept(self, event: ExternalEvent) -> None:
+        subscriptions = self.store.subscriptions(status="active", source_key=event.source_key)
+        self.store.stage(event, self._deliveries(event, subscriptions))
         self.changed.set()
 
     async def deliver_pending(self) -> None:
@@ -272,12 +360,14 @@ class EventIngress:
     async def _watch(self, key: str) -> None:
         failures = 0
         while True:
+            active = self.store.subscriptions(status="active", source_key=key)
+            if not active:
+                return
             try:
                 catch_up = key not in self._fresh
                 self._fresh.discard(key)
                 cursor = self.store.cursor(key)
-                earliest = min(datetime.fromisoformat(item["effective_after"])
-                               for item in self.store.subscriptions(status="active") if item["source_key"] == key)
+                earliest = min(datetime.fromisoformat(item["effective_after"]) for item in active)
                 observed_after = max(datetime.fromisoformat(cursor["last_created_at"]), earliest)
                 # Narrow the external query from subscription definitions, never advance confirmed progress.
                 query = {**cursor, "last_created_at": observed_after.isoformat()}
@@ -292,11 +382,37 @@ class EventIngress:
                 if not error.retry:
                     self._blocked.add(key)
                     return
-                await asyncio.sleep((5, 15, 30, 60)[min(failures, 3)])
+                await asyncio.sleep(max((5, 15, 30, 60)[min(failures, 3)], error.retry_after or 0))
                 failures += 1
 
+    async def _poll(self, key: str) -> None:
+        failures = 0
+        while self.store.subscriptions(status="active", source_key=key):
+            try:
+                result = await self.github.poll(key, self.store.poll_cursor(key))
+            except SourceUnavailable as error:
+                self.store.error(key, str(error), error.kind)
+                if not error.retry:
+                    self._blocked.add(key)
+                    return
+                failures += 1
+                delay = min(900, self.poll_seconds * 2 ** min(failures, 5))
+                if error.kind in {"not_found", "rate_limited"}:
+                    delay = max(60, delay)
+                await asyncio.sleep(max(delay, error.retry_after or 0))
+                continue
+            if result is not None:
+                subscriptions = self.store.subscriptions(status="active", source_key=key)
+                self.store.stage_poll(key, result.cursor, [
+                    (event.event_id, bot, fact) for event in result.events
+                    for bot, fact in self._deliveries(event, subscriptions)
+                ])
+                self.changed.set()
+            self.store.error(key, None)
+            failures = 0
+            await asyncio.sleep(self.poll_seconds)
+
     async def _changed(self) -> None:
-        self._blocked.clear()
         self.changed.set()
         if self._group is not None:
             await self._reconcile()
@@ -315,12 +431,11 @@ class EventIngress:
                         await task
                 del self._sources[key]
         for key in wanted - self._sources.keys() - self._blocked:
-            if key != MAIL_KEY:
-                raise ValueError(f"unsupported active event source: {key}")
-            if self.store.cursor(key) is None:
+            if key == MAIL_KEY and self.store.cursor(key) is None:
                 self.store.baseline(key, now_iso())
                 self._fresh.add(key)
-            self._sources[key] = self._group.create_task(self._watch(key), name=f"event-watch:{key}")
+            stream = self._watch(key) if key == MAIL_KEY else self._poll(key)
+            self._sources[key] = self._group.create_task(stream, name=f"event-source:{key}")
 
     async def run(self) -> None:
         await self.recover()

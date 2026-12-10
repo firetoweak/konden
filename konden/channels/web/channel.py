@@ -218,9 +218,9 @@ class WebChannel:
         if agent.deleted:
             raise AgentDeletedError(session_id)
 
-    async def event_subscriptions(self, session_id: str):
+    async def event_subscriptions(self, session_id: str, *, refresh: bool = False):
         await self._require_event_bot(session_id)
-        return await self._sessions.events.web_state(session_id)
+        return await self._sessions.events.web_state(session_id, refresh=refresh)
 
     async def create_event_subscription(self, connection_id: str, session_id: str, arguments):
         self._require_connection(connection_id)

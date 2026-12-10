@@ -46,7 +46,6 @@ def _init_repo(repo: Path) -> str:
     (".claude/skills/verify-konden/features/setup-and-launch.md", True),
     (".claude/skills/verify-konden-formal/SKILL.md", True),
     ("formal/01-CommandRecovery/README.md", True),
-    (".claude/skills/watch-pull-requests/scripts/watch_prs.py", False),
     ("formal/01-CommandRecovery/CommandRecovery.tla", False),
     (".claude/skills/verify-konden-formal/scripts/check.py", False),
     ("formal/toolchain.json", False),

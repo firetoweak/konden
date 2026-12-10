@@ -19,6 +19,12 @@ class ExternalEvent:
     payload: dict
 
 
+@dataclass(frozen=True, slots=True)
+class PollResult:
+    events: tuple[ExternalEvent, ...]
+    cursor: dict
+
+
 class TargetDeleted(Exception):
     """The destination no longer exists."""
 
@@ -28,6 +34,7 @@ class DeliveryUnavailable(Exception):
 
 
 class SourceUnavailable(Exception):
-    def __init__(self, kind: str, message: str, *, retry: bool):
+    def __init__(self, kind: str, message: str, *, retry: bool, retry_after: float | None = None):
         super().__init__(message)
         self.kind, self.retry = kind, retry
+        self.retry_after = retry_after
