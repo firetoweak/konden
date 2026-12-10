@@ -206,25 +206,48 @@ export const routineFireSchema = z
 
 export type RoutineFire = z.infer<typeof routineFireSchema>;
 
-export const eventSubscriptionSchema = z.object({
-  subscription_id: z.string().min(1), source: z.literal("mail"), source_key: z.string().min(1),
+export const eventSourceSchema = z.enum(["mail", "github"]);
+export type EventSource = z.infer<typeof eventSourceSchema>;
+export const githubEventKindSchema = z.enum([
+  "opened", "pushed", "ready_for_review", "wrong_base", "checks_finished", "conflicting",
+  "merged", "closed", "main_ci_failed", "main_ci_still_red", "main_ci_recovered",
+]);
+export type GithubEventKind = z.infer<typeof githubEventKindSchema>;
+
+const eventSubscriptionBase = z.object({
+  subscription_id: z.string().min(1), source_key: z.string().min(1),
   owner: z.string().min(1), owner_session_id: z.string().min(1), created_by: z.enum(["bot", "user"]),
-  filters: z.object({ sender: z.string().optional() }).strict(), note: z.string(),
+  note: z.string(),
   status: z.enum(["active", "paused_by_user", "paused_for_absence", "expired", "cancelled"]),
   effective_after: z.string().datetime({ offset: true }), created_at: z.string().datetime({ offset: true }),
   updated_at: z.string().datetime({ offset: true }),
   last_error: z.string().nullable().optional(), error_kind: z.string().nullable().optional(),
 });
+const mailEventFiltersSchema = z.object({ sender: z.string().optional() }).strict();
+const githubEventFiltersSchema = z.object({
+  repo: z.string().min(1), pr: z.number().int().positive().optional(),
+  kinds: githubEventKindSchema.array().optional(), author: z.string().optional(),
+}).strict();
+export const eventSubscriptionSchema = z.discriminatedUnion("source", [
+  eventSubscriptionBase.extend({ source: z.literal("mail"), filters: mailEventFiltersSchema }),
+  eventSubscriptionBase.extend({ source: z.literal("github"), filters: githubEventFiltersSchema }),
+]);
 export type EventSubscription = z.infer<typeof eventSubscriptionSchema>;
+export const createEventSubscriptionSchema = z.discriminatedUnion("source", [
+  z.object({ source: z.literal("mail"), sender: z.string(), note: z.string() }).strict(),
+  githubEventFiltersSchema.extend({ source: z.literal("github"), note: z.string() }),
+]);
+export type CreateEventSubscription = z.infer<typeof createEventSubscriptionSchema>;
 
 export const eventSubscriptionsSchema = z.object({
   subscriptions: eventSubscriptionSchema.array(),
   recent_deliveries: z.object({
-    delivery_id: z.string().min(1), source: z.literal("mail"), source_key: z.string().min(1),
+    delivery_id: z.string().min(1), source: eventSourceSchema, source_key: z.string().min(1),
     event_kind: z.string(), summary: z.string(), delivered_at: z.string().datetime({ offset: true }),
   }).array(),
   sources: z.object({
-    source: z.literal("mail"), label: z.string(), ready: z.boolean(), address: z.string().nullable(),
+    source: eventSourceSchema, source_key: z.string().optional(),
+    label: z.string(), ready: z.boolean(), address: z.string().nullable(),
     status: z.enum(["ready", "not_installed", "unauthorized", "error"]), message: z.string().nullable(),
   }).array(),
 });

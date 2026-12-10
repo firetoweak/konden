@@ -500,10 +500,13 @@ class WebFirstSliceTest(unittest.TestCase):
         url = "/api/sessions/session-old/events"
         body = {"connection_id": self.connection.connection_id, "source": "mail", "note": "关注测试"}
         self.assertEqual(self.client.get(url).json(), listing)
-        events.web_state.assert_awaited_once_with("session-old")
+        events.web_state.assert_awaited_once_with("session-old", refresh=False)
+        self.assertEqual(self.client.get(url, params={"refresh": "true"}).json(), listing)
+        events.web_state.assert_awaited_with("session-old", refresh=True)
+        self.assertEqual(self.client.get(url, params={"refresh": "invalid"}).status_code, 422)
         self.assertEqual(self.client.post(url, json=body).json(), subscription)
         events.create_by_user.assert_awaited_once_with("session-old", {
-            "source": "mail", "sender": "", "note": "关注测试",
+            "source": "mail", "note": "关注测试",
         })
         foreign = self.client.post(url + "/other-bot-sub/state", json={
             "connection_id": self.connection.connection_id, "action": "cancel",
@@ -522,6 +525,36 @@ class WebFirstSliceTest(unittest.TestCase):
         self.sessions.agents.by_session.return_value = None
         self.assertEqual(self.client.get(url).status_code, 404)
         self.assertEqual(self.client.post(url, json=body).status_code, 404)
+
+    def test_github_subscription_request_keeps_source_fields_and_strict_input_types(self):
+        """GitHub 订阅不得夹带邮箱字段，PR 编号必须保持正整数边界。"""
+        subscription = {"subscription_id": "github-one", "status": "active"}
+        events = self.sessions.events = SimpleNamespace(
+            create_by_user=AsyncMock(return_value={"ok": True, "data": subscription}),
+        )
+        url = "/api/sessions/session-old/events"
+        body = {"connection_id": self.connection.connection_id, "source": "github", "repo": "owner/repo"}
+        self.assertEqual(self.client.post(url, json=body).json(), subscription)
+        events.create_by_user.assert_awaited_once_with("session-old", {
+            "source": "github", "repo": "owner/repo",
+        })
+        self.assertEqual(self.client.post(url, json={
+            **body, "pr": 12, "kinds": ["checks_finished", "merged"], "author": "owner", "note": "关注 CI",
+        }).status_code, 200)
+        events.create_by_user.assert_awaited_with("session-old", {
+            "source": "github", "repo": "owner/repo", "pr": 12,
+            "kinds": ["checks_finished", "merged"], "author": "owner", "note": "关注 CI",
+        })
+        events.create_by_user.reset_mock()
+        for invalid in ({"sender": "@example.test"}, {"pr": None}, {"pr": 0}, {"pr": "12"}, {"pr": True}, {"kinds": "merged"}):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.client.post(url, json={**body, **invalid}).status_code, 422)
+        self.assertEqual(self.client.post(url, json={**body, "source": "mail"}).status_code, 422)
+        events.create_by_user.assert_not_awaited()
+        events.create_by_user.return_value = {"ok": False, "error": "请在本机运行 gh auth login。"}
+        unauthorized = self.client.post(url, json=body)
+        self.assertEqual(unauthorized.status_code, 422)
+        self.assertIn("gh auth login", unauthorized.json()["detail"])
 
     def test_model_connection_reports_known_failure_without_echoing_credentials(self):
         self.model_llm.chat.side_effect = LLMAuthenticationError("private-test-key")

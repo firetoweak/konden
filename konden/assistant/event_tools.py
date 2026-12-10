@@ -20,7 +20,7 @@ class EventToolsetProvider:
         self.transport, self.session_id = transport, session_id
 
     def descriptors(self):
-        return (ToolsetDescriptor(TOOLSET, "外部事件：订阅 Agently 邮箱新邮件，查看或取消订阅；变化由 Bot 主线接收。"),)
+        return (ToolsetDescriptor(TOOLSET, "外部事件：订阅邮箱新邮件或 GitHub PR 与 CI 变化，查看或取消订阅。变化由 Bot 主线接收。"),)
 
     def handles(self, toolset_id):
         return toolset_id == TOOLSET

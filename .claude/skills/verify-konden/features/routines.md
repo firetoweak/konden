@@ -15,20 +15,21 @@
 - `jump`：已送达、并且这次触发已经出现在对话时间线上的记录，有按钮 `在时间线中查看 <触发时间>`。点它滚到 Bot 由此开始的那一轮并短暂高亮。还没送达，或回复还没写入时间线时，没有这个按钮。
 - `user-pause-sticks`：人暂停的一项，Agent 调 `set_routine_state` 恢复或删除会得到 `code=PAUSED_BY_USER`，只能由人恢复或删除。
 - `unwatched-pause`：无人查看询问及暂停见 [inbox.md](./inbox.md)；`paused_unwatched` 显示 `无人查看已暂停`，Agent 调 `set_routine_state` 恢复或删除会得到 `PAUSED_UNWATCHED`，只能由人处理。
+- `external-changes`：例行任务只承担按时间再次判断，PR／CI 变化用明确事件订阅；旧巡检安排的迁移与保护见 [external-events](external-events.md#driving-it-with-the-browser)。系统不根据安排的名称或意图自动改写、删除它。
 - `refresh`：Agent 自己新建、改写或暂停例行任务、到点触发后，SSE `schedule_changed` 让列表和打开中的执行记录重读，不需要刷新页面。
 
 ## How to get to it (user POV)
 
-- 打开一个 Agent 的会话，发 `请用 save_routine 建一个例行任务，名字「检查 PR」，每 10 分钟一次（@every 10m），intent 写「看看有没有新评审」，然后回复 SAVED。`
-- 回复后点 `显示 Bot 资料` 打开 `Agent 资料`，切换 `例行任务` 页签后出现 `检查 PR`。宽屏是标题为 `Bot 资料` 的侧栏；1180px 及以下（73.75em，默认字号）是右侧抽屉（`role="dialog"`，名称 `Agent 资料`），用 `关闭 Agent 资料` 或 Escape 关闭。
+- 打开一个 Agent 的会话，发 `请用 save_routine 建一个例行任务，名字「工作回顾」，每 10 分钟一次（@every 10m），intent 写「回看今天的进展并决定下一步」，然后回复 SAVED。`
+- 回复后点 `显示 Bot 资料` 打开 `Agent 资料`，切换 `例行任务` 页签后出现 `工作回顾`。宽屏是标题为 `Bot 资料` 的侧栏；1180px 及以下（73.75em，默认字号）是右侧抽屉（`role="dialog"`，名称 `Agent 资料`），用 `关闭 Agent 资料` 或 Escape 关闭。
 - 要看执行记录，需要至少一次触发。最短间隔 5 分钟；也可以直接往 `routine_fires` 写入一条已触发的记录，并在该会话 Journal 里写下对应的 `automation.routine_due`（投递身份与 `fire_id` 相同），再补上由它开始的一轮回复。
 
 ## Driving it with the browser
 
-- **列表**：(a) `GET /api/sessions/<id>/routines` 按任务 id 找到「检查 PR」，其 `state=active`、`next_run` 非空；新 Bot 另有默认「每日工作回顾」，不要断言列表只有一项；`sqlite3 $KONDEN_HOME/state/routines.sqlite 'select name,state,next_due from routines'` 一致。(b) 打开 `Agent 资料` 并切换 `例行任务` 页签，看到 `检查 PR`、`运行中`、`每 10 分钟`、`上次 … · 下次 …`，看不到原文 `@every 10m`。(c) 其他 Agent 的会话页不出现这一项。(d) 对不存在的会话 `GET /api/sessions/nope/routines` 返回 `[]`。
-- **暂停 / 恢复**：关掉开关 `暂停 检查 PR`。(a) `GET .../routines` 中 `state=paused_by_user`、`next_run=null`。(b) 状态变 `人暂停`，开关变为 `恢复 检查 PR`，下次显示 `未安排`；SSE `schedule_changed`。(c) 暂停期间到点不投递 `automation.routine_due`。(d) 接着发 `请用 set_routine_state 把「检查 PR」恢复为 active`：工具结果 `code=PAUSED_BY_USER`，状态仍是 `人暂停`。再打开 `恢复 检查 PR` → `state=active`、`next_run` 重新排上。
-- **删除**：点 `删除 检查 PR`，再点 `确认删除 检查 PR`。(a) `GET .../routines` 不再含这一项，sqlite 行 `state=deleted`。(b) 列表为空时这一节显示 `无例行任务`。(c) 点 `保留` 不发请求、状态不变。(d) 对已删除的一项 `PUT /api/sessions/<id>/routines/<routine_id>/state`（错误路径探测）→ 404 并带原因；`state` 传 `paused` → 422；失效的 `connection_id` → 409。
-- **详情与执行记录**：点 `查看 检查 PR`。(a) 看到意图全文；时间安排是 `每 10 分钟`，旁边仍有原文 `@every 10m`。(b) `GET /api/sessions/<id>/routines/<routine_id>/fires` 与页面顺序一致，新的在前；每条有 `planned_at`、`fired_at`，送达过的有 `delivered_at`，没送达的是 null。(c) 不存在或已删除的例行任务返回 404。(d) `返回例行任务` 回到列表。
+- **列表**：(a) `GET /api/sessions/<id>/routines` 按任务 id 找到「工作回顾」，其 `state=active`、`next_run` 非空；新 Bot 另有默认「每日工作回顾」，不要断言列表只有一项；`sqlite3 $KONDEN_HOME/state/routines.sqlite 'select name,state,next_due from routines'` 一致。(b) 打开 `Agent 资料` 并切换 `例行任务` 页签，看到 `工作回顾`、`运行中`、`每 10 分钟`、`上次 … · 下次 …`，看不到原文 `@every 10m`。(c) 其他 Agent 的会话页不出现这一项。(d) 对不存在的会话 `GET /api/sessions/nope/routines` 返回 `[]`。
+- **暂停 / 恢复**：关掉开关 `暂停 工作回顾`。(a) `GET .../routines` 中 `state=paused_by_user`、`next_run=null`。(b) 状态变 `人暂停`，开关变为 `恢复 工作回顾`，下次显示 `未安排`；SSE `schedule_changed`。(c) 暂停期间到点不投递 `automation.routine_due`。(d) 接着发 `请用 set_routine_state 把「工作回顾」恢复为 active`：工具结果 `code=PAUSED_BY_USER`，状态仍是 `人暂停`。再打开 `恢复 工作回顾` → `state=active`、`next_run` 重新排上。
+- **删除**：点 `删除 工作回顾`，再点 `确认删除 工作回顾`。(a) `GET .../routines` 不再含这一项，sqlite 行 `state=deleted`。(b) 列表为空时这一节显示 `无例行任务`。(c) 点 `保留` 不发请求、状态不变。(d) 对已删除的一项 `PUT /api/sessions/<id>/routines/<routine_id>/state`（错误路径探测）→ 404 并带原因；`state` 传 `paused` → 422；失效的 `connection_id` → 409。
+- **详情与执行记录**：点 `查看 工作回顾`。(a) 看到意图全文；时间安排是 `每 10 分钟`，旁边仍有原文 `@every 10m`。(b) `GET /api/sessions/<id>/routines/<routine_id>/fires` 与页面顺序一致，新的在前；每条有 `planned_at`、`fired_at`，送达过的有 `delivered_at`，没送达的是 null。(c) 不存在或已删除的例行任务返回 404。(d) `返回例行任务` 回到列表。
 - **跳到时间线**：对一条 `delivered_at` 非空、且对话里已有 `output_id` 与之相同的 step 的记录，点 `在时间线中查看 <触发时间>`。(a) 接口该条的 `output_id` 等于那一步的 `output_id`。(b) 时间线滚到这一轮并短暂高亮，能看到 Bot 当时的回复。(c) `delivered_at` 为 null，或回复还没出现时，没有这个按钮。
 - **窄屏与时间表**：1000×800 和 390×844 打开资料抽屉，核对例行任务入口仍可操作。`*/40 * * * *`、`0 */5 * * *` 跨小时或跨日不等间隔，应保留原文；`*/15 * * * *`、`0 */6 * * *` 才能读为每 15 分钟、每 6 小时。`@every 40m` 仍读为每 40 分钟。抽屉中点执行记录跳转后，抽屉关闭且原回复可见。
 - **无人查看暂停**：复用 inbox 的 absence 场景，满足离开时间、未读回复和例行触发门槛后等待询问及暂停。(a) 接口状态为 `paused_unwatched`、`next_run=null`。(b) 列表显示 `无人查看已暂停`，有 `恢复 <名字>` 和删除入口。(c) Agent 尝试恢复或删除得到 `PAUSED_UNWATCHED`，状态不变；人恢复后重新排下一次。(d) 未满足门槛时不把这一状态记为已验证。

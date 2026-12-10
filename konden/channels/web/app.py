@@ -249,10 +249,31 @@ class RoutineStateRequest(ConnectionRequest):
     state: Literal["active", "paused_by_user", "deleted"]
 
 
-class EventSubscriptionRequest(ConnectionRequest):
+class MailEventSubscriptionRequest(ConnectionRequest):
     source: Literal["mail"]
     sender: str = ""
     note: str = ""
+
+
+class GitHubEventSubscriptionRequest(ConnectionRequest):
+    source: Literal["github"]
+    repo: str = Field(min_length=1)
+    pr: int | None = Field(default=None, gt=0)
+    kinds: list[str] = Field(default_factory=list)
+    author: str = ""
+    note: str = ""
+
+    @field_validator("pr", mode="before")
+    @classmethod
+    def validate_pr(cls, value):
+        if value is None:
+            raise ValueError("PR 编号须为正整数；不指定时请省略。")
+        return value
+
+
+EventSubscriptionRequest = Annotated[
+    MailEventSubscriptionRequest | GitHubEventSubscriptionRequest, Field(discriminator="source"),
+]
 
 
 class EventSubscriptionStateRequest(ConnectionRequest):
@@ -778,13 +799,13 @@ def create_web_app(
         return _channel(request).routines(session_id)
 
     @app.get("/api/sessions/{session_id}/events")
-    async def event_subscriptions(session_id: str, request: Request):
-        return await _channel(request).event_subscriptions(session_id)
+    async def event_subscriptions(session_id: str, request: Request, refresh: bool = False):
+        return await _channel(request).event_subscriptions(session_id, refresh=refresh)
 
     @app.post("/api/sessions/{session_id}/events")
     async def create_event_subscription(session_id: str, body: EventSubscriptionRequest, request: Request):
         return await _channel(request).create_event_subscription(
-            body.connection_id, session_id, body.model_dump(exclude={"connection_id"}),
+            body.connection_id, session_id, body.model_dump(exclude={"connection_id"}, exclude_unset=True),
         )
 
     @app.post("/api/sessions/{session_id}/events/{subscription_id}/state")

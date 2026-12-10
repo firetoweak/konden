@@ -14,6 +14,8 @@
 
 2026-12-08 维护以 `origin/main@b26ddb98` 为基线：原有26个功能文件及新增的职责记录、外部事件功能均由独立只读子任务核对源码。同一隔离 Windows Web、Chrome 和真实 GPT-6.2-Sol 驱动每项至少一条路径；功能覆盖不表示全部子场景通过，范围见功能表。证据在任务 worktree 的 `.tools/maintain-verification/20261208/evidence/<功能 id>/`。本轮仅修改验证技能。
 
+2026-12-10 事件入口增量：两次隔离验收分别覆盖了真实邮箱和真实 GitHub。已通过场景、证据及本次未实跑路径见 [external-events](external-events.md#gotchas)。下表 2026-12-08 的本地 Git 记录属于已删除入口。
+
 ## 需求与验收怎么对齐
 
 每个功能文件开头的**需求依据**链接到应满足的现行规则，`Driving it with ...` 把规则落实为用户操作、可观察结果与不变量。产品目标先看[产品定位](../../../../docs/产品定位.md)，跨层边界先看[运行语义规约](../../../../docs/架构/运行语义规约.md)；项目约束及登记例外对照 [AGENTS.md](../../../../AGENTS.md) 与[异常边界登记](../../../../tests/architecture/test_exception_boundaries.py)；实现入口再用代码和测试核对。历史与后续方向不作为当前验收要求。
@@ -115,7 +117,7 @@ Bot 可不挂项目独立使用；代码任务需显式选择项目。名册以 
 | crash-recovery | [crash-recovery.md](./crash-recovery.md) | 进程、网络与模型故障恢复、重试与去重 | 无效 Key 触发回合失败，刷新保留；恢复连接再试成功，原输入一条。杀进程、429、断流和未知恢复未重验。 | 同 home 重启后历史、已结束子任务、个人记忆和暂停任务保持；旧进程退出。杀 Worker 和在途副作用未知未重验。 |
 | setup-and-launch | [setup-and-launch.md](./setup-and-launch.md) | `setup.sh`/`setup.ps1` 四步准备、模型向导、`start.sh`/`dev.sh` | Windows setup 四步、--check、Doctor、空首页通过；三项旧 Codex 配置升级路径实跑。交互向导和其他平台未验。 | 隔离启动、Doctor、setup --check、前端构建、外部执行依赖准备及空会话检测通过。完整首次安装与其他平台未重验。 |
 | proactive-records | [proactive-records.md](./proactive-records.md) | 职责和议程的查看、纠正与生效 | 本轮新增地图 | 职责纠正保存、用户原文留痕及模型读取后确认范围通过。议程和冲突未重验。 |
-| external-events | [external-events.md](./external-events.md) | 外部变化订阅、主线投递与取消 | 本轮新增地图 | 真实本地 master 提交触发主线报告，后续采样无重复；取消订阅通过。GitHub、跨投递中断和路由分歧未实跑。 |
+| external-events | [external-events.md](./external-events.md) | 邮箱与 GitHub 订阅、主线投递、暂停恢复 | 本轮新增地图 | 真实本地 master 提交触发主线报告，后续采样无重复；取消订阅通过。GitHub、跨投递中断和路由分歧未实跑。 |
 
 ## 入口 → 地图条目 覆盖表
 
