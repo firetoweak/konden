@@ -26,6 +26,7 @@ from konden.runtime import (
 from konden.runtime.codec import EVENT_SCHEMA_VERSION
 from konden.runtime.json_values import thaw_value
 from konden.runtime.model import Command, Step
+from tests.fixtures.bots import bot_journal
 from tests.fixtures.projection import project_chat_messages
 from tests.fixtures.workspaces import workspace_record
 from tests.session_scheduler import settle_session
@@ -134,11 +135,13 @@ class RepeatingLlm:
         self.requests = []
         self.fail_next = False
 
-    async def chat(self, messages, model, *, tools=None):
+    async def chat(self, messages, model, *, tools=None, **_options):
+        if {tool["function"]["name"] for tool in tools or ()} == {"update_personal_memory", "update_shared_memory"}:
+            return LLMCallResult(LLMResponse(), LLMUsage(1, 1))
         self.requests.append(deepcopy(messages))
         if self.fail_next:
             raise RuntimeError("provider broke")
-        calls = () if len(self.requests) >= 8 else (
+        calls = (ToolCall("rest", "rest", "{}"),) if len(self.requests) >= 8 else (
             ToolCall("read", "read_file", '{"path":"a.txt"}'),
         )
         return LLMCallResult(LLMResponse(content="working", calls=calls), LLMUsage(1, 1))
@@ -147,21 +150,22 @@ class RepeatingLlm:
 class LoopGuardIntegrationTest(unittest.IsolatedAsyncioTestCase):
     async def test_real_decision_commit_resume_and_prefix(self):
         with TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             (root / "a.txt").write_text("same evidence", encoding="utf-8")
             llm = RepeatingLlm()
             journal = SqliteJournal(root / "journal.sqlite")
             assembly = await build_assistant_assembly(
                 AssistantConfig("test", 200000, llm),
-                lambda *args: None, journal, session_id="s",
+                lambda *args: None, await bot_journal(journal, "s", root), session_id="s",
                 workspace=workspace_record(root),
                 home=KondenHome(root / "home"),
             )
             try:
+                initialized_steps = len((await assembly.runtime.state("s")).steps)
                 await assembly.runtime.receive_user_message("s", "read", delivery_id="u")
                 await settle_session(assembly.runtime, "s")
                 events = await SqliteJournal(root / "journal.sqlite").snapshot("s")
-                steps = [e for e in events if isinstance(e.payload, StepCommitted)]
+                steps = [e for e in events if isinstance(e.payload, StepCommitted)][initialized_steps:]
                 notices = [(i, committed_notice(e.payload)) for i, e in enumerate(steps)
                            if committed_notice(e.payload) is not None]
                 self.assertEqual([i for i, _ in notices], [3, 6])

@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from konden.assistant.conversations import AssistantQueries
+from konden.assistant.delivery import USER_MESSAGE_SENT
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.supervisor import HostSupervisor
 from konden.assistant.runner import SessionNotFoundError
@@ -120,6 +121,8 @@ class SubtaskObservationTest(unittest.IsolatedAsyncioTestCase):
             )), {})
             await child.receive_user_message(child_id, "调查问题", delivery_id="task")
             await child.advance(child_id)
+            await child.receive_domain_fact(child_id, USER_MESSAGE_SENT, {"text": "调查过程"},
+                                            source="send_message", delivery_id="reply")
             before_parent = await parent.snapshot("parent")
             before_child = await child.snapshot(child_id)
             observation = await queries.observe_subtask("parent", command_id)

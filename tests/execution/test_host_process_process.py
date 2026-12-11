@@ -18,6 +18,8 @@ from konden.assistant.host.supervisor import HostSupervisor
 from konden.execution.processes import CommandManager
 from konden.filesystem.registry import WorkspaceRegistry
 from konden.paths import KondenHome
+from tests.fixtures.bots import bot_journal
+from tests.fixtures.rest import finish
 from tests.fixtures.session_worker import ProcessLlm, config_for
 
 pytestmark = [pytest.mark.process, pytest.mark.skipif(sys.platform not in {"win32", "linux", "darwin"}, reason="Windows, Linux or macOS owned processes")]
@@ -153,7 +155,8 @@ def test_paused_launches_do_not_block_other_sessions_and_retire_with_worker(tmp_
         host = HostSupervisor(store, partial(config_for, root), home, None, llm=ProcessLlm(root))
         pending = None
         try:
-            await store.create("a", workspace_id=workspace.workspace_id)
+            await store.create("a", directory=workspace.task_root)
+            await bot_journal(store.journal("a"), "a", root)
             await host.accept_input("a", "BLOCK_PROCESS", delivery_id="one")
 
             async def started():
@@ -214,17 +217,18 @@ def test_human_input_is_answered_while_the_started_command_keeps_running(tmp_pat
                         "command": command, "wait_seconds": 30,
                     })),))
                 elif results[0]["code"] == "NO_RESULT_YET":
-                    response = LLMResponse(content="INTERJECT_OK")
+                    response = finish(kwargs["tools"], "INTERJECT_OK")
                 else:
                     assert results[0]["code"] == "COMMAND_COMPLETED"
                     assert "DONE" in results[0]["data"]["stdout"]["content"]
-                    response = LLMResponse(content="WORK_DONE")
+                    response = finish(kwargs["tools"], "WORK_DONE")
                 return LLMCallResult(response, LLMUsage(input_tokens=10, output_tokens=5))
 
         host = HostSupervisor(store, partial(config_for, root), home,
                               lambda session, _output, text: output.append((session, text)), llm=Llm())
         try:
-            await host.store.create("a", workspace_id=workspace.workspace_id)
+            await host.store.create("a", directory=workspace.task_root)
+            await bot_journal(store.journal("a"), "a", root)
             await host.accept_input("a", "start long work", delivery_id="start")
 
             async def started():
@@ -239,8 +243,10 @@ def test_human_input_is_answered_while_the_started_command_keeps_running(tmp_pat
             await until(answered)
             journal = SqliteJournal(store.require("a"))
             events = await journal.snapshot("a")
-            first = next(event.payload.step for event in events if isinstance(event.payload, StepCommitted))
-            command_id = first.commands[0].command_id
+            (command_id,) = (
+                command.command_id for event in events if isinstance(event.payload, StepCommitted)
+                for command in event.payload.step.commands if command.effect.name == "execute_command"
+            )
             assert not any(isinstance(event.payload, DecisionCancelled) for event in events)
             assert not any(isinstance(event.payload, CommandOutcomeReceived)
                            and event.payload.command_id == command_id for event in events)
@@ -283,7 +289,8 @@ def test_host_port_survives_worker_retirement(tmp_path, completion):
         started = []
         class Llm:
             async def chat(self, messages, model, **kwargs):
-                results = [message for message in messages if message["role"] == "tool"]
+                results = [message for message in messages if message["role"] == "tool"
+                           and json.loads(message["content"])["code"].startswith("COMMAND_")]
                 if not results:
                     response = LLMResponse(content="", calls=(ToolCall("start", "execute_command", json.dumps({
                         "command": shell(sys.executable, "-u", "-c", "import time;from pathlib import Path;print('READY');\nwhile not Path('finish').exists(): time.sleep(.05)"), "wait_seconds": 0,
@@ -292,12 +299,13 @@ def test_host_port_survives_worker_retirement(tmp_path, completion):
                     result = json.loads(results[-1]["content"])
                     assert result["code"] == "COMMAND_BACKGROUND", result
                     started.append(result["data"]["background"])
-                    response = LLMResponse(content="done")
+                    response = finish(kwargs["tools"], "done")
                 return LLMCallResult(response, LLMUsage(input_tokens=10, output_tokens=5))
         host = HostSupervisor(store, partial(config_for, root), home,
                               lambda *args: output.append(args), llm=Llm())
         try:
-            await host.store.create("a", workspace_id=workspace.workspace_id)
+            await host.store.create("a", directory=workspace.task_root)
+            await bot_journal(store.journal("a"), "a", root)
             await host.accept_input("a", "finish", delivery_id="one")
             async def retired():
                 return bool(output) and not host.workers
@@ -362,7 +370,8 @@ def test_host_server_observes_file_edits(tmp_path, launcher):
         host = HostSupervisor(store, partial(config_for, root), home, lambda *args: None, llm=ProcessLlm(root))
         assembly = None
         try:
-            await host.store.create("a", workspace_id=workspace.workspace_id)
+            await host.store.create("a", directory=workspace.task_root)
+            await bot_journal(store.journal("a"), "a", root)
             assembly = await build_assistant_assembly(
                 config_for(root), lambda *args: None, SqliteJournal(store.require("a")), session_id="a",
                 workspace=workspace, home=home, session_transport=host._route,

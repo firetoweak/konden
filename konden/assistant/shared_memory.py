@@ -10,6 +10,7 @@ from konden.assistant.memory import (
     UpdateMemory,
     memory_bindings,
 )
+from konden.tools.spec import PydanticParameters
 
 READ_SHARED_MEMORY = "read_shared_memory"
 UPDATE_SHARED_MEMORY = "update_shared_memory"
@@ -46,7 +47,7 @@ SHARED_MEMORY_SCHEMAS = [
             + "仅适用于你自己的约束使用个人记忆。超限不会截断或保存。"
             "若返回 SHARED_MEMORY_CHANGED，先阅读返回的最新正文，再调整后重试。"
         ),
-        "parameters": UpdateSharedMemory.model_json_schema(),
+        "parameters": PydanticParameters(UpdateSharedMemory).schema(),
     }},
 ]
 

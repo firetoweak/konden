@@ -81,7 +81,13 @@ export function SubtaskPanel({ parentSessionId, commandId }: {
             <Stack className="execution-steps" gap={4}>
               {items.map((item, index) => item.kind === "user"
                 ? <Stack key={item.key} gap={4}><Text size="xs" c="dimmed">你</Text><MarkdownMessage content={item.text} streaming={false} /></Stack>
-                : item.kind === "step" ? <StepDisclosure key={item.key} step={item} index={index} expandRunning />
+                : item.kind === "step" ? item.recipient != null
+                  ? <Stack key={item.key} gap={4} p="sm">
+                    {item.recipient === "main" ? <Badge variant="light" color="gray" size="sm">发给主线</Badge>
+                      : <Text size="xs" c="dimmed">回复给你</Text>}
+                    <MarkdownMessage content={item.text ?? ""} streaming={false} />
+                  </Stack>
+                  : <StepDisclosure key={item.key} step={item} index={index} expandRunning />
                 : <PrivateMessageNotice key={item.key} communication={{ key: item.key, message: item, bidirectional: false, messages: [item] }}
                     agentName={conversation?.agent_name ?? "子任务"} />)}
             </Stack>

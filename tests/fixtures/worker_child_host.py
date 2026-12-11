@@ -10,6 +10,7 @@ from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.supervisor import HostSupervisor
 from konden.filesystem.registry import WorkspaceRegistry
 from konden.paths import KondenHome
+from tests.fixtures.bots import bot_journal
 from tests.fixtures.session_worker import ProcessLlm, worker_child_config
 
 
@@ -28,7 +29,8 @@ async def main(root: Path) -> None:
     try:
         workspace = registry.register_path(root)
         host.workspaces = registry
-        await host.store.create("session", workspace_id=workspace.workspace_id)
+        await host.store.create("session", directory=workspace.task_root)
+        await bot_journal(store.journal("session"), "session", root)
         await host.receive_user_message("session", "BLOCK_TOOL", delivery_id="run")
         while not (root / "worker-detached-child-pid").exists():
             await asyncio.sleep(0.02)

@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 from konden.assistant.agent_messages import SEND_FILE
 from konden.assistant.agents import ROUTINES_UNWATCHED
-from konden.assistant.delivery import DELIVER_TOOL_NAME
+from konden.assistant.delivery import USER_MESSAGE_SENT
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.supervisor import HostSupervisor
 from konden.assistant.subtasks import DelegateIntent, task_fact_arguments
@@ -100,12 +100,17 @@ class AbsenceReviewTest(unittest.IsolatedAsyncioTestCase):
     async def test_counts_successful_replies_and_files_after_last_view(self):
         journal = MemoryJournal()
         results = ["已交付", {"ok": True, "code": "FILE_SENT"}, {"ok": False, "code": "FILE_UNREADABLE"}]
-        handler = AsyncMock(side_effect=results)
-        names = (DELIVER_TOOL_NAME, SEND_FILE, SEND_FILE)
+        async def report(context, _arguments):
+            await runtime.receive_domain_fact(context.session_id, USER_MESSAGE_SENT, {"text": "已交付"},
+                                              source="send_message", delivery_id=context.command_id)
+            return results[0]
+
+        handler = AsyncMock(side_effect=results[1:])
+        names = ("report", SEND_FILE, SEND_FILE)
         runtime = AgentRuntime(journal, ScriptedDecisionMaker(tuple(
             lambda _, name=name: ModelDecision(command_requests=(InvokeTool(name, ()),))
             for name in names
-        )), {name: ToolBinding(handler, decision_on_outcome=False) for name in names})
+        )), {"report": ToolBinding(report, decision_on_outcome=False), SEND_FILE: ToolBinding(handler, decision_on_outcome=False)})
         for index in range(3):
             await runtime.receive_domain_fact(
                 "ada", fact_type=ROUTINE_DUE, data={}, source="routine", requests_decision=True,

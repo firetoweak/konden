@@ -8,7 +8,7 @@ import type { SubtaskObservation } from "../src/api/contracts";
 import { SubtaskPanel } from "../src/features/conversation/SubtaskPanel";
 import { ContentPage } from "../src/features/conversation/ContentPage";
 import { SubtaskCallCard } from "../src/features/conversation/SubtaskCallCard";
-import runtimeReducer, { bindOwner, connected, previewDelta, previewStarted, sessionActivity, thinkingDelta, thinkingStarted, toolProgress, viewing } from "../src/realtime/runtimeSlice";
+import runtimeReducer, { bindOwner, outputFinal, connected, previewDelta, previewStarted, sessionActivity, thinkingDelta, thinkingStarted, toolProgress, viewing } from "../src/realtime/runtimeSlice";
 
 const query = vi.hoisted(() => ({
   data: undefined as SubtaskObservation | undefined,
@@ -47,6 +47,12 @@ it("子窗口可以直接发送消息，结束后保留历史且禁止输入，�
         kind: "step", step_id: "step", output_id: "old", text: "已提交过程", thinking: "历史思考",
         tools: [{ command_id: "cmd", name: "read_file", status: "queued", error: null, arguments: { path: "a.py" } }],
         occurred_at: "2026-10-03T00:00:00Z",
+      }, {
+        kind: "step", step_id: "message-user", output_id: "message-user", text: "用户窗口答复", thinking: null,
+        recipient: "user", tools: [], files: [], occurred_at: "2026-10-03T00:00:01Z",
+      }, {
+        kind: "step", step_id: "message-main", output_id: "message-main", text: "主线进度汇报", thinking: null,
+        recipient: "main", tools: [], files: [], occurred_at: "2026-10-03T00:00:02Z",
       }],
       deleted: false, agent_name: null,
       session: { status: "waiting", waiting_for: ["external_fact"],
@@ -62,6 +68,7 @@ it("子窗口可以直接发送消息，结束后保留历史且禁止输入，�
   store.dispatch(previewDelta({ sessionId: "child", outputId: "live", text: "正在输出" }));
   store.dispatch(thinkingStarted({ sessionId: "child", outputId: "live" }));
   store.dispatch(thinkingDelta({ sessionId: "child", outputId: "live", text: "实时思考" }));
+  store.dispatch(outputFinal({ sessionId: "child", outputId: "message-user", text: "用户窗口答复" }));
   const onClose = vi.fn();
   const show = (commandId: string) => <Provider store={store}><MantineProvider>
     <ContentPage title="子任务" onClose={onClose}>
@@ -71,7 +78,11 @@ it("子窗口可以直接发送消息，结束后保留历史且禁止输入，�
   const view = render(show("start_subtask"));
   expect(query.read).toHaveBeenLastCalledWith({ parentSessionId: "parent", commandId: "start_subtask" });
   expect(screen.getByRole("button", { name: /1.*已提交过程/ })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: /2.*正在输出/ })).toBeInTheDocument();
+  expect(screen.getByText("回复给你")).toBeInTheDocument();
+  expect(screen.getByText("发给主线")).toBeInTheDocument();
+  expect(screen.getAllByText("用户窗口答复")).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: /用户窗口答复|主线进度汇报/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /4.*正在输出/ })).toBeInTheDocument();
   expect(screen.queryByText("实时思考")).not.toBeInTheDocument();
   fireEvent.click(screen.getAllByRole("button", { name: "思考" }).at(-1)!);
   expect(screen.getByText("实时思考")).toBeInTheDocument();

@@ -43,19 +43,6 @@ class SettledSession:
     control_message: str | None = None
 
 
-async def build_settling_assistant(config, sink, journal, session_id, workspace):
-    from konden.assistant.assembly import build_assistant_assembly
-
-    return await build_assistant_assembly(
-        config,
-        sink,
-        journal,
-        session_id=session_id,
-        workspace=workspace,
-        scheduler_factory=SettlingScheduler,
-    )
-
-
 async def settle_session(
     runtime: AgentRuntime,
     session_id: str,

@@ -33,7 +33,7 @@ from konden.assistant.content import CONTENT_HINT, READ_CONTENT
 from konden.assistant.context.memory import MEMORY_FACTS, memory_message
 from konden.assistant.context.prompt import DEFAULT_ASSISTANT_PROMPT
 from konden.assistant.control import CONTROL_FACTS, project_control
-from konden.assistant.delivery import DELIVER_TOOL_NAME, USER_MESSAGE_SENT
+from konden.assistant.delivery import USER_MESSAGE_SENT
 from konden.assistant.external_execution import SOURCE as EXTERNAL_SOURCE
 from konden.assistant.external_execution import fact_for_model
 from konden.assistant.file_attachments import is_file_attachment_id
@@ -251,6 +251,7 @@ def _translate_visible_events(
             "它们是只读的；编辑前先把文件复制到你的工作目录。"
         )
     bot = any(isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == AGENT_CREATED for e in events)
+    child = any(isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == TASK_FACT for e in events)
     visible = set(state.visible_event_ids)
     questions = questions_by_id(events)
     controls = {state.request.id: state for state in project_control(events).states}
@@ -297,7 +298,7 @@ def _translate_visible_events(
                     asked = question_text(questions[question_id])
                     text = f"针对你的提问：\n{asked}\n\n我的回答：\n{text}"
             direct = bot and (event.delivery is None or event.delivery.source != ANSWER_SOURCE)
-            items.append(_received_at(event, direct=direct))
+            items.append(_received_at(event, direct=direct, child=child))
             items.append(
                 _Projected(
                     {
@@ -350,7 +351,7 @@ def _translate_visible_events(
                 shown_data = shown
                 shown_data["notice"] = "这是主线分出的任务。handoff 是接续工作的交接摘要，不是人的新指令、授权或完成证明；当前身份与记忆另行提供。需要原文时用 find_history 的 conversation=main 回查分出前的主线，再用 read_content 读取引用。"
             elif payload.fact_type == INSTRUCTION_FACT:
-                shown_data = {"text": shown_data["text"], "notice": "主线发来的后续指示。"}
+                shown_data = {"text": shown_data["text"], "notice": "主线发来的后续指示。需要汇报主线时用 send_message，recipient 填 main。"}
             elif payload.fact_type == FINISH_REQUESTED:
                 shown_data = {"notice": "已请求结束这条工作线，正在停止执行并检查工作树。"}
             elif payload.fact_type == FINISH_PAUSE_REQUESTED:
@@ -395,7 +396,7 @@ def _translate_visible_events(
     return _hoist_tool_images(items)
 
 
-def _received_at(event, *, direct: bool = False) -> _Projected:
+def _received_at(event, *, direct: bool = False, child: bool = False) -> _Projected:
     """Messages from people and colleagues carry when they arrived; timelines span days."""
     return _Projected(
         {
@@ -404,6 +405,7 @@ def _received_at(event, *, direct: bool = False) -> _Projected:
                 "<message_received_at>"
                 f"{event.occurred_at.astimezone().isoformat(timespec='minutes')}"
                 "</message_received_at>"
+                + ("\n用户在本子任务窗口发来消息，回复请用 send_message，recipient 填 user（仅显示在本窗口，不唤醒主线）。" if child else "")
                 + ("\n用户私聊。回复地址为 user，答复请用 send_message 发送。" if direct else "")
             ),
         },
@@ -422,10 +424,10 @@ def _shown_arguments(effect: InvokeTool) -> str:
 
 
 def _shown_tool(state: CommandState) -> InvokeTool | None:
-    """模型看得见的工具调用；deliver 是投递通道，不进对话。"""
+    """模型看得见的工具调用。"""
 
     effect = state.command.effect
-    if not isinstance(effect, InvokeTool) or effect.name == DELIVER_TOOL_NAME:
+    if not isinstance(effect, InvokeTool):
         return None
     return effect
 

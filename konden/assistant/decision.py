@@ -25,11 +25,7 @@ from konden.assistant.context.projection import (
 )
 from konden.assistant.context.prompt import DEFAULT_ASSISTANT_PROMPT
 from konden.assistant.control import AssistantControlPlane
-from konden.assistant.delivery import (
-    DELIVER_TOOL_NAME,
-    PreviewEmitter,
-    ensure_deliver,
-)
+from konden.assistant.delivery import PreviewEmitter
 from konden.assistant.event_tools import schemas as event_schemas
 from konden.assistant.external_execution import schemas as external_schemas
 from konden.assistant.loop_guard import NOTICE, LoopGuard
@@ -90,11 +86,6 @@ def _invoke_requests(
 ) -> tuple[InvokeTool, ...]:
     requests: list[InvokeTool] = []
     for call in calls:
-        if call.name == DELIVER_TOOL_NAME:
-            raise InvalidLLMResponse(
-                "invalid_tool_call",
-                "deliver is a product command, not a model tool",
-            )
         if call.name not in allowed_tool_names:
             raise InvalidLLMResponse(
                 "unknown_tool",
@@ -236,11 +227,9 @@ class JournalBackedLlmDecisionMaker:
         compact: CompactContext | None = None,
         loop_guard: LoopGuard,
         preview: PreviewEmitter,
-        explicit_messages: bool = False,
         external_execution: bool = False,
         team_tools: bool = False,
     ) -> None:
-        self._explicit_messages = explicit_messages
         self._external_execution = external_execution
         self._team_tools = team_tools
         self._journal = journal
@@ -485,8 +474,6 @@ class JournalBackedLlmDecisionMaker:
                 result.response,
                 allowed_tool_names,
             )
-            if not self._explicit_messages:
-                decision = ensure_deliver(decision, output_id)
             if show_preview and not decision.content.strip():
                 await self._preview.abort(frame.state.session_id)
         artifact_ref = save_model_manifest(self._projector.gateway, session_id, manifest)

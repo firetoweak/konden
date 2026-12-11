@@ -60,7 +60,6 @@ from konden.runtime import (
 from tests.assistant.test_runner import ScriptedDecisionMaker
 from tests.assistant.test_supervisor import until
 from tests.fixtures.agent_messages import interrupted_send_config
-from tests.fixtures.rest import finish
 from tests.fixtures.session_worker import ProcessLlm, config_for
 
 pytestmark = pytest.mark.process
@@ -72,6 +71,8 @@ class MessagingLlm(ProcessLlm):
         self.requests = []
 
     async def chat(self, messages, model, *, tools=None, **kwargs):
+        if {tool["function"]["name"] for tool in tools or ()} == {UPDATE_PERSONAL_MEMORY, UPDATE_SHARED_MEMORY}:
+            return LLMCallResult(LLMResponse(), LLMUsage(10, 5))
         self.requests.append({"messages": messages, "tools": tools})
         text = json.dumps(messages, ensure_ascii=False)
         called = {call["function"]["name"] for message in messages for call in message.get("tool_calls", ())}
@@ -119,7 +120,7 @@ class MessagingLlm(ProcessLlm):
                 calls = (ToolCall("send", SEND_COLLEAGUE_MESSAGE, json.dumps({"recipient": "Lin", "text": "请核对接口"})),)
         elif "Kai" in text and "list_colleagues" not in called:
             calls = (ToolCall("colleagues", "list_colleagues", "{}"),)
-        return LLMCallResult(LLMResponse(calls=calls) if calls else finish(tools),
+        return LLMCallResult(LLMResponse(calls=calls or (ToolCall("rest", "rest", "{}"),)),
                              LLMUsage(input_tokens=10, output_tokens=5))
 
 
@@ -248,7 +249,7 @@ class AgentMessagesProcessTest(unittest.IsolatedAsyncioTestCase):
                 ),))
                 pending_input = None
             else:
-                response = finish(tools, "已交付")
+                response = LLMResponse(calls=(ToolCall("rest", "rest", "{}"),))
             return LLMCallResult(response, LLMUsage(10, 5))
 
         async def send(text):

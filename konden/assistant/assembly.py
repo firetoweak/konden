@@ -38,6 +38,7 @@ from konden.assistant.compact.core import (
     SUBMIT,
     CompactBoundary,
     CompactContext,
+    compact_seed,
 )
 from konden.assistant.content import READ_CONTENT, READ_CONTENT_SCHEMA
 from konden.assistant.context.memory import MemoryContext
@@ -57,7 +58,6 @@ from konden.assistant.decision import (
     with_command_interrupts,
 )
 from konden.assistant.delivery import (
-    DELIVER_TOOL_NAME,
     PreviewEmitter,
 )
 from konden.assistant.host.command_port import WorkerCommandPort
@@ -106,7 +106,6 @@ from konden.assistant.work_plan import (
     UPDATE_PLAN_SCHEMA,
     update_plan_binding,
 )
-from konden.assistant.workspaces import bound_workspace
 from konden.automation.routine_tool import (
     ROUTINE_SCHEMAS,
     ROUTINE_TOOLS,
@@ -125,7 +124,7 @@ from konden.config import AssistantConfig
 from konden.events.tool import TOOLS as EVENT_TOOLS
 from konden.events.tool import bindings as event_bindings
 from konden.external_execution.registry import ExternalAgentRegistry
-from konden.filesystem.registry import WorkspaceRecord, WorkspaceRegistry
+from konden.filesystem.registry import WorkspaceRecord
 from konden.filesystem.workspace import FileWorkspace
 from konden.mcp.composition import McpAssembly, build_mcp
 from konden.paths import KondenHome, runtime_data_root
@@ -162,7 +161,6 @@ async def build_assistant_assembly(
     command_environment: Mapping[str, str] | None = None,
     context_usage_sink: Callable[[str, int, int], None] | None = None,
     tool_progress_sink=None,
-    preview_sink=None,
     thinking_sink=None,
     subtask_output_sink=None,
     session_failed_sink: Callable[[str, str], Awaitable[None] | None] | None = None,
@@ -173,21 +171,27 @@ async def build_assistant_assembly(
 ) -> AssistantAssembly:
     sessions_root = runtime_data_root() if home is None else home.runtime_sessions_root
     home = KondenHome.default() if home is None else home
-    task = project_task(await journal.snapshot(session_id))
-    agent = project_agent(await journal.snapshot(session_id))
-    file_owner = agent
-    shared_root = None
-    if task is not None:
-        parent_events = await SessionStore(sessions_root).journal(task.parent_session_id).snapshot(task.parent_session_id)
+    events = await journal.snapshot(session_id)
+    task = project_task(events)
+    agent = project_agent(events)
+    seed = compact_seed(events)
+    owner_events = events
+    if seed is not None:
+        source = seed[1]["source"]
+        owner_events = await SessionStore(sessions_root).journal(source).snapshot(source)
+    file_owner = project_agent(owner_events)
+    owner_task = project_task(owner_events)
+    if owner_task is not None:
+        parent_events = await SessionStore(sessions_root).journal(owner_task.parent_session_id).snapshot(owner_task.parent_session_id)
         file_owner = project_agent(parent_events)
-        shared_root = bound_workspace(task.parent_session_id, parent_events, WorkspaceRegistry.load(home.workspaces_path)).task_root
+    if file_owner is None:
+        raise ValueError("Session 必须属于 Bot 或其子任务")
     connected_agent = agent is not None and session_transport is not None
-    proactive = ProactiveRecords(file_owner.directory) if file_owner is not None else None
-    if proactive is not None:
-        await asyncio.to_thread(proactive.initialize)
-    connected_line = file_owner is not None and session_transport is not None
+    proactive = ProactiveRecords(file_owner.directory)
+    await asyncio.to_thread(proactive.initialize)
+    connected_line = session_transport is not None
     # PoC: a sub-task acts as its Bot for external work.
-    external_capable = session_transport is not None and (agent is not None or task is not None)
+    external_capable = session_transport is not None
     colleague_bindings = message_bindings(session_transport, journal, sink) if agent is not None else {}
     if agent is not None and not connected_agent:
         colleague_bindings = {SEND_MESSAGE: colleague_bindings[SEND_MESSAGE]}
@@ -199,8 +203,8 @@ async def build_assistant_assembly(
                 if sys.platform in {"win32", "linux", "darwin"} and session_transport is not None else None)
     builtin_tools = await build_builtin_tools(
         workspace, materials_root=attachments.files.materials,
-        personal_root=(shared_root if file_owner is None else file_owner.directory),
-        colleague_roots=(home.agent_directories_root, home.agent_worktrees_root) if file_owner is not None else (),
+        personal_root=file_owner.directory,
+        colleague_roots=(home.agent_directories_root, home.agent_worktrees_root),
         command_environment=command_environment,
         commands=commands,
     )
@@ -215,12 +219,12 @@ async def build_assistant_assembly(
         settings=settings,
     )
     home.initialize()
-    shared_memory = SharedMemoryStore(home.state_root / "shared_memory.sqlite") if file_owner is not None else None
-    personal_memory = personal_memory_store(home, file_owner) if file_owner is not None else None
-    memory = MemoryContext(shared_memory, personal_memory) if file_owner is not None else None
+    shared_memory = SharedMemoryStore(home.state_root / "shared_memory.sqlite")
+    personal_memory = personal_memory_store(home, file_owner)
+    memory = MemoryContext(shared_memory, personal_memory)
     memory_tools = {
-        **(shared_memory_bindings(shared_memory, file_owner.name) if shared_memory is not None else {}),
-        **(personal_memory_bindings(personal_memory, file_owner.name) if personal_memory is not None else {}),
+        **shared_memory_bindings(shared_memory, file_owner.name),
+        **personal_memory_bindings(personal_memory, file_owner.name),
     }
     mcp = build_mcp(home, task_root=workspace.task_root)
     skills = build_skills(
@@ -273,10 +277,10 @@ async def build_assistant_assembly(
     skill_tools = SkillToolAdapter(skills, gateway, settings,
                                   project_root=workspace.task_root)
     cli_tools = CliToolAdapter(cli, gateway, settings)
-    subtasks = SubtaskTools()
+    subtasks = SubtaskTools(subtask_output_sink)
     if task is not None:
         subtasks._parents[session_id] = task.parent_session_id
-    preview = PreviewEmitter(preview_sink if agent is None else None, thinking_sink)
+    preview = PreviewEmitter(thinking_sink=thinking_sink)
 
     async def report_session_failed(session_id: str, text: str) -> None:
         if subtasks.is_subtask(session_id) or session_failed_sink is None:
@@ -288,20 +292,21 @@ async def build_assistant_assembly(
     question_model = TimedQuestion if session_transport is not None else Question
     surface = ToolSurface(
         providers=(McpToolsetAdapter(mcp, attachments),
-                   *((ProactiveToolsetProvider(proactive),) if proactive is not None else ()),
+                   ProactiveToolsetProvider(proactive),
                    *((team.TeamToolsetProvider(session_transport, journal, session_id),) if connected_line else ()),
                    *((event_tools.EventToolsetProvider(session_transport, session_id),) if external_capable else ())),
         toolset_owners={
             **(dict.fromkeys(team.TOOLS, team.TOOLSET) if connected_line else {}),
             **(dict.fromkeys(EVENT_TOOLS, event_tools.TOOLSET) if external_capable else {}),
-            **(dict.fromkeys(PROACTIVE_TOOLS, PROACTIVE_TOOLSET) if proactive is not None else {}),
+            **dict.fromkeys(PROACTIVE_TOOLS, PROACTIVE_TOOLSET),
         },
         base_schemas=[
             *builtin_tools.schemas,
-            *([ask_user_schema(question_model), REST_SCHEMA] if agent is not None else []),
+            *([ask_user_schema(question_model)] if agent is not None else []),
+            REST_SCHEMA,
             *colleague_schemas,
-            *(SHARED_MEMORY_SCHEMAS if shared_memory is not None else []),
-            *(PERSONAL_MEMORY_SCHEMAS if personal_memory is not None else []),
+            *SHARED_MEMORY_SCHEMAS,
+            *PERSONAL_MEMORY_SCHEMAS,
             *(ROUTINE_SCHEMAS if connected_agent else []),
             *(AGENT_GIT_SCHEMAS if connected_agent else []),
             *(
@@ -327,7 +332,7 @@ async def build_assistant_assembly(
             UPDATE_PLAN,
             ASK_USER,
             REST,
-            DELIVER_TOOL_NAME,
+            SEND_MESSAGE,
             *subtasks.bindings(),
             FIND_HISTORY,
             SUBMIT,
@@ -356,7 +361,8 @@ async def build_assistant_assembly(
     bindings = {
         **({ASK_USER: clarification_binding(journal, question_model, session_transport, sink)}
            if agent is not None else {}),
-        **(rest_binding() if agent is not None else {}),
+        **rest_binding(),
+        **(subtasks.message_binding() if task is not None else {}),
         **bind_executor_tools(
             builtin_tools,
             gateway,
@@ -376,7 +382,6 @@ async def build_assistant_assembly(
         ),
         **read_image_binding(journal, attachments),
         UPDATE_PLAN: update_plan_binding(),
-        **subtasks.delivery_binding(sink, subtask_output_sink, preview),
         **load_toolset_binding(surface),
         **skill_tools.bindings(),
         **cli_tools.bindings(),
@@ -388,12 +393,10 @@ async def build_assistant_assembly(
     if "execute_command" in bindings:
         bindings["execute_command"] = with_command_interrupts(bindings["execute_command"], command_interrupts)
     bindings = _with_tool_progress(bindings, tool_progress_sink)
-    if agent is not None:
-        # Bot 只在调用 rest 时休息；其余调用执行完都接着下一步。
-        bindings = {
-            name: binding if name in (REST, DELIVER_TOOL_NAME, SUBMIT) else replace(binding, decision_on_outcome=True)
-            for name, binding in bindings.items()
-        }
+    bindings = {
+        name: binding if name in (REST, SUBMIT) else replace(binding, decision_on_outcome=True)
+        for name, binding in bindings.items()
+    }
     decision = JournalBackedLlmDecisionMaker(
         journal,
         config.llm,
@@ -402,7 +405,7 @@ async def build_assistant_assembly(
         environment=environment_prompt(
             workspace.task_root, full_access=workspace.full_access,
             delegated=task is not None,
-            personal_directory=None if file_owner is None else file_owner.directory,
+            personal_directory=file_owner.directory,
         ),
         surface=surface,
         skill_tools=skill_tools,
@@ -415,7 +418,6 @@ async def build_assistant_assembly(
         context_usage_sink=context_usage_sink,
         subtasks=subtasks,
         compact=compact_context,
-        explicit_messages=agent is not None,
         external_execution=external_capable,
         team_tools=connected_line,
         loop_guard=LoopGuard(),
@@ -465,11 +467,9 @@ async def build_assistant_assembly(
             if external_capable:
                 await external_execution.observe_catalog(runtime, session_id,
                     ExternalAgentRegistry(home.state_root / "external_agents.json"))
-            if memory is not None:
-                await memory.observe(runtime, session_id)
-            if proactive is not None:
-                await proactive.observe(runtime, session_id)
-            if task is not None and file_owner is not None:
+            await memory.observe(runtime, session_id)
+            await proactive.observe(runtime, session_id)
+            if task is not None:
                 parent = await SessionStore(sessions_root).journal(task.parent_session_id).snapshot(task.parent_session_id)
                 current = identity_for_model(parent)
                 observed = next((thaw_value(e.payload.data) for e in reversed(await runtime.snapshot(session_id))
@@ -481,7 +481,7 @@ async def build_assistant_assembly(
 
     scheduler.before_advance = before_advance
 
-    if memory is not None and task is None and not compact_context.is_reader:
+    if task is None and not compact_context.is_reader:
         review = MemoryReview(
             runtime=runtime, session_id=session_id, bot_name=agent.name, llm=config.llm,
             model=lambda: decision.model, reasoning_effort=lambda: decision.reasoning_effort,
@@ -515,7 +515,7 @@ def _with_tool_progress(bindings, sink):
         return bindings
     projected = {}
     for name, binding in bindings.items():
-        if name in (DELIVER_TOOL_NAME, REST):
+        if name == REST:
             projected[name] = binding
             continue
 

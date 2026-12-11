@@ -33,6 +33,8 @@ class CompactLlm:
 
     async def chat(self, messages, model, *, tools=None, on_content_delta=None, on_reasoning_delta=None, reasoning_effort=None,
                    tool_choice="auto", session_id=None):
+        if {tool["function"]["name"] for tool in tools or ()} == {"update_personal_memory", "update_shared_memory"}:
+            return LLMCallResult(LLMResponse(), LLMUsage(input_tokens=1, output_tokens=1))
         if any("<self_handoff>" in str(m["content"]) for m in messages):
             request = self.workspace / "handoff_request.json"
             if not request.exists():
@@ -105,6 +107,8 @@ class CompactLlm:
 class ChildCompactLlm(CompactLlm):
     async def chat(self, messages, model, *, tools=None, on_content_delta=None, on_reasoning_delta=None,
                    tool_choice="auto", session_id=None):
+        if {tool["function"]["name"] for tool in tools or ()} == {"update_personal_memory", "update_shared_memory"}:
+            return LLMCallResult(LLMResponse(), LLMUsage(input_tokens=1, output_tokens=1))
         if any("<self_handoff>" in str(m["content"]) for m in messages):
             return await super().chat(
                 messages, model, tools=tools,
@@ -130,7 +134,7 @@ class ChildCompactLlm(CompactLlm):
                     LLMUsage(input_tokens=used, output_tokens=5),
                 )
             return LLMCallResult(
-                LLMResponse(content="已完成子任务"),
+                finish(tools, "已完成子任务"),
                 LLMUsage(input_tokens=used, output_tokens=5),
             )
         return await super().chat(

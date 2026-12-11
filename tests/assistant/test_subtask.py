@@ -8,8 +8,9 @@ import unittest
 from konden.assistant.context.projection import ModelContextProjector
 from konden.assistant.control import AssistantControlPlane
 from konden.assistant.decision import JournalBackedLlmDecisionMaker
-from konden.assistant.delivery import PreviewEmitter, ensure_deliver
+from konden.assistant.delivery import PreviewEmitter
 from konden.assistant.loop_guard import LoopGuard
+from konden.assistant.rest import rest_binding
 from konden.assistant.subtasks import (
     CLOSED_FACT,
     DELEGATE,
@@ -146,7 +147,7 @@ class _ParentChildDecisions:
         decision = script(frame)
         if isinstance(decision, Awaitable):
             decision = await decision
-        return ensure_deliver(decision, frame.trigger_event.event_id)
+        return decision
 
 
 class LocalSessionRouter:
@@ -250,13 +251,13 @@ class SubtaskDelegationTest(unittest.IsolatedAsyncioTestCase):
         host = SubtaskTools()
         model = _ParentChildDecisions(parent_scripts, child_scripts)
         runtime = AgentRuntime(MemoryJournal(), model, {
-            **host.bindings(), **host.delivery_binding(lambda *_args: None),
+            **host.bindings(), **host.message_binding(), **rest_binding(),
         }, SequentialIds())
         router = LocalSessionRouter(runtime, on_failed=host.on_failed)
         host.attach(runtime, local_transport(runtime, router, host))
         return host, model, runtime, router
 
-    async def test_ordinary_batches_reach_parent_and_only_parent_ends_collaboration(self):
+    async def test_explicit_batches_reach_parent_and_only_parent_ends_collaboration(self):
         def child(frame):
             return frame.trigger_event.payload.data["child_session_id"]
 
@@ -267,8 +268,8 @@ class SubtaskDelegationTest(unittest.IsolatedAsyncioTestCase):
             lambda f: ModelDecision(command_requests=(InvokeTool(RECLAIM, (("child_session_id", child(f)), ("reason", "两批已验收"))),)),
             lambda _: ModelDecision(content="验收完成"),
         ), (
-            lambda _: ModelDecision(content="第一批正文"),
-            lambda _: ModelDecision(content="第二批正文"),
+            lambda _: ModelDecision(command_requests=(InvokeTool("send_message", (("recipient", "main"), ("text", "第一批正文"))), InvokeTool("rest"))),
+            lambda _: ModelDecision(command_requests=(InvokeTool("send_message", (("recipient", "main"), ("text", "第二批正文"))), InvokeTool("rest"))),
         ))
         await runtime.receive_user_message(self.PARENT, "开始", delivery_id="start")
         try:
@@ -290,7 +291,7 @@ class SubtaskDelegationTest(unittest.IsolatedAsyncioTestCase):
         _host, model, runtime, router = self.build((
             lambda _: ModelDecision(command_requests=(InvokeTool(DELEGATE, (("task", "写第一批后等待"), ("handoff", "继续已授权的任务，保留原约束。"))),)),
             lambda _: ModelDecision(content="收到，稍后继续"),
-        ), (lambda _: ModelDecision(content="第一批正文，等你回复"),))
+        ), (lambda _: ModelDecision(command_requests=(InvokeTool("send_message", (("recipient", "main"), ("text", "第一批正文，等你回复"))), InvokeTool("rest"))),))
         await runtime.receive_user_message(self.PARENT, "开始", delivery_id="start")
         try:
             await router.wake(self.PARENT)
@@ -314,7 +315,7 @@ class SubtaskDelegationTest(unittest.IsolatedAsyncioTestCase):
             lambda _: ModelDecision(command_requests=tuple(InvokeTool(DELEGATE, (("task", name), ("handoff", "继续已授权的任务，保留原约束。"))) for name in ("A", "B"))),
             lambda _: ModelDecision(content="收到一位"),
             lambda _: ModelDecision(content="收到另一位"),
-        ), (lambda f: ModelDecision(content=f.trigger_event.session_id),))
+        ), (lambda f: ModelDecision(command_requests=(InvokeTool("send_message", (("recipient", "main"), ("text", f.trigger_event.session_id))), InvokeTool("rest"))),))
         await runtime.receive_user_message(self.PARENT, "并行调查", delivery_id="start")
         try:
             await router.wake(self.PARENT)
@@ -449,7 +450,7 @@ class SubtaskPolicyTest(unittest.IsolatedAsyncioTestCase):
     def test_subtask_finishes_itself_and_cannot_delegate_again(self):
         host = SubtaskTools()
         host._parents["child"] = "parent"
-        self.assertEqual([schema["function"]["name"] for schema in host.schemas("child", ())], ["finish_subtask"])
+        self.assertEqual([schema["function"]["name"] for schema in host.schemas("child", ())], ["finish_subtask", "send_message"])
         self.assertTrue({DELEGATE, INSTRUCT, RECLAIM, LIST_SUBTASKS}.isdisjoint(host.tool_names("child")))
 
     async def test_instruction_rejects_invalid_arguments_and_unowned_child(self):

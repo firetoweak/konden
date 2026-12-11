@@ -12,6 +12,7 @@ import unittest
 
 import pytest
 
+from konden.assistant.agents import AgentCreated, fact_arguments
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.supervisor import HostSupervisor
 from konden.assistant.subtasks import (
@@ -22,6 +23,7 @@ from konden.assistant.subtasks import (
 )
 from konden.paths import KondenHome
 from konden.runtime import SqliteJournal
+from tests.fixtures.rest import finish as end_turn
 from tests.fixtures.session_worker import (
     CancellableProcessLlm,
     ProcessLlm,
@@ -225,11 +227,11 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
                     return LLMCallResult(LLMResponse(calls=(ToolCall(
                         "last-cli", "load_cli", '{"cli_id":"cli-20"}',
                     ),)), LLMUsage(input_tokens=10, output_tokens=5))
-                return LLMCallResult(LLMResponse(content="done"), LLMUsage(input_tokens=10, output_tokens=5))
+                return LLMCallResult(end_turn(kwargs["tools"], "done"), LLMUsage(input_tokens=10, output_tokens=5))
 
         self.host.llm = LoadLastCli(self.root)
         sid = "large-cli-catalog"
-        await self.host.store.create(sid, workspace_id=self.workspace.workspace_id)
+        await self.create_bot(sid)
         await self.host.select("cli-page", sid)
         await self.host.accept_input(sid, "inspect the last CLI", delivery_id="inspect")
         await asyncio.wait_for(self.host.wait_quiescent(sid), 30)
@@ -254,6 +256,15 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.output.count((sid, "done")), 2)
         self.assertIsNone(self.host.current_failure(sid))
         self.assertTrue(self.host.failures.empty())
+
+    async def create_bot(self, session_id):
+        await self.store.create(session_id, directory=self.root, initial_fact=fact_arguments(
+            AgentCreated(name=session_id, directory=str(self.root)), delivery_id="identity"))
+        from konden.runtime import AgentRuntime, ModelDecision
+        from tests.assistant.test_runner import ScriptedDecisionMaker
+        await AgentRuntime(self.store.journal(session_id), ScriptedDecisionMaker((
+            lambda _: ModelDecision(content="已介绍"),
+        )), {}).advance(session_id)
 
     async def persist_child(self):
         from datetime import datetime
@@ -304,7 +315,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
     async def test_failed_reader_still_reports_and_exits(self):
         from konden.assistant.host.ipc import WorkerFailed
 
-        await self.host.store.create("parent", workspace_id=self.workspace.workspace_id)
+        await self.create_bot("parent")
         await self.persist_child()
         self.host.config_factory = partial(failing_request_config, self.root)
         with self.assertRaises(WorkerFailed):
@@ -318,7 +329,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         from konden.runtime import UserMessageReceived
 
         sid = "input-replay"
-        await self.host.store.create(sid, workspace_id=self.workspace.workspace_id)
+        await self.create_bot(sid)
         await self.host.select("web:replay", sid)
         await self.host.accept_input(sid, "original", delivery_id="input-1", source="web")
         await asyncio.wait_for(self.host.wait_quiescent(sid), 30)
@@ -349,7 +360,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         from tests.fixtures.session_worker import delegate_startup_failure_config
 
         self.host.config_factory = partial(delegate_startup_failure_config, self.root)
-        await self.host.store.create("parent", workspace_id=self.workspace.workspace_id)
+        await self.create_bot("parent")
         await self.host.receive_user_message(
             "parent", "DELEGATE_CHILDREN", delivery_id="input"
         )
@@ -367,7 +378,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
     async def assert_startup_failure(self, stage):
         from konden.assistant.host.ipc import WorkerFailed
 
-        await self.host.store.create("parent", workspace_id=self.workspace.workspace_id)
+        await self.create_bot("parent")
         await self.persist_child()
         self.host.config_factory = partial(failing_startup_config, self.root, stage)
         with self.assertRaises(WorkerFailed):
@@ -381,7 +392,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         from konden.filesystem.registry import WorkspaceRegistry
 
         self.directory = tempfile.TemporaryDirectory()
-        self.root = Path(self.directory.name) / "project"
+        self.root = (Path(self.directory.name) / "project").resolve()
         self.root.mkdir()
         self.home = KondenHome(Path(self.directory.name) / "home")
         self.store = SessionStore(self.home.runtime_sessions_root)
@@ -430,7 +441,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
     async def test_close_rejects_worker_start_waiting_for_journal(self):
         from unittest.mock import patch
 
-        await self.host.store.create("one", workspace_id=self.workspace.workspace_id)
+        await self.create_bot("one")
         entered, release = asyncio.Event(), asyncio.Event()
         snapshot = SqliteJournal.snapshot
 
@@ -491,7 +502,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
 
                 self.host.llm = llm = FailAfterRead(self.root)
                 session_id = f"failed-model-{index}"
-                await self.host.store.create(session_id, workspace_id=self.workspace.workspace_id)
+                await self.create_bot(session_id)
                 await self.host.accept_input(session_id, "read", delivery_id=f"input-{index}")
                 await until(lambda: self.host.current_failure(session_id) is not None)
                 await until(lambda: not self.host.workers and not self.host.watchers)
@@ -521,54 +532,65 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(sum(isinstance(event.payload, CommandOutcomeReceived)
                                      and event.payload.command_id in read_commands for event in events), 1)
 
-    async def test_child_stream_crosses_worker_boundary_only_to_observer(self):
-        from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage
+    async def test_child_window_reply_recovers_after_lost_ack_without_waking_parent(self):
+        from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
 
         observed, thoughts = [], []
 
         class StreamingChildLlm(ProcessLlm):
             async def chat(client, messages, model, *, tools=None,
                            on_content_delta=None, on_reasoning_delta=None, session_id=None):
-                if not is_subtask_request(tools):
-                    return await super().chat(
-                        messages, model, tools=tools,
-                        on_content_delta=on_content_delta,
-                        on_reasoning_delta=on_reasoning_delta,
-                    )
                 await on_reasoning_delta("child reasoning")
-                await on_content_delta("child progress")
+                await on_content_delta("private working text")
                 return LLMCallResult(
-                    LLMResponse(content="child progress", message_extensions={"reasoning_content": "child reasoning"}),
+                    LLMResponse(content="private working text", calls=(
+                        ToolCall("reply", "send_message", '{"recipient":"user","text":"child progress"}'),
+                        ToolCall("rest", "rest", "{}"),
+                    ), message_extensions={"reasoning_content": "child reasoning"}),
                     LLMUsage(input_tokens=10, output_tokens=5),
                 )
 
         self.host.llm = StreamingChildLlm(self.root)
-        self.host.subtask_output_sink = lambda *values: observed.append(values)
+        async def hold_window_ack(*values):
+            observed.append(values)
+            await asyncio.Event().wait()
+
+        self.host.subtask_output_sink = hold_window_ack
         self.host.thinking_sink = lambda *values: thoughts.append(values)
-        await self.host.store.create(PARENT, workspace_id=self.workspace.workspace_id)
+        await self.create_bot(PARENT)
         await self.persist_child()
+        before = await self.store.journal(PARENT).snapshot(PARENT)
         await self.host.resume(CHILD)
-        await until(lambda: (observed and (PARENT, "done") in self.output)
-                    or not self.host.failures.empty())
+        await until(lambda: observed or not self.host.failures.empty())
         self.assertTrue(self.host.failures.empty())
-        await until(lambda: not self.host.workers and not self.host.watchers)
-
         child_final, = observed
+        self.host.workers[CHILD].process.terminate()
+        failure = await asyncio.wait_for(self.host.wait_failure(), 30)
+        self.assertEqual(failure.session_id, CHILD)
+        await until(lambda: CHILD not in self.host.workers)
+        self.host.subtask_output_sink = lambda *values: observed.append(values)
+        await self.host.resume(CHILD)
+        await until(lambda: len(observed) == 2 or not self.host.failures.empty())
+        await until(lambda: not self.host.workers and not self.host.watchers)
+        self.assertEqual(observed, [child_final, child_final])
+        from konden.assistant.delivery import USER_MESSAGE_SENT
+        from konden.runtime import DomainFactCommitted
+        events = await self.store.journal(CHILD).snapshot(CHILD)
+        self.assertEqual(sum(isinstance(e.payload, DomainFactCommitted)
+                             and e.payload.fact_type == USER_MESSAGE_SENT for e in events), 1)
         self.assertEqual((child_final[0], child_final[2]), (CHILD, "child progress"))
-        self.assertEqual(self.output, [(PARENT, "done")])
-        child_delta, = [value for value in self.previews
-                        if value[0] == CHILD and value[1] == "delta"]
-        child_thought, = [value for value in thoughts
-                          if value[0] == CHILD and value[1] == "delta"]
-        self.assertEqual(child_delta[2:4], (child_final[1], "child progress"))
-        self.assertEqual(child_thought[2:4], (child_final[1], "child reasoning"))
+        self.assertEqual(self.output, [])
+        self.assertEqual(await self.store.journal(PARENT).snapshot(PARENT), before)
+        self.assertFalse([value for value in self.previews if value[0] == CHILD])
+        child_thought, = [value for value in thoughts if value[0] == CHILD and value[1] == "delta"]
+        self.assertEqual(child_thought[3], "child reasoning")
         self.assertTrue(self.host.failures.empty())
 
-    async def test_worker_exit_closes_generation_preview_tools_and_activity(self):
+    async def test_worker_exit_closes_tools_and_activity_without_body_preview(self):
         from tests.fixtures.session_worker import blocking_tool_config
 
         self.host.config_factory = partial(blocking_tool_config, self.root)
-        await self.host.store.create("one", workspace_id=self.workspace.workspace_id)
+        await self.create_bot("one")
         await self.host.receive_user_message(
             "one", "BLOCK_TOOL", delivery_id="input"
         )
@@ -582,9 +604,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         failure = await asyncio.wait_for(self.host.wait_failure(), 30)
         self.assertEqual(failure.session_id, "one")
         await until(lambda: "one" not in self.host.workers)
-        phases = [value[1] for value in self.previews]
-        self.assertEqual(phases[0], "started")
-        self.assertEqual(phases[-1], "aborted")
+        self.assertEqual(self.previews, [])
         self.assertEqual([value[1] for value in self.tools], ["start", "fail"])
         self.assertEqual(self.activities[-1], ("one", "idle"))
 
@@ -593,7 +613,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
 
         self.host.config_factory = partial(cancellable_config, self.root)
         self.host.llm = CancellableProcessLlm(self.root)
-        await self.host.store.create("one", workspace_id=self.workspace.workspace_id)
+        await self.create_bot("one")
         await self.host.select("web", "one")
         await self.host.accept_input(
             "one",
@@ -613,7 +633,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
     async def test_cancel_parent_reclaims_all_children_and_later_input_can_continue(self):
         from konden.assistant.subtasks import project_pending, project_returned
 
-        await self.host.store.create(PARENT, workspace_id=self.workspace.workspace_id)
+        await self.create_bot(PARENT)
         await self.host.select("web", PARENT)
         await self.host.accept_input(PARENT, "DELEGATE_CHILDREN", delivery_id="start_subtask")
         await until(lambda: len(list(self.root.glob("blocked-*"))) == 2)
@@ -641,7 +661,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_interrupt_input_cancels_old_decision_and_replay_preserves_new_work(self):
         from konden.assistant.inputs import InputConflict
-        from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage
+        from konden.llm.api import LLMCallResult, LLMUsage
         from konden.runtime import DecisionCancelled, UserMessageReceived
 
         started, cancelled, redirected, release = (asyncio.Event() for _ in range(4))
@@ -659,11 +679,11 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
                         cancelled.set()
                 redirected.set()
                 await release.wait()
-                return LLMCallResult(LLMResponse(content="按新指令完成"), LLMUsage(input_tokens=10, output_tokens=5))
+                return LLMCallResult(end_turn(kwargs["tools"], "按新指令完成"), LLMUsage(input_tokens=10, output_tokens=5))
 
         self.host.llm = client = RedirectLlm(self.root)
         sid = "interrupt-input"
-        await self.host.store.create(sid, workspace_id=self.workspace.workspace_id)
+        await self.create_bot(sid)
         await self.host.select("web:interrupt", sid)
         await self.host.accept_input(sid, "旧指令", delivery_id="old", source="web")
         await asyncio.wait_for(started.wait(), 30)
@@ -706,11 +726,11 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
                         json.dumps({"child_session_id": client.target, "reason": "新要求不再需要"}),
                     ),))
                 else:
-                    response = LLMResponse(content="保留剩余子任务")
+                    response = end_turn(kwargs["tools"], "保留剩余子任务")
                 return LLMCallResult(response, LLMUsage(input_tokens=10, output_tokens=5))
 
         self.host.llm = client = SelectiveLlm(self.root)
-        await self.host.store.create(PARENT, workspace_id=self.workspace.workspace_id)
+        await self.create_bot(PARENT)
         await self.host.select("web", PARENT)
         await self.host.accept_input(PARENT, "DELEGATE_CHILDREN", delivery_id="start_subtask")
         await until(lambda: len(list(self.root.glob("blocked-*"))) == 2)
@@ -781,20 +801,28 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
                     client.new_calls += 1
                     redirected.set()
                     await release.wait()
-                    response = LLMResponse(content="NEW_DIRECTION_DONE")
-                elif client.target is None:
+                    response = LLMResponse(calls=(
+                        ToolCall("reply", "send_message", '{"recipient":"user","text":"NEW_DIRECTION_DONE"}'),
+                        ToolCall("rest", "rest", "{}"),
+                    ))
+                elif client.target is None and not any(
+                    call["function"]["name"] == "start_subtask"
+                    for message in messages for call in message.get("tool_calls", ())
+                ):
                     response = LLMResponse(calls=(ToolCall("start_subtask-one", "start_subtask", '{"task":"旧调查方向","handoff":"只读调查，保留现有要求。"}'),))
+                elif client.target is None:
+                    response = end_turn(kwargs["tools"], "已派出，等待指示")
                 elif client.phase not in client.sent:
                     client.sent.add(client.phase)
                     response = LLMResponse(calls=(ToolCall(f"instruct-{client.phase}", INSTRUCT, json.dumps({
                         "child_session_id": client.target, "text": "改为 NEW_DIRECTION，直接报告 NEW_DIRECTION_DONE",
                     })),))
                 else:
-                    response = LLMResponse(content="指令处理完毕")
+                    response = end_turn(kwargs["tools"], "指令处理完毕")
                 return LLMCallResult(response, LLMUsage(input_tokens=10, output_tokens=5))
 
         self.host.llm = client = InstructionLlm(self.root)
-        await self.host.store.create(PARENT, workspace_id=self.workspace.workspace_id)
+        await self.create_bot(PARENT)
         await self.host.select("web", PARENT)
         await self.host.accept_input(PARENT, "开始调查", delivery_id="start_subtask")
         await asyncio.wait_for(old_started.wait(), 30)
@@ -891,15 +919,22 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
                     stage = "TWO" if "QUESTION_TWO" in text else "ONE"
                     if stage not in client.replied:
                         client.replied.add(stage)
-                        response = LLMResponse(content=f"CHILD_PROGRESS_{stage}", calls=(ToolCall("check", "read_file", '{"path":"input.txt"}'),) if stage == "ONE" else ())
+                        response = LLMResponse(calls=(ToolCall("report", "send_message", json.dumps({
+                            "recipient": "main", "text": f"CHILD_PROGRESS_{stage}",
+                        })), *((ToolCall("rest", "rest", "{}"),) if stage == "TWO" else ())))
                     else:
                         (continued_two if stage == "TWO" else continued_one).set()
                         if stage == "ONE":
                             await asyncio.Event().wait()
                         await finish.wait()
-                        response = LLMResponse(content="FINAL_DONE")
-                elif client.target is None:
+                        response = end_turn(kwargs["tools"], "FINAL_DONE")
+                elif client.target is None and not any(
+                    call["function"]["name"] == "start_subtask"
+                    for message in messages for call in message.get("tool_calls", ())
+                ):
                     response = LLMResponse(calls=(ToolCall("start_subtask-one", "start_subtask", '{"task":"持续调查","handoff":"只读调查，持续向主线交回进展。"}'),))
+                elif client.target is None:
+                    response = end_turn(kwargs["tools"], "已派出，等待指示")
                 elif client.phase not in client.asked:
                     client.asked.add(client.phase)
                     response = LLMResponse(calls=(ToolCall(f"ask-{client.phase}", "instruct_subtask", json.dumps({
@@ -907,11 +942,11 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
                     })),))
                 else:
                     stage = "TWO" if "CHILD_PROGRESS_TWO" in text else "ONE"
-                    response = LLMResponse(content=f"PARENT_SAW_{stage}")
+                    response = end_turn(kwargs["tools"], f"PARENT_SAW_{stage}")
                 return LLMCallResult(response, LLMUsage(input_tokens=10, output_tokens=5))
 
         self.host.llm = client = InteractiveLlm(self.root)
-        await self.host.store.create(PARENT, workspace_id=self.workspace.workspace_id)
+        await self.create_bot(PARENT)
         await self.host.select("web", PARENT)
         await self.host.accept_input(PARENT, "委派调查", delivery_id="start_subtask")
         await asyncio.wait_for(started.wait(), 30)
@@ -969,7 +1004,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         late = await self.host._child_message(client.target, {"command_id": "late", "text": "late"})
         self.assertEqual(late["code"], "CHILD_FINISHED")
         first_reply = next(command.command.command_id for command in replay(client.target, child_events).state.commands
-                           if command.command.effect.name == "deliver" and command.command.effect.argument_dict()["text"] == "CHILD_PROGRESS_ONE")
+                           if command.command.effect.name == "send_message" and command.command.effect.argument_dict()["text"] == "CHILD_PROGRESS_ONE")
         repeated = await self.host._child_message(client.target, {
             "command_id": first_reply, "text": "CHILD_PROGRESS_ONE",
         })
@@ -978,7 +1013,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.host.failures.empty())
 
     async def test_unselected_busy_worker_stops_only_after_work_finishes(self):
-        await self.host.store.create("one", workspace_id=self.workspace.workspace_id)
+        await self.create_bot("one")
         await self.host.select("cli", "one")
         await self.host.receive_user_message(
             "one", "BLOCK_PROCESS", delivery_id="input"
@@ -999,9 +1034,9 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         from konden.runtime import UserMessageReceived
         from konden.runtime.events import DeliveryIdentity, EventDraft
 
-        await self.host.store.create("old", workspace_id=self.workspace.workspace_id)
+        await self.create_bot("old")
         await self.host.select("cli", "old")
-        await self.host.store.create("broken", workspace_id=self.workspace.workspace_id)
+        await self.create_bot("broken")
         await SqliteJournal(self.store.require("broken")).accept_delivery(
             EventDraft(
                 event_id="broken-input",
@@ -1022,17 +1057,17 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("broken", self.host.workers)
 
     async def test_blocking_worker_and_crash_do_not_stop_another(self):
-        await self.host.store.create("blocked", workspace_id=self.workspace.workspace_id)
+        await self.create_bot("blocked")
         await self.host.receive_user_message(
             "blocked", "BLOCK_PROCESS", delivery_id="a"
         )
         await until(lambda: list(self.root.glob("blocked-*")))
-        await self.host.store.create("crash", workspace_id=self.workspace.workspace_id)
+        await self.create_bot("crash")
         await self.host.receive_user_message("crash", "CRASH_PROCESS", delivery_id="b")
         failure = await asyncio.wait_for(self.host.wait_failure(), 30)
         self.assertEqual(failure.failure.exception_type, "builtins.RuntimeError")
         self.assertIn("intentional worker crash", failure.failure.traceback)
-        await self.host.store.create("healthy", workspace_id=self.workspace.workspace_id)
+        await self.create_bot("healthy")
         await self.host.receive_user_message("healthy", "hello", delivery_id="c")
         await until(lambda: ("healthy", "done") in self.output)
         self.assertIn("blocked", self.host.workers)
@@ -1040,8 +1075,8 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         await until(lambda: ("blocked", "done") in self.output)
 
     async def test_startup_recovers_idle_parents_children_without_selecting_parent(self):
-        await self.host.store.create("unrelated", workspace_id=self.workspace.workspace_id)
-        await self.host.store.create("parent", workspace_id=self.workspace.workspace_id)
+        await self.create_bot("unrelated")
+        await self.create_bot("parent")
         await self.host.receive_user_message(
             "parent", "DELEGATE_CHILDREN", delivery_id="input"
         )
@@ -1083,7 +1118,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
 
         self.host.config_factory = partial(interrupted_read_config, self.root)
         (self.root / "release").touch()
-        await self.host.store.create("parent", workspace_id=self.workspace.workspace_id)
+        await self.create_bot("parent")
         await self.host._route(
             "create_child",
             CHILD,
@@ -1133,7 +1168,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         from konden.assistant.subtasks import CLOSED_FACT
         from konden.runtime import DomainFactCommitted
 
-        await self.host.store.create("parent", workspace_id=self.workspace.workspace_id)
+        await self.create_bot("parent")
         await self.host._route(
             "create_child",
             CHILD,
@@ -1157,7 +1192,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         from konden.assistant.subtasks import CLOSED_FACT, RETURN_FACT
         from konden.runtime import DomainFactCommitted
 
-        await self.host.store.create("parent", workspace_id=self.workspace.workspace_id)
+        await self.create_bot("parent")
         await self.host._route(
             "create_child",
             CHILD,

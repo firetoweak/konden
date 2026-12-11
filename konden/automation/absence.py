@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta
 
 from konden.assistant.agent_messages import SEND_FILE
-from konden.assistant.delivery import DELIVER_TOOL_NAME
+from konden.assistant.delivery import USER_MESSAGE_SENT
 from konden.automation.routines import ROUTINE_DUE, AbsenceWatch
 from konden.events.ingress import EVENT_FACT
 from konden.runtime import (
@@ -64,7 +64,7 @@ def counts_since(session_id: str, events, since: datetime | None) -> tuple[int, 
     deliveries = {
         command.command.command_id: command.command.effect.name
         for command in replay(session_id, events).state.commands
-        if command.command.effect.name in {DELIVER_TOOL_NAME, SEND_FILE}
+        if command.command.effect.name in {SEND_FILE}
     }
     reports = triggers = 0
     for event in events:
@@ -73,10 +73,11 @@ def counts_since(session_id: str, events, since: datetime | None) -> tuple[int, 
         payload = event.payload
         if isinstance(payload, DomainFactCommitted) and payload.fact_type in {ROUTINE_DUE, EVENT_FACT}:
             triggers += 1
+        elif isinstance(payload, DomainFactCommitted) and payload.fact_type == USER_MESSAGE_SENT:
+            reports += 1
         elif (isinstance(payload, CommandOutcomeReceived) and payload.command_id in deliveries
               and payload.outcome.status is OutcomeStatus.SUCCEEDED):
             value = payload.outcome.value
-            if (deliveries[payload.command_id] == DELIVER_TOOL_NAME
-                    or (isinstance(value, Mapping) and value.get("code") == "FILE_SENT")):
+            if isinstance(value, Mapping) and value.get("code") == "FILE_SENT":
                 reports += 1
     return reports, triggers

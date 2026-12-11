@@ -24,7 +24,6 @@ from konden.assistant.context.projection import (
     externalize_payload,
 )
 from konden.assistant.decision import bind_executor_tools
-from konden.assistant.delivery import DELIVER_TOOL_NAME, deliver_binding
 from konden.runtime import (
     AgentRuntime,
     CommandOutcome,
@@ -71,16 +70,8 @@ class ArtifactBoundaryTest(unittest.TestCase):
             self.assertFalse((Path(directory) / "outside.json").exists())
 
 
-def _deliver(text: str) -> ModelDecision:
-    return ModelDecision(
-        content=text,
-        command_requests=(
-            InvokeTool(
-                DELIVER_TOOL_NAME,
-                (("output_id", f"output-{text}"), ("text", text)),
-            ),
-        ),
-    )
+def _reply(text: str) -> ModelDecision:
+    return ModelDecision(content=text)
 
 
 def _result(data):
@@ -100,9 +91,9 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
             MemoryJournal(),
             ScriptedDecisionMaker((
                 lambda _frame: ModelDecision(command_requests=(InvokeTool("start_subtask"),)),
-                lambda _frame: _deliver("已委派"),
+                lambda _frame: _reply("已委派"),
             )),
-            {"start_subtask": ToolBinding(start_subtask), **deliver_binding(lambda *_values: None)},
+            {"start_subtask": ToolBinding(start_subtask), },
             SequentialIds(),
         )
         await runtime.receive_user_message(self.SESSION, "委派任务", delivery_id="task")
@@ -248,8 +239,8 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
                 events, _ = await self._history(
                     (
                         lambda _frame: ModelDecision(command_requests=(InvokeTool("failed"),)),
-                        lambda _frame: _deliver("first-done"),
-                        lambda _frame: _deliver("second-done"),
+                        lambda _frame: _reply("first-done"),
+                        lambda _frame: _reply("second-done"),
                     ),
                     {"failed": ToolBinding(failed)},
                     ("first", "second"),
@@ -276,8 +267,8 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
         events, _ = await self._history(
             (
                 lambda _frame: ModelDecision(command_requests=(InvokeTool("failed"),)),
-                lambda _frame: _deliver("first-done"),
-                lambda _frame: _deliver("second-done"),
+                lambda _frame: _reply("first-done"),
+                lambda _frame: _reply("second-done"),
             ),
             {"failed": ToolBinding(failed)},
             ("first", "second"),
@@ -453,7 +444,7 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
         runtime = AgentRuntime(
             MemoryJournal(),
             ScriptedDecisionMaker(scripts),
-            {**tools, **deliver_binding(lambda _session_id, _output_id, text: delivered.append(text))},
+            {**tools, },
             SequentialIds(),
         )
         for index, text in enumerate(users, start=1):
@@ -509,7 +500,7 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
                     content="checking",
                     command_requests=(InvokeTool("ping"),),
                 ),
-                lambda _frame: _deliver("done"),
+                lambda _frame: _reply("done"),
             ),
             {"ping": ToolBinding(ping)},
             ("go",),
@@ -532,10 +523,10 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
             MemoryJournal(),
             ScriptedDecisionMaker((
                 lambda _frame: ModelDecision(content="checking", command_requests=(InvokeTool("ping"),)),
-                lambda _frame: _deliver("done"),
-                lambda _frame: _deliver("seen"),
+                lambda _frame: _reply("done"),
+                lambda _frame: _reply("seen"),
             )),
-            {"ping": ToolBinding(ping), **deliver_binding(lambda *_values: None)},
+            {"ping": ToolBinding(ping), },
             SequentialIds(),
         )
         await runtime.receive_user_message(self.SESSION, "go", delivery_id="ask-1")
@@ -572,8 +563,8 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
                     content="checking",
                     command_requests=(InvokeTool("boom"),),
                 ),
-                lambda _frame: _deliver("first-done"),
-                lambda _frame: _deliver("second-done"),
+                lambda _frame: _reply("first-done"),
+                lambda _frame: _reply("second-done"),
             ),
             {"boom": ToolBinding(boom)},
             ("first", "second"),
@@ -599,9 +590,9 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
 
                 runtime = AgentRuntime(MemoryJournal(), ScriptedDecisionMaker((
                     lambda _: ModelDecision(command_requests=(InvokeTool("ping"),)),
-                    lambda _: _deliver("used"),
-                    lambda _: _deliver("seen"),
-                )), {"ping": ToolBinding(ping), **deliver_binding(lambda *_: None)})
+                    lambda _: _reply("used"),
+                    lambda _: _reply("seen"),
+                )), {"ping": ToolBinding(ping), })
                 try:
                     await runtime.receive_user_message(self.SESSION, "go", delivery_id="go")
                     await settle_session(runtime, self.SESSION)
@@ -633,7 +624,7 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
                     content="checking",
                     command_requests=(InvokeTool("ping"),),
                 ),
-                lambda _frame: _deliver("done"),
+                lambda _frame: _reply("done"),
             ),
             {"ping": ToolBinding(ping)},
             ("go",),
@@ -677,7 +668,7 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
                     content="checking",
                     command_requests=(InvokeTool("boom"),),
                 ),
-                lambda _frame: _deliver("done"),
+                lambda _frame: _reply("done"),
             ),
             {"boom": ToolBinding(boom)},
             ("go",),
@@ -717,8 +708,8 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
                     content="checking",
                     command_requests=(InvokeTool("ping"),),
                 ),
-                lambda _frame: _deliver("first-done"),
-                lambda _frame: _deliver("second-done"),
+                lambda _frame: _reply("first-done"),
+                lambda _frame: _reply("second-done"),
             ),
             {"ping": ToolBinding(ping)},
             ("first", "second"),
@@ -784,7 +775,7 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
                     content="checking",
                     command_requests=(InvokeTool("blob"),),
                 ),
-                lambda _frame: _deliver("done"),
+                lambda _frame: _reply("done"),
             ),
             bind_executor_tools(_Runner(), gateway, settings),
             ("go",),
