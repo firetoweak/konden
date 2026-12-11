@@ -71,6 +71,12 @@ type SelectSession = {
   sessionId: string;
 };
 
+export function conversationTags(sessionId: string) {
+  const marker = sessionId.lastIndexOf("/sub-");
+  return [{ type: "Conversation" as const, id: sessionId },
+    ...(marker < 0 ? [] : [{ type: "Conversation" as const, id: sessionId.slice(0, marker) }])];
+}
+
 type ExternalAction = SelectSession & (
   { action: "instruct"; task: string; text: string }
   | { action: "stop"; task: string }
@@ -173,7 +179,7 @@ export const kondenApi = createApi({
         };
       },
       transformResponse: (value: unknown) => externalActionSchema.parse(value),
-      invalidatesTags: (_data, _error, input) => [{ type: "Conversation", id: input.sessionId }, "Agents", "Inbox"],
+      invalidatesTags: (_data, _error, input) => [...conversationTags(input.sessionId), "Agents", "Inbox"],
     }),
     getCapabilities: build.query<CapabilityInventory, void>({
       query: () => "/capabilities",

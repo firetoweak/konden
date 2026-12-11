@@ -314,7 +314,7 @@ async def build_assistant_assembly(
             ),
             READ_CONTENT_SCHEMA,
             READ_IMAGE_SCHEMA,
-            UPDATE_PLAN_SCHEMA,
+            *([UPDATE_PLAN_SCHEMA] if task is not None else []),
         ],
         reserved_names=(
             *builtin_tools.names(),
@@ -380,7 +380,7 @@ async def build_assistant_assembly(
             } if session_transport is not None else {}
         ),
         **read_image_binding(journal, attachments),
-        UPDATE_PLAN: update_plan_binding(),
+        **({UPDATE_PLAN: update_plan_binding()} if task is not None else {}),
         **load_toolset_binding(surface),
         **skill_tools.bindings(),
         **cli_tools.bindings(),

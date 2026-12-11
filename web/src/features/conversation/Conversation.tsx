@@ -22,6 +22,7 @@ import { useParams } from "react-router-dom";
 import {
   useCancelTurnMutation,
   useGetConversationQuery,
+  useGetSubtasksQuery,
   useResolveControlMutation,
   useSelectSessionMutation,
   useSendInputMutation,
@@ -59,12 +60,13 @@ import { MarkdownMessage } from "./MarkdownMessage";
 import { formatMessageTime } from "./messageTime";
 import { PrivateMessageNotice } from "./PrivateMessageNotice";
 import { ControlConfirmation } from "./ControlConfirmation";
-import { ExternalTasks } from "./ExternalTasks";
+import { ExternalApprovals } from "./ExternalTasks";
+import { ExternalTaskPage } from "./ExternalTaskPage";
+import { externalTaskLabel, externalTaskTitle, subtaskLabel } from "./externalTask";
+import type { ExternalTask } from "../../api/externalContracts";
 import { SessionAttention } from "./SessionAttention";
 import { ScheduledWait } from "./ScheduledWait";
 import { ThinkingBlock } from "./ThinkingBlock";
-import { WorkPlanPanel } from "./WorkPlanPanel";
-import { completedPlanForTurn, isPlanCompleted } from "./workPlanPlacement";
 import { turnNeedsSubtaskHint } from "./subtask";
 import {
   timelineTurns,
@@ -94,6 +96,7 @@ function enqueueSend(key: string, task: () => Promise<void>): Promise<void> {
 }
 
 type OpenPage = { kind: "subtask"; commandId: string }
+  | { kind: "external"; ownerSessionId: string; taskId: string; returnSubtaskCommandId?: string }
   | { kind: "error"; title: string; message: string };
 
 function turnHasOutput(turn: TimelineTurn, outputId: string): boolean {
@@ -119,6 +122,7 @@ export function Conversation({ agentName, agentNames = [], ref }: {
   const selected = useGetConversationQuery(sessionId, {
     skip: routeSessionId === undefined,
   });
+  const subtasks = useGetSubtasksQuery(sessionId, { skip: routeSessionId === undefined });
   const timelineRef = useRef<VirtuosoHandle>(null);
   const wheelAreaRef = useRef<HTMLDivElement>(null);
   const focusRef = useRef<(outputId: string) => void>(() => {});
@@ -283,8 +287,12 @@ export function Conversation({ agentName, agentNames = [], ref }: {
   const lastTurnKey = turns.at(-1)?.key;
   const awaitingControl = conversation.session.control_approvals.length > 0;
   const subtasksOpen = conversation.session.has_open_subtasks;
-  const activePlan = conversation.work_plan !== null && !isPlanCompleted(conversation.work_plan)
-    ? conversation.work_plan : null;
+  const externalPage = openPage?.kind === "external" ? openPage : null;
+  const externalTask = externalPage === null ? undefined : conversation.external_tasks.find((task) =>
+    (task.session_id ?? sessionId) === externalPage.ownerSessionId && task.task === externalPage.taskId);
+  const openExternal = (task: ExternalTask, owner: string, returnCommand?: string) => setOpenPage({
+    kind: "external", ownerSessionId: owner, taskId: task.task, returnSubtaskCommandId: returnCommand,
+  });
 
   function submitOutgoing(message: OutgoingUserMessage, activeConnectionId: string) {
     const targetSessionId = sessionId;
@@ -391,8 +399,6 @@ export function Conversation({ agentName, agentNames = [], ref }: {
               });
               const replies = turnReplies(turn, settled);
               const hasTools = turn.process.some((step) => step.tools.length > 0);
-              const completedPlan = completedPlanForTurn(turn, conversation.work_plan_updates);
-              const plan = completedPlan === null ? null : <WorkPlanPanel plan={completedPlan} />;
               const body = (
                 <div className="assistant-turn">
                   {replies.map((reply) => (
@@ -508,7 +514,6 @@ export function Conversation({ agentName, agentNames = [], ref }: {
                     )
                   ))
                   : null}
-                {plan}
               </Stack>
               );
           }}
@@ -531,7 +536,24 @@ export function Conversation({ agentName, agentNames = [], ref }: {
         )}
         <Box>
           <Box className="composer-column">
-            <ExternalTasks tasks={conversation.external_tasks} sessionId={sessionId} connectionId={connectionId} disabled={conversation.deleted} />
+            <Stack className="task-dock" gap={6}>
+              {conversation.external_tasks.filter((task) => task.requests.some((r) => r.status === "user")).map((task) => {
+                const owner = task.session_id ?? sessionId;
+                const child = subtasks.currentData?.find((item) => item.child_session_id === owner);
+                return <ExternalApprovals key={`${owner}:${task.task}`} task={task} sessionId={owner} connectionId={connectionId}
+                  disabled={conversation.deleted} onOpen={() => openExternal(task, owner, child?.command_id)} />;
+              })}
+              {(subtasks.currentData ?? []).filter((task) => task.status !== "closed" && task.status !== "failed").map((task) =>
+                <Button key={task.command_id} className="task-entry-row" variant="subtle" color="gray" size="compact-sm"
+                  onClick={() => setOpenPage({ kind: "subtask", commandId: task.command_id })}>
+                  <span className="task-entry-status">{subtaskLabel(task.status, conversation.external_tasks.filter((external) => external.session_id === task.child_session_id))}</span>
+                  <span className="task-entry-title">{task.task}</span><span>打开右侧 →</span>
+                </Button>)}
+              {conversation.external_tasks.filter((task) => task.session_id === undefined || task.session_id === sessionId).map((task) =>
+                <Button key={task.task} className="task-entry-row" variant="subtle" color="gray" size="compact-sm" onClick={() => openExternal(task, sessionId)}>
+                  <span className="task-entry-status">{externalTaskLabel(task)}</span><span className="task-entry-title">{externalTaskTitle(task)}</span><span>打开右侧 →</span>
+                </Button>)}
+            </Stack>
             {agentName === undefined || conversation.deleted ? null : <SessionAttention key={sessionId} sessionId={sessionId} connectionId={connectionId} />}
             <ControlConfirmation
               controls={conversation.session.control_approvals}
@@ -539,12 +561,6 @@ export function Conversation({ agentName, agentNames = [], ref }: {
               onDecide={decideControl}
             />
           </Box>
-          {activePlan === null ? null : (
-            <Box className="composer-column" mb={8}>
-              <WorkPlanPanel plan={activePlan}
-                stopped={!running && lastError != null} />
-            </Box>
-          )}
         </Box>
         <Stack className="composer-column" gap={8}>
         {conversation.waiting_until === null ? null : (
@@ -612,10 +628,16 @@ export function Conversation({ agentName, agentNames = [], ref }: {
       </Box>
     </Box>
     {openPage === null ? null : (
-      <ContentPage title={openPage.kind === "subtask" ? "子任务" : `${openPage.title} · 错误详情`}
+      <ContentPage title={openPage.kind === "subtask" ? "子任务" : openPage.kind === "external" ? "外部任务" : `${openPage.title} · 错误详情`}
         onClose={() => setOpenPage(null)}>
         {openPage.kind === "subtask" ? <SubtaskPanel key={openPage.commandId}
-            parentSessionId={sessionId} commandId={openPage.commandId} />
+            parentSessionId={sessionId} commandId={openPage.commandId}
+            onOpenExternal={(task, owner) => openExternal(task, owner, openPage.commandId)} />
+          : openPage.kind === "external" ? externalTask === undefined ? <Alert m="md">正在读取外部任务…</Alert>
+            : <ExternalTaskPage key={`${openPage.ownerSessionId}:${openPage.taskId}`} task={externalTask}
+              sessionId={openPage.ownerSessionId} connectionId={connectionId} disabled={conversation.deleted || (subtasks.currentData ?? [])
+                .some((child) => child.child_session_id === openPage.ownerSessionId && (child.status === "closed" || child.status === "failed"))}
+              onBack={openPage.returnSubtaskCommandId === undefined ? undefined : () => setOpenPage({ kind: "subtask", commandId: openPage.returnSubtaskCommandId! })} />
           : <ErrorDetails message={openPage.message} />}
       </ContentPage>
     )}

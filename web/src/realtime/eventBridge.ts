@@ -16,7 +16,7 @@ import {
   thinkingStartedEventSchema,
   toolProgressEventSchema,
 } from "../api/contracts";
-import { kondenApi } from "../api/kondenApi";
+import { conversationTags, kondenApi } from "../api/kondenApi";
 import { externalProgressEventSchema } from "../api/externalContracts";
 import { externalProgress } from "./runtimeSlice";
 import type { AppDispatch } from "../app/store";
@@ -58,7 +58,8 @@ export function openEventBridge(dispatch: AppDispatch): () => void {
   }
 
   function refresh(tags: Tags) {
-    pendingTags = [...pendingTags, ...tags];
+    pendingTags = [...pendingTags, ...tags.flatMap((tag) => tag != null && typeof tag === "object"
+      && tag.type === "Conversation" && typeof tag.id === "string" ? conversationTags(tag.id) : [tag])];
     refreshTimer ??= setTimeout(flushRefresh, 50);
   }
 

@@ -43,6 +43,25 @@ class CapturingLlm:
 
 
 class AssemblyWiringTest(unittest.IsolatedAsyncioTestCase):
+    async def test_main_does_not_offer_or_execute_update_plan(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            from konden.assistant.host.session_store import SessionStore
+            store = SessionStore(root / "sessions")
+            await store.create("main", directory=root, initial_fact=fact_arguments(
+                AgentCreated(name="Main", directory=str(root)), delivery_id="created"))
+            journal = store.journal("main")
+            assembly = await build_assistant_assembly(
+                AssistantConfig(model_name="test", compact_threshold_tokens=200000, llm=CapturingLlm()),
+                lambda *_: None, journal, session_id="main",
+                workspace=workspace_record(root), home=KondenHome(root / "home"),
+            )
+            try:
+                self.assertNotIn("update_plan", assembly.bindings)
+                self.assertNotIn("update_plan", {schema["function"]["name"] for schema in assembly.surface.base_schemas()})
+            finally:
+                await assembly.scheduler.close()
+
     async def test_session_without_bot_identity_is_rejected(self):
         with TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -89,6 +108,8 @@ class AssemblyWiringTest(unittest.IsolatedAsyncioTestCase):
                     session_transport=transport,
                 )
                 try:
+                    self.assertIn("update_plan", assembly.bindings)
+                    self.assertIn("update_plan", {schema["function"]["name"] for schema in assembly.surface.base_schemas()})
                     # Use the scheduler's two failure notifications, as a failed
                     # model advance does: the child must return to its parent.
                     await assembly.scheduler._emit_session_failed(child, "运行失败：上游 500")

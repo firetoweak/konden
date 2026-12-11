@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 from konden.assistant.conversations import AssistantQueries
 from konden.assistant.delivery import USER_MESSAGE_SENT
+from konden.assistant.external_execution import SOURCE
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.supervisor import HostSupervisor
 from konden.assistant.runner import SessionNotFoundError
@@ -29,6 +30,28 @@ from tests.session_scheduler import settle_session
 
 
 class SubtaskObservationTest(unittest.IsolatedAsyncioTestCase):
+    async def test_external_execution_keeps_idle_child_running_until_round_ends(self):
+        # A resting model must not make its in-flight external work appear idle.
+        with TemporaryDirectory() as directory:
+            home = KondenHome(Path(directory) / "home")
+            store = SessionStore(home.runtime_sessions_root)
+            await store.create("child")
+            runtime = AgentRuntime(store.journal("child"), None, {})
+            host = HostSupervisor(store, None, home, None, llm=None)
+            self.addAsyncCleanup(host.close)
+
+            async def fact(action, data):
+                await runtime.receive_domain_fact("child", f"{SOURCE}.{action}", {"task": "coding", **data},
+                    source=SOURCE, delivery_id=action, causation_id="coding", requests_decision=False)
+
+            await fact("delegated", {"agent": "codex", "agent_name": "Codex", "directory": directory, "brief": "检查文件"})
+            await fact("input", {"round": 1, "text": "检查文件", "actor": "bot"})
+            self.assertEqual(await host._child_status("child", await runtime.snapshot("child")), "running")
+            await fact("started", {"round": 1, "session_id": "native", "resumable": True})
+            self.assertEqual(await host._child_status("child", await runtime.snapshot("child")), "running")
+            await fact("finished", {"round": 1, "reply": "检查完成", "stop_reason": "end_turn", "files": [], "message": None})
+            self.assertEqual(await host._child_status("child", await runtime.snapshot("child")), "waiting")
+
     async def test_summary_lists_old_and_failed_delegations_without_waking_or_selecting(self):
         with TemporaryDirectory() as directory:
             home = KondenHome(Path(directory) / "home")
