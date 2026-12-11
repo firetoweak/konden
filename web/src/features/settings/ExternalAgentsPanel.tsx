@@ -20,8 +20,8 @@ function Editor({ initial }: { initial: ExternalSettings }) {
   function change(index: number, agent: ExternalAgent) { setAgents((current) => current.map((value, i) => i === index ? agent : value)); }
   return <Stack gap="lg" aria-label="外部 Agent 配置">
     <div><Text fw={600}>把执行交给专业 Agent</Text><Text size="sm" c="dimmed" mt={4}>
-      Bot 在自己的项目里派单、检查成果。你可以查看进度、补充指令或停止工作。</Text></div>
-    <Alert color="blue" variant="light">权限预设决定外部 Agent 能做什么。默认可直接修改项目文件、删除和运行普通命令，这些操作通常不会逐项请求批准。需要逐项判断写入时选择只读。收到的操作请求先由 Bot 判断。</Alert>
+      Bot 在指定工作目录派单、检查成果，无需先关联项目。你可以查看进度、补充指令或停止工作。</Text></div>
+    <Alert color="blue" variant="light">权限预设决定外部 Agent 能做什么。默认可直接修改工作目录中的文件、删除和运行普通命令，这些操作通常不会逐项请求批准。需要逐项判断写入时选择只读。收到的操作请求先由 Bot 判断。</Alert>
     {agents.map((agent, index) => <AgentEditor key={index} agent={agent} onChange={(value) => change(index, value)}
       onRemove={() => setAgents((current) => current.filter((_, i) => i !== index))} />)}
     <Group justify="space-between">

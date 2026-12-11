@@ -33,6 +33,7 @@ from konden.tools.registry import BUILTIN_TOOL_REGISTRY
 class BuiltinToolRunner:
     schemas: tuple[dict[str, object], ...]
     command_interrupts: CommandInterrupts
+    files: FileAccess
     _executor: ToolsExecutor
 
     async def execute(self, name: str, arguments: Mapping[str, object]) -> object:
@@ -128,6 +129,7 @@ async def build_builtin_tools(
     return BuiltinToolRunner(
         schemas=tuple(registry.get_tools()),
         command_interrupts=interrupts,
+        files=binding,
         _executor=ToolsExecutor(registry),
     )
 

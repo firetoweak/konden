@@ -41,9 +41,10 @@ function Task({ task, sessionId, connectionId, disabled }: { task: ExternalTask;
     } catch { setError("操作结果未确认，请检查连接与任务的最新状态。"); }
   }
   return <Accordion.Item value={task.task}>
-    <Accordion.Control><Group gap="sm" wrap="nowrap"><Text size="sm" fw={600}>{task.agent} · {task.project}</Text>
+    <Accordion.Control><Group gap="sm" wrap="nowrap"><Text size="sm" fw={600} title={task.directory}>{task.agent} · {task.directory.split(/[\\/]/).filter(Boolean).at(-1) ?? task.directory}</Text>
       <Badge variant="light" color={pending ? "orange" : task.status === "unknown" ? "red" : "gray"}>{pending ? "等待决定" : stopped ? "已停止" : labels[task.status]}</Badge></Group></Accordion.Control>
     <Accordion.Panel><Stack gap="sm">
+      <Text size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>{task.directory}</Text>
       {pending ? <details><summary>任务要求</summary><Text size="sm" className="pre-wrap">{task.brief}</Text></details>
         : <Text size="sm" className="pre-wrap">{task.brief}</Text>}
       {notice === null ? null : <Alert color={task.status === "unknown" ? "orange" : "gray"}>{notice}</Alert>}

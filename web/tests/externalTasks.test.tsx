@@ -17,7 +17,7 @@ function show(status: "bot" | "user") {
   vi.stubGlobal("visualViewport", { addEventListener() {}, removeEventListener() {} });
   Object.defineProperty(document, "fonts", { configurable: true, value: { addEventListener() {}, removeEventListener() {} } });
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
-  const task: ExternalTask = { task: "delegation", agent: "Codex", project: "demo", brief: "核对文件", round: 1,
+  const task: ExternalTask = { task: "delegation", agent: "Codex", directory: "C:\\work\\demo", brief: "核对文件", round: 1,
     status: "running", reply: "", stop_reason: null, files: [], message: null, can_continue: true, instructions: [],
     requests: [{ request: "bound-request", operation: { title: "写入 result.txt" }, status, reason: "请确认此文件",
       options: [{ optionId: "native-always", name: "Remember", kind: "allow_always" }, { optionId: "native-no", name: "No", kind: "reject_once" }] }],
@@ -28,6 +28,8 @@ function show(status: "bot" | "user") {
 
 it("只有交给用户的请求显示记住授权选项，点击绑定原请求", async () => {
   show("user");
+  expect(screen.getByText("Codex · demo")).toHaveAttribute("title", "C:\\work\\demo");
+  expect(screen.getByText("C:\\work\\demo")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "总是允许", exact: true }));
   await waitFor(() => expect(act).toHaveBeenCalledWith({ connectionId: "browser", sessionId: "bot",
     action: "decide", request: "bound-request", option: "native-always" }));

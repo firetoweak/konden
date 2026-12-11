@@ -10,7 +10,6 @@ from inspect import isawaitable
 import json
 from pathlib import Path
 
-from konden.assistant.agent_git import Git
 from konden.assistant.external_execution import (
     DECIDE,
     DELEGATE,
@@ -43,29 +42,6 @@ from konden.runtime import DeliveryIdentity, DomainFactCommitted, EventDraft
 SETUP_SECONDS = 30
 CANCEL_SECONDS = 5
 CLOSE_SECONDS = 3
-
-
-class SubtaskWorktreeError(Exception):
-    pass
-
-
-def subtask_worktree_location(bot_worktree: Path, session_id: str) -> tuple[Path, str]:
-    short = hashlib.sha256(session_id.encode()).hexdigest()[:10]
-    target = bot_worktree.parent / f"{bot_worktree.name}--sub-{short}"
-    branch = f"subtask/{short}"
-    return target, branch
-
-
-async def subtask_worktree(bot_worktree: Path, session_id: str, git: Git) -> tuple[Path, str]:
-    """One branch and worktree per sub-task, forked from the Bot project HEAD."""
-    target, branch = subtask_worktree_location(bot_worktree, session_id)
-    if target.is_dir():
-        return target, branch
-    result = await asyncio.to_thread(
-        git.run, bot_worktree, "worktree", "add", "-b", branch, str(target), "HEAD", accepted=(0, 128))
-    if result.returncode != 0:
-        raise SubtaskWorktreeError(f"无法为这条工作线准备工作树：{result.stderr.decode(errors='replace').strip()}")
-    return target, branch
 
 
 @dataclass(slots=True)
@@ -132,7 +108,7 @@ class ExternalExecution:
     async def _fact(self, owner, task, action, data, *, key, wake=False, notify=True):
         if action != "delegated":
             work = (await self._tasks(owner))[task]
-            data = {"agent_name": work.agent_name, "project": work.project, **data}
+            data = {"agent_name": work.agent_name, "directory": work.directory, **data}
         fact_type = f"{SOURCE}.{action}"
         identity = f"{task}:{action}:{key}"
         arguments = {"fact_type": fact_type, "data": {"task": task, **data}, "source": SOURCE,
@@ -186,29 +162,33 @@ class ExternalExecution:
         async with self.locks.setdefault(identity, asyncio.Lock()):
             if identity[1] in await self._tasks(owner):
                 return failure("EXTERNAL_ALREADY_DELEGATED", "这项任务已经派出，请依据原任务通知继续。", task=identity[1])
+            selected = arguments["agent"]
+            if selected is None:
+                catalog = self.registry.catalog()
+                if not catalog:
+                    return failure("EXTERNAL_AGENT_NOT_FOUND", "没有已启用的外部 Agent。")
+                if len(catalog) > 1:
+                    choices = [item["agent"] for item in catalog]
+                    return {"ok": False, "code": "EXTERNAL_AGENT_REQUIRED",
+                            "error": f"请选择外部 Agent：{', '.join(choices)}", "data": {"agents": choices}}
+                selected = catalog[0]["agent"]
             try:
-                agent = self.registry.require(arguments["agent"])
+                agent = self.registry.require(selected)
             except ExternalAgentNotFound as error:
                 return failure("EXTERNAL_AGENT_NOT_FOUND", str(error))
             parent = project_task(await self.host.store.journal(owner).snapshot(owner))
             bot = await self.host.agents.by_session(owner if parent is None else parent.parent_session_id)
             if bot is None:
                 return failure("EXTERNAL_REQUIRES_BOT", "外部任务需要由 Bot 派单。")
-            project = next((p for p in bot.projects if p.name == arguments["project"]), None)
-            if project is None:
-                return failure("EXTERNAL_PROJECT_NOT_FOUND", "请选择已挂载到这位 Bot 的项目名称。")
-            directory = project.worktree
-            if parent is not None:
-                directory, branch = subtask_worktree_location(Path(project.worktree), owner)
-                await self.host.child_fact(owner, "subtask.worktree", project.workspace_id, {
-                    "workspace_id": project.workspace_id, "name": project.name,
-                    "worktree": str(directory), "branch": branch})
-                try:
-                    directory, branch = await subtask_worktree(Path(project.worktree), owner, self.host.agent_worktrees.git)
-                except SubtaskWorktreeError as error:
-                    return failure("SUBTASK_WORKTREE_FAILED", str(error))
+            directory = Path(arguments["cwd"])
+            if not directory.is_absolute():
+                raise ValueError("external cwd must be an absolute path resolved by the Worker")
+            if not directory.exists():
+                return failure("CWD_NOT_FOUND", f"工作目录不存在: {directory}")
+            if not directory.is_dir():
+                return failure("CWD_NOT_A_DIRECTORY", f"工作目录不是目录: {directory}")
             await self._fact(owner, identity[1], "delegated", {
-                "agent": agent.id, "agent_name": agent.name, "project": project.name,
+                "agent": agent.id, "agent_name": agent.name,
                 "directory": str(directory), "brief": arguments["brief"]}, key="initial")
             task = (await self._tasks(owner))[identity[1]]
             return await self._launch(owner, task, f"{bot.name} · {arguments['brief']}", "bot")
@@ -346,7 +326,7 @@ class ExternalExecution:
                     await self._fact(live.owner, live.task, "started", {"round": live.number,
                         "session_id": live.session_id, "resumable": capabilities.resumable}, key=str(live.number))
                 live.ready.set_result({"ok": True, "code": "EXTERNAL_ACCEPTED", "data": {
-                    "task": live.task, "agent": task.agent_name, "project": task.project,
+                    "task": live.task, "agent": task.agent_name, "directory": task.directory,
                     "message": f"已交给 {task.agent_name}，需要决定或本轮结束时会收到通知。"}})
                 stopped = parse(PromptStopped, await client.call("session/prompt", {"sessionId": live.session_id,
                     "prompt": [{"type": "text", "text": text}]}))

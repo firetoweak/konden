@@ -37,7 +37,7 @@ from konden.runtime import (
     ToolBinding,
 )
 from konden.runtime.dispatcher import AttemptContext
-from konden.runtime.events import DeliveryIdentity, EventDraft, UserMessageReceived
+from konden.runtime.events import DeliveryIdentity, EventDraft
 from konden.runtime.journal.api import Journal
 
 DELEGATE = "start_subtask"
@@ -52,8 +52,6 @@ REPLY_FACT = "subtask.reply"
 CLOSED_FACT = "subtask.closed"
 RETURN_FACT = "subtask.return"
 FINISH_REQUESTED = "subtask.finish_requested"
-FINISH_PAUSE_REQUESTED = "subtask.finish_pause_requested"
-FINISH_BLOCKED = "subtask.finish_blocked"
 
 FACT_SOURCE = "subtask"
 
@@ -235,30 +233,9 @@ def project_finish(events: Sequence[Event]) -> Mapping[str, object] | None:
     pending = None
     for event in events:
         payload = event.payload
-        if isinstance(payload, DomainFactCommitted):
-            if payload.fact_type == FINISH_REQUESTED:
-                pending = payload.data
-            elif (payload.fact_type == FINISH_PAUSE_REQUESTED and pending is not None
-                  and payload.data["command_id"] == pending["command_id"]):
-                pending = {**pending, "resume_on_block": False}
-            elif (payload.fact_type == FINISH_BLOCKED and pending is not None
-                  and payload.data["command_id"] == pending["command_id"]):
-                pending = None
+        if isinstance(payload, DomainFactCommitted) and payload.fact_type == FINISH_REQUESTED:
+            pending = payload.data
     return pending
-
-
-def project_finish_paused(events: Sequence[Event]) -> bool:
-    paused = False
-    for event in events:
-        payload = event.payload
-        if isinstance(payload, UserMessageReceived):
-            paused = False
-        elif isinstance(payload, DomainFactCommitted):
-            if payload.fact_type == FINISH_BLOCKED:
-                paused = payload.data.get("resume_on_block") is False
-            elif payload.fact_type == INSTRUCTION_FACT:
-                paused = False
-    return paused
 
 
 def _delegated_result(child_id: str) -> dict[str, object]:
@@ -493,8 +470,7 @@ FINISH_SCHEMA: dict[str, object] = {
     "function": {
         "name": FINISH,
         "description": (
-            "结束这条工作线：停止命令与外部执行、安全解除工作树，再把结果交回主线一次。"
-            "代码须提交并由主线验收、合入项目集成分支；有未提交或未落地成果时会保留工作树并说明阻碍，处理后可重试。"
+            "结束这条工作线：停止命令与外部执行，保留文件改动，再把结果交回主线一次。"
             "返回正在结束只表示开始收尾，成功结束后才会向主线交回最终结果。"
         ),
         "parameters": {

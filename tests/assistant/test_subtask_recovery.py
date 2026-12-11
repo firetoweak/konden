@@ -1,14 +1,15 @@
 import asyncio
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
 from konden.assistant.subtasks import (
-    FINISH_BLOCKED,
     FINISH_REQUESTED,
     RETURN_FACT,
     TASK_FACT,
     persist_return,
+    project_finish,
     record_interrupted_return,
     return_data,
 )
@@ -24,6 +25,7 @@ from konden.runtime import (
 )
 from tests.assistant.test_runner import ScriptedDecisionMaker
 from tests.fixtures.memory_journal import MemoryJournal
+from tests.fixtures.projection import project_chat_messages
 
 PARENT = "parent"
 COMMAND = "command-1"
@@ -31,12 +33,17 @@ CHILD = f"{PARENT}/sub-{COMMAND}"
 
 
 class SubtaskRecoveryTest(unittest.IsolatedAsyncioTestCase):
-    async def test_refused_finish_keeps_its_stopped_operation_unknown_and_allows_followup(self):
+    async def test_pending_finish_keeps_its_stopped_operation_unknown_for_host_recovery(self):
         journal = await self.interrupted_journal()
         runtime = AgentRuntime(journal, None, {})
         await runtime.receive_domain_fact(CHILD, FINISH_REQUESTED, {"command_id": "finish"}, source="subtask", delivery_id="finish")
-        await runtime.receive_domain_fact(CHILD, FINISH_BLOCKED, {"command_id": "finish"}, source="subtask", delivery_id="blocked", requests_decision=True)
+        for kind in ("worktree", "finish_blocked", "finish_pause_requested"):
+            await runtime.receive_domain_fact(CHILD, f"subtask.{kind}", {"command_id": "finish", "legacy": kind},
+                source="subtask", delivery_id=kind, requests_decision=False)
         before = await journal.snapshot(CHILD)
+        self.assertEqual(project_finish(before)["command_id"], "finish")
+        shown = json.dumps(project_chat_messages(before, StateProjector().project_visible(CHILD, before)))
+        self.assertNotIn("legacy", shown)
         await record_interrupted_return(journal, CHILD)
         self.assertEqual(await journal.snapshot(CHILD), before)
         self.assertEqual(StateProjector().project(CHILD, before).state.commands[0].phase, CommandPhase.UNKNOWN)
