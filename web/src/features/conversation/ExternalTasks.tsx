@@ -13,7 +13,7 @@ export function ExternalTaskCard({ task, sessionId, onOpen }: {
       <Text size="sm" fw={600} title={task.directory}>{externalTaskTitle(task)}</Text>
       <Badge variant="light" color={task.requests.some((r) => r.status === "user") ? "orange" : "gray"}>{externalTaskLabel(task)}</Badge>
     </Group>
-    <Text size="xs" c="dimmed" lineClamp={2} mt={6}>{progress?.tool?.title || progress?.text || task.reply || task.brief}</Text>
+    <Text size="xs" c="dimmed" lineClamp={2} mt={6}>{progress?.text || task.reply || task.brief}</Text>
     <Group justify="flex-end" mt={6}><Button size="compact-xs" variant="subtle" onClick={onOpen}>查看独立页 →</Button></Group>
   </Paper>;
 }
@@ -26,10 +26,13 @@ export function ExternalApprovals({ task, sessionId, connectionId, disabled, onO
   if (requests.length === 0) return null;
   return <Stack gap="xs" aria-label={`${task.agent} 的操作请求`}>
     {requests.map((request) => <Paper key={request.request} withBorder radius="md" p="sm"><Stack gap="xs">
-      <Text size="sm" fw={600} lineClamp={2} title={request.operation.title ?? "操作请求"}>{task.agent} · {request.operation.title ?? "操作请求"}</Text>
+      <Text size="sm" fw={600}>{task.agent} · {request.status === "user" ? "需要你的确认" : "操作请求"}</Text>
       {request.reason === null ? null : <Text size="sm" className="pre-wrap" lineClamp={onOpen === undefined ? undefined : 2} title={request.reason}>{request.reason}</Text>}
       {request.operation.locations?.map((location) => <Text key={location.path} size="xs" className="external-path">{location.path}</Text>)}
-      {request.operation.rawInput === undefined ? null : <details><summary>查看完整操作</summary><pre className="external-operation">{JSON.stringify(request.operation.rawInput, null, 2)}</pre></details>}
+      {request.operation.title == null && request.operation.rawInput === undefined ? null : <details><summary>查看完整操作</summary>
+        {request.operation.title == null ? null : <Text size="xs" className="external-operation">{request.operation.title}</Text>}
+        {request.operation.rawInput === undefined ? null : <pre className="external-operation">{JSON.stringify(request.operation.rawInput, null, 2)}</pre>}
+      </details>}
       {request.status === "bot" ? <Text size="xs" c="dimmed">Bot 正在判断这项请求。</Text> : <Group gap="xs" justify="flex-end">
         {request.options.map((option) => <Button key={option.optionId} size="compact-sm"
           variant={option.kind.startsWith("allow") ? "light" : "default"} disabled={action.blocked} loading={action.busy}

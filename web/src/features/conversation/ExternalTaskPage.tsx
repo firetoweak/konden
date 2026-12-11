@@ -34,7 +34,7 @@ export function ExternalTaskPage({ task, sessionId, connectionId, disabled, onBa
         </Stack></details>
         {notice === null ? null : <Alert color={task.status === "unknown" ? "orange" : "gray"}>{notice}</Alert>}
         <ExternalApprovals task={task} sessionId={sessionId} connectionId={connectionId} disabled={disabled} />
-        {progress?.tool == null ? null : <Text size="sm" c="dimmed" role="status" lineClamp={2} title={progress.tool.title}>{progress.tool.title} · {progress.tool.status === "completed" ? "已完成" : progress.tool.status === "failed" ? "失败" : "进行中"}</Text>}
+        {progress?.tool == null ? null : <Text size="sm" c="dimmed" role="status">{progress.tool.status === "completed" ? "本次操作已完成" : progress.tool.status === "failed" ? "本次操作失败" : "正在执行操作"}</Text>}
         {(progress?.text || task.reply) ? <MarkdownMessage content={progress?.text || task.reply} streaming={working && !!progress?.text} /> : <Text size="sm" c="dimmed">等待外部 Agent 输出…</Text>}
         {task.files.length === 0 ? null : <Stack gap={4}><Text size="xs" fw={600}>涉及文件</Text>
           {task.files.map((file) => <Text key={file} size="xs" className="external-path">{file}</Text>)}</Stack>}
