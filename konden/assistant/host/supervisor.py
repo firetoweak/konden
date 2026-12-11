@@ -54,6 +54,7 @@ from konden.assistant.control import (
     project_control_message,
 )
 from konden.assistant.external_execution import TOOLS as EXTERNAL_TOOLS
+from konden.assistant.external_execution import project_tasks
 from konden.assistant.host.agent_groups import AgentGroups
 from konden.assistant.host.agent_lifecycle import AgentLifecycle
 from konden.assistant.host.agent_messages import AgentMessages
@@ -1116,7 +1117,9 @@ class HostSupervisor:
         commands_running = self.commands is not None and any(
             command["state"] == "running" for command in await self.commands.manager.list(child_id)
         )
-        if self.activity(child_id) == "running" or commands_running or state.waiting_command_ids or session_view(state).should_wake:
+        external_running = any(task.status in {"starting", "running", "stopping"}
+                               for task in project_tasks(events).values())
+        if self.activity(child_id) == "running" or commands_running or external_running or state.waiting_command_ids or session_view(state).should_wake:
             return "running"
         return "waiting"
 

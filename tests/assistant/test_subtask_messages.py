@@ -104,7 +104,10 @@ def test_child_deliveries_continue_and_rest_wakes_on_each_input_source(tmp_path)
             view = project_conversation(CHILD, events, state.steps, session=await assembly.sessions.view(CHILD))
             messages = [item for item in view.items if getattr(item, "recipient", None)]
             assert [(item.recipient, item.text) for item in messages] == [
-                ("user", "收到追问，继续核对"), ("main", "已核对第一项")]
+                ("user", "收到追问，继续核对")]
+            main = [item for item in view.items if item.kind == "private_message"]
+            assert [(item.direction, item.peer, item.text, item.peer_session_id, item.thread_id) for item in main] == [
+                ("sent", "主线", "已核对第一项", "parent", f"subtask-main:{CHILD}")]
             assert messages[0].output_id == observed[0][1]
             assert "不发送的正文" not in str(view)
             for args in (instruction_arguments("parent", "followup", "继续核对"), {
@@ -115,6 +118,11 @@ def test_child_deliveries_continue_and_rest_wakes_on_each_input_source(tmp_path)
                 await assembly.scheduler.wake(CHILD)
                 await assembly.scheduler.join()
                 assert (await assembly.runtime.state(CHILD)).status is RuntimeStatus.WAITING
+            events, state = await store.projected(CHILD)
+            view = project_conversation(CHILD, events, state.steps, session=await assembly.sessions.view(CHILD))
+            main = [item for item in view.items if item.kind == "private_message"]
+            assert [(item.direction, item.text) for item in main] == [("sent", "已核对第一项"), ("received", "继续核对")]
+            assert all(item.peer_session_id == "parent" and item.thread_id == f"subtask-main:{CHILD}" for item in main)
             assert llm.chat.await_count == 6
             assert all(call.kwargs["tool_choice"] == "required" for call in llm.chat.await_args_list)
         finally:

@@ -51,8 +51,8 @@ it("子窗口可以直接发送消息，结束后保留历史且禁止输入，�
         kind: "step", step_id: "message-user", output_id: "message-user", text: "用户窗口答复", thinking: null,
         recipient: "user", tools: [], files: [], occurred_at: "2026-10-03T00:00:01Z",
       }, {
-        kind: "step", step_id: "message-main", output_id: "message-main", text: "主线进度汇报", thinking: null,
-        recipient: "main", tools: [], files: [], occurred_at: "2026-10-03T00:00:02Z",
+        kind: "private_message", message_id: "message-main", text: "主线进度汇报",
+        direction: "sent", peer: "主线", peer_session_id: "parent", thread_id: "subtask-main:child", reply_to: null, occurred_at: "2026-10-03T00:00:02Z",
       }],
       deleted: false, agent_name: null,
       session: { status: "waiting", waiting_for: ["external_fact"],
@@ -70,21 +70,24 @@ it("子窗口可以直接发送消息，结束后保留历史且禁止输入，�
   store.dispatch(thinkingDelta({ sessionId: "child", outputId: "live", text: "实时思考" }));
   store.dispatch(outputFinal({ sessionId: "child", outputId: "message-user", text: "用户窗口答复" }));
   const onClose = vi.fn();
-  const show = (commandId: string) => <Provider store={store}><MantineProvider>
+  const show = (commandId: string) => <Provider store={store}><MantineProvider env="test">
     <ContentPage title="子任务" onClose={onClose}>
-      <SubtaskPanel parentSessionId="parent" commandId={commandId} />
+      <SubtaskPanel parentSessionId="parent" commandId={commandId} onOpenExternal={() => {}} />
     </ContentPage>
   </MantineProvider></Provider>;
   const view = render(show("start_subtask"));
   expect(query.read).toHaveBeenLastCalledWith({ parentSessionId: "parent", commandId: "start_subtask" });
   expect(screen.getByRole("button", { name: /1.*已提交过程/ })).toBeInTheDocument();
-  expect(screen.getByText("回复给你")).toBeInTheDocument();
-  expect(screen.getByText("发给主线")).toBeInTheDocument();
+  expect(screen.getByRole("article", { name: "子任务的回复" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "已发消息给 主线，查看私聊" })).toBeInTheDocument();
   expect(screen.getAllByText("用户窗口答复")).toHaveLength(1);
   expect(screen.queryByRole("button", { name: /用户窗口答复|主线进度汇报/ })).toBeNull();
-  expect(screen.getByRole("button", { name: /4.*正在输出/ })).toBeInTheDocument();
+  expect(screen.getAllByText(/执行过程/)).toHaveLength(2);
+  fireEvent.click(screen.getAllByText(/执行过程/).at(-1)!);
+  expect(screen.getByRole("button", { name: /1.*正在输出/ })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /1.*正在输出/ }));
   expect(screen.queryByText("实时思考")).not.toBeInTheDocument();
-  fireEvent.click(screen.getAllByRole("button", { name: "思考" }).at(-1)!);
+  fireEvent.click((await screen.findAllByRole("button", { name: "思考" })).at(-1)!);
   expect(screen.getByText("实时思考")).toBeInTheDocument();
   expect(screen.queryByLabelText("从这一步之后重开")).toBeNull();
   fireEvent.change(screen.getByRole("textbox", { name: "给子任务发送消息" }), { target: { value: "先核对边界" } });
@@ -126,7 +129,7 @@ it("子窗口可以直接发送消息，结束后保留历史且禁止输入，�
 
 it("派出回执提供观察入口，使用已提交的 Command 身份", () => {
   const onObserve = vi.fn();
-  render(<MantineProvider><SubtaskCallCard tool={{
+  render(<MantineProvider env="test"><SubtaskCallCard tool={{
     commandId: "start_subtask", name: "start_subtask", status: "succeeded", error: null, arguments: { task: "调查工具" },
   }} onObserve={onObserve} /></MantineProvider>);
   expect(screen.getByText("已派出")).toBeInTheDocument();
@@ -153,9 +156,9 @@ it("子任务输入默认折叠可展开，长任务不挤掉过程区", () => {
       work_plan: null, work_plan_updates: [],
     },
   };
-  render(<Provider store={store}><MantineProvider>
+  render(<Provider store={store}><MantineProvider env="test">
     <ContentPage title="子任务" onClose={() => {}}>
-      <SubtaskPanel parentSessionId="parent" commandId="start_subtask" />
+      <SubtaskPanel parentSessionId="parent" commandId="start_subtask" onOpenExternal={() => {}} />
     </ContentPage>
   </MantineProvider></Provider>);
   expect(screen.getByRole("button", { name: /1.*已提交过程/ })).toBeInTheDocument();

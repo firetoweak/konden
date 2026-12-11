@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { Provider } from "react-redux";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ExternalTask } from "../src/api/externalContracts";
-import { ExternalTasks } from "../src/features/conversation/ExternalTasks";
+import { ExternalTaskPage } from "../src/features/conversation/ExternalTaskPage";
 import runtimeReducer from "../src/realtime/runtimeSlice";
 
 const { act } = vi.hoisted(() => ({ act: vi.fn(() => ({ unwrap: () => Promise.resolve({ ok: true }) })) }));
@@ -23,12 +23,13 @@ function show(status: "bot" | "user") {
       options: [{ optionId: "native-always", name: "Remember", kind: "allow_always" }, { optionId: "native-no", name: "No", kind: "reject_once" }] }],
   };
   const store = configureStore({ reducer: { runtime: runtimeReducer } });
-  render(<Provider store={store}><MantineProvider><ExternalTasks tasks={[task]} sessionId="bot" connectionId="browser" disabled={false} /></MantineProvider></Provider>);
+  render(<Provider store={store}><MantineProvider><ExternalTaskPage task={task} sessionId="bot" connectionId="browser" disabled={false} /></MantineProvider></Provider>);
 }
 
 it("只有交给用户的请求显示记住授权选项，点击绑定原请求", async () => {
   show("user");
   expect(screen.getByText("Codex · demo")).toHaveAttribute("title", "C:\\work\\demo");
+  fireEvent.click(screen.getByText("派单要求与目录"));
   expect(screen.getByText("C:\\work\\demo")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "总是允许", exact: true }));
   await waitFor(() => expect(act).toHaveBeenCalledWith({ connectionId: "browser", sessionId: "bot",

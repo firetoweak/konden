@@ -8,12 +8,13 @@ import { formatMessageTime } from "./messageTime";
 import type { TimelineCommunication } from "./timelineTurns";
 import { MarkdownMessage } from "./MarkdownMessage";
 
-export function PrivateMessageNotice({ communication, agentName }: {
-  communication: TimelineCommunication; agentName: string;
+export function PrivateMessageNotice({ communication, agentName, selfSessionId }: {
+  communication: TimelineCommunication; agentName: string; selfSessionId?: string;
 }) {
   const [opened, setOpened] = useState(false);
   const identityColor = useIdentityColor();
-  const { sessionId } = useParams();
+  const { sessionId: routeSessionId } = useParams();
+  const sessionId = selfSessionId ?? routeSessionId;
   const { message, messages, bidirectional } = communication;
   const identity = <><BotAvatar name={message.peer} sessionId={message.peerSessionId} /><span>{message.peer}</span></>;
   const direction = message.direction === "sent" ? "已发消息给" : "消息来自";

@@ -1,9 +1,9 @@
 import { Collapse, Group, Paper, Text, Tooltip, UnstyledButton } from "@mantine/core";
-import { IconChevronDown, IconChevronRight, IconCircle, IconCircleCheck, IconCircleDot, IconListCheck, IconPlayerPause } from "@tabler/icons-react";
+import { IconChevronDown, IconChevronRight, IconCircle, IconCircleCheck, IconCircleDot, IconListCheck } from "@tabler/icons-react";
 import { useState } from "react";
 
 import type { WorkPlan } from "../../api/contracts";
-import { isPlanCompleted } from "./workPlanPlacement";
+const isPlanCompleted = (plan: WorkPlan) => plan.steps.every((step) => step.status === "completed");
 
 const STATUS_LABEL = {
   pending: "待做",
@@ -47,26 +47,12 @@ export function WorkPlanPanel({ plan, stopped = false }: { plan: WorkPlan | null
             {opened ? <IconChevronDown size={15} /> : <IconChevronRight size={15} />}
           </Group>
         </Group>
-        <div className="work-plan-summary">
-          <span className="work-plan-origin" title="模型记录的计划进度">模型标记</span>
-          <span className="work-plan-track" role="group" aria-label="模型记录的计划进度">
-            {plan.steps.map((step, index) => {
-              const StepIcon = STATUS_ICON[step.status];
-              return <Tooltip key={index} label={`${STATUS_LABEL[step.status]} · ${step.text}`}>
-                <span className="work-plan-track-item" data-status={step.status} role="img" aria-label={`${STATUS_LABEL[step.status]}：${step.text}`}>
-                  <StepIcon aria-hidden="true" size={16} />
-                </span>
-              </Tooltip>;
-            })}
-          </span>
-          {stopped ? <span className="work-plan-stopped"><IconPlayerPause aria-hidden="true" size={12} />执行已停止</span> : null}
-        </div>
       </UnstyledButton>
-      {plan.note === null ? null : (
-        <Text size="xs" c="dimmed" className="pre-wrap" px="sm" pb="xs">{plan.note}</Text>
-      )}
       <Collapse expanded={opened}>
         {opened ? (
+          <>
+          {plan.note === null ? null : <Text size="xs" c="dimmed" px="sm" pb="xs">{plan.note}</Text>}
+          {stopped ? <Text size="xs" c="dimmed" px="sm" pb="xs">执行已停止</Text> : null}
           <ol className="work-plan-steps" aria-label="计划事项">
             {plan.steps.map((step, index) => {
               const StepIcon = STATUS_ICON[step.status];
@@ -76,6 +62,7 @@ export function WorkPlanPanel({ plan, stopped = false }: { plan: WorkPlan | null
               </li>;
             })}
           </ol>
+          </>
         ) : null}
       </Collapse>
     </Paper>

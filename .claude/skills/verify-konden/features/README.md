@@ -129,7 +129,7 @@ Bot 可不挂项目独立使用，外派按 cwd 选择目录，省略时沿用�
 | `/capabilities` → `CapabilitiesPage` | extensions |
 | `/sessions/:sessionId` → `SessionConversation` | web-session-chat、inbox 及所有会话类条目 |
 | `/groups/:groupId` → `GroupChatPage` | group-chat |
-| Bot 对话任务卡片 `ExternalTasks`、设置抽屉 `ExternalAgentsPanel` | external-execution |
+| Bot 对话紧凑任务入口、`ExternalTaskPage`、设置抽屉 `ExternalAgentsPanel` | external-execution |
 | 侧栏 `设置 → 模型配置` / `共同记忆` → `SettingsMenu` 抽屉（保持聊天路由） | model-settings、colleague-tools |
 | 未知前端路径回落 `index.html`（`app.py` 的 `_FrontendFiles`）；未知 API 保持 404 | web-session-chat |
 

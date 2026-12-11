@@ -413,7 +413,7 @@ body.is-resizing-sidebar {
 .content-page-toolbar { padding: 10px 12px; border-bottom: 1px solid var(--konden-border); }
 .content-page-scroll { min-height: 0; }
 .error-details-page .content-page-scroll { padding: 16px; }
-.error-details-page, .subtask-page {
+.error-details-page, .subtask-page, .external-task-page {
   position: relative;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
@@ -452,28 +452,35 @@ body.is-resizing-sidebar {
 body.is-resizing-content-page,
 body.is-resizing-bot-details { cursor: col-resize; user-select: none; }
 .subtask-panel-header { padding: 12px; border-bottom: 1px solid var(--konden-border); }
-.subtask-page { grid-template-rows: auto minmax(0, 1fr) auto; }
+.subtask-page, .external-task-page { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
+.subtask-jump { position: absolute; bottom: 140px; right: 16px; z-index: 1; }
+.subtask-execution { padding: 8px 10px; border: 1px solid var(--konden-border); border-radius: 8px; }
+.subtask-execution > summary { cursor: pointer; font-size: 12px; color: var(--mantine-color-dimmed); }
+.subtask-message { display: flex; gap: 8px; align-items: flex-end; }
+.subtask-message-user { justify-content: flex-end; }
+.subtask-message-bubble { max-width: 90%; min-width: 0; padding: 10px 12px; border-radius: 10px; background: var(--konden-hover); }
+.subtask-message-user .subtask-message-bubble { background: var(--konden-bubble); }
+.subtask-message-bubble > .mantine-Group-root:empty { display: none; }
+.external-path, .external-operation { overflow-wrap: anywhere; }
+.external-operation { white-space: pre-wrap; font-size: 12px; margin: 0; }
+.task-dock { max-height: 28dvh; overflow-y: auto; margin-bottom: 6px; }
+.task-entry-row { flex-shrink: 0; height: auto; min-height: 30px; }
+.task-entry-row .mantine-Button-label { display: flex; gap: 10px; width: 100%; font-size: 12px; font-weight: 400; }
+.task-entry-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.task-entry-status { flex-shrink: 0; color: var(--konden-accent-text); }
+.subtask-panel-header, .subtask-panel-scroll, .subtask-panel-content { min-width: 0; }
 .subtask-panel-scroll { min-height: 0; }
-.subtask-panel-content { padding: 16px 12px 48px; }
-.subtask-process .execution-steps { padding-top: 4px; }
-.subtask-jump { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); }
+.subtask-panel-scroll .mantine-ScrollArea-content { display: block; }
+.subtask-panel-content { padding: 16px 12px 48px; overflow-wrap: anywhere; }
 
 @media (max-width: 64em) {
   .content-page-resize { display: none; }
-  .conversation-layout:has(> .content-page) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) auto;
-  }
-  .conversation-layout:has(> .content-page) > .conversation { display: contents; }
-  .conversation-layout:has(> .content-page) > .conversation > :not(.composer-dock) { display: none; }
-  .conversation-layout:has(> .content-page) .composer-dock {
-    position: relative;
-    grid-row: 2;
-  }
-  .conversation-layout:has(> .content-page) .jump-to-latest { display: none; }
-  .conversation-layout > .content-page { grid-row: 1; }
+  .conversation-layout:has(> .content-page) > .conversation { display: none; }
   .content-page { flex: 1; border-left: 0; }
+}
+
+@media (max-width: 48em) {
+  .content-page-header { padding-inline-start: 56px; }
 }
 
 .conversation {
@@ -1002,14 +1009,9 @@ a.group-member:focus-visible { outline: 2px solid var(--konden-accent-ring); }
 .work-plan-heading > p { min-width: 0; }
 .work-plan-symbol { display: inline-flex; flex-shrink: 0; color: var(--konden-accent-text); }
 .work-plan-count { color: var(--mantine-color-dimmed); font-size: 12px; font-variant-numeric: tabular-nums; }
-.work-plan-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 7px; }
-.work-plan-origin { color: var(--mantine-color-dimmed); font-size: 10px; }
-.work-plan-track { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 0; min-width: 0; }
-.work-plan-track-item, .work-plan-marker { display: inline-flex; align-items: center; flex-shrink: 0; color: var(--mantine-color-dimmed); }
-.work-plan-track-item:not(:last-child)::after { content: ""; width: 14px; height: 1px; margin-inline: 4px; background: var(--konden-border-strong); }
-.work-plan-track-item[data-status="in_progress"], .work-plan-marker[data-status="in_progress"] { color: var(--konden-accent-text); }
-.work-plan-track-item[data-status="completed"], .work-plan-marker[data-status="completed"] { color: var(--mantine-color-text); }
-.work-plan-stopped { display: inline-flex; align-items: center; gap: 4px; color: var(--mantine-color-dimmed); font-size: 11px; }
+.work-plan-marker { display: inline-flex; align-items: center; flex-shrink: 0; color: var(--mantine-color-dimmed); }
+.work-plan-marker[data-status="in_progress"] { color: var(--konden-accent-text); }
+.work-plan-marker[data-status="completed"] { color: var(--mantine-color-text); }
 .work-plan-steps { display: flex; flex-direction: column; gap: 0; list-style: none; margin: 0; padding: 0 12px 10px; }
 .work-plan-steps > li { display: flex; align-items: flex-start; gap: 10px; position: relative; padding-block: 4px 9px; }
 .work-plan-steps > li:not(:last-child)::before { content: ""; position: absolute; left: 7px; top: 22px; bottom: 0; width: 1px; background: var(--konden-border-strong); }

@@ -223,18 +223,29 @@ class PromptVocabularyTests(unittest.IsolatedAsyncioTestCase):
                 f"prompt 指向了不存在的工具名或字段名: {sorted(unknown)}",
             )
 
-    def test_subtask_prompt_names_only_real_tools_and_fields(self):
+    async def test_subtask_prompt_names_only_real_tools_and_fields(self):
+        from konden.assistant.host.session_store import SessionStore
+        from konden.runtime import AgentRuntime
+
         session_id = "parent/sub-vocabulary"
-        self._assembly.subtasks._parents[session_id] = "parent"
-        unknown = (
-            _prompt_references(SUBTASK_PROMPT)
-            - self._known_names(session_id)
+        home = KondenHome(Path(self._directory.name) / "child-home")
+        store = SessionStore(home.runtime_sessions_root)
+        await store.create("parent", directory=self._workspace.task_root, initial_fact=fact_arguments(
+            AgentCreated(name="Parent", directory=str(self._workspace.task_root)), delivery_id="created"))
+        journal = MemoryJournal()
+        await AgentRuntime(journal, None, {}).receive_domain_fact(session_id, **task_fact_arguments(
+            DelegateIntent("vocabulary", "parent", session_id, "核对词汇")))
+        child = await build_assistant_assembly(
+            AssistantConfig(model_name="test-model", compact_threshold_tokens=200_000, llm=SilentLlm()),
+            lambda *_: None, journal, session_id=session_id, workspace=self._workspace, home=home,
         )
-        self.assertEqual(
-            unknown,
-            set(),
-            f"子任务 prompt 指向了不存在的工具名或字段名: {sorted(unknown)}",
-        )
+        original, self._assembly = self._assembly, child
+        try:
+            unknown = _prompt_references(SUBTASK_PROMPT) - self._known_names(session_id)
+            self.assertEqual(unknown, set(), f"子任务 prompt 指向了不存在的工具名或字段名: {sorted(unknown)}")
+        finally:
+            self._assembly = original
+            await child.scheduler.close()
 
     def test_decision_prompt_tells_model_its_workspace(self):
         decision = self._assembly.runtime.step_runner._decision_maker

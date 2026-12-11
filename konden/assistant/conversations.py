@@ -30,6 +30,7 @@ from konden.assistant.rest import REST
 from konden.assistant.runner import SessionNotFoundError
 from konden.assistant.sessions import SessionView, session_view
 from konden.assistant.subtasks import (
+    INSTRUCTION_FACT,
     RETURN_FACT,
     UnreportedChildReturn,
     project_delegate_intents,
@@ -153,7 +154,7 @@ class StepItem:
     thinking: str | None = None
     files: tuple[FileAttachment, ...] = ()
     clarification: ClarificationView | None = None
-    recipient: Literal["user", "main"] | None = None
+    recipient: Literal["user"] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -362,7 +363,7 @@ class AssistantQueries:
         )
 
     async def _subtask_external_tasks(self, events: tuple[Event, ...]) -> tuple[dict, ...]:
-        """PoC: sub-task cards surface in the main window; actions go back to the owning sub-task."""
+        """Expose child-owned requests and task identities for approval and navigation."""
         found: list[dict] = []
         for child_id in project_delegations(events):
             if not self._store.path(child_id).parent.exists():
@@ -482,9 +483,10 @@ def project_conversation(
     attachments: AttachmentStore | None = None,
 ) -> ConversationView:
     agent = project_agent(events)
-    child = project_task(events) is not None
+    task = project_task(events)
     by_event = {step.committed_event_id: step for step in steps}
     sent_messages = {}
+    main_messages = {}
     private_threads = {}
     answers = {}
     reached = set()
@@ -503,6 +505,9 @@ def project_conversation(
             if (command.command.effect.name == SEND_MESSAGE and outcome is not None
                     and outcome.status is OutcomeStatus.SUCCEEDED):
                 result = thaw_value(outcome.value)
+                if task is not None and result["ok"] is True and result["code"] == "MAIN_MESSAGE_SENT":
+                    main_messages[command.canonical_outcome_event_id] = (
+                        command.command.command_id, command.command.effect.argument_dict()["text"])
                 if result["ok"] is True and result["code"] == "DELIVERED":
                     arguments = command.command.effect.argument_dict()
                     identity = result["data"]["message_id"]
@@ -520,6 +525,17 @@ def project_conversation(
     items: list[ConversationItem] = []
     for event in events:
         payload = event.payload
+        if task is not None and isinstance(payload, DomainFactCommitted) and payload.fact_type == INSTRUCTION_FACT:
+            items.append(PrivateMessageItem(
+                "private_message", event.event_id, f"subtask-main:{session_id}", "received",
+                "主线", payload.data["text"], None, event.occurred_at, task.parent_session_id))
+            continue
+        if event.event_id in main_messages:
+            identity, text = main_messages[event.event_id]
+            items.append(PrivateMessageItem(
+                "private_message", identity, f"subtask-main:{session_id}", "sent",
+                "主线", text, None, event.occurred_at, task.parent_session_id))
+            continue
         if isinstance(payload, DomainFactCommitted) and payload.fact_type == USER_MESSAGE_SENT:
             identity = event.delivery.delivery_id
             items.append(StepItem("step", identity, identity, payload.data["text"], (), event.occurred_at, recipient="user"))
@@ -573,19 +589,12 @@ def project_conversation(
             effect = command_state.command.effect
             if effect.name == REST:
                 continue
-            if child and effect.name == SEND_MESSAGE:
+            if task is not None and effect.name == SEND_MESSAGE:
                 outcome = command_state.outcome
                 result = (thaw_value(outcome.value) if outcome is not None
                           and outcome.status is OutcomeStatus.SUCCEEDED else None)
-                if result is not None and result["ok"] is True:
-                    if result["code"] == "MAIN_MESSAGE_SENT":
-                        messages.append(StepItem(
-                            "step", f"{payload.step.step_id}:{command_state.command.command_id}",
-                            command_state.command.command_id, effect.argument_dict()["text"], (),
-                            event.occurred_at, recipient="main"))
-                        continue
-                    if result["code"] == "USER_MESSAGE_SENT":
-                        continue
+                if result is not None and result["ok"] is True and result["code"] in {"MAIN_MESSAGE_SENT", "USER_MESSAGE_SENT"}:
+                    continue
             if effect.name == SEND_FILE:
                 if not _file_sent(command_state):
                     # A rejected or unfinished call reached nobody; it stays a tool record.

@@ -322,7 +322,7 @@ export const conversationViewSchema = z
             kind: z.literal("step"),
             step_id: z.string().min(1),
             output_id: z.string().min(1),
-            recipient: z.enum(["user", "main"]).nullish(),
+            recipient: z.literal("user").nullish(),
             clarification: z.object({
               question_id: z.string().min(1),
               options: z.array(z.string().min(1)),

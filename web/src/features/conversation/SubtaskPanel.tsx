@@ -1,19 +1,20 @@
-import { Alert, Badge, Button, Center, Group, Loader, Paper, ScrollArea, Stack, Text, Textarea } from "@mantine/core";
+import { Alert, Badge, Button, Center, Group, Loader, ScrollArea, Stack, Text, Textarea } from "@mantine/core";
 import { IconArrowDown, IconChevronDown, IconChevronUp } from "@tabler/icons-react";
 import { useState } from "react";
 
 import { useGetSubtasksQuery, useObserveSubtaskQuery, useSendSubtaskInputMutation } from "../../api/kondenApi";
 import { useAppSelector } from "../../app/hooks";
-import { StepDisclosure } from "./ExecutionProcess";
-import { ExternalTasks } from "./ExternalTasks";
+import type { ExternalTask } from "../../api/externalContracts";
+import { ExternalTaskCard } from "./ExternalTasks";
+import { subtaskLabel } from "./externalTask";
 import { createClientId } from "./clientId";
-import { MarkdownMessage } from "./MarkdownMessage";
-import { PrivateMessageNotice } from "./PrivateMessageNotice";
+import { SubtaskTimeline } from "./SubtaskTimeline";
+import { WorkPlanPanel } from "./WorkPlanPanel";
 import { useFollowOutput } from "./useFollowOutput";
 import { visibleTimeline } from "./visibleTimeline";
 
-export function SubtaskPanel({ parentSessionId, commandId }: {
-  parentSessionId: string; commandId: string;
+export function SubtaskPanel({ parentSessionId, commandId, onOpenExternal }: {
+  parentSessionId: string; commandId: string; onOpenExternal: (task: ExternalTask, sessionId: string) => void;
 }) {
   const query = useObserveSubtaskQuery({ parentSessionId, commandId });
   const subtasks = useGetSubtasksQuery(parentSessionId);
@@ -49,7 +50,7 @@ export function SubtaskPanel({ parentSessionId, commandId }: {
   const label = result !== null
     ? result.failure !== null ? "执行失败" : "协作已结束"
     : observation?.closing === true ? "正在结束" : !connected ? "连接中断" : status === "failed" ? "执行失败" : status === "closed" ? "协作已结束"
-      : conversation === null ? "正在创建" : activity === "running" || status === "running" ? "运行中" : "等待中";
+      : conversation === null ? "正在创建" : subtaskLabel(activity === "running" ? "running" : status, conversation?.external_tasks ?? []);
 
   return <div className="subtask-page">
     <Stack className="subtask-panel-header" gap={8}>
@@ -69,29 +70,16 @@ export function SubtaskPanel({ parentSessionId, commandId }: {
           <Text className="pre-wrap" fz={12} c="dimmed">{observation.task}</Text>
         </ScrollArea.Autosize>
         : <Text className="pre-wrap" fz={12} c="dimmed" lineClamp={3}>{observation.task}</Text>}
+      <WorkPlanPanel plan={conversation?.work_plan ?? null} stopped={closed} />
     </Stack>
     {query.isError ? <Alert color="red" m="md">无法读取子任务过程</Alert>
       : observation === undefined ? <Center><Loader size="sm" /></Center>
       : <ScrollArea className="subtask-panel-scroll" viewportRef={follow.viewportRef} type="hover">
         <Stack className="subtask-panel-content" gap="md" ref={follow.contentRef}>
-          {conversation == null || observation === undefined ? null : <ExternalTasks tasks={conversation.external_tasks}
-            sessionId={observation.session_id} connectionId={connectionId} disabled={closed} />}
+          {conversation?.external_tasks.map((task) => <ExternalTaskCard key={task.task} task={task} sessionId={observation.session_id}
+            onOpen={() => onOpenExternal(task, observation.session_id)} />)}
           {items.length === 0 ? <Text c="dimmed" size="sm">{conversation === null && status !== "failed" ? "正在创建子任务…" : "尚无执行记录"}</Text> : null}
-          {items.length === 0 ? null : <Paper className="execution-process subtask-process" withBorder radius="md">
-            <Stack className="execution-steps" gap={4}>
-              {items.map((item, index) => item.kind === "user"
-                ? <Stack key={item.key} gap={4}><Text size="xs" c="dimmed">你</Text><MarkdownMessage content={item.text} streaming={false} /></Stack>
-                : item.kind === "step" ? item.recipient != null
-                  ? <Stack key={item.key} gap={4} p="sm">
-                    {item.recipient === "main" ? <Badge variant="light" color="gray" size="sm">发给主线</Badge>
-                      : <Text size="xs" c="dimmed">回复给你</Text>}
-                    <MarkdownMessage content={item.text ?? ""} streaming={false} />
-                  </Stack>
-                  : <StepDisclosure key={item.key} step={item} index={index} expandRunning />
-                : <PrivateMessageNotice key={item.key} communication={{ key: item.key, message: item, bidirectional: false, messages: [item] }}
-                    agentName={conversation?.agent_name ?? "子任务"} />)}
-            </Stack>
-          </Paper>}
+          <SubtaskTimeline items={items} sessionId={observation.session_id} />
           {runtime?.lastError == null ? null : <Alert color="red">{runtime.lastError}</Alert>}
           {result?.failure == null ? null : <Alert color="red" title="执行失败">{result.failure}</Alert>}
           {result?.reason == null ? null : <Text c="dimmed" size="sm">结束原因：{result.reason}</Text>}
