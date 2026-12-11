@@ -30,7 +30,7 @@ from konden.assistant.control import (
     request_id_for,
 )
 from konden.assistant.decision import JournalBackedLlmDecisionMaker
-from konden.assistant.delivery import PreviewEmitter, deliver_binding
+from konden.assistant.delivery import PreviewEmitter
 from konden.assistant.loop_guard import LoopGuard
 from konden.assistant.sessions import AssistantSessions
 from konden.assistant.toolsets import ToolSurface
@@ -53,7 +53,9 @@ from konden.tools.control import (
 )
 from konden.tools.spec import PydanticParameters, ToolSpec
 from tests.fixtures.artifacts import MemoryArtifactGateway
+from tests.fixtures.bots import bot_journal
 from tests.fixtures.memory_journal import MemoryJournal
+from tests.fixtures.output import output_bindings
 from tests.fixtures.projection import project_chat_messages
 from tests.session_scheduler import SettlingScheduler, settle_session
 
@@ -200,7 +202,7 @@ def _runtime(journal, control, *, llm=None, projector=None, extra_bindings=None)
             control,
             projector=projector,
         ),
-        {**control.bindings(journal), **deliver_binding(lambda _session_id, _output_id, _text: None),
+        {**control.bindings(journal), **output_bindings(lambda _session_id, _output_id, _text: None),
          **(extra_bindings or {})},
     )
 
@@ -292,6 +294,7 @@ class StartupControlRecoveryTest(unittest.IsolatedAsyncioTestCase):
             try:
                 for phase in ("proposed", "approved", "execution_started", "submission"):
                     await store.create(phase, directory=root)
+                    await bot_journal(store.journal(phase), phase, root)
                     journal = (LostControlResultJournal(store.require(phase)) if phase == "submission"
                                else SqliteJournal(store.require(phase)))
                     control = AssistantControlPlane((_operation(_proposal),))
@@ -496,7 +499,7 @@ class ConversationalControlTest(unittest.IsolatedAsyncioTestCase):
             projector = ModelContextProjector(gateway=FileArtifactGateway(root))
             decision = _decision_maker(journal, llm, control, projector=projector)
             runtime = AgentRuntime(journal, decision, {
-                **control.bindings(journal), **deliver_binding(lambda *_: None),
+                **control.bindings(journal), **output_bindings(lambda *_: None),
             })
             await runtime.receive_user_message(SESSION_ID, "提交两个", delivery_id="input")
             await settle_session(runtime, SESSION_ID)

@@ -30,6 +30,8 @@ class ProcessLlm:
 
     async def chat(self, messages, model, *, tools=None, on_content_delta=None, on_reasoning_delta=None,
                    tool_choice="auto", session_id=None):
+        if {tool["function"]["name"] for tool in tools or ()} == {"update_personal_memory", "update_shared_memory"}:
+            return LLMCallResult(LLMResponse(), LLMUsage(input_tokens=1, output_tokens=1))
         images = [
             part
             for message in messages
@@ -51,17 +53,17 @@ class ProcessLlm:
         calls = ()
         if is_subtask_request(tools):
             if "READ_THEN_REPORT" in text and not any(
-                m["role"] == "assistant" for m in messages
+                any(call["function"]["name"] == "read_file" for call in m.get("tool_calls", ())) for m in messages
             ):
                 calls = (ToolCall("read-one", "read_file", '{"path":"input.txt"}'),)
             else:
                 calls = ()
         elif "BLOCK_TOOL" in text and not any(
-            m["role"] == "assistant" for m in messages
+            any(call["function"]["name"] == "read_file" for call in m.get("tool_calls", ())) for m in messages
         ):
             calls = (ToolCall("read-one", "read_file", '{"path":"input.txt"}'),)
         elif "DELEGATE_CHILDREN" in text and not any(
-            m["role"] == "assistant" for m in messages
+            any(call["function"]["name"] == "start_subtask" for call in m.get("tool_calls", ())) for m in messages
         ):
             calls = tuple(
                 ToolCall(f"start_subtask-{i}", "start_subtask", '{"task":"read something","handoff":"Read only; report evidence."}')

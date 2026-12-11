@@ -12,6 +12,7 @@ from konden.assistant.memory import (
     UpdateMemory,
     memory_bindings,
 )
+from konden.tools.spec import PydanticParameters
 
 READ_PERSONAL_MEMORY = "read_personal_memory"
 UPDATE_PERSONAL_MEMORY = "update_personal_memory"
@@ -47,7 +48,7 @@ PERSONAL_MEMORY_SCHEMAS = [
             "不能读写其他 Bot 的个人记忆。超限不会截断或保存。"
             "若返回 PERSONAL_MEMORY_CHANGED，先阅读返回的最新正文，再调整后重试。"
         ),
-        "parameters": UpdatePersonalMemory.model_json_schema(),
+        "parameters": PydanticParameters(UpdatePersonalMemory).schema(),
     }},
 ]
 

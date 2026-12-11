@@ -131,7 +131,7 @@ class ConversationProjectionTest(unittest.TestCase):
                          ["received"])
         conversation = project_conversation("session-1", events, timeline(events), session=view)
         self.assertEqual([item.kind for item in conversation.items],
-                         ["user", "step", "private_message", "private_message", "step"])
+                         ["user", "step", "private_message", "private_message"])
         self.assertEqual([(item.message_id, item.thread_id, item.direction, item.peer, item.text, item.occurred_at)
                           for item in conversation.items if item.kind == "private_message"], [
             ("private-in", "private-in", "received", "Lin", "我完成了检查", events[2].occurred_at),

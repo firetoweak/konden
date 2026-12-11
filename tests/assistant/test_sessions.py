@@ -6,7 +6,6 @@ import unittest
 
 from konden.assistant.context.projection import ModelContextSettings
 from konden.assistant.control import AssistantControlPlane
-from konden.assistant.delivery import DELIVER_TOOL_NAME, deliver_binding
 from konden.assistant.management import ManagementSurface
 from konden.assistant.runner import SessionNotFoundError
 from konden.assistant.sessions import AssistantSessions
@@ -28,6 +27,7 @@ from tests.assistant.test_runner import ScriptedDecisionMaker, SequentialIds
 from tests.assistant.test_toolsets import FakeEchoProvider, _schema_names
 from tests.fixtures.artifacts import MemoryArtifactGateway
 from tests.fixtures.memory_journal import MemoryJournal
+from tests.fixtures.output import OUTPUT_TOOL, output_bindings
 from tests.session_scheduler import RecordingScheduler, settle_session
 
 
@@ -133,14 +133,14 @@ class AssistantSessionResumeTest(unittest.IsolatedAsyncioTestCase):
                     lambda _frame: ModelDecision(
                         content="done",
                         command_requests=(
-                            InvokeTool(DELIVER_TOOL_NAME, (("output_id", "output-1"), ("text", "done"))),
+                            InvokeTool(OUTPUT_TOOL, (("output_id", "output-1"), ("text", "done"))),
                         ),
                     ),
                 )
             ),
             {
                 **load_toolset_binding(surface),
-                **deliver_binding(lambda _session_id, _output_id, text: delivered.append(text)),
+                **output_bindings(lambda _session_id, _output_id, text: delivered.append(text)),
             },
             SequentialIds(),
         )
@@ -160,7 +160,7 @@ class AssistantSessionResumeTest(unittest.IsolatedAsyncioTestCase):
             ScriptedDecisionMaker(()),
             {
                 **load_toolset_binding(restored_surface),
-                **deliver_binding(lambda _session_id, _output_id, text: delivered.append(text)),
+                **output_bindings(lambda _session_id, _output_id, text: delivered.append(text)),
             },
             SequentialIds(),
         )
@@ -222,7 +222,7 @@ class AssistantSessionResumeTest(unittest.IsolatedAsyncioTestCase):
         )
         scheduler = RecordingScheduler(runtime, self.SESSION_ID)
         sessions, _surface = self._sessions(runtime, scheduler)
-        await sessions.create(self.SESSION_ID)
+        await runtime.create_session(self.SESSION_ID)
         try:
             await sessions.receive_user_message(
                 self.SESSION_ID,
@@ -247,7 +247,7 @@ class AssistantSessionResumeTest(unittest.IsolatedAsyncioTestCase):
         scheduler = RecordingScheduler(runtime, self.SESSION_ID)
         sessions, _surface = self._sessions(runtime, scheduler)
         try:
-            await sessions.create(self.SESSION_ID)
+            await runtime.create_session(self.SESSION_ID)
             view = await sessions.resume(self.SESSION_ID)
             self.assertFalse(view.should_wake)
             self.assertEqual(view.status, RuntimeStatus.WAITING.value)

@@ -29,6 +29,7 @@ from konden.runtime import (
     replay,
 )
 from konden.runtime.dispatcher import ToolBinding
+from konden.tools.spec import PydanticParameters
 
 ASK_USER = "ask_user"
 QUESTION_SENT = "clarification.question_sent"
@@ -65,7 +66,7 @@ class TimedQuestion(Question):
 
 def ask_user_schema(model: type[Question]):
     return {"type": "function", "function": {
-        "name": ASK_USER, "parameters": model.model_json_schema(),
+        "name": ASK_USER, "parameters": PydanticParameters(model).schema(),
         "description": "在私聊中发一张可以点选或自由回答的澄清卡片。必要的引导写在卡片里，同批消息和卡片的展示顺序不保证。发出后可继续做不依赖答案的工作；没有其他能做的事时，可和 rest 同批调用。",
     }}
 

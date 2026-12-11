@@ -8,7 +8,6 @@ from pydantic import BaseModel, ConfigDict
 
 from konden.assistant.artifacts import FileArtifactGateway
 from konden.assistant.context.projection import ModelContextSettings
-from konden.assistant.delivery import DELIVER_TOOL_NAME, deliver_binding
 from konden.assistant.management import (
     LOAD_MANAGEMENT_TOOLS,
     ManagementDomain,
@@ -20,6 +19,7 @@ from konden.runtime.state import DecisionFrame
 from konden.tools.control import ControlApprovalExecution, ControlOperation
 from konden.tools.spec import PydanticParameters, ToolSpec
 from tests.fixtures.memory_journal import MemoryJournal
+from tests.fixtures.output import OUTPUT_TOOL, output_bindings
 from tests.session_scheduler import settle_session
 
 
@@ -92,7 +92,7 @@ class ScriptedDecisionMaker:
             )
         return ModelDecision(
             content="done",
-            command_requests=(InvokeTool(DELIVER_TOOL_NAME, (("output_id", "output-1"), ("text", "done"))),),
+            command_requests=(InvokeTool(OUTPUT_TOOL, (("output_id", "output-1"), ("text", "done"))),),
         )
 
 
@@ -128,7 +128,7 @@ class ManagementProgressiveLoadTest(unittest.IsolatedAsyncioTestCase):
                 decisions,
                 {
                     **management.bindings(),
-                    **deliver_binding(lambda _session_id, _output_id, text: delivered.append(text)),
+                    **output_bindings(lambda _session_id, _output_id, text: delivered.append(text)),
                 },
             )
             await runtime.receive_user_message(
@@ -242,7 +242,7 @@ class ManagementProgressiveLoadTest(unittest.IsolatedAsyncioTestCase):
                     return ModelDecision(
                         command_requests=(
                             InvokeTool(
-                                DELIVER_TOOL_NAME,
+                                OUTPUT_TOOL,
                                 (("output_id", "output-1"), ("text", "done")),
                             ),
                         ),
@@ -253,7 +253,7 @@ class ManagementProgressiveLoadTest(unittest.IsolatedAsyncioTestCase):
                 MissingDomainDecisionMaker(),
                 {
                     **management.bindings(),
-                    **deliver_binding(lambda _session_id, _output_id, _text: None),
+                    **output_bindings(lambda _session_id, _output_id, _text: None),
                 },
             )
             await runtime.receive_user_message(

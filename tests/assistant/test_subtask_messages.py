@@ -59,7 +59,7 @@ async def child(root, responses, *, model="openai/gpt-6.1-sol"):
         AssistantConfig(model_name=model, compact_threshold_tokens=200000, llm=llm),
         lambda *args: direct.append(args), store.journal(CHILD), session_id=CHILD,
         workspace=workspace_record(directory), home=home, scheduler_factory=SettlingScheduler,
-        subtask_output_sink=lambda *args: observed.append(args), preview_sink=lambda *args: previews.append(args),
+        subtask_output_sink=lambda *args: observed.append(args),
     )
     return store, llm, assembly, direct, observed, previews
 

@@ -21,7 +21,7 @@ from konden.assistant.clarification import (
 )
 from konden.assistant.compact.core import latest_input_tokens
 from konden.assistant.control import pending_approval_views, project_control_message
-from konden.assistant.delivery import DELIVER_TOOL_NAME, USER_MESSAGE_SENT
+from konden.assistant.delivery import USER_MESSAGE_SENT
 from konden.assistant.execution_trace import ExecutionTraceQueries
 from konden.assistant.external_execution import project_tasks
 from konden.assistant.file_attachments import FileAttachment, is_file_attachment_id
@@ -562,7 +562,7 @@ def project_conversation(
         if not isinstance(payload, StepCommitted):
             continue
         step = by_event[event.event_id]
-        text = step.step.decision.content.strip() if agent is None and not child else ""
+        text = ""
         for notice in communication_notices.get(event.event_id, ()):
             text = "\n\n".join(filter(None, (text,
                 f"与 {notice.recipient} 的交流已达上限，需要你判断是否继续。")))
@@ -571,7 +571,7 @@ def project_conversation(
         messages: list[StepItem] = []
         for command_state in step.commands:
             effect = command_state.command.effect
-            if effect.name in (DELIVER_TOOL_NAME, REST):
+            if effect.name == REST:
                 continue
             if child and effect.name == SEND_MESSAGE:
                 outcome = command_state.outcome

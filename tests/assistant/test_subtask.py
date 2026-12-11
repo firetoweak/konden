@@ -8,7 +8,7 @@ import unittest
 from konden.assistant.context.projection import ModelContextProjector
 from konden.assistant.control import AssistantControlPlane
 from konden.assistant.decision import JournalBackedLlmDecisionMaker
-from konden.assistant.delivery import PreviewEmitter, deliver_binding, ensure_deliver
+from konden.assistant.delivery import PreviewEmitter
 from konden.assistant.loop_guard import LoopGuard
 from konden.assistant.rest import rest_binding
 from konden.assistant.subtasks import (
@@ -147,7 +147,7 @@ class _ParentChildDecisions:
         decision = script(frame)
         if isinstance(decision, Awaitable):
             decision = await decision
-        return ensure_deliver(decision, frame.trigger_event.event_id)
+        return decision
 
 
 class LocalSessionRouter:
@@ -251,7 +251,7 @@ class SubtaskDelegationTest(unittest.IsolatedAsyncioTestCase):
         host = SubtaskTools()
         model = _ParentChildDecisions(parent_scripts, child_scripts)
         runtime = AgentRuntime(MemoryJournal(), model, {
-            **host.bindings(), **host.message_binding(), **rest_binding(), **deliver_binding(lambda *_args: None),
+            **host.bindings(), **host.message_binding(), **rest_binding(),
         }, SequentialIds())
         router = LocalSessionRouter(runtime, on_failed=host.on_failed)
         host.attach(runtime, local_transport(runtime, router, host))

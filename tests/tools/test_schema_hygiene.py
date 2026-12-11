@@ -17,6 +17,7 @@ from konden.assistant.assembly import build_assistant_assembly
 from konden.config import AssistantConfig
 from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage
 from konden.paths import KondenHome
+from tests.fixtures.bots import bot_journal
 from tests.fixtures.memory_journal import MemoryJournal
 from tests.fixtures.workspaces import workspace_record
 
@@ -77,7 +78,7 @@ class ExposedToolSurfaceTests(unittest.IsolatedAsyncioTestCase):
                         llm=SilentLlm(),
                     ),
                     lambda _session_id, _output_id, _text: None,
-                    MemoryJournal(),
+                    await bot_journal(MemoryJournal(), session_id, workspace),
                     session_id=session_id,
                     workspace=workspace_record(workspace),
                 )

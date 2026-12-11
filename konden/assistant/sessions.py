@@ -101,12 +101,6 @@ class AssistantSessions:
             has_open_subtasks=has_open_subtasks,
         )
 
-    async def create(self, session_id: str) -> SessionView:
-        created = await self._runtime.create_session(session_id)
-        if not created:
-            raise ValueError(f"Session 已存在: {session_id}")
-        return await self.view(session_id)
-
     async def resume(self, session_id: str) -> SessionView:
         await resume_session(
             self._runtime,

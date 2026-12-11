@@ -33,7 +33,7 @@ from konden.assistant.content import CONTENT_HINT, READ_CONTENT
 from konden.assistant.context.memory import MEMORY_FACTS, memory_message
 from konden.assistant.context.prompt import DEFAULT_ASSISTANT_PROMPT
 from konden.assistant.control import CONTROL_FACTS, project_control
-from konden.assistant.delivery import DELIVER_TOOL_NAME, USER_MESSAGE_SENT
+from konden.assistant.delivery import USER_MESSAGE_SENT
 from konden.assistant.external_execution import SOURCE as EXTERNAL_SOURCE
 from konden.assistant.external_execution import fact_for_model
 from konden.assistant.file_attachments import is_file_attachment_id
@@ -424,10 +424,10 @@ def _shown_arguments(effect: InvokeTool) -> str:
 
 
 def _shown_tool(state: CommandState) -> InvokeTool | None:
-    """模型看得见的工具调用；deliver 是投递通道，不进对话。"""
+    """模型看得见的工具调用。"""
 
     effect = state.command.effect
-    if not isinstance(effect, InvokeTool) or effect.name == DELIVER_TOOL_NAME:
+    if not isinstance(effect, InvokeTool):
         return None
     return effect
 

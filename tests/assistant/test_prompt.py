@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from konden.assistant.agent_messages import MESSAGE_SCHEMAS
+from konden.assistant.agents import AgentCreated, fact_arguments
 from konden.assistant.assembly import build_assistant_assembly
 from konden.assistant.context.memory import MEMORY_TAG
 from konden.assistant.context.projection import externalize_payload
@@ -40,6 +41,7 @@ from konden.skills.runtime import (
 )
 from konden.tools.executor import RESERVED_KEYS
 from tests.fixtures.artifacts import MemoryArtifactGateway
+from tests.fixtures.bots import bot_journal
 from tests.fixtures.memory_journal import MemoryJournal
 from tests.fixtures.workspaces import workspace_record
 
@@ -161,7 +163,7 @@ class PromptVocabularyTests(unittest.IsolatedAsyncioTestCase):
                     llm=SilentLlm(),
                 ),
                 lambda _session_id, _output_id, _text: None,
-                MemoryJournal(),
+                await bot_journal(MemoryJournal(), "parent/sub-vocabulary", workspace),
                 session_id="parent/sub-vocabulary",
                 workspace=self._workspace,
                 session_transport=no_transport,
@@ -280,7 +282,8 @@ class SubtaskProjectInstructionsTests(unittest.IsolatedAsyncioTestCase):
             home = KondenHome(root / ".konden")
             child = "parent/sub-start_subtask-1"
             from konden.assistant.host.session_store import SessionStore
-            await SessionStore(home.runtime_sessions_root).create("parent", directory=workspace.task_root)
+            await SessionStore(home.runtime_sessions_root).create("parent", directory=workspace.task_root, initial_fact=fact_arguments(
+                AgentCreated(name="Parent", directory=str(workspace.task_root)), delivery_id="created"))
 
             journal = MemoryJournal()
             await journal.accept_delivery(EventDraft(

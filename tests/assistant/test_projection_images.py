@@ -15,7 +15,6 @@ from konden.assistant.context.projection import (
     ModelContextSettings,
     externalize_payload,
 )
-from konden.assistant.delivery import DELIVER_TOOL_NAME, deliver_binding
 from konden.runtime import (
     AgentRuntime,
     InvokeTool,
@@ -26,6 +25,7 @@ from konden.runtime import (
 from tests.assistant.test_runner import ScriptedDecisionMaker, SequentialIds
 from tests.fixtures.artifacts import MemoryArtifactGateway
 from tests.fixtures.memory_journal import MemoryJournal
+from tests.fixtures.output import OUTPUT_TOOL, output_bindings
 from tests.fixtures.projection import project_chat_messages
 from tests.session_scheduler import settle_session
 
@@ -71,7 +71,7 @@ class ToolImageProjectionTest(unittest.IsolatedAsyncioTestCase):
             decisions.append(
                 lambda _frame: ModelDecision(
                     command_requests=(
-                        InvokeTool(DELIVER_TOOL_NAME, (("output_id", "output-1"), ("text", "done"))),
+                        InvokeTool(OUTPUT_TOOL, (("output_id", "output-1"), ("text", "done"))),
                     )
                 )
             )
@@ -80,7 +80,7 @@ class ToolImageProjectionTest(unittest.IsolatedAsyncioTestCase):
             ScriptedDecisionMaker(tuple(decisions)),
             {
                 "screenshot": ToolBinding(screenshot),
-                **deliver_binding(lambda _session_id, _output_id, _text: None),
+                **output_bindings(lambda _session_id, _output_id, _text: None),
             },
             SequentialIds(),
         )
@@ -162,12 +162,12 @@ class ToolImageProjectionTest(unittest.IsolatedAsyncioTestCase):
                     (
                         lambda _frame: ModelDecision(
                             command_requests=(
-                                InvokeTool(DELIVER_TOOL_NAME, (("output_id", "output-1"), ("text", "done"))),
+                                InvokeTool(OUTPUT_TOOL, (("output_id", "output-1"), ("text", "done"))),
                             ),
                         ),
                     )
                 ),
-                deliver_binding(lambda _session_id, _output_id, _text: None),
+                output_bindings(lambda _session_id, _output_id, _text: None),
                 SequentialIds(),
             )
             await runtime.receive_user_message(

@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from itertools import groupby
 import json
 
-from konden.assistant.delivery import DELIVER_TOOL_NAME
 from konden.runtime import DomainFactCommitted, StepCommitted, UserMessageReceived
 
 
@@ -61,7 +60,7 @@ class ConsecutiveActions:
                 continue
             for command in event.payload.step.commands:
                 effect = command.effect
-                if effect.name in {DELIVER_TOOL_NAME, "_accept_handoff"}:
+                if effect.name == "_accept_handoff":
                     continue
                 actions.append((wake, Action(
                     event.sequence, command.command_id, effect.name, effect.argument_dict(),

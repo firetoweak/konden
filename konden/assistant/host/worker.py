@@ -156,9 +156,6 @@ async def _run_session(connection, session_id, journal, config_factory, home_roo
             {"output_id": output_id, "text": text},
         )
 
-    async def preview_sink(target, phase, output_id, text):
-        await peer.send(("preview", target, phase, output_id, text))
-
     async def subtask_output_sink(target, output_id, text):
         await peer.request("subtask_output", target, {"output_id": output_id, "text": text})
 
@@ -192,7 +189,6 @@ async def _run_session(connection, session_id, journal, config_factory, home_roo
         context_usage_sink=lambda *values: notify("usage", *values),
         tool_progress_sink=lambda *values: notify("tool", *values),
         session_failed_sink=lambda *values: notify("session_failed", *values),
-        preview_sink=preview_sink,
         thinking_sink=thinking_sink,
         subtask_output_sink=subtask_output_sink,
         session_transport=peer.request,

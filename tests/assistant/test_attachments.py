@@ -15,7 +15,6 @@ from konden.assistant.attachments import (
     is_valid_attachment_id,
     read_image_binding,
 )
-from konden.assistant.delivery import DELIVER_TOOL_NAME, deliver_binding
 from konden.runtime import (
     AgentRuntime,
     InvokeTool,
@@ -25,6 +24,7 @@ from konden.runtime import (
 from konden.runtime.dispatcher import AttemptContext
 from tests.assistant.test_runner import ScriptedDecisionMaker, SequentialIds
 from tests.fixtures.memory_journal import MemoryJournal
+from tests.fixtures.output import OUTPUT_TOOL, output_bindings
 from tests.session_scheduler import settle_session
 
 
@@ -149,14 +149,14 @@ class ReadImageTest(unittest.IsolatedAsyncioTestCase):
                         ),
                         lambda _frame: ModelDecision(
                             command_requests=(
-                                InvokeTool(DELIVER_TOOL_NAME, (("output_id", "output-1"), ("text", "done"))),
+                                InvokeTool(OUTPUT_TOOL, (("output_id", "output-1"), ("text", "done"))),
                             ),
                         ),
                     )
                 ),
                 {
                     "screenshot": ToolBinding(screenshot),
-                    **deliver_binding(lambda _session_id, _output_id, _text: None),
+                    **output_bindings(lambda _session_id, _output_id, _text: None),
                 },
                 SequentialIds(),
             )
@@ -194,14 +194,14 @@ class ReadImageTest(unittest.IsolatedAsyncioTestCase):
                         ),
                         lambda _frame: ModelDecision(
                             command_requests=(
-                                InvokeTool(DELIVER_TOOL_NAME, (("output_id", "output-1"), ("text", "done"))),
+                                InvokeTool(OUTPUT_TOOL, (("output_id", "output-1"), ("text", "done"))),
                             ),
                         ),
                     )
                 ),
                 {
                     "screenshot": ToolBinding(screenshot),
-                    **deliver_binding(lambda _session_id, _output_id, _text: None),
+                    **output_bindings(lambda _session_id, _output_id, _text: None),
                 },
                 SequentialIds(),
             )
@@ -226,12 +226,12 @@ class ReadImageTest(unittest.IsolatedAsyncioTestCase):
                     (
                         lambda _frame: ModelDecision(
                             command_requests=(
-                                InvokeTool(DELIVER_TOOL_NAME, (("output_id", "output-1"), ("text", "done"))),
+                                InvokeTool(OUTPUT_TOOL, (("output_id", "output-1"), ("text", "done"))),
                             ),
                         ),
                     )
                 ),
-                deliver_binding(lambda _session_id, _output_id, _text: None),
+                output_bindings(lambda _session_id, _output_id, _text: None),
                 SequentialIds(),
             )
             await runtime.receive_user_message(

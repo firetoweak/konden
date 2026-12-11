@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 import unittest
 
-from konden.assistant.delivery import DELIVER_TOOL_NAME, deliver_binding
 from konden.assistant.toolsets import (
     LOAD_TOOLSET,
     LoadedTool,
@@ -23,6 +22,7 @@ from konden.runtime import (
 )
 from tests.assistant.test_runner import ScriptedDecisionMaker, SequentialIds
 from tests.fixtures.memory_journal import MemoryJournal
+from tests.fixtures.output import OUTPUT_TOOL, output_bindings
 from tests.session_scheduler import settle_session
 
 SESSION_ID = "toolset-session"
@@ -131,7 +131,7 @@ def _schema_names(schemas: list[dict[str, object]]) -> set[str]:
 def _deliver(text: str = "done") -> ModelDecision:
     return ModelDecision(
         content=text,
-        command_requests=(InvokeTool(DELIVER_TOOL_NAME, (("output_id", "output-1"), ("text", text))),),
+        command_requests=(InvokeTool(OUTPUT_TOOL, (("output_id", "output-1"), ("text", text))),),
     )
 
 
@@ -152,7 +152,7 @@ def _attached(provider=None, scripts=(), delivered=None, **surface_options):
     surface.apply_catalog(SESSION_ID, surface.registry_descriptors())
     bindings = dict(load_toolset_binding(surface))
     if delivered is not None:
-        bindings.update(deliver_binding(lambda _s, _o, text: delivered.append(text)))
+        bindings.update(output_bindings(lambda _s, _o, text: delivered.append(text)))
     runtime = AgentRuntime(MemoryJournal(), ScriptedDecisionMaker(scripts), bindings, SequentialIds())
     surface.attach(runtime)
     return surface, runtime
@@ -213,7 +213,7 @@ class ToolsetProgressiveLoadTest(unittest.IsolatedAsyncioTestCase):
         surface, runtime = _attached(
             scripts=(first, second, lambda _f: _deliver()),
             delivered=delivered,
-            reserved_names=(DELIVER_TOOL_NAME,),
+            reserved_names=(OUTPUT_TOOL,),
         )
         await runtime.receive_user_message(SESSION_ID, "use echo", delivery_id="ask-1")
         result = await settle_session(runtime, SESSION_ID)

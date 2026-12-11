@@ -1,18 +1,11 @@
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field, replace
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from inspect import isawaitable
 from typing import Literal
 
-from konden.runtime.dispatcher import AttemptContext, ToolBinding
-from konden.runtime.model import (
-    InvokeTool,
-    ModelDecision,
-)
-
 USER_MESSAGE_SENT = "bot.user_message_sent"
-DELIVER_TOOL_NAME = "deliver"
 
 
 DeliverySink = Callable[[str, str, str], Awaitable[None] | None]
@@ -32,11 +25,7 @@ ThinkingSink = Callable[
 
 @dataclass(slots=True)
 class PreviewEmitter:
-    """One disposable preview per Session; committed text still uses deliver.
-
-    Thinking is a parallel, Channel-only stream. It is not deliver and does
-    not become assistant text.
-    """
+    """Disposable Channel streams, separate from committed messages."""
 
     sink: PreviewSink | None = None
     thinking_sink: ThinkingSink | None = None
@@ -68,19 +57,6 @@ class PreviewEmitter:
             await _emit_preview(
                 self.sink, session_id, "aborted", output_id, None
             )
-
-    def finish(self, session_id: str, output_id: str) -> None:
-        """Retire this output's preview, if it still owns the stream.
-
-        deliver 在 Step 之外执行，而它的 decision_on_outcome 为 false，
-        不拦续跑。所以交付回到这里时，预览槽位可能已经被下一次决策接管；
-        那条旧预览早就被顶掉了，这里没有东西要收。
-        """
-
-        if self.sink is None:
-            return
-        if self._active.get(session_id) == output_id:
-            del self._active[session_id]
 
     async def start_thinking(self, session_id: str, output_id: str) -> None:
         if self.thinking_sink is None or session_id in self._thinking:
@@ -147,29 +123,6 @@ async def _emit_thinking(
         await emitted
 
 
-def ensure_deliver(decision: ModelDecision, output_id: str) -> ModelDecision:
-    """Map assistant text onto an Assistant-owned deliver Command.
-
-    `deliver` is not a model-visible tool. Runtime does not promote
-    `decision.content` into a user-visible delivery.
-    """
-
-    if any(
-        isinstance(request, InvokeTool) and request.name == DELIVER_TOOL_NAME
-        for request in decision.command_requests
-    ):
-        raise ValueError("deliver is a product command, not a model tool")
-    if type(output_id) is not str or not output_id:
-        raise ValueError("output_id must be a non-empty str")
-    text = decision.content.strip()
-    if not text:
-        return decision
-    return replace(
-        decision,
-        command_requests=(*decision.command_requests, InvokeTool(DELIVER_TOOL_NAME, (("output_id", output_id), ("text", text)))),
-    )
-
-
 async def emit_delivery(
     sink: DeliverySink,
     session_id: str,
@@ -180,30 +133,3 @@ async def emit_delivery(
     emitted = sink(session_id, output_id, text)
     if isawaitable(emitted):
         await emitted
-
-
-def deliver_binding(
-    sink: DeliverySink,
-    preview: PreviewEmitter | None = None,
-) -> dict[str, ToolBinding]:
-    async def handler(
-        context: AttemptContext,
-        arguments: Mapping[str, object],
-    ) -> str:
-        output_id = arguments.get("output_id")
-        if type(output_id) is not str or not output_id:
-            raise ValueError("deliver output_id must be a non-empty str")
-        text = arguments.get("text")
-        if type(text) is not str or not text:
-            raise ValueError("deliver text must be a non-empty str")
-        await emit_delivery(sink, context.session_id, output_id, text)
-        if preview is not None:
-            preview.finish(context.session_id, output_id)
-        return text
-
-    return {
-        DELIVER_TOOL_NAME: ToolBinding(
-            handler,
-            decision_on_outcome=False,
-        ),
-    }
