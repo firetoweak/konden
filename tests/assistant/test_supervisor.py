@@ -392,7 +392,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         from konden.filesystem.registry import WorkspaceRegistry
 
         self.directory = tempfile.TemporaryDirectory()
-        self.root = Path(self.directory.name) / "project"
+        self.root = (Path(self.directory.name) / "project").resolve()
         self.root.mkdir()
         self.home = KondenHome(Path(self.directory.name) / "home")
         self.store = SessionStore(self.home.runtime_sessions_root)

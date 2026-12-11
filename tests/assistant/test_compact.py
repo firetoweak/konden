@@ -46,7 +46,7 @@ async def until(predicate, timeout=45):
 class CompactTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.temp = TemporaryDirectory()
-        self.root = Path(self.temp.name) / "project"
+        self.root = (Path(self.temp.name) / "project").resolve()
         self.root.mkdir()
         self.home = KondenHome(Path(self.temp.name) / "home")
         self.store = SessionStore(self.home.runtime_sessions_root)

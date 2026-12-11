@@ -45,7 +45,7 @@ class CapturingLlm:
 class AssemblyWiringTest(unittest.IsolatedAsyncioTestCase):
     async def test_session_without_bot_identity_is_rejected(self):
         with TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             with self.assertRaisesRegex(ValueError, "Session 必须属于 Bot"):
                 await build_assistant_assembly(
                     AssistantConfig(model_name="test", compact_threshold_tokens=200000, llm=CapturingLlm()),
@@ -55,7 +55,7 @@ class AssemblyWiringTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_child_failure_records_return_and_only_reports_parent_failure(self):
         with TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             workspace = root / "workspace"
             workspace.mkdir()
             journal = MemoryJournal()

@@ -58,7 +58,7 @@ class ExposedToolSurfaceTests(unittest.IsolatedAsyncioTestCase):
         session_id: str = "hygiene",
     ) -> list[dict[str, Any]]:
         with TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             workspace = root / "workspace"
             workspace.mkdir()
             with (

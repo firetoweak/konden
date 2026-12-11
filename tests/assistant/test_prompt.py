@@ -275,7 +275,7 @@ class SubtaskProjectInstructionsTests(unittest.IsolatedAsyncioTestCase):
         )
 
         with TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             (root / "workspace").mkdir()
             (root / "workspace" / "AGENTS.md").write_text("父工作区约定", encoding="utf-8")
             workspace = workspace_record(root / "workspace")

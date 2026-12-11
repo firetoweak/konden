@@ -38,7 +38,7 @@ class DirectWorkspaceTest(unittest.IsolatedAsyncioTestCase):
             llm = CapturingLlm()
             assembly = await build_assistant_assembly(
                 AssistantConfig(model_name="test", compact_threshold_tokens=200_000, llm=llm),
-                lambda *_: None, await bot_journal(MemoryJournal(), "agent", workspace), session_id="agent",
+                lambda *_: None, await bot_journal(MemoryJournal(), "agent", workspace / ".." / workspace.name), session_id="agent",
                 workspace=workspace_record(workspace), home=home,
                 scheduler_factory=SettlingScheduler, session_transport=no_host_settings,
             )

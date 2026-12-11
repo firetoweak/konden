@@ -150,7 +150,7 @@ class RepeatingLlm:
 class LoopGuardIntegrationTest(unittest.IsolatedAsyncioTestCase):
     async def test_real_decision_commit_resume_and_prefix(self):
         with TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             (root / "a.txt").write_text("same evidence", encoding="utf-8")
             llm = RepeatingLlm()
             journal = SqliteJournal(root / "journal.sqlite")

@@ -5,6 +5,7 @@ from tests.assistant.test_runner import ScriptedDecisionMaker
 
 
 async def bot_journal(journal, session_id, directory):
+    directory = directory.resolve()
     runtime = AgentRuntime(journal, None, {})
     binding = directory_binding(directory)
     await runtime.receive_domain_fact(session_id, binding.fact_type, dict(binding.data),

@@ -16,6 +16,8 @@ from konden.filesystem.registry import WorkspaceRegistry
 from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
 from konden.paths import KondenHome
 from tests.execution.test_host_process_process import shell, until
+from tests.fixtures.bots import bot_journal
+from tests.fixtures.rest import finish
 from tests.fixtures.session_worker import config_for
 
 pytestmark = [pytest.mark.process, pytest.mark.skipif(sys.platform not in {"win32", "linux", "darwin"}, reason="Host ownership")]
@@ -37,7 +39,7 @@ def test_worker_loss_recovers_actual_command_without_reexecution(tmp_path, at_re
                 tools = [message for message in messages if message["role"] == "tool"]
                 if tools:
                     results.append(json.loads(tools[-1]["content"]))
-                    response = LLMResponse(content="recovered")
+                    response = finish(kwargs["tools"], "recovered")
                 else:
                     code = ("import time;from pathlib import Path;"
                             "Path('runs').write_text(Path('runs').read_text()+'run\\n' if Path('runs').exists() else 'run\\n');"
@@ -60,7 +62,8 @@ def test_worker_loss_recovers_actual_command_without_reexecution(tmp_path, at_re
         if at_recovery == "not_started":
             host.commands.manager.execute = before_spawn
         try:
-            await host.store.create("a", workspace_id=workspace.workspace_id)
+            await host.store.create("a", directory=workspace.task_root)
+            await bot_journal(store.journal("a"), "a", root)
             await host.accept_input("a", "run", delivery_id="one")
 
             async def started():
@@ -117,7 +120,7 @@ def test_cancel_seals_launches_before_closing_continuation(tmp_path, at_cancel):
                         "command": shell(sys.executable, "-u", "-c", code), "wait_seconds": 30,
                     })),))
                 else:
-                    response = LLMResponse(content="done")
+                    response = finish(kwargs["tools"], "done")
                 return LLMCallResult(response, LLMUsage(input_tokens=10, output_tokens=5))
 
         host = HostSupervisor(store, partial(config_for, root), home, lambda *args: None, llm=Llm())
@@ -173,7 +176,8 @@ def test_cancel_seals_launches_before_closing_continuation(tmp_path, at_cancel):
             release_spawn.set()
         try:
             with patch(module + ".Running", held_spawn):
-                await store.create("a", workspace_id=workspace.workspace_id)
+                await store.create("a", directory=workspace.task_root)
+                await bot_journal(store.journal("a"), "a", root)
                 await host.accept_input("a", "run", delivery_id="one")
                 async def reached_metadata():
                     assert not host.current_failure("a"), host.current_failure("a")
@@ -247,7 +251,8 @@ def test_foreground_cancel_stops_writer_and_does_not_continue(tmp_path):
 
         host = HostSupervisor(store, partial(config_for, root), home, lambda *args: output.append(args), llm=Llm())
         try:
-            await host.store.create("a", workspace_id=workspace.workspace_id)
+            await host.store.create("a", directory=workspace.task_root)
+            await bot_journal(store.journal("a"), "a", root)
             await host.accept_input("a", "write", delivery_id="one")
 
             async def started():
