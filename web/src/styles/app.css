@@ -847,6 +847,7 @@ a.group-member:focus-visible { outline: 2px solid var(--konden-accent-ring); }
   width: 100%;
   line-height: 1.85;
   text-align: left;
+  text-autospace: normal;
   overflow-wrap: anywhere;
 }
 
@@ -1147,12 +1148,14 @@ a.group-member:focus-visible { outline: 2px solid var(--konden-accent-ring); }
 .markdown-message a { -webkit-touch-callout: default; }
 .markdown-message :is(ul, ol):not([data-type="taskList"]) { padding-inline-start: 1.75em; }
 .markdown-message li { padding-inline-start: .25em; }
-.markdown-message :where(h1, h2, h3, h4) { margin-block: 1.6em .7em; line-height: 1.5; font-size: 1em; font-weight: 650; }
+.markdown-message :where(h1, h2, h3, h4) { margin-block: 1.6em .7em; line-height: 1.5; font-size: 1em; font-weight: 650; text-wrap: balance; }
 .markdown-message :where(p, ul, ol, blockquote, pre, table):first-child { margin-top: 0; }
 .markdown-message :where(p, ul, ol, blockquote, pre, table):last-child { margin-bottom: 0; }
 .markdown-message :where(pre, table) { max-width: 100%; overflow-x: auto; }
 .markdown-message details { min-width: 0; max-width: 100%; }
 .markdown-message .katex-display { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+.markdown-message :is(code, pre, kbd, samp) { text-autospace: no-autospace; }
+.markdown-message :not(pre) > code { white-space: break-spaces; }
 .markdown-message pre { white-space: pre; overflow-wrap: normal; font-size: 12px; line-height: 1.65; }
 .markdown-message pre code { white-space: pre; overflow-wrap: normal; }
 .markdown-message .mantine-CodeHighlightTabs-filesScrollarea,
