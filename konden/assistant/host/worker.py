@@ -229,7 +229,8 @@ async def _run_session(connection, session_id, journal, config_factory, home_roo
             # Accept facts while peers recover each other's sends, but do not
             # let either model advance until its unknown sends are resolved.
             ready.set()
-            await recover_message_attempts(journal, session_id, peer.request, sink)
+            await recover_message_attempts(journal, session_id, peer.request, sink,
+                                           subtask=assembly.subtasks.is_subtask(session_id))
             await assembly.subtasks.recover_messages(session_id)
             await record_interrupted_return(journal, session_id)
             await assembly.sessions.recover_control(session_id)

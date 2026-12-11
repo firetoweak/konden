@@ -12,14 +12,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import uuid4
 
+from konden.assistant.agent_messages import SEND_MESSAGE
 from konden.assistant.context.prompt import SUBTASK_PROMPT
 from konden.assistant.delivery import (
-    DELIVER_TOOL_NAME,
-    DeliverySink,
-    deliver_binding,
+    USER_MESSAGE_SENT,
     emit_delivery,
 )
 from konden.assistant.host.ipc import ProcessFailure
+from konden.assistant.rest import REST
 from konden.runtime import (
     AgentRuntime,
     AttemptPhase,
@@ -374,9 +374,31 @@ CHILD_BUILTIN_TOOL_NAMES = frozenset(
         "read_personal_memory",
         "update_personal_memory",
         FINISH,
+        REST,
+        SEND_MESSAGE,
     }
 )
-"""A Bot's working line shares memory and colleagues, but cannot start_subtask or push to the user."""
+"""A working line can reply in its own window, but cannot push to the main user chat."""
+
+CHILD_MESSAGE_SCHEMA: dict[str, object] = {
+    "type": "function",
+    "function": {
+        "name": SEND_MESSAGE,
+        "description": (
+            "发送消息。user 仅回复本子任务窗口中的用户，不通知主线；main 向主线汇报并唤醒它。"
+            "发送后继续工作；需要等待时调用 rest，完成时调用 finish_subtask。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "recipient": {"type": "string", "enum": ["user", "main"]},
+                "text": {"type": "string", "minLength": 1, "description": "要发送的消息正文。"},
+            },
+            "required": ["recipient", "text"],
+            "additionalProperties": False,
+        },
+    },
+}
 
 DELEGATE_SCHEMA: dict[str, object] = {
     "type": "function",
@@ -670,11 +692,12 @@ def project_reclaimed(events: Sequence[Event]) -> frozenset[str]:
 class SubtaskTools:
     """委派、父子交流、回收，以及子 Session 的策略边界。"""
 
-    def __init__(self) -> None:
+    def __init__(self, output_sink=None) -> None:
         self._runtime: AgentRuntime | None = None
         self._transport = None
         self._parents: dict[str, str] = {}
         self._returned: set[str] = set()
+        self._output_sink = output_sink
 
     def attach(self, runtime: AgentRuntime, transport) -> None:
         self._runtime = runtime
@@ -700,7 +723,7 @@ class SubtaskTools:
 
     def schemas(self, session_id: str, events: Sequence[Event]) -> list[dict[str, object]]:
         if self.is_subtask(session_id):
-            return [FINISH_SCHEMA]
+            return [FINISH_SCHEMA, CHILD_MESSAGE_SCHEMA]
         if project_pending(events):
             return [DELEGATE_SCHEMA, INSTRUCT_SCHEMA, LIST_SUBTASKS_SCHEMA, RECLAIM_SCHEMA]
         return [DELEGATE_SCHEMA]
@@ -734,21 +757,28 @@ class SubtaskTools:
         self._returned.add(session_id)
         return True
 
-    def delivery_binding(self, sink: DeliverySink, observation_sink=None, preview=None):
-        """A child's ordinary speech is a durable message to its parent."""
-        async def routed(session_id, output_id, text):
-            target = observation_sink if self.is_subtask(session_id) else sink
-            if target is not None:
-                await emit_delivery(target, session_id, output_id, text)
+    def message_binding(self):
+        return {SEND_MESSAGE: ToolBinding(self._send_message, decision_on_outcome=True)}
 
-        binding = deliver_binding(routed, preview)[DELIVER_TOOL_NAME]
-
-        async def handler(context, arguments):
-            if self.is_subtask(context.session_id):
-                await self.send_reply(context, arguments["text"])
-            return await binding.handler(context, arguments)
-
-        return {DELIVER_TOOL_NAME: ToolBinding(handler, decision_on_outcome=False)}
+    async def _send_message(self, context: AttemptContext, arguments: Mapping[str, object]):
+        recipient, text = arguments.get("recipient"), arguments.get("text")
+        if (set(arguments) != {"recipient", "text"} or recipient not in ("user", "main")
+                or type(text) is not str or not text.strip()):
+            return {"ok": False, "code": "INVALID_ARGUMENT", "error": "recipient 必须为 user 或 main，text 必须为非空字符串。"}
+        identity = context.command_id
+        if recipient == "main":
+            result = await self.send_reply(context, text)
+            if not result["ok"]:
+                return result
+            code = "MAIN_MESSAGE_SENT"
+        else:
+            await self._require_runtime().receive_domain_fact(
+                context.session_id, USER_MESSAGE_SENT, {"text": text}, source=SEND_MESSAGE, delivery_id=identity,
+            )
+            if self._output_sink is not None:
+                await emit_delivery(self._output_sink, context.session_id, identity, text)
+            code = "USER_MESSAGE_SENT"
+        return {"ok": True, "code": code, "data": {"message_id": identity, "recipient": recipient}}
 
     async def send_reply(self, context, text):
         return await self._transport("child_message", context.session_id, {
@@ -970,7 +1000,7 @@ class SubtaskTools:
             name = command.command.effect.name
             if command.phase is not CommandPhase.UNKNOWN:
                 continue
-            if name != INSTRUCT and not (name == DELIVER_TOOL_NAME and self.is_subtask(session_id)):
+            if name != INSTRUCT and not (name == SEND_MESSAGE and self.is_subtask(session_id)):
                 continue
             attempt = command.attempts[-1]
             context = AttemptContext(session_id, command.command.command_id, attempt.attempt_id, len(command.attempts))
@@ -978,8 +1008,7 @@ class SubtaskTools:
             if name == INSTRUCT:
                 result = await self._instruct_command(context, arguments)
             else:
-                await self.send_reply(context, arguments["text"])
-                result = arguments["text"]
+                result = await self._send_message(context, arguments)
             await runtime.dispatcher.accept_outcome(
                 session_id, command.command.command_id, attempt.attempt_id, attempt.started_event_id,
                 CommandOutcome(OutcomeStatus.SUCCEEDED, value=result),

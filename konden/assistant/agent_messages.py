@@ -275,13 +275,15 @@ def message_bindings(transport, journal, sink=None):
             SEND_FILE: ToolBinding(send_file)}
 
 
-async def recover_message_attempts(journal, session_id, transport, sink=None):
+async def recover_message_attempts(journal, session_id, transport, sink=None, *, subtask=False):
     """Recheck the original delivery before letting the model observe an unknown send."""
     events = await journal.snapshot(session_id)
     delivery = _message_transport(transport, journal, sink)
     by_id = {event.event_id: event for event in events}
     for item in replay(session_id, events).state.commands:
         if item.command.effect.name not in _ARGUMENTS or item.phase is not CommandPhase.UNKNOWN:
+            continue
+        if subtask and item.command.effect.name == SEND_MESSAGE:
             continue
         (attempt,) = item.attempts
         result = await _send(item.command.effect.name, delivery, session_id, item.command.command_id,

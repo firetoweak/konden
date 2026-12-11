@@ -521,47 +521,58 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(sum(isinstance(event.payload, CommandOutcomeReceived)
                                      and event.payload.command_id in read_commands for event in events), 1)
 
-    async def test_child_stream_crosses_worker_boundary_only_to_observer(self):
-        from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage
+    async def test_child_window_reply_recovers_after_lost_ack_without_waking_parent(self):
+        from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
 
         observed, thoughts = [], []
 
         class StreamingChildLlm(ProcessLlm):
             async def chat(client, messages, model, *, tools=None,
                            on_content_delta=None, on_reasoning_delta=None, session_id=None):
-                if not is_subtask_request(tools):
-                    return await super().chat(
-                        messages, model, tools=tools,
-                        on_content_delta=on_content_delta,
-                        on_reasoning_delta=on_reasoning_delta,
-                    )
                 await on_reasoning_delta("child reasoning")
-                await on_content_delta("child progress")
+                await on_content_delta("private working text")
                 return LLMCallResult(
-                    LLMResponse(content="child progress", message_extensions={"reasoning_content": "child reasoning"}),
+                    LLMResponse(content="private working text", calls=(
+                        ToolCall("reply", "send_message", '{"recipient":"user","text":"child progress"}'),
+                        ToolCall("rest", "rest", "{}"),
+                    ), message_extensions={"reasoning_content": "child reasoning"}),
                     LLMUsage(input_tokens=10, output_tokens=5),
                 )
 
         self.host.llm = StreamingChildLlm(self.root)
-        self.host.subtask_output_sink = lambda *values: observed.append(values)
+        async def hold_window_ack(*values):
+            observed.append(values)
+            await asyncio.Event().wait()
+
+        self.host.subtask_output_sink = hold_window_ack
         self.host.thinking_sink = lambda *values: thoughts.append(values)
         await self.host.store.create(PARENT, workspace_id=self.workspace.workspace_id)
         await self.persist_child()
+        before = await self.store.journal(PARENT).snapshot(PARENT)
         await self.host.resume(CHILD)
-        await until(lambda: (observed and (PARENT, "done") in self.output)
-                    or not self.host.failures.empty())
+        await until(lambda: observed or not self.host.failures.empty())
         self.assertTrue(self.host.failures.empty())
-        await until(lambda: not self.host.workers and not self.host.watchers)
-
         child_final, = observed
+        self.host.workers[CHILD].process.terminate()
+        failure = await asyncio.wait_for(self.host.wait_failure(), 30)
+        self.assertEqual(failure.session_id, CHILD)
+        await until(lambda: CHILD not in self.host.workers)
+        self.host.subtask_output_sink = lambda *values: observed.append(values)
+        await self.host.resume(CHILD)
+        await until(lambda: len(observed) == 2 or not self.host.failures.empty())
+        await until(lambda: not self.host.workers and not self.host.watchers)
+        self.assertEqual(observed, [child_final, child_final])
+        from konden.assistant.delivery import USER_MESSAGE_SENT
+        from konden.runtime import DomainFactCommitted
+        events = await self.store.journal(CHILD).snapshot(CHILD)
+        self.assertEqual(sum(isinstance(e.payload, DomainFactCommitted)
+                             and e.payload.fact_type == USER_MESSAGE_SENT for e in events), 1)
         self.assertEqual((child_final[0], child_final[2]), (CHILD, "child progress"))
-        self.assertEqual(self.output, [(PARENT, "done")])
-        child_delta, = [value for value in self.previews
-                        if value[0] == CHILD and value[1] == "delta"]
-        child_thought, = [value for value in thoughts
-                          if value[0] == CHILD and value[1] == "delta"]
-        self.assertEqual(child_delta[2:4], (child_final[1], "child progress"))
-        self.assertEqual(child_thought[2:4], (child_final[1], "child reasoning"))
+        self.assertEqual(self.output, [])
+        self.assertEqual(await self.store.journal(PARENT).snapshot(PARENT), before)
+        self.assertFalse([value for value in self.previews if value[0] == CHILD])
+        child_thought, = [value for value in thoughts if value[0] == CHILD and value[1] == "delta"]
+        self.assertEqual(child_thought[3], "child reasoning")
         self.assertTrue(self.host.failures.empty())
 
     async def test_worker_exit_closes_generation_preview_tools_and_activity(self):
@@ -781,7 +792,10 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
                     client.new_calls += 1
                     redirected.set()
                     await release.wait()
-                    response = LLMResponse(content="NEW_DIRECTION_DONE")
+                    response = LLMResponse(calls=(
+                        ToolCall("reply", "send_message", '{"recipient":"user","text":"NEW_DIRECTION_DONE"}'),
+                        ToolCall("rest", "rest", "{}"),
+                    ))
                 elif client.target is None:
                     response = LLMResponse(calls=(ToolCall("start_subtask-one", "start_subtask", '{"task":"旧调查方向","handoff":"只读调查，保留现有要求。"}'),))
                 elif client.phase not in client.sent:
@@ -891,7 +905,9 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
                     stage = "TWO" if "QUESTION_TWO" in text else "ONE"
                     if stage not in client.replied:
                         client.replied.add(stage)
-                        response = LLMResponse(content=f"CHILD_PROGRESS_{stage}", calls=(ToolCall("check", "read_file", '{"path":"input.txt"}'),) if stage == "ONE" else ())
+                        response = LLMResponse(calls=(ToolCall("report", "send_message", json.dumps({
+                            "recipient": "main", "text": f"CHILD_PROGRESS_{stage}",
+                        })), *((ToolCall("rest", "rest", "{}"),) if stage == "TWO" else ())))
                     else:
                         (continued_two if stage == "TWO" else continued_one).set()
                         if stage == "ONE":
@@ -969,7 +985,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         late = await self.host._child_message(client.target, {"command_id": "late", "text": "late"})
         self.assertEqual(late["code"], "CHILD_FINISHED")
         first_reply = next(command.command.command_id for command in replay(client.target, child_events).state.commands
-                           if command.command.effect.name == "deliver" and command.command.effect.argument_dict()["text"] == "CHILD_PROGRESS_ONE")
+                           if command.command.effect.name == "send_message" and command.command.effect.argument_dict()["text"] == "CHILD_PROGRESS_ONE")
         repeated = await self.host._child_message(client.target, {
             "command_id": first_reply, "text": "CHILD_PROGRESS_ONE",
         })

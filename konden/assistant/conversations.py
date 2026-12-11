@@ -36,6 +36,7 @@ from konden.assistant.subtasks import (
     project_delegations,
     project_finish,
     project_pending,
+    project_task,
     project_unreported_returns,
 )
 from konden.assistant.work_plan import (
@@ -152,6 +153,7 @@ class StepItem:
     thinking: str | None = None
     files: tuple[FileAttachment, ...] = ()
     clarification: ClarificationView | None = None
+    recipient: Literal["user", "main"] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -480,6 +482,7 @@ def project_conversation(
     attachments: AttachmentStore | None = None,
 ) -> ConversationView:
     agent = project_agent(events)
+    child = project_task(events) is not None
     by_event = {step.committed_event_id: step for step in steps}
     sent_messages = {}
     private_threads = {}
@@ -519,7 +522,7 @@ def project_conversation(
         payload = event.payload
         if isinstance(payload, DomainFactCommitted) and payload.fact_type == USER_MESSAGE_SENT:
             identity = event.delivery.delivery_id
-            items.append(StepItem("step", identity, identity, payload.data["text"], (), event.occurred_at))
+            items.append(StepItem("step", identity, identity, payload.data["text"], (), event.occurred_at, recipient="user"))
             continue
         if isinstance(payload, DomainFactCommitted) and payload.fact_type == QUESTION_SENT:
             identity = event.delivery.delivery_id
@@ -559,7 +562,7 @@ def project_conversation(
         if not isinstance(payload, StepCommitted):
             continue
         step = by_event[event.event_id]
-        text = step.step.decision.content.strip() if agent is None else ""
+        text = step.step.decision.content.strip() if agent is None and not child else ""
         for notice in communication_notices.get(event.event_id, ()):
             text = "\n\n".join(filter(None, (text,
                 f"与 {notice.recipient} 的交流已达上限，需要你判断是否继续。")))
@@ -570,6 +573,19 @@ def project_conversation(
             effect = command_state.command.effect
             if effect.name in (DELIVER_TOOL_NAME, REST):
                 continue
+            if child and effect.name == SEND_MESSAGE:
+                outcome = command_state.outcome
+                result = (thaw_value(outcome.value) if outcome is not None
+                          and outcome.status is OutcomeStatus.SUCCEEDED else None)
+                if result is not None and result["ok"] is True:
+                    if result["code"] == "MAIN_MESSAGE_SENT":
+                        messages.append(StepItem(
+                            "step", f"{payload.step.step_id}:{command_state.command.command_id}",
+                            command_state.command.command_id, effect.argument_dict()["text"], (),
+                            event.occurred_at, recipient="main"))
+                        continue
+                    if result["code"] == "USER_MESSAGE_SENT":
+                        continue
             if effect.name == SEND_FILE:
                 if not _file_sent(command_state):
                     # A rejected or unfinished call reached nobody; it stays a tool record.

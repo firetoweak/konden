@@ -59,6 +59,7 @@ from konden.assistant.decision import (
 from konden.assistant.delivery import (
     DELIVER_TOOL_NAME,
     PreviewEmitter,
+    deliver_binding,
 )
 from konden.assistant.host.command_port import WorkerCommandPort
 from konden.assistant.host.session_store import SessionStore
@@ -181,6 +182,7 @@ async def build_assistant_assembly(
         parent_events = await SessionStore(sessions_root).journal(task.parent_session_id).snapshot(task.parent_session_id)
         file_owner = project_agent(parent_events)
         shared_root = bound_workspace(task.parent_session_id, parent_events, WorkspaceRegistry.load(home.workspaces_path)).task_root
+    explicit_messages = file_owner is not None or task is not None
     connected_agent = agent is not None and session_transport is not None
     proactive = ProactiveRecords(file_owner.directory) if file_owner is not None else None
     if proactive is not None:
@@ -273,10 +275,10 @@ async def build_assistant_assembly(
     skill_tools = SkillToolAdapter(skills, gateway, settings,
                                   project_root=workspace.task_root)
     cli_tools = CliToolAdapter(cli, gateway, settings)
-    subtasks = SubtaskTools()
+    subtasks = SubtaskTools(subtask_output_sink)
     if task is not None:
         subtasks._parents[session_id] = task.parent_session_id
-    preview = PreviewEmitter(preview_sink if agent is None else None, thinking_sink)
+    preview = PreviewEmitter(preview_sink if not explicit_messages else None, thinking_sink)
 
     async def report_session_failed(session_id: str, text: str) -> None:
         if subtasks.is_subtask(session_id) or session_failed_sink is None:
@@ -298,7 +300,8 @@ async def build_assistant_assembly(
         },
         base_schemas=[
             *builtin_tools.schemas,
-            *([ask_user_schema(question_model), REST_SCHEMA] if agent is not None else []),
+            *([ask_user_schema(question_model)] if agent is not None else []),
+            *([REST_SCHEMA] if explicit_messages else []),
             *colleague_schemas,
             *(SHARED_MEMORY_SCHEMAS if shared_memory is not None else []),
             *(PERSONAL_MEMORY_SCHEMAS if personal_memory is not None else []),
@@ -328,6 +331,7 @@ async def build_assistant_assembly(
             ASK_USER,
             REST,
             DELIVER_TOOL_NAME,
+            SEND_MESSAGE,
             *subtasks.bindings(),
             FIND_HISTORY,
             SUBMIT,
@@ -356,7 +360,8 @@ async def build_assistant_assembly(
     bindings = {
         **({ASK_USER: clarification_binding(journal, question_model, session_transport, sink)}
            if agent is not None else {}),
-        **(rest_binding() if agent is not None else {}),
+        **(rest_binding() if explicit_messages else {}),
+        **(subtasks.message_binding() if task is not None else {}),
         **bind_executor_tools(
             builtin_tools,
             gateway,
@@ -376,7 +381,7 @@ async def build_assistant_assembly(
         ),
         **read_image_binding(journal, attachments),
         UPDATE_PLAN: update_plan_binding(),
-        **subtasks.delivery_binding(sink, subtask_output_sink, preview),
+        **(deliver_binding(sink, preview) if not explicit_messages else {}),
         **load_toolset_binding(surface),
         **skill_tools.bindings(),
         **cli_tools.bindings(),
@@ -388,7 +393,7 @@ async def build_assistant_assembly(
     if "execute_command" in bindings:
         bindings["execute_command"] = with_command_interrupts(bindings["execute_command"], command_interrupts)
     bindings = _with_tool_progress(bindings, tool_progress_sink)
-    if agent is not None:
+    if explicit_messages:
         # Bot 只在调用 rest 时休息；其余调用执行完都接着下一步。
         bindings = {
             name: binding if name in (REST, DELIVER_TOOL_NAME, SUBMIT) else replace(binding, decision_on_outcome=True)
@@ -415,7 +420,7 @@ async def build_assistant_assembly(
         context_usage_sink=context_usage_sink,
         subtasks=subtasks,
         compact=compact_context,
-        explicit_messages=agent is not None,
+        explicit_messages=explicit_messages,
         external_execution=external_capable,
         team_tools=connected_line,
         loop_guard=LoopGuard(),

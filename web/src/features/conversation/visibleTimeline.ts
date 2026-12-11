@@ -28,6 +28,7 @@ export type VisibleTool = {
 };
 
 export type VisibleStep = {
+  recipient?: Extract<ConversationItem, { kind: "step" }>["recipient"];
   clarification?: Extract<ConversationItem, { kind: "step" }>["clarification"];
   key: string;
   kind: "step";
@@ -112,6 +113,7 @@ export function visibleTimeline(
       occurredAt: item.occurred_at,
       stepId: item.step_id,
       text: item.text,
+      recipient: item.recipient,
       pending: false,
       clarification: item.clarification,
       files: item.files ?? [],
@@ -147,6 +149,7 @@ export function visibleTimeline(
       occurredAt: null,
       stepId: null,
       text,
+      recipient: "user",
       pending: true,
       tools: [],
       files: [],
