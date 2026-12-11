@@ -41,8 +41,6 @@ from konden.assistant.model_trace import MODEL_RESPONSE_REJECTED
 from konden.assistant.proactive_records import RECORDS_FACT, records_message
 from konden.assistant.retired_facts import FACTS as RETIRED_FACTS
 from konden.assistant.subtasks import (
-    FINISH_BLOCKED,
-    FINISH_PAUSE_REQUESTED,
     FINISH_REQUESTED,
     INSTRUCTION_FACT,
     REPLY_FACT,
@@ -353,14 +351,7 @@ def _translate_visible_events(
             elif payload.fact_type == INSTRUCTION_FACT:
                 shown_data = {"text": shown_data["text"], "notice": "主线发来的后续指示。需要汇报主线时用 send_message，recipient 填 main。"}
             elif payload.fact_type == FINISH_REQUESTED:
-                shown_data = {"notice": "已请求结束这条工作线，正在停止执行并检查工作树。"}
-            elif payload.fact_type == FINISH_PAUSE_REQUESTED:
-                shown_data = {"notice": "用户要求停止。如果收尾遇到阻碍，保留成果并等待新的指示。"}
-            elif payload.fact_type == FINISH_BLOCKED:
-                shown_data = {"error": shown_data["error"], "worktree": shown_data["data"],
-                              "notice": "工作已停止，成果仍保留。处理阻碍后可以重新请求结束。"}
-            elif payload.fact_type == "subtask.worktree":
-                shown_data = {"project": shown_data["name"], "directory": shown_data["worktree"], "branch": shown_data["branch"]}
+                shown_data = {"notice": "已请求结束这条工作线，正在停止执行，文件改动保留。"}
             elif payload.fact_type == REPLY_FACT:
                 finished = shown_data.get("finished") is True
                 shown_data = {"child_session_id": shown_data["child_session_id"], "text": shown_data["text"],

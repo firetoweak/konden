@@ -38,7 +38,7 @@
 
 编码 Skill 增量：编码方法与 Git 协作分别按需加载，普通目录支持自定义 Skill；验证见 tool-coding-round 与 extensions，既有记录不代表全部重验。
 
-Bot 可不挂项目独立使用；代码任务需显式选择项目。名册以 `projects` 列表描述挂载关系，落地、同步需要项目名；子任务共享 Bot 个人目录，在挂载项目上派外部编码任务时使用各自的工作树。
+Bot 可不挂项目独立使用，外派按 cwd 选择目录，省略时沿用当前工作目录。名册以 `projects` 列表描述挂载关系，落地、同步需要项目名；子任务共享 Bot 个人目录，分支与工作树由任务自行安排。
 
 - 按 `../SKILL.md` 启动一个隔离实例：地址 `$KONDEN_VERIFY_URL`，数据目录 `$KONDEN_HOME`，临时工作区 `$SCRATCH_WORKSPACE`（内含 `note.txt`，内容为一行 `verify`）。
 - 第一次点击前 `doctor.py` 必须对该 pid 和 home 返回 0。

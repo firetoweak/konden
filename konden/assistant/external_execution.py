@@ -9,8 +9,11 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from konden.external_execution.registry import ExternalAgentRegistry
+from konden.filesystem import FileAccess
+from konden.filesystem.workspace import EnvironmentInputError
 from konden.runtime import DomainFactCommitted, ToolBinding
 from konden.runtime.json_values import thaw_value
+from konden.tools.results import environment_error
 
 SOURCE = "external.execution"
 CATALOG = f"{SOURCE}.catalog"
@@ -26,9 +29,9 @@ class Arguments(BaseModel):
 
 
 class Delegate(Arguments):
-    agent: str = Field(min_length=1, description="外部 Agent 目录中的 agent 标识。")
-    project: str = Field(min_length=1, description="你已挂载的项目名称；任务在该项目的工作目录执行。")
-    brief: str = Field(min_length=1, description="任务目标、必要背景、约束和验收要求。")
+    brief: str = Field(min_length=1, pattern=r"\S", description="任务目标、必要背景、约束和验收要求；需要独立分支或 worktree 时明确要求或先自行建立。")
+    cwd: str | None = Field(default=None, description="已存在的启动目录，绝对路径或相对当前工作目录，须在当前可写范围内；省略时为当前工作目录。")
+    agent: str | None = Field(default=None, min_length=1, description="外部 Agent 目录中的 agent 标识；仅启用一个时可省略，多个时须明确选择。")
 
 
 class Instruct(Arguments):
@@ -54,13 +57,23 @@ _CONTRACTS = {
 }
 
 
-def bindings(transport) -> dict[str, ToolBinding]:
+def bindings(transport, files: FileAccess) -> dict[str, ToolBinding]:
     def bind(name, model):
         async def handle(context, arguments):
             try:
                 parsed = model.model_validate(dict(arguments))
             except ValidationError as error:
                 return {"ok": False, "code": "INVALID_ARGUMENT", "error": str(error)}
+            if isinstance(parsed, Delegate):
+                try:
+                    directory = files.resolver.resolve("." if parsed.cwd is None else parsed.cwd, access="write").native_path
+                except EnvironmentInputError as error:
+                    return environment_error(error)
+                if not directory.exists():
+                    return {"ok": False, "code": "CWD_NOT_FOUND", "error": f"工作目录不存在: {parsed.cwd}"}
+                if not directory.is_dir():
+                    return {"ok": False, "code": "CWD_NOT_A_DIRECTORY", "error": f"工作目录不是目录: {parsed.cwd}"}
+                parsed = parsed.model_copy(update={"cwd": str(directory)})
             return await transport(name, context.session_id, {**parsed.model_dump(), "command_id": context.command_id})
         return ToolBinding(handle)
     return {name: bind(name, contract[0]) for name, contract in _CONTRACTS.items()}
@@ -105,7 +118,6 @@ class ExternalTask:
     task: str
     agent: str
     agent_name: str
-    project: str
     directory: str
     brief: str
     round: int = 0
@@ -120,7 +132,7 @@ class ExternalTask:
     instructions: list[dict] = field(default_factory=list)
 
     def for_web(self):
-        return {"task": self.task, "agent": self.agent_name, "project": self.project,
+        return {"task": self.task, "agent": self.agent_name, "directory": self.directory,
                 "brief": self.brief, "round": self.round, "status": self.status,
                 "reply": self.reply, "stop_reason": self.stop_reason, "files": self.files,
                 "message": self.message, "can_continue": self.session_id is not None and self.resumable,
@@ -144,6 +156,7 @@ def project_tasks(events) -> dict[str, ExternalTask]:
         if action == "delegated":
             if identity in tasks:
                 raise ValueError("duplicate external delegation")
+            data.pop("project", None)
             tasks[identity] = ExternalTask(**data)
             continue
         task = tasks[identity]
@@ -193,7 +206,7 @@ def fact_for_model(fact):
     if fact.fact_type == CATALOG:
         return data
     action = fact.fact_type.removeprefix(SOURCE + ".")
-    allowed = {"task", "agent_name", "project", "brief", "round", "text", "actor", "request", "operation",
+    allowed = {"task", "agent_name", "directory", "brief", "round", "text", "actor", "request", "operation",
                "decision", "reason", "reply", "stop_reason", "files", "message"}
     shown = {key: value for key, value in data.items() if key in allowed}
     if action == "permission":

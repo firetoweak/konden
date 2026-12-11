@@ -675,6 +675,8 @@ def _tool_status(state: CommandState) -> tuple[ToolStatus, str | None]:
             indeterminate = _indeterminate_error(outcome.value)
             if indeterminate is not None:
                 return ("unknown", indeterminate)
+            if isinstance(outcome.value, Mapping) and outcome.value.get("ok") is False:
+                return ("failed", outcome.value.get("error"))
             return ("succeeded", None)
         return ("failed", outcome.error_message)
     if state.phase is CommandPhase.UNKNOWN:

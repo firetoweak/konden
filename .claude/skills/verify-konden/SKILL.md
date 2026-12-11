@@ -5,7 +5,7 @@ description: "Drive konden Web the way a user does — workspace, Agent roster a
 
 # Verify konden
 
-Drive the Web app a person actually uses. `web_chat.py` serves it against an empty home; that path is part of the map. Chat and tool calls also need a configured model. Web sessions are persistent Bots under `$KONDEN_HOME/state/bots/`; a linked code project needs a Git repository with a first commit and lives under `projects/<name>/`. Integration worktrees live under `$KONDEN_HOME/state/coding_bot/`. Subtasks share the Bot's personal directory. Verify handoff, the worktree used by external coding tasks, and automatic cleanup when a subtask returns.
+Drive the Web app a person actually uses. `web_chat.py` serves it against an empty home; that path is part of the map. Chat and tool calls also need a configured model. Web sessions are persistent Bots under `$KONDEN_HOME/state/bots/`; a linked code project needs a Git repository with a first commit and lives under `projects/<name>/`. Integration worktrees live under `$KONDEN_HOME/state/coding_bot/`. Subtasks share the Bot's personal directory. Verify handoff, the selected directory used by external coding tasks, resource shutdown and file preservation when a subtask returns.
 
 ## Acceptance basis
 

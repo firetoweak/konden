@@ -206,6 +206,7 @@ class LayerImportBoundaryTest(unittest.TestCase):
                 "konden.tools.registry",
             },
             "conversations.py": {"konden.tools.results"},
+            "external_execution.py": {"konden.tools.results"},
             "decision.py": {"konden.tools.builtin"},
             "runner.py": {"konden.tools.builtin"},
             "cli.py": {"konden.tools.spec"},

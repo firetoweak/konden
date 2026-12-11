@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 import unittest
 
 from pydantic import BaseModel
@@ -45,6 +46,7 @@ class BuiltinToolRunnerTest(unittest.IsolatedAsyncioTestCase):
         runner = BuiltinToolRunner(
             tuple(registry.get_tools()),
             CommandInterrupts(),
+            bind_files(FileWorkspace(Path.cwd())),
             ToolsExecutor(registry),
         )
         arguments = InvokeTool(

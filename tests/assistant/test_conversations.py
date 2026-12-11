@@ -180,6 +180,8 @@ class ConversationProjectionTest(unittest.TestCase):
                     session=SessionView("waiting", ("external_fact",), False))
                 self.assertEqual([item.kind for item in conversation.items], ["step"])
                 self.assertEqual(conversation.items[0].tools[0].name, "send_message")
+                self.assertEqual(conversation.items[0].tools[0].status, "failed")
+                self.assertEqual(conversation.items[0].tools[0].error, "未送达")
 
     def test_plan_history_keeps_step_identity_after_clear_and_replacement(self):
         completed = {"objective": "第一项任务", "steps": [{"text": "验证", "status": "completed"}], "note": None}

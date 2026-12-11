@@ -91,7 +91,6 @@ from konden.assistant.skills import SkillToolAdapter
 from konden.assistant.subtasks import (
     SubtaskTools,
     project_finish,
-    project_finish_paused,
     project_returned,
     project_task,
 )
@@ -369,7 +368,7 @@ async def build_assistant_assembly(
             settings,
         ),
         **colleague_bindings,
-        **(external_execution.bindings(session_transport) if external_capable else {}),
+        **(external_execution.bindings(session_transport, builtin_tools.files) if external_capable else {}),
         **memory_tools,
         **(routine_bindings(session_transport) if connected_agent else {}),
         **(event_bindings(session_transport) if external_capable else {}),
@@ -459,7 +458,7 @@ async def build_assistant_assembly(
     async def before_advance():
         if task is not None:
             latest = await runtime.snapshot(session_id)
-            if project_finish(latest) is not None or project_finish_paused(latest) or project_returned(latest):
+            if project_finish(latest) is not None or project_returned(latest):
                 return False
         if (not compact_context.is_reader
                 and not (await runtime.state(session_id)).waiting_command_ids):

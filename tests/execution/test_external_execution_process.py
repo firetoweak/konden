@@ -33,7 +33,7 @@ class Host:
         self.store = SessionStore(self.home.runtime_sessions_root)
         self.command_environment = dict(os.environ)
         self.intentionally_stopped = set()
-        bot = SimpleNamespace(name="Ada", projects=[SimpleNamespace(name="demo", worktree=str(root))])
+        bot = SimpleNamespace(name="Ada", projects=[])
         self.agents = SimpleNamespace(by_session=AsyncMock(return_value=bot))
         self.notifications = []
         self.watchers = []
@@ -69,7 +69,7 @@ def test_stop_reaps_command_before_return_and_instruction_resumes(tmp_path):
     async def scenario():
         host, execution = await start(tmp_path)
         try:
-            result = await execution.operate(DELEGATE, "bot", {"agent": "fixture", "project": "demo", "brief": "COMMAND", "command_id": "delegation"})
+            result = await execution.operate(DELEGATE, "bot", {"agent": None, "cwd": str(tmp_path), "brief": "COMMAND", "command_id": "delegation"})
             assert result["ok"] is True
             async def started():
                 return (tmp_path / "command-started").exists()
@@ -95,7 +95,7 @@ def test_request_identity_and_only_user_remembers_permission(tmp_path):
     async def scenario():
         host, execution = await start(tmp_path)
         try:
-            await execution.operate(DELEGATE, "bot", {"agent": "fixture", "project": "demo", "brief": "PERMISSION", "command_id": "delegation"})
+            await execution.operate(DELEGATE, "bot", {"agent": None, "cwd": str(tmp_path), "brief": "PERMISSION", "command_id": "delegation"})
             async def pending():
                 return len((await tasks(host))["delegation"].requests) == 2
             await until(pending)
@@ -126,7 +126,7 @@ def test_busy_session_is_reported_without_retry_or_new_delegation(tmp_path):
     async def scenario():
         host, execution = await start(tmp_path)
         try:
-            await execution.operate(DELEGATE, "bot", {"agent": "fixture", "project": "demo", "brief": "finish", "command_id": "delegation"})
+            await execution.operate(DELEGATE, "bot", {"agent": None, "cwd": str(tmp_path), "brief": "finish", "command_id": "delegation"})
             async def ended():
                 return (await tasks(host))["delegation"].status == "ended"
             await until(ended)
@@ -145,7 +145,7 @@ def test_stop_expires_waiting_requests_and_late_decision_cannot_authorize(tmp_pa
     async def scenario():
         host, execution = await start(tmp_path)
         try:
-            await execution.operate(DELEGATE, "bot", {"agent": "fixture", "project": "demo", "brief": "PERMISSION", "command_id": "delegation"})
+            await execution.operate(DELEGATE, "bot", {"agent": None, "cwd": str(tmp_path), "brief": "PERMISSION", "command_id": "delegation"})
             async def pending():
                 return len((await tasks(host))["delegation"].requests) == 2
             await until(pending)

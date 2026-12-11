@@ -1,13 +1,17 @@
 """Durable recovery and model contracts independent of a live execution process."""
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
+from konden.assistant.builtin_tools import bind_files
 from konden.assistant.external_execution import (
     CATALOG,
+    DELEGATE,
     SOURCE,
     TOOLS,
+    bindings,
     fact_for_model,
     project_tasks,
     schemas,
@@ -22,6 +26,8 @@ from konden.external_execution.protocol import (
     PermissionRequest,
     SessionUpdate,
 )
+from konden.external_execution.registry import ExternalAgent, ExternalAgents
+from konden.filesystem.workspace import FileWorkspace
 from konden.paths import KondenHome
 from konden.runtime import AgentRuntime, DomainFactCommitted
 
@@ -105,3 +111,66 @@ def test_acp_nullable_updates_leave_display_unchanged_and_no_paths_reported():
 def test_invalid_acp_progress_is_classified_at_protocol_boundary(update):
     with pytest.raises(AcpProtocolError):
         parse(SessionUpdate, {"sessionId": "native", "update": update})
+
+
+def test_delegate_resolves_cwd_with_command_permissions_and_validates_before_dispatch(tmp_path):
+    async def scenario():
+        work = tmp_path / "work"
+        work.mkdir()
+        (work / "child").mkdir()
+        (work / "file").touch()
+        materials = tmp_path / "materials"
+        colleagues = tmp_path / "colleagues"
+        peer = colleagues / "peer"
+        peer.mkdir(parents=True)
+        files = bind_files(FileWorkspace(work), materials_root=materials, colleague_roots=(colleagues,))
+        transport = AsyncMock(return_value={"ok": True})
+        delegate = bindings(transport, files)[DELEGATE].handler
+        context = SimpleNamespace(session_id="bot", command_id="dispatch")
+        for cwd, expected in ((None, work), ("child", work / "child"), (str(work), work)):
+            assert (await delegate(context, {"brief": "write", "cwd": cwd}))["ok"]
+            assert transport.call_args.args[2]["cwd"] == str(expected.resolve())
+            assert transport.call_args.args[2]["agent"] is None
+        for arguments, code in (({"cwd": "missing"}, "CWD_NOT_FOUND"),
+                                ({"cwd": "file"}, "CWD_NOT_A_DIRECTORY"),
+                                ({"cwd": str(materials)}, "ENVIRONMENT_PERMISSION_DENIED"),
+                                ({"cwd": str(peer)}, "ENVIRONMENT_PERMISSION_DENIED"),
+                                ({"brief": "   "}, "INVALID_ARGUMENT"),
+                                ({"project": "old"}, "INVALID_ARGUMENT")):
+            transport.reset_mock()
+            result = await delegate(context, {"brief": "write", **arguments})
+            assert result["ok"] is False and result["code"] == code
+            transport.assert_not_awaited()
+    asyncio.run(scenario())
+
+
+def test_delegate_requires_agent_choice_only_when_multiple_enabled(tmp_path):
+    async def scenario():
+        home = KondenHome(tmp_path)
+        home.initialize()
+        store = SessionStore(home.runtime_sessions_root)
+        await store.create("bot", directory=tmp_path)
+        bot = SimpleNamespace(name="Bot", projects=[])
+        execution = ExternalExecution(SimpleNamespace(home=home, store=store,
+            agents=SimpleNamespace(by_session=AsyncMock(return_value=bot))))
+        execution._launch = AsyncMock(return_value={"ok": True})
+        one = ExternalAgent(id="one", name="One", command=["unused"])
+        two = ExternalAgent(id="two", name="Two", command=["unused"])
+        arguments = {"brief": "work", "agent": None, "cwd": str(tmp_path), "command_id": "dispatch"}
+        execution.registry.save(ExternalAgents(agents=[]))
+        assert (await execution.delegate("bot", arguments))["code"] == "EXTERNAL_AGENT_NOT_FOUND"
+        execution.registry.save(ExternalAgents(agents=[one, two]))
+        result = await execution.delegate("bot", arguments)
+        assert result["code"] == "EXTERNAL_AGENT_REQUIRED"
+        assert result["data"]["agents"] == ["one", "two"]
+        assert all(identity in result["error"] for identity in ("one", "two"))
+        assert not project_tasks(await store.journal("bot").snapshot("bot"))
+        assert (await execution.delegate("bot", {**arguments, "agent": "missing"}))["code"] == "EXTERNAL_AGENT_NOT_FOUND"
+        assert (await execution.delegate("bot", {**arguments, "agent": "two"}))["ok"]
+        task = project_tasks(await store.journal("bot").snapshot("bot"))["dispatch"]
+        assert task.agent == "two" and task.directory == str(tmp_path)
+        assert task.for_web()["directory"] == str(tmp_path)
+        execution.registry.save(ExternalAgents(agents=[one, two.model_copy(update={"enabled": False})]))
+        assert (await execution.delegate("bot", {**arguments, "command_id": "single"}))["ok"]
+        assert project_tasks(await store.journal("bot").snapshot("bot"))["single"].agent == "one"
+    asyncio.run(scenario())
