@@ -138,3 +138,76 @@ def test_bot_reply_without_any_tool_call_fails_visibly_instead_of_resting(tmp_pa
             await assembly.scheduler.close()
 
     asyncio.run(run())
+
+
+def test_recover_rest_attempts_completes_interrupted_rest_without_failing_subtask(tmp_path):
+    """防止子任务同批 rest 在进程中断时残留 UNKNOWN，被 record_interrupted_return 误判失败。"""
+    from datetime import UTC, datetime
+
+    from konden.assistant.rest import REST, recover_rest_attempts
+    from konden.assistant.subtasks import (
+        DelegateIntent,
+        project_returned,
+        record_interrupted_return,
+        task_fact_arguments,
+    )
+    from konden.runtime import (
+        AgentRuntime,
+        CommandPhase,
+        DomainFactCommitted,
+        EventDraft,
+        InvokeTool,
+        ModelDecision,
+        ToolBinding,
+        replay,
+    )
+    from konden.runtime.events import DeliveryIdentity
+
+    async def run():
+        home = KondenHome(tmp_path / "home")
+        store = SessionStore(home.runtime_sessions_root)
+        parent = "parent"
+        child = f"{parent}/sub-cmd1"
+        await store.create(child, directory=tmp_path)
+        journal = store.journal(child)
+        task_fact = task_fact_arguments(DelegateIntent("cmd1", parent, child, "检查恢复"))
+        await journal.accept_delivery(EventDraft(
+            event_id="task-1",
+            session_id=child,
+            payload=DomainFactCommitted(task_fact["fact_type"], task_fact["data"], requests_decision=True),
+            occurred_at=datetime.now(UTC),
+            delivery=DeliveryIdentity(task_fact["source"], task_fact["delivery_id"]),
+        ))
+        from tests.assistant.test_runner import ScriptedDecisionMaker
+
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def stalled_rest(_context, _arguments):
+            entered.set()
+            await release.wait()
+            raise asyncio.CancelledError
+
+        runtime = AgentRuntime(
+            journal,
+            ScriptedDecisionMaker((lambda _: ModelDecision(command_requests=(InvokeTool(REST, ()),)),)),
+            {REST: ToolBinding(stalled_rest, decision_on_outcome=False, ends_step=True)},
+        )
+        try:
+            await runtime.advance(child)
+            await entered.wait()
+            await journal.prepare_recovery(child)
+            assert replay(child, await journal.snapshot(child)).state.commands[0].phase is CommandPhase.UNKNOWN
+
+            await recover_rest_attempts(journal, child)
+            recovered = replay(child, await journal.snapshot(child)).state.commands[0]
+            assert recovered.phase is CommandPhase.TERMINAL
+            assert recovered.outcome is not None and recovered.outcome.value == {"ok": True, "code": "RESTING", "data": None}
+
+            await record_interrupted_return(journal, child)
+            assert not project_returned(await journal.snapshot(child))
+        finally:
+            release.set()
+            await asyncio.sleep(0)
+
+    asyncio.run(run())

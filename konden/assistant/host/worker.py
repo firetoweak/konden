@@ -19,6 +19,7 @@ from konden.assistant.host.spawn import (
     exit_worker_tree_with_parent,
     reclaim_worker_tree,
 )
+from konden.assistant.rest import recover_rest_attempts
 from konden.assistant.subtasks import (
     project_parent,
     project_task,
@@ -213,6 +214,7 @@ async def _run_session(connection, session_id, journal, config_factory, home_roo
             await recover_command_attempts(journal, session_id, peer.request)
             await recover_schedule_attempts(journal, session_id, peer.request)
             await recover_control_attempts(journal, session_id)
+            await recover_rest_attempts(journal, session_id)
             await recover_clarification_attempts(journal, session_id, peer.request, sink)
             await recover_routine_attempts(journal, session_id, peer.request)
             await resume_session(
