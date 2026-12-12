@@ -18,6 +18,7 @@
 
 - `bundled-skills`：空数据根无需安装即可在能力目录发现 `builtin:coding`、`builtin:git-collaboration`、`builtin:independent-verification`、`builtin:pdf-reading`、`builtin:konden-guide` 与 `builtin:web-research`，正文经 `load_skill` 读取，不注入系统提示，也不作为用户安装记录。工作目录的 `.claude/skills/` 在无 Git、无登记项目的 Bot 中同样可发现为 `project:` Skill。验证时让普通 Bot 按目录自定义 Skill 交付文件，并核对调用与真实文件。
 
+- 子任务可以用 `load_cli` 加载已登记的 CLI。先由主线登记本机 Git 并经人确认，再委派子任务加载并查询版本，核对子轨迹中的实际调用、版本和命令结果。安装管理仍由主线负责。
 - `load`：`load_management_tools`、`load_toolset`、`load_skill`、`read_skill_resource`、`load_cli`。
 - `inspect`：`list_mcp_servers`、`test_mcp_server`、`list_installed_skills`、`test_installed_skill`、`list_installed_clis`、`inspect_cli`、`test_cli`。
 - `propose`：`propose_mcp_install|update|remove|recovery`、`propose_skill_install|update|uninstall|set_enabled`、`propose_cli_install|update|uninstall|repair`。Web 在输入框上方的待处理条（区域 `待处理`）列出该请求，按钮 `取消` / `确认`，经 `POST .../control` 决定。

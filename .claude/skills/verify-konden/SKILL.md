@@ -21,6 +21,8 @@ python .claude/skills/verify-konden/run.py start
 
 One run owns the directory, port and process it reports; never reuse them, and never start on `~/.konden`. It prints JSON: `url`, `run_dir`, `evidence_dir`, `home`, `workspace`, `pid`, `ok`, and Doctor's report. `ok: true` is the only readiness signal — that is `doctor.py` exiting 0, not the uvicorn log line. If the log stops first, read `log` and do not drive the port.
 
+On Windows, keep the temporary root short. Deep attachment paths can cause `FILE_UNREADABLE` even when the source file is readable. Keep evidence outside the run directory and use the same temporary root for all `run.py` commands.
+
 `live_model_ready: false` means the default model or its required connection settings are missing. Skip chat send, the 测试 button, and coding tool rounds; say so in the note and do not type anyway. `start --require-model` makes that a blocker instead.
 
 `live_model_ready: true` checks configuration, not a successful provider call. Choose a reasoning tier from the current account catalog and prove it with the model test.
@@ -37,7 +39,7 @@ UI copy is Chinese; match accessible names exactly. Viewport at least 1280×800 
 
 Use the session's browser automation; this repository ships no browser binary. Resolve every target by role and accessible name, never by coordinates or DOM order. After switching Bots or resizing, take a fresh snapshot and confirm the conversation and model selector before filling the composer. Wait for uploads and model saves to settle: a server-saved switch needs one click at its current value, then the confirmed value. Scope repeated names such as `保存记忆` to its drawer.
 
-The conversation timeline is a virtual list and dialogs are transitions; both need `requestAnimationFrame` and `ResizeObserver`. A hidden browser pane never fires them — no turns render and `新建工作区`, `外观`, `新建群聊` never open. Probe before trusting an empty page; if the pane cannot stay visible, record those entries `unreachable` with that prerequisite, not as product failures.
+The conversation timeline is a virtual list and dialogs are transitions; both need `requestAnimationFrame` and `ResizeObserver`. A hidden browser pane never fires them — no turns render and `新建 Bot`, `外观`, `新建群聊` never open. Probe before trusting an empty page; if the pane cannot stay visible, record those entries `unreachable` with that prerequisite, not as product failures.
 
 Start from `features/README.md`, then the feature file, and drive the entry point it names — colleague tools, private messages, landing and sync, group chat, inbox, routines. Pending items highlight the Bot in the sidebar; there is no standalone inbox page. Wait for the sidebar indicator to reach role `status` / name `已连接`; `正在连接…` means not ready, so rerun Doctor instead of typing.
 

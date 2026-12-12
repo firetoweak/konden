@@ -59,7 +59,7 @@
   - 假服务先回一行再停住：流已开始 → 最后一行后约 60 秒失败，不重试。
 - **无效 key**：(b) `运行失败：模型认证失败：登录凭据无效，或当前账号无权访问配置的模型。请检查个人目录 connections.json 中的供应商设置；ChatGPT 订阅可运行 python -m thinllm auth chatgpt 重新授权。` (c) 不重试，响应与日志中不出现 key 明文。(d) 刷新页面后横幅仍在；恢复配置后点 `再试` → 同一触发重跑，不重复用户消息。
 - **重发去重**：保持有效 SSE 连接，把一次 `POST .../inputs` 原样重放（同一 `delivery_id`）。(a) `GET` 中消息只有一条，journal 事件数不变。(b) 重放返回 2xx。(c) 会话不新开回合。(d) 同一 `delivery_id` 但改了 `text` 重放 → 409，`detail` 为「该消息编号已用于不同内容，请重新发送消息。」；事件数不变、无失败横幅，新消息仍能得到回复。失效连接的 409 不算冲突验证通过。
-- **重连界面**：每个故障后刷新页面，(a) 转录、步骤状态、`当前计划`、子任务卡片与 `GET /api/sessions/<id>` 一致。
+- **重连界面**：每个故障后刷新页面，(a) 主线转录、步骤状态、子任务卡片与 `GET /api/sessions/<id>` 一致。重新打开该子任务，对照 `GET /api/sessions/<id>/subtasks/<command_id>` 的 `conversation.work_plan` 核对该任务计划。
 
 - **Host 尚在时核对原命令**：命令写 START、等待后写 DONE，仅退出 Worker 而保留 Host；恢复后按原 command_id 取得真实结果，START／DONE 各一次，不重新执行。清除旧预览、不补造工具终态，其他 Bot 不受影响；与 [realtime-events](realtime-events.md) 合并观察。Host 也退出且无可靠结果时仍保持未知，不用这个已知结果场景代替。
 
