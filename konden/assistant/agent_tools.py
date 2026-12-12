@@ -31,7 +31,8 @@ AGENT_GIT_SCHEMAS: list[dict[str, object]] = [
                 "用户提到项目名时先用 project 直接挂；没有这个名字时，结果会列出已登记的项目名。"
                 "只有用户给出路径、或项目确实还没登记时，才用 path 给出本地 Git 仓库根目录的绝对路径，"
                 "会原地登记再挂上。project 和 path 只给一个。"
-                "成功时返回项目名和工作树目录，之后用这个项目名调用 land_branch、sync_branch、unlink_project 和 start_subtask。"
+                "成功后用返回的项目名调用 land_branch、sync_branch 或 unlink_project。"
+                "让子任务在该项目工作时，将返回的 directory 传给 start_subtask 的 cwd。"
             ),
             "parameters": {
                 "type": "object",
@@ -51,7 +52,7 @@ AGENT_GIT_SCHEMAS: list[dict[str, object]] = [
             "description": (
                 "解除挂在你这里的项目，移除你在其中的工作树和分支，不影响其他 Bot 和项目本身。"
                 "只有工作树里没有未提交的改动、分支上没有未落地的提交、没有进行中的合并，"
-                "也没有委派到这个项目还没交回的子任务时才会解除；否则什么都不改，结果列出原因。"
+                "且你的子任务和外部执行都已结束时才能解除。"
             ),
             "parameters": _project_only("要解除的项目名。"),
         },

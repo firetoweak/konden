@@ -347,8 +347,7 @@ async def build_assistant_assembly(
         surface,
         skill_tools,
         cli_tools,
-        management,
-        restricted=task is not None,
+        management if task is None else None,
     )
     compact_context = CompactContext(
         session_id,
