@@ -13,6 +13,7 @@ from konden.runtime.dispatcher import AttemptContext
 from tests.fixtures.bots import bot_journal
 from tests.fixtures.memory_journal import MemoryJournal
 from tests.fixtures.rest import finish
+from tests.fixtures.session_worker import load_toolsets
 from tests.fixtures.workspaces import workspace_record
 from tests.session_scheduler import SettlingScheduler
 
@@ -22,7 +23,12 @@ async def no_host_settings(operation, *args):
 
 
 class CapturingLlm:
+    initial = None
+
     async def chat(self, messages, model, *, tools=None, **_options):
+        if self.initial is None:
+            self.initial = tools
+            return load_toolsets("edit", "commands")
         self.messages = messages
         self.tools = tools
         return LLMCallResult(finish(tools), LLMUsage(input_tokens=1, output_tokens=1))
@@ -55,8 +61,13 @@ class DirectWorkspaceTest(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse((root / "outside.txt").exists())
                 await assembly.sessions.receive_user_message("agent", "hello", delivery_id="input")
                 await assembly.scheduler.join()
+                initial = {tool["function"]["name"] for tool in llm.initial}
                 names = {tool["function"]["name"] for tool in llm.tools}
-                self.assertTrue({"read_file", "write_file", "execute_command"} <= names)
+                self.assertIn("read_file", initial)
+                self.assertEqual(names - initial, {
+                    "write_file", "apply_patch", "replace_all",
+                    "execute_command", "list_commands", "read_command", "stop_command",
+                })
                 command = next(tool["function"] for tool in llm.tools if tool["function"]["name"] == "execute_command")
                 self.assertNotIn("file_access", command["parameters"]["properties"])
                 environment = next(message["content"] for message in llm.messages if "<environment>" in str(message["content"]))

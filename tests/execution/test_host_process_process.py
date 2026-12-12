@@ -20,7 +20,7 @@ from konden.filesystem.registry import WorkspaceRegistry
 from konden.paths import KondenHome
 from tests.fixtures.bots import bot_journal
 from tests.fixtures.rest import finish
-from tests.fixtures.session_worker import ProcessLlm, config_for
+from tests.fixtures.session_worker import ProcessLlm, config_for, load_toolsets
 
 pytestmark = [pytest.mark.process, pytest.mark.skipif(sys.platform not in {"win32", "linux", "darwin"}, reason="Windows, Linux or macOS owned processes")]
 
@@ -208,7 +208,10 @@ def test_human_input_is_answered_while_the_started_command_keeps_running(tmp_pat
 
         class Llm:
             async def chat(self, messages, model, **kwargs):
-                results = [json.loads(message["content"]) for message in messages if message["role"] == "tool"]
+                if "execute_command" not in {tool["function"]["name"] for tool in kwargs["tools"]}:
+                    return load_toolsets("commands")
+                results = [json.loads(message["content"]) for message in messages if message["role"] == "tool"
+                           and json.loads(message["content"])["code"] != "TOOLSET_LOADED"]
                 if not results:
                     command = shell(sys.executable, "-u", "-c",
                         "import time;from pathlib import Path;Path('ready').touch();\n"
@@ -289,6 +292,8 @@ def test_host_port_survives_worker_retirement(tmp_path, completion):
         started = []
         class Llm:
             async def chat(self, messages, model, **kwargs):
+                if "execute_command" not in {tool["function"]["name"] for tool in kwargs["tools"]}:
+                    return load_toolsets("commands")
                 results = [message for message in messages if message["role"] == "tool"
                            and json.loads(message["content"])["code"].startswith("COMMAND_")]
                 if not results:

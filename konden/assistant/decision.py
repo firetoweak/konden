@@ -269,7 +269,8 @@ class JournalBackedLlmDecisionMaker:
             return deepcopy(self._compact.schemas())
         schemas = self._surface.base_schemas()
         if self._external_execution:
-            schemas = [*schemas, *external_schemas(events)]
+            child = self._subtasks is not None and self._subtasks.is_subtask(state.session_id)
+            schemas.extend(external_schemas(events, child=child))
         schemas = [*schemas, *self._skill_tools.schemas()]
         schemas = [*schemas, *self._cli_tools.schemas()]
         schemas = [
@@ -288,7 +289,7 @@ class JournalBackedLlmDecisionMaker:
             schemas = [*schemas, *self._compact.schemas()]
         if self._subtasks is not None:
             session_id = state.session_id
-            schemas = [*schemas, *self._subtasks.schemas(session_id, events)]
+            schemas = [*schemas, *self._subtasks.schemas(session_id)]
             allowed = self._subtasks.tool_names(session_id)
             if allowed is not None:
                 schemas = [

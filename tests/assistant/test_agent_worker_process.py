@@ -24,7 +24,12 @@ from konden.runtime.json_values import thaw_value
 from tests.assistant.test_agent_worktrees_process import tree
 from tests.fixtures.compact_worker import HANDOFF
 from tests.fixtures.rest import finish
-from tests.fixtures.session_worker import ProcessLlm, config_for, is_subtask_request
+from tests.fixtures.session_worker import (
+    ProcessLlm,
+    config_for,
+    is_subtask_request,
+    load_toolsets,
+)
 
 pytestmark = pytest.mark.process
 
@@ -88,6 +93,8 @@ class WorktreeLlm(ProcessLlm):
         here = {} if directory is None else {"cwd": directory}
         note = "note.txt" if directory is None else str(Path(directory) / "note.txt")
         if isinstance(text, str) and text.startswith("WRITE_AGENT_"):
+            if "write_file" not in {tool["function"]["name"] for tool in tools}:
+                return load_toolsets("edit", "commands")
             if "write_file" not in results:
                 calls = (ToolCall("agent-write", "write_file", json.dumps({
                     "path": note, "content": text, "overwrite": True,
@@ -108,6 +115,8 @@ class WorktreeLlm(ProcessLlm):
                     "command": commit, **here,
                 })),)
         elif text == "LAND_AGENT" and "land_branch" not in results:
+            if "land_branch" not in {tool["function"]["name"] for tool in tools}:
+                return load_toolsets("projects")
             arguments = json.dumps({"project": project})
             calls = (ToolCall("agent-land", "land_branch", arguments),
                      ToolCall("agent-sync", "sync_branch", arguments))
@@ -274,7 +283,8 @@ class AgentWorkerTest(unittest.IsolatedAsyncioTestCase):
                                         for request in llm.requests for message in request["messages"]))
                     for request in llm.requests:
                         names = {tool["function"]["name"] for tool in request["tools"]}
-                        self.assertTrue({"land_branch", "sync_branch", "start_subtask"} <= names)
+                        self.assertTrue({"load_toolset", "start_subtask"} <= names)
+                        self.assertEqual("land_branch" in names, "sync_branch" in names)
                         self.assertNotIn(workspace.workspace_id, json.dumps(request["messages"]))
                         for agent in agents:
                             self.assertNotIn(agent.session_id, json.dumps(request["messages"]))
@@ -335,7 +345,8 @@ class AgentWorkerTest(unittest.IsolatedAsyncioTestCase):
                 for request in llm.requests:
                     names = {tool["function"]["name"] for tool in request["tools"]}
                     # Without a project the Bot can still link one mid-conversation.
-                    self.assertTrue({"load_toolset", "link_project"} <= names)
+                    self.assertIn("load_toolset", names)
+                    self.assertIn("builtin:projects", str(request["messages"]))
                 self.assertTrue(current.failures.empty())
             finally:
                 await current.close()

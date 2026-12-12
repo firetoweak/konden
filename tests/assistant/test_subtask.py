@@ -450,7 +450,7 @@ class SubtaskPolicyTest(unittest.IsolatedAsyncioTestCase):
     def test_subtask_finishes_itself_and_cannot_delegate_again(self):
         host = SubtaskTools()
         host._parents["child"] = "parent"
-        self.assertEqual([schema["function"]["name"] for schema in host.schemas("child", ())], ["finish_subtask", "send_message"])
+        self.assertEqual([schema["function"]["name"] for schema in host.schemas("child")], ["finish_subtask", "send_message"])
         self.assertTrue({DELEGATE, INSTRUCT, RECLAIM, LIST_SUBTASKS}.isdisjoint(host.tool_names("child")))
 
     async def test_instruction_rejects_invalid_arguments_and_unowned_child(self):
@@ -503,6 +503,6 @@ class SubtaskPolicyTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(host.tool_names("plain-session"))
         self.assertIsNone(host.system_prompt("plain-session"))
         self.assertEqual(
-            [schema["function"]["name"] for schema in host.schemas("plain", ())],
-            [DELEGATE],
+            [schema["function"]["name"] for schema in host.schemas("plain")],
+            [DELEGATE, INSTRUCT, LIST_SUBTASKS, RECLAIM],
         )

@@ -13,6 +13,13 @@ from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
 from tests.fixtures.rest import finish
 
 
+def load_toolsets(*groups):
+    calls = tuple(ToolCall(f"load-{group}", "load_toolset", json.dumps({
+        "toolset_id": f"builtin:{group}",
+    })) for group in groups)
+    return LLMCallResult(LLMResponse(calls=calls), LLMUsage(input_tokens=10, output_tokens=5))
+
+
 def is_subtask_request(tools):
     """Child requests cannot start_subtask, including after their history is compacted."""
     return not any(tool["function"]["name"] == "start_subtask" for tool in tools)

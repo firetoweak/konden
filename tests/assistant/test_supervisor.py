@@ -33,6 +33,7 @@ from tests.fixtures.session_worker import (
     failing_startup_config,
     interrupted_read_config,
     is_subtask_request,
+    load_toolsets,
 )
 
 pytestmark = pytest.mark.process
@@ -170,6 +171,8 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
             async def chat(client, messages, model, **kwargs):
                 client.calls += 1
                 if client.calls == 1:
+                    return load_toolsets("edit", "commands")
+                if client.calls == 2:
                     return LLMCallResult(LLMResponse(calls=(
                         ToolCall("write-outside", "write_file", json.dumps({
                             "path": str(outside / "file.txt"), "content": "written",
@@ -200,7 +203,7 @@ class SupervisorTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(self.host.wait_quiescent(agent.session_id), 30)
         self.assertEqual((outside / "file.txt").read_text(), "written")
         self.assertEqual((outside / "command.txt").read_text(), "executed")
-        self.assertEqual(llm.calls, 2)
+        self.assertEqual(llm.calls, 3)
         self.assertCountEqual(llm.result_names, ("write_file", "execute_command"))
         self.assertTrue(self.host.failures.empty())
 

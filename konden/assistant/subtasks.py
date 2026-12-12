@@ -697,12 +697,10 @@ class SubtaskTools:
             return None
         return SUBTASK_PROMPT
 
-    def schemas(self, session_id: str, events: Sequence[Event]) -> list[dict[str, object]]:
+    def schemas(self, session_id: str) -> list[dict[str, object]]:
         if self.is_subtask(session_id):
             return [FINISH_SCHEMA, CHILD_MESSAGE_SCHEMA]
-        if project_pending(events):
-            return [DELEGATE_SCHEMA, INSTRUCT_SCHEMA, LIST_SUBTASKS_SCHEMA, RECLAIM_SCHEMA]
-        return [DELEGATE_SCHEMA]
+        return [DELEGATE_SCHEMA, INSTRUCT_SCHEMA, LIST_SUBTASKS_SCHEMA, RECLAIM_SCHEMA]
 
     def bindings(self) -> dict[str, ToolBinding]:
         return {

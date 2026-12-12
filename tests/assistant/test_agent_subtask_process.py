@@ -21,7 +21,7 @@ from konden.runtime import StepCommitted
 from tests.assistant.test_agent_worktrees_process import git, tree
 from tests.execution.test_host_process_process import shell, until
 from tests.fixtures.rest import finish
-from tests.fixtures.session_worker import config_for, is_subtask_request
+from tests.fixtures.session_worker import config_for, is_subtask_request, load_toolsets
 
 pytestmark = pytest.mark.process
 
@@ -37,6 +37,8 @@ class DelegatingLlm:
         names = [call["function"]["name"] for message in messages for call in message.get("tool_calls", ())]
         call = None
         if is_subtask_request(tools):
+            if "execute_command" not in {tool["function"]["name"] for tool in tools}:
+                return load_toolsets("commands")
             if "execute_command" not in names:
                 code = "from pathlib import Path;import time;assert Path('note.txt').read_text()=='uncommitted';Path('child.txt').write_text('shared');print('VERIFIED',flush=True)"
                 if self.long:

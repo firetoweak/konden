@@ -70,9 +70,12 @@ def test_model_surface_uses_committed_catalog_and_omits_launch_details(tmp_path)
         await store.create("bot", directory=tmp_path)
         runtime = AgentRuntime(store.journal("bot"), None, {})
         assert schemas(await runtime.snapshot("bot")) == []
+        assert schemas(await runtime.snapshot("bot"), child=True) == []
         await runtime.receive_domain_fact("bot", CATALOG, {"agents": [{"agent": "codex", "name": "Codex"}]},
             source=SOURCE, delivery_id="catalog", requests_decision=False)
-        assert [schema["function"]["name"] for schema in schemas(await runtime.snapshot("bot"))] == ["delegate_external"]
+        events = await runtime.snapshot("bot")
+        assert [schema["function"]["name"] for schema in schemas(events)] == ["delegate_external"]
+        assert {schema["function"]["name"] for schema in schemas(events, child=True)} == set(TOOLS)
         assert fact_for_model(DomainFactCommitted(f"{SOURCE}.started", {
             "task": "original", "round": 1, "session_id": "native", "resumable": True})) == {"task": "original", "round": 1}
     asyncio.run(scenario())

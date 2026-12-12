@@ -43,7 +43,7 @@ def response(*calls, content=""):
     )), LLMUsage(input_tokens=1, output_tokens=1))
 
 
-async def child(root, responses, *, model="openai/gpt-6.1-sol"):
+async def create_lines(root):
     home = KondenHome(root / "home")
     directory = root / "workspace"
     directory.mkdir()
@@ -52,6 +52,11 @@ async def child(root, responses, *, model="openai/gpt-6.1-sol"):
         AgentCreated(name="Parent", directory=str(directory)), delivery_id="identity"))
     await store.create(CHILD, directory=directory, initial_fact=task_fact_arguments(
         DelegateIntent("task", "parent", CHILD, "核对资料", handoff="只读核对")))
+    return home, directory, store
+
+
+async def child(root, responses, *, model="openai/gpt-6.1-sol"):
+    home, directory, store = await create_lines(root)
     llm = AsyncMock()
     llm.chat.side_effect = responses
     direct, observed, previews = [], [], []
