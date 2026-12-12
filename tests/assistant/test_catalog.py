@@ -91,7 +91,7 @@ class CatalogTest(unittest.IsolatedAsyncioTestCase):
         from tests.cli.test_runtime import make_record
 
         with TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             record = make_record("demo-cli")
             await CliRegistry(KondenHome(root / "home").clis_root).add(record)
             _, llm, assembly, *_ = await child(root, [

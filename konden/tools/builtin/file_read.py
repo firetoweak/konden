@@ -24,19 +24,17 @@ RG_NOT_FOUND_HINT = "本机缺少 ripgrep，grep 暂不可用；已知路径时�
 FD_NOT_FOUND_HINT = "本机缺少 fd，glob 暂不可用；已知路径时改用 read_file，并告诉用户需要安装 fd。"
 
 GLOB_DESCRIPTION = """
-用途：按名称模式查找文件或目录。
-何时使用：不知道目标文件位置、需要按扩展名或目录层级定位时使用；搜索文件内容用 grep，读取已知文件用 read_file。
-默认范围：跳过隐藏文件/目录（名称以 . 开头，含 .git）以及 gitignore / .ignore / .fdignore 匹配项。需要搜索隐藏文件时设 include_hidden=true，需要搜索 gitignore 匹配项时设 include_ignored=true，两者可同时设置；把 path 直接指到被跳过的目录会进入该目录，进入后上述过滤规则依然生效。无论 include_hidden 还是 include_ignored 为 true 都不进入 .git，除非 path 已在 .git 内。
-关键限制：pattern 不含 / 时递归匹配文件名，含 / 时匹配相对搜索起点的完整路径，** 匹配零层或任意多层目录；包含空目录，只查找普通文件和目录，不跟随符号链接。
-失败/截断后：truncated=true 时用返回的 next_offset 作为下次调用的 offset 继续，或缩小 path、pattern、kind、max_depth；GLOB_TIMEOUT/GLOB_NOT_FOUND/GLOB_FAILED 时不能假定没有匹配。
+按名称递归查找普通文件和目录（含空目录），不跟随符号链接。搜内容用 grep。
+默认跳过隐藏项和忽略项。include_hidden=true 包含以 . 开头的名称，include_ignored=true 包含 .gitignore、.ignore、.fdignore 匹配项。两者可同时开启。
+path 可直接指定被跳过的目录，内部仍按上述规则过滤。仅当 path 在 .git 内时才搜索其中内容。
+truncated=true 时将 next_offset 传给 offset 继续。搜索失败不能视为无匹配。
 """.strip()
 
 GREP_DESCRIPTION = """
-用途：用正则搜索文本，返回每个匹配行的位置和内容。
-何时使用：不知道内容出现在哪个文件、修改前需要定位原文时使用；找文件名用 glob，阅读匹配位置的完整上下文用 read_file。
-默认范围：使用 rg 默认过滤：跳过隐藏文件/目录（名称以 . 开头，含 .git）以及 gitignore / .ignore / .rgignore 匹配项。需要搜索隐藏文件时设 include_hidden=true，需要搜索 gitignore 匹配项时设 include_ignored=true，两者可同时设置；把 path 直接指到被跳过的文件或目录会搜索该路径，对目录而言进入后上述过滤规则依然生效。无论 include_hidden 还是 include_ignored 为 true 都不进入 .git，除非 path 已在 .git 内。
-关键限制：query 始终按正则解释，字面匹配需转义正则元字符；一条 hit 表示一行匹配。
-失败/截断后：truncated=true 时用返回的 next_offset 作为下次调用的 offset 继续，或缩小 path/query；content_truncated=true 时用 read_file 查看该行；RG_TIMEOUT/RG_NOT_FOUND/RG_FAILED 时不能假定没有匹配。
+搜索文本，按行返回匹配位置和内容。查文件名用 glob。
+默认跳过隐藏项和忽略项。include_hidden=true 包含以 . 开头的名称，include_ignored=true 包含 .gitignore、.ignore、.rgignore 匹配项。两者可同时开启。
+path 可直接指定被跳过的文件或目录，目录内部仍按上述规则过滤。仅当 path 在 .git 内时才搜索其中内容。
+truncated=true 时将 next_offset 传给 offset 继续。content_truncated=true 时用 read_file 查看该行。搜索失败不能视为无匹配。
 """.strip()
 
 READ_FILE_DESCRIPTION = """
@@ -57,21 +55,17 @@ GREP_SHUTDOWN_TIMEOUT_SECONDS = 5
 
 
 class GlobInput(BaseModel):
-    pattern: str = Field(description="glob 模式；不含 / 时递归匹配文件名，含 / 时匹配相对搜索起点的路径，例如 *.py、tools/*.py")
-    path: str = Field(default=".", description="搜索起点")
-    kind: Literal["file", "dir", "any"] = Field(default="any", description="结果类型：file 仅文件、dir 仅目录、any 两者都要")
-    max_depth: int | None = Field(default=None, ge=1, description="相对搜索起点的深度限制；默认不限制，1 表示只看当前层")
-    include_hidden: bool = Field(
-        default=False,
-        description="为 true 时包含隐藏文件/目录（名称以 . 开头）；默认跳过。.git 仍会跳过，除非 path 已在 .git 内",
+    pattern: str = Field(
+        description="不含 / 时匹配名称（如 *.py），含 / 时匹配相对 path 的完整路径（如 src/**/*.py）。** 匹配零层或多层目录"
     )
-    include_ignored: bool = Field(
-        default=False,
-        description="为 true 时包含 gitignore / .ignore / .fdignore 匹配项；默认跳过。把 path 指到被忽略目录也会进入",
-    )
-    offset: int = Field(default=0, ge=0, description="跳过的匹配结果数量，从 0 开始")
-    max_results: int = Field(default=10, ge=1, le=100, description="最多返回的结果数量，范围 1 到 100")
-    timeout_seconds: int = Field(default=30, ge=1, description="本次路径搜索执行的最长秒数")
+    path: str = Field(default=".", description="搜索起始目录")
+    kind: Literal["file", "dir", "any"] = "any"
+    max_depth: int | None = Field(default=None, ge=1, description="目录深度，1 仅当前层，默认不限")
+    include_hidden: bool = False
+    include_ignored: bool = False
+    offset: int = Field(default=0, ge=0, description="跳过的匹配项数")
+    max_results: int = Field(default=10, ge=1, le=100)
+    timeout_seconds: int = Field(default=30, ge=1)
 
 
 class ReadFileInput(BaseModel):
@@ -81,19 +75,13 @@ class ReadFileInput(BaseModel):
 
 
 class GrepInput(BaseModel):
-    query: str = Field(description="正则表达式；字面匹配需转义正则元字符")
-    path: str = Field(default=".", description="搜索路径")
-    include_hidden: bool = Field(
-        default=False,
-        description="为 true 时搜索隐藏文件/目录（名称以 . 开头）；默认跳过。.git 仍会跳过，除非 path 已在 .git 内",
-    )
-    include_ignored: bool = Field(
-        default=False,
-        description="为 true 时搜索 gitignore / .ignore / .rgignore 匹配项；默认跳过。把 path 指到被忽略文件或目录也会搜索",
-    )
-    offset: int = Field(default=0, ge=0, description="跳过的匹配行数量，从 0 开始")
-    max_results: int = Field(default=10, ge=1, le=100, description="最多返回的匹配数量，范围 1 到 100")
-    timeout_seconds: int = Field(default=30, ge=1, description="本次内容搜索执行的最长秒数")
+    query: str = Field(description="正则表达式，按字面搜索时需转义正则元字符")
+    path: str = Field(default=".", description="要搜索的文件或目录")
+    include_hidden: bool = False
+    include_ignored: bool = False
+    offset: int = Field(default=0, ge=0, description="跳过的匹配行数")
+    max_results: int = Field(default=10, ge=1, le=100)
+    timeout_seconds: int = Field(default=30, ge=1)
 
 
 def _require_existing(
