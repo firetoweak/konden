@@ -2,9 +2,11 @@
 
 ## 维护基线
 
-源码同步提交：`e3d65dfd6e6babaec3c7b6740a2772c68e135e9d`。首次维护起点：`a27fd67d2cc0faa70a8a9beb1c05c5be90ac56ed`。2026-11-29 按[项目验证技能](../../.claude/skills/verify-konden-formal/SKILL.md)复核，结论为 `in sync`（本模型声明范围）。已读后续覆盖源码提交 `3fae2f87`：删除终端专属资源／提示词接口，没有改变连接建立、接纳、失效或错误归还。
+源码同步提交：`60fd0ceab1085f4f6d849db0469a910dee5941cd`。2026-12-13 复核为 `in sync`。从 `e3d65dfd` 核对至本次基线，已读相关提交 `148cf858`、`f7663c3b`。
 
-原模型及 `$statechart` 均通过，去重 1,000 状态，超出完整图预算；指定模型变异命中 `FailuresBothReported`，最短为建立连接、启动失败、清理再次失败三步。隔离源码去掉清理错误的归还后，既有回归明确因缺少 `close TLS` 失败；恢复后 44 项实现回归通过。未把模型变异当作实现证明。原始记录在任务 `.tools/formal-source-sync/09/`。
+`client_manager.py` 和 `composition.py` 无差异。OfficeCLI 指南与只读登记说明改变，未新增 owner、发布或清理入口。计时和服务端副作用仍在模型外。
+
+统一 TLC 和 `$statechart` 通过，1,000 个去重状态。吞掉清理错误触发 `FailuresBothReported`。隔离源码只归还启动错误，生命周期回归发现缺少 `close TLS`。还原后同一回归通过。
 
 ## 实现与范围
 

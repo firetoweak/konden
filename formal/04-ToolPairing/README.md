@@ -2,9 +2,11 @@
 
 ## 维护基线
 
-源码同步提交：`34981acdeb69db2483ffb0f332ef114f318b7813`。首次维护起点：`2727da792ccc38c72929dfff272528ec686bd7b7`。2026-11-29 按[项目验证技能](../../.claude/skills/verify-konden-formal/SKILL.md)复核，结论为 `in sync`。已读 `dcd8ebe0`、`dc7bdd65`、`930f8c0f`、`5cbfef9f`：澄清、被拒模型响应和控制事实的呈现改变，通用授权路径删除，但已提交调用的分组收口、最后相关结果续步和按身份配对未变。模型与配置未改。
+源码同步提交：`60fd0ceab1085f4f6d849db0469a910dee5941cd`。2026-12-13 复核为 `updated`。从 `34981acd` 核对至本次基线，已读相关提交 `d1b323c3`、`e3e7a3d1`、`6161751a`、`f7663c3b`、`b26ddb98`、`d3a04178`、`6119cb10`、`a89a1ac2`、`61566d4c`。
 
-原始与恢复后的统一 TLC、`$statechart` 均通过，1,809 个去重状态。模型提前续步变异命中 `OneFollowUpPerGroup`。源码提前续步变异在旧回归中仍绿：其检查时刻未等第一条结果落账；改用真实 SQLite 的最小复现，在第一条 Outcome 已提交、兄弟命令仍运行时，捕获了错误的 `RUNNABLE`。源码错配调用身份变异另被现有上下文回归捕获。恢复后语义与上下文两个文件共 37 项、6 个子测试及 SQLite 复现通过。原始记录在任务 `.tools/formal-source-sync/04/`，没有把旧测试的绿当作有效负对照。
+`a89a1ac2` 删除 `deliver` 及其隐藏分支。修正 `Calls` 的可见调用映射。事件、职责和子任务事实影响消息呈现，已提交命令的分组、配对和最后相关终局续步未变。模型与配置沿用。
+
+统一 TLC 和 `$statechart` 通过，1,809 个去重状态。提前续步触发 `OneFollowUpPerGroup`。源码跳过收齐判断时，内存调度用例仍通过。SQLite 复现在首条结果落账、另一命令仍运行时观察到 `RUNNABLE` 和 1 个触发，正常为 `WAITING` 和 0 个触发。另改错 `tool_call_id`，上下文回归捕获错配。还原后同一回归通过。
 
 ## 实现与范围
 
@@ -12,7 +14,7 @@
 
 一个 Step 有三个调用，其中两个要求继续判断，一个只留结果。允许任意结果顺序，每个调用最多展示一次部分输出，终局可为成功、已知失败或收口后的未知。检查对象是由本组工具结果独自触发的决策。人的插话和领域恢复后补交的真实结果另有续步规则。
 
-`Relevant` 取已提交 Command 的 `decision_on_outcome`，不取原工具绑定默认值；`ends_step` 对整批的影响在提交前已经冻结。`Receive` 对应 `_apply_outcome`／`_apply_orphaned` 后的 `_requires_decision` 与 `_parallel_decision_group_closed`，后者再核对后续事实，只有最后相关终局取得续步权。`ProtocolPairs` 对应 `_project_step` 按 Step 一次构造可见调用及每个同身份结果，占位 `NOT_STARTED`／`NO_RESULT_YET` 的 `ok` 为 null；部分输出不等于终局。隐藏投递通道不算模型的可见 Calls，外部事实唤醒和实际模型接口接受情况不从本检查外推。
+`Relevant` 取已提交 Command 的 `decision_on_outcome`，不取原工具绑定默认值；`ends_step` 对整批的影响在提交前已经冻结。`Receive` 对应 `_apply_outcome`／`_apply_orphaned` 后的 `_requires_decision` 与 `_parallel_decision_group_closed`，后者再核对后续事实，只有最后相关终局取得续步权。`ProtocolPairs` 对应 `_project_step` 按 Step 一次构造可见调用及每个同身份结果，占位 `NOT_STARTED`／`NO_RESULT_YET` 的 `ok` 为 null；部分输出不等于终局。`_shown_tool` 现在接受所有 `InvokeTool`，外部事实唤醒和实际模型接口接受情况不从本检查外推。
 
 ## 检查的性质
 

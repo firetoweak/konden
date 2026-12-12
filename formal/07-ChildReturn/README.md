@@ -1,8 +1,14 @@
 # 父子委派、回传与回收
 
-## 当前契约与源码对应
+## 维护基线
 
-源码同步提交：`555caaeb2a83a3542e400203284797338e5588cc`。本次复核结论为 `updated`。外派直接使用所选目录，子任务结束不管理 Git 工作树。删除 `ReleaseWorktree`、`BlockFinish`、`RepairWork` 与 `BlockedWorkIsPreserved`；文件保留由真实目录回归保护。
+源码同步提交：`60fd0ceab1085f4f6d849db0469a910dee5941cd`。2026-12-13 复核为 `in sync`。从 `555caaeb` 核对至本次基线，已读相关提交 `6d29f6e2`、`60306c9a`、`c0e416ca`、`60fd0cea`。
+
+外部执行计入子任务的活跃状态，旧工作树阻塞分支移除。`project_pending` 仍由父自己的委派推导。`_reclaim_child` 仍在停止会话命令、等待 Worker 离场、停止外部轮次之后才调用 `persist_return`。休息补交未改变不确定外部操作的未知语义。
+
+统一 TLC 和 `$statechart` 通过，285 个去重状态。下表四种模型负对照均命中指定性质。隔离源码跳过外部停止，真实 ACP 夹具在回传后写出 `late-write`。还原后同一回归通过。
+
+## 当前契约与源码对应
 
 `Delegate` 表示父 Step 已提交带稳定身份的委派命令。`CreateChild` 与 `Start` 对应 [SessionStore.create](../../konden/assistant/host/session_store.py) 和 Worker 启动。委派确认持久创建，不确认语义完成。
 
@@ -29,7 +35,7 @@
 
 多轮指令、人的窗口消息、真实进程终止、文件权限、Git 成果验收与磁盘格式升级均不由模型证明。未知中断的资源清理不属于成功回收性质。外部 ACP 的独立任务与权限协议另由实现回归保护。
 
-## 本轮验证（2026-12-11）
+## 既有回归与指定变异（2026-12-11）
 
 统一入口 `python scripts/ci.py formal --model 7` 与还原后的同一命令均通过。Temurin 21.0.13.1+2，固定 tla2tools 1.7.4，单 TLC worker；生成 780 个状态，去重 285 个，八项性质通过。
 

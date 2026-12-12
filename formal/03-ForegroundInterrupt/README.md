@@ -2,7 +2,11 @@
 
 ## 维护基线
 
-源码同步提交：`d64d2849bb1827d39103562ec2339b8f35effb5c`。首次维护起点：`2727da792ccc38c72929dfff272528ec686bd7b7`。2026-11-29 按[项目验证技能](../../.claude/skills/verify-konden-formal/SKILL.md)复核，结论为 **`updated`**。修复 [#323](https://github.com/firetoweak/konden/issues/323) 后，模型描述实际启动屏障，全部原性质通过；命令范围、配置和公平性假设保持不变。
+源码同步提交：`60fd0ceab1085f4f6d849db0469a910dee5941cd`。2026-12-13 复核为 `in sync`。从 `d64d2849` 核对至本次基线，已读相关提交 `d1b323c3`、`28acb485`、`e3e7a3d1`、`6161751a`、`f7663c3b`、`b26ddb98`、`d3a04178`、`a89a1ac2`、`61566d4c`、`6d29f6e2`、`c0e416ca`、`60fd0cea`。
+
+创建进程改经 [start_owned_process](../../konden/execution/owned_process.py)，仍在 `CommandManager.execute` 与暂停共用的锁内完成。按需加载未改变前台暂停、关闭、禁启和停止顺序。进程树归属未建模。
+
+统一 TLC 和 `$statechart` 通过，486 个去重状态。绕过暂停或停止确认分别触发 `NoLateStart`、`InterruptOrdering`。删除 `resume_launches` 对旧身份的禁启，工作区查询受阻的进程回归观察到关闭后的 PID。还原后同一回归通过。
 
 此前在 `34981acdeb69db2483ffb0f332ef114f318b7813` 发现：Runtime 关闭续步不等于 Host 禁止启动，排队命令仍可在停止 IPC 到达前获得 PID。旧模型的 `~closed` 启动条件遗漏了这一交错。Host／Port 路径由 `0ccef5d8f215ed1ec1e43f8ebfa0672039f42dcd` 引入，更早的本地路径 `6562440cf82f057c717b3576514cd0e4d4a74893` 也先启动再观察中断；不是最近呈现改动造成的回归。原审计证据保留在任务 `.tools/formal-source-sync/03/`。
 
@@ -22,7 +26,7 @@
 
 ## 实测与变异复核
 
-统一命令 `python scripts/ci.py formal --model 3` 通过：719 个生成状态、486 个去重状态。`$statechart` 确认全部五项性质，生成 5 个图状态、6 条箭头；同一图状态内的 382 个转换被合并，包含关闭前的启动、自然结束及部分终局登记，不表示这些动作消失。
+统一命令 `python scripts/ci.py formal --model 3` 通过：719 个生成状态、486 个去重状态。`$statechart` 确认全部五项性质，本次生成 5 个图状态、4 条箭头；同一图状态内的 476 个转换被合并，包含关闭前的启动、自然结束及部分终局登记，不表示这些动作消失。
 
 在独立副本删除 `Launch` 的 `~sealed` 条件，`NoLateStart` 给出暂停、关闭、旧命令启动的 3 步反例。指定变异把 `RecordInterrupted` 的停止确认换成仅检查关闭，`InterruptOrdering` 同样在 3 步后失败。两次均运行相同统一入口并取得 `$statechart` 最短路径，恢复原模型后通过。
 

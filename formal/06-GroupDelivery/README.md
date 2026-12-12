@@ -2,15 +2,15 @@
 
 ## 维护基线
 
-源码同步提交：`d64d2849bb1827d39103562ec2339b8f35effb5c`。首次维护起点：`7d03e3aeaa92e51d3c7500582ec78bea15e8965e`。2026-11-29 按[项目验证技能](../../.claude/skills/verify-konden-formal/SKILL.md)复核，结论为 **`updated`**。修复 [#322](https://github.com/firetoweak/konden/issues/322) 后，模型保留缓存准入和传输失败窗口，新增失效与重建步骤，全部原性质通过；配置、额度、崩溃次数及公平性假设均未削弱。
+源码同步提交：`60fd0ceab1085f4f6d849db0469a910dee5941cd`。2026-12-13 复核为 `in sync`。从 `d59ab058` 核对至本次基线，已读相关提交 `f7663c3b`、`938a024a`、`a89a1ac2`。
+
+采用上次较新的子任务复核记录。`AgentMessages` 改从 `subtasks` 导入结束投影。删除用户消息主动额度不涉及群发言的 `MAX_MESSAGES_PER_ORIGIN`。群记录、去重、异常后索引失效与重建顺序未变。
+
+统一 TLC 和 `$statechart` 通过，106,194 个去重状态。缓存不失效、重复发送、从成员副本恢复分别触发 `BudgetNeverExceeded`、`IdempotentSend`、`RecoveryFromGroupLog`。跳过源码中的缓存失效，当额度设为 2 时，投递失败和确认丢失两种场景都错误接纳了第三个身份。还原后同一回归通过。
 
 此前在 `34981acdeb69db2483ffb0f332ef114f318b7813` 复现默认额度 20 仍接纳 21 条，源于 `ccc2dd12cc3f2e5935900f7e91714785274d67cc` 引入内存索引后，成员投递失败没有使源头缓存失效。旧模型直接用权威日志计数准入，遗漏该窗口；按源码拆分后，原 `BudgetNeverExceeded` 给出 17 步反例。区间内 `dc7bdd65` 只改同事状态呈现，不是该缺陷的引入点。原审计与复现保留在任务 `.tools/formal-source-sync/06/`。
 
 ## 实现与范围
-
-本轮源码同步提交：`d59ab05889a1f75cc61d2bf1aec261a9bfa373d8`。
-
-2026-12-02 子任务 PoC 复核：发送者沿实际工作线保留操作身份，群成员仍按 Bot 识别；群事实、回应消费、额度及恢复协议未改，模型结论为 `in sync`。统一入口与 `$statechart` 再次通过全部五项性质，仍为 106,194 个去重状态。缓存不失效、重复发送、从成员副本恢复三项负对照分别在 17、10、3 步触发对应性质；负对照中未检查项保留原报告。隔离源码移除失败后的缓存失效，真实 Host/SQLite 回归错误接纳超额消息；恢复后通过。记录在 `.tools/verification/subtask-handoff/`，不据此声称真实 GitHub 事件链路已经跑通。
 
 `Send` 对应 [AgentGroups.send](../../konden/assistant/host/agent_groups.py) 的 `group.drive` 落账，原子接纳 outbox 发言、消费的回应关系、讨论深度和下一批收件人；成员副本和回应请求可晚到。`CompleteSend` 对应 [AgentMessages.send_group](../../konden/assistant/host/agent_messages.py) 正常返回后按稳定身份记入源头索引。`DeliveryFailure` 对应成员投递异常：已接纳事实不回滚，缓存失效且原始异常继续上抛。
 
