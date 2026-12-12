@@ -16,13 +16,15 @@
 
 2026-12-10 事件入口增量：两次隔离验收分别覆盖了真实邮箱和真实 GitHub。已通过场景、证据及本次未实跑路径见 [external-events](external-events.md#gotchas)。下表 2026-12-08 的本地 Git 记录属于已删除入口。
 
+2026-12-12 维护基线为 `origin/main@60fd0cea`。28 个功能文件逐份核对源码，在同一隔离 Windows Web、Chrome 和真实 DeepSeek Flash 下各走过至少一条路径，含同目录重启。实测了子任务直接输入、计划与窄屏切换、登记 CLI 的子任务调用、私信拒绝和 GitHub 订阅启停。邮箱缺少 Agently CLI 和登录，GitHub 新事件投递、外部 Agent 实际派单与无人查看的长时间条件未复验。外部 Agent 仅验证只读配置与 Codex 空会话。附件长路径对照见 [reply-delivery](reply-delivery.md#gotchas)。证据留在任务工作树的 `.tools/maintain-verification/20261212/konden-verify-evidence/20261212234803/<功能 id>/`。
+
 ## 需求与验收怎么对齐
 
 每个功能文件开头的**需求依据**链接到应满足的现行规则，`Driving it with ...` 把规则落实为用户操作、可观察结果与不变量。产品目标先看[产品定位](../../../../docs/产品定位.md)，跨层边界先看[运行语义规约](../../../../docs/架构/运行语义规约.md)；项目约束及登记例外对照 [AGENTS.md](../../../../AGENTS.md) 与[异常边界登记](../../../../tests/architecture/test_exception_boundaries.py)；实现入口再用代码和测试核对。历史与后续方向不作为当前验收要求。
 
 发现差异时：遗漏的需求补判据；与明确需求不符的实际行为记**产品缺口**并保留正确预期；现行依据互相冲突时记**依据冲突**，不凭当前实现替需求作决定。每个功能实跑一条只说明功能可达，不等于其全部需求通过。记录须区分需求已映射、实际通过、失败、受阻和未验证，附实际提交号、场景与证据。
 
-外部执行的验收见 [external-execution](external-execution.md#核对)：Bot 派单、人的轻干预、权限决定与成果核对。单独的协议原型或 CI 通过不能代替真实 Bot、外部 Agent 和页面的闭环。
+外部执行的验收见 [external-execution](external-execution.md#driving-it-with-the-browser)：Bot 派单、人的轻干预、权限决定与成果核对。单独的协议原型或 CI 通过不能代替真实 Bot、外部 Agent 和页面的闭环。
 
 ### 当前差异的处理
 
@@ -104,7 +106,7 @@ Bot 可不挂项目独立使用，外派按 cwd 选择目录，省略时沿用�
 | execution-trace | [execution-trace.md](./execution-trace.md) | Bot 执行轨迹、模型输入、工具结果和子轨迹 | 打开真实模型记录，输出 JSON、工具记录及缓存统计可读。纠正分支、日期筛选和 Compact 未重验。 | 打开真实命令的参数和结果，与已提交工具结果一致。纠正、Compact、日期和子轨迹未重验。 |
 | run-control | [run-control.md](./run-control.md) | 运行中继续发送、停止、失败再试与后台命令停止 | 失败消息提供重试／放回／删除，刷新保留已上传附件；父停止结束两子协作。前台长命令与独立后台组合未重验。 | 模型运行中页面停止后恢复等人状态，原输入保留。未证明命令已开始，不计命令副作用取消通过。 |
 | subtasks | [subtasks.md](./subtasks.md) | 委派、追加指令、查看过程、共享文件与回收 | 打开真实子过程，普通回复后等待，父停止后协作结束且共享文件保留。追加指令与附件隔离未重验。 | 自然派出、过程页、finish_subtask、交回结果和已结束状态通过。工作树阻挡与人的审批未重验。 |
-| work-plan | [work-plan.md](./work-plan.md) | 计划创建、状态标记、回收与完成归档 | 两步计划实际更新并完成，已完成计划可展开。清除、目标变化、压缩与子计划未重验。 | 真实两步计划创建、更新、完成归档与展开通过。清除和压缩未重验。 |
+| work-plan | [work-plan.md](./work-plan.md) | 子任务页头的计划创建、更新、清除与完成 | 两步计划实际更新并完成，已完成计划可展开。清除、目标变化、压缩与子计划未重验。 | 真实两步计划创建、更新、完成归档与展开通过。清除和压缩未重验。 |
 | work-plan-and-usage | [work-plan-and-usage.md](./work-plan-and-usage.md) | 消息时间、`上下文用量` 和 compact | 上下文环与 GET 对照；新勾选模型阈值 500000，撤销未保存草稿。真实 compact 与交接未重验。 | 真实输入用量、提交时间与 GET 对照通过。真实 Compact、检索分页未重验。 |
 | model-settings | [model-settings.md](./model-settings.md) | `设置 → 模型配置`、连接测试、保存及会话选择 | 目录有效低档真实测试通过；草稿勾选／撤销与保存分开。预置失效 none 被校验拒绝；其他供应商和在途切换未重验。 | ChatGPT 重新授权后目录可读，低档真实测试通过并保存。搜索、生图与其他供应商未重验。 |
 | scheduling | [scheduling.md](./scheduling.md) | `schedule_once` / `cancel_schedule` 定时唤醒 | 真实安排 20 秒提醒，无新输入收到显式 AUDIT_SCHEDULE_FIRED。取消与跨到期恢复未重验。 | 真实20秒一次性提醒，无新用户输入后显式 SCHEDULE_OK 通过。取消和跨到期重启未重验。 |
@@ -139,17 +141,22 @@ Bot 可不挂项目独立使用，外派按 cwd 选择目录，省略时沿用�
 |---|---|
 | `GET /api/events` | realtime-events、reply-delivery（思考、显式私信及文件的实时展示） |
 | `GET /api/capabilities`、`PUT /api/capabilities/{kind}/{id}/enabled`（kind 为 skills 或 mcp）、`POST /api/capabilities/mcp/{id}/test` | extensions |
-| `GET/PUT /api/model-settings`、`POST /api/model-settings/test` | model-settings |
+| `GET/PUT /api/model-settings`、`POST /api/model-settings/test`、`GET /api/model-settings/catalog/{provider}` | model-settings |
+| `GET/PUT /api/model-settings/search`、`POST .../search/test`、`GET/PUT /api/model-settings/images`、`GET .../images/catalog` | model-settings |
+| `POST /api/model-settings/chatgpt/authorization`、`GET .../authorization/{id}`、`GET .../authorization/{id}/open`、`GET /auth/callback` | model-settings |
 | `GET/PUT /api/shared-memory` | colleague-tools |
 | `GET/PUT /api/sessions/{id}/model` | model-settings |
 | `GET /api/agents`、`POST /api/agents`、`DELETE /api/agents/{id}` | session-sidebar、colleague-tools |
 | `POST /api/agents/{id}/projects`、`POST /api/agents/{id}/projects/{name}/unlink` | workspace-management |
 | `GET /api/sessions/{id}` | web-session-chat、reply-delivery（显式私信、澄清与附件） |
 | `GET /api/sessions/{id}/commands`、`POST /api/sessions/{id}/commands/{command_id}/stop` | tool-coding-round |
-| `GET /api/sessions/{id}/routines`、`PUT /api/sessions/{id}/routines/{routine_id}/state` | routines |
+| `GET /api/sessions/{id}/routines`、`GET .../routines/{routine_id}/fires`、`PUT .../routines/{routine_id}/state` | routines |
+| `GET/POST /api/sessions/{id}/events`、`POST .../events/{subscription_id}/state` | external-events |
+| `GET /api/sessions/{id}/trace`、`GET .../trace/detail` | execution-trace |
+| `GET /api/avatars`、`PUT /api/agents/{id}/avatar`、`POST /api/agents/{id}/avatar/image`、`GET /api/avatars/images/{attachment_id}` | session-sidebar |
 | `PUT /api/agents/{id}/name` | session-sidebar |
 | `GET/PUT /api/agents/{id}/memory` | colleague-tools |
-| `GET /api/inbox` | inbox |
+| `GET /api/inbox`、`POST /api/inbox/absence` | inbox |
 | `GET/PUT /api/agents/{id}/proactive` | proactive-records |
 | `GET/POST /api/groups`、`GET/DELETE /api/groups/{group_id}`、`POST /api/groups/{group_id}/messages`、`PUT /api/groups/{group_id}/favorite` | group-chat |
 | `GET/PUT /api/external-agents`、`POST /api/external-agents/check`、`POST /api/sessions/{id}/external-tasks/{task}/instruct`、`POST .../external-tasks/{task}/stop`、`POST .../external-requests/{request}/decide` | external-execution |
@@ -160,33 +167,36 @@ Bot 可不挂项目独立使用，外派按 cwd 选择目录，省略时沿用�
 | `PUT /api/sessions/{id}/clarifications/{question_id}/answer` | web-session-chat |
 | `POST .../control` | extensions、inbox |
 | `POST .../cancel`、`POST .../retry` | run-control、crash-recovery（故障后重试） |
-| `GET .../subtasks`、`GET .../subtasks/{command_id}` | subtasks、subtasks-parallel |
+| `GET .../subtasks`、`GET .../subtasks/{command_id}`、`POST .../subtasks/{command_id}/inputs` | subtasks、subtasks-parallel |
+| `POST .../subtasks/{command_id}/external-tasks/{task_id}/instruct`、`POST .../subtasks/{command_id}/external-tasks/{task_id}/stop`、`POST .../subtasks/{command_id}/external-requests/{request_id}/decide` | external-execution |
 | `/assets/*`、`/` 静态挂载与前端回落 | web-session-chat |
 
 ### 模型可调用的工具（Assistant 能力，经对话触发）
 
+核对执行轨迹时区分主线与子任务，按实际请求中的工具列表判断可用范围。下表中的 `builtin:*` 工具集未常驻时可通过 `load_toolset` 按需取得。团队协作和事件投递也会让对应工具自动可见。
+
 | 工具 | 来源 | 条目 |
 |---|---|---|
-| `read_file` `glob` `grep` `write_file` `apply_patch` `replace_all` `execute_command` | `konden/tools/builtin/` | tool-coding-round |
+| `read_file` 常驻，`glob` `grep` 属于 `builtin:search`（子任务常驻），`write_file` `apply_patch` `replace_all` 属于 `builtin:edit`，`execute_command` 属于 `builtin:commands` | `konden/tools/builtin/` | tool-coding-round |
 | `start_subtask` `instruct_subtask` `list_subtasks` `stop_subtask` `finish_subtask` | `konden/assistant/subtasks.py` | subtasks、subtasks-parallel |
 | `read_image` | `konden/assistant/attachments.py` | composer-attachments |
-| `update_plan` | `konden/assistant/work_plan.py` | work-plan |
+| `update_plan`（仅子任务） | `konden/assistant/work_plan.py` | work-plan |
 | `find_history`（`model_usage` 不是工具，是用量元数据键，模型调不到） | `konden/assistant/compact/core.py` | work-plan-and-usage |
-| `read_command` `stop_command` `list_commands`（后台命令，Linux/Windows/macOS） | `konden/tools/builtin/background_commands.py` | tool-coding-round |
-| `schedule_once` `cancel_schedule` | `konden/automation/tool.py` | scheduling |
-| `save_routine` `set_routine_state` `list_routines` | `konden/automation/routine_tool.py` | routines |
-| `list_colleagues` | `konden/assistant/agent_messages.py` | colleague-tools |
-| `read_shared_memory` `update_shared_memory`、`read_personal_memory` `update_personal_memory` | `konden/assistant/memory.py` | colleague-tools |
+| `read_command` `stop_command` `list_commands`（后台命令，Linux/Windows/macOS，`builtin:commands`） | `konden/tools/builtin/background_commands.py` | tool-coding-round |
+| `schedule_once` `cancel_schedule`（`builtin:reminders`） | `konden/automation/tool.py` | scheduling |
+| `save_routine` `set_routine_state` `list_routines`（主线，`builtin:routines`） | `konden/automation/routine_tool.py` | routines |
+| `list_colleagues`（`builtin:team`） | `konden/assistant/agent_messages.py` | colleague-tools |
+| `read_shared_memory` `update_shared_memory`、`read_personal_memory` `update_personal_memory`（`builtin:memory`） | `konden/assistant/memory.py` | colleague-tools |
 | `send_colleague_message`（按需加载 `builtin:team`） | `konden/assistant/agent_messages.py` | private-messages |
 | `ask_user` | `konden/assistant/clarification.py` | web-session-chat |
 | `delegate_external`、`instruct_external`、`stop_external`、`decide_external_request` | `konden/assistant/external_execution.py`、`konden/assistant/host/external_execution.py` | external-execution |
-| `create_group`、`send_group_message` | `konden/assistant/agent_messages.py` | group-chat |
-| `link_project` `unlink_project` | `konden/assistant/agent_tools.py` | workspace-management |
-| `land_branch` `sync_branch` | `konden/assistant/agent_tools.py` | land-and-sync |
+| `create_group`、`send_group_message`（`builtin:team`） | `konden/assistant/agent_messages.py` | group-chat |
+| `link_project` `unlink_project`（主线，`builtin:projects`） | `konden/assistant/agent_tools.py` | workspace-management |
+| `land_branch` `sync_branch`（主线，`builtin:projects`） | `konden/assistant/agent_tools.py` | land-and-sync |
 | `send_message` 发给 `user`、`send_file`、`rest` | `konden/assistant/agent_messages.py`、`konden/assistant/rest.py` | reply-delivery |
 | `load_management_tools` `load_toolset` `list_mcp_servers` `test_mcp_server` `propose_mcp_*` `load_skill` `read_skill_resource` `list_installed_skills` `test_installed_skill` `propose_skill_*` `load_cli` `list_installed_clis` `inspect_cli` `test_cli` `propose_cli_*` | `konden/mcp/`、`konden/skills/`、`konden/cli/`、`konden/assistant/management.py` | extensions |
-| `subscribe_events` `list_subscriptions` `unsubscribe_events` | `konden/events/tool.py` | external-events |
-| `read_proactive_records` `update_proactive_record`（按需加载 `builtin:proactive`） | `konden/assistant/proactive_tools.py` | proactive-records |
+| `subscribe_events` `list_subscriptions` `unsubscribe_events`（`builtin:events`） | `konden/events/tool.py` | external-events |
+| `read_proactive_records` `update_proactive_record`（主线常驻，子任务按需加载 `builtin:proactive`） | `konden/assistant/proactive_tools.py` | proactive-records |
 | `read_content` | `konden/assistant/content.py` | tool-coding-round（读取或检索工具结果/历史返回的真实引用） |
 
 ### 命令行与脚本

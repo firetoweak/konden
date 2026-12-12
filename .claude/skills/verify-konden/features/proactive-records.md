@@ -1,6 +1,6 @@
 # 职责与议程
 
-人在 Bot 资料中查看和纠正职责与议程。Bot 也可按需加载 `builtin:proactive`，读取或更新这两份记录。入口与状态来自 `ProactivePanel.tsx`、`konden/assistant/proactive_tools.py`、`proactive_records.py` 和 `konden/channels/web/channel.py`。
+人在 Bot 资料中查看和纠正职责与议程。主线可直接读取和更新这两份记录，子任务按需加载 `builtin:proactive` 后操作同一份记录。入口与状态来自 `ProactivePanel.tsx`、`konden/assistant/proactive_tools.py`、`proactive_records.py` 和 `konden/channels/web/channel.py`。
 
 需求依据：[记忆的适用范围](../../../../docs/架构/上下文/记忆.md#适用范围与维护)、[运行语义规约](../../../../docs/架构/运行语义规约.md#五条约束)。职责认知不扩大授权；保存成功不等于模型已经读取或采用纠正。
 

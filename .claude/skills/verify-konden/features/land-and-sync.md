@@ -46,7 +46,7 @@ Bot 的项目工作树位于其个人目录的 `projects/<挂载项目名>`；�
   - (d) 冲突还在时再 `sync_branch` → `SYNC_MERGE_IN_PROGRESS`，`还有一次合并没有完成。`。在 `Lin` 的工作树 `git merge --abort` 后，工作树离开合并状态，集成分支不受影响。
 - **挡住**：在 `integration` 工作树里改掉即将被落地覆盖的已跟踪文件且不提交，请 `Ada` 落地。
   - (a) 结果 `LAND_BLOCKED`，`data.files` 列出这些文件，集成 HEAD 不变，挡住的文件还在。
-  - (b) 工具卡徽标 `完成`（这是 `ok: false` 的已知结果）。
+  - (b) 展开执行过程，`land_branch` 行显示 `失败`，核对拒绝原因。
   - (c) Agent 工作树里的提交都还在。不要让 Agent 去清理集成工作树。
   - (d) 在 `Lin` 的工作树留一个会被同步覆盖的未提交文件，再 `sync_branch` → `SYNC_BLOCKED`，错误含 `会被同步覆盖，同步没有执行`，`Lin` 的 HEAD 不变，该文件还在。
 

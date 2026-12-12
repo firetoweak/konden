@@ -14,7 +14,7 @@
 
 ## How to get to it (user POV)
 
-- 发 `请先用 update_plan 列三步计划，然后逐步完成，每步只回复一句话。`
+- 发 `请委派一个子任务，让它用 update_plan 列三步计划，再逐步完成并交回结果。`
 - compact：在 `模型配置 → 已选模型` 打开 `<供应商> <模型> 更多设置`，改 `上下文整理阈值`（最小 1，新勾选模型默认 500000）。
 
 ## Driving it with the browser

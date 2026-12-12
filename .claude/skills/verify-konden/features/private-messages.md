@@ -19,7 +19,7 @@ Agent 按需加载 `builtin:team` 后，用 `send_colleague_message` 按全局�
 
 ## Driving it with the browser
 
-需要 `live_model_ready`。`code` 在发送方 journal 的命令结果里。已知失败（`ok: false`）的工具卡徽标仍是 `完成`，不要按 `失败` 去找。
+需要 `live_model_ready`。`code` 在发送方 journal 的命令结果里。已知失败（`ok: false`）在执行过程中显示 `失败`。
 
 - **送达**：请 `Ada` `send_colleague_message`，`recipient` 为 `Lin`，正文为一句确定的话，不带 `reply_to`。
   - (a) 结果 `code` 为 `DELIVERED`，`data.notice` 为 `已送达；不等待对方回复。`。`Lin` 的 journal 有 `bot.private_message`，`text` 是这句，`requests_decision` 为 true。双方的 `GET /api/sessions/<id>` 私信条目有相同的 `message_id` 和 `text`，方向分别为 `sent` 与 `received`。`Lin` 随后出现处理步骤；只有实际发给 user 的私信才显示为给人的回复。
@@ -31,7 +31,7 @@ Agent 按需加载 `builtin:team` 后，用 `send_colleague_message` 按全局�
   - (b) `GET /api/inbox` 不产生会话停止通知；原有当前轮取消事实保留。
 - **拒绝**：分别请 `Ada` 发给自己、发给名册不存在的名字，以及用一个不属于这两人的 `reply_to`。关联不同代码项目的 Bot 可以正常互发私信。
   - (a) 三次结果依次为 `SELF_MESSAGE` / `RECIPIENT_NOT_FOUND` / `INVALID_REPLY`，错误依次为 `不能给自己发私信。`、`没有这位同事，请用 list_colleagues 查看当前名字。`、`引用的消息必须是你与这位同事之间的私信。`。收件人 journal 不新增 `bot.private_message`。
-  - (b) 工具卡仍是 `send_colleague_message`，徽标 `完成`；不会为被拒绝的发送新增发出箭头标识。
+  - (b) 工具卡仍是 `send_colleague_message`，徽标 `失败`；不会为被拒绝的发送新增发出箭头标识。
   - (c) 已有私信不变。
   - (d) 空白 `recipient` 或 `text` → `INVALID_ARGUMENT`，同样不投递。
 - **上限**：沿 `reply_to` 把同一条交流回复到第 11 跳（第 1 条不算跳），或让同一条人的消息驱动超过 20 条 Agent 消息（私信与群发言合计数）。
