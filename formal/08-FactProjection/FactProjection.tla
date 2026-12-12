@@ -24,7 +24,7 @@ Response == [rev |-> Len(journal), data |-> state, child |-> child]
 Restored == IF cache # {} /\ (CHOOSE p \in cache : TRUE).rev = Len(journal)
             THEN (CHOOSE p \in cache : TRUE).data ELSE Replay(journal)
 
-Init == /\ child = "running"
+Init == /\ child = [rev |-> 0, status |-> "running"]
         /\ journal = <<>> /\ state = [count |-> 0, memory |-> "unseen"]
         /\ current = "v0" /\ writes = <<current>> /\ cache = {} /\ discarded = FALSE
         /\ snapshots = <<>> /\ delivered = {} /\ projection = Response /\ highest = 0
@@ -48,7 +48,7 @@ Rebuild ==
     /\ state' = Restored
     /\ UNCHANGED <<journal, cache, discarded, snapshots, delivered, projection, highest, current, writes, child>>
 FinishChild ==
-    /\ child = "running" /\ child' = "ended"
+    /\ child.status = "running" /\ child' = [rev |-> child.rev + 1, status |-> "ended"]
     /\ UNCHANGED <<journal, state, cache, discarded, snapshots, delivered, projection, highest, current, writes>>
 Capture ==
     /\ Len(snapshots) < MaxSnapshots /\ snapshots' = Append(snapshots, Response)
@@ -56,7 +56,9 @@ Capture ==
 Deliver(i) ==
     /\ i \notin delivered /\ delivered' = delivered \cup {i}
     /\ LET response == snapshots[i]
-       IN /\ projection' = IF response.rev >= projection.rev THEN response ELSE projection
+           parent == IF response.rev >= projection.rev THEN response ELSE projection
+           owner == IF response.child.rev >= projection.child.rev THEN response.child ELSE projection.child
+       IN /\ projection' = [parent EXCEPT !.child = owner]
           /\ highest' = IF response.rev > highest THEN response.rev ELSE highest
     /\ UNCHANGED <<journal, state, cache, discarded, snapshots, current, writes, child>>
 
@@ -68,8 +70,7 @@ ReplayDeterministic == state = Replay(journal)
 MonotonicProjection ==
     projection.rev = highest /\ projection.data = Replay(SubSeq(journal, 1, projection.rev))
 ChildCompletionStable ==
-    \A i \in delivered :
-        (snapshots[i].rev = projection.rev /\ snapshots[i].child = "ended") => projection.child = "ended"
+    \A i \in delivered : snapshots[i].child.status = "ended" => projection.child.status = "ended"
 NoReverseRecovery == current = writes[Len(writes)]
 CacheDiscardable == Restored = Replay(journal)
 AppendOnly == [][Len(journal') >= Len(journal) /\ SubSeq(journal', 1, Len(journal)) = journal]_vars

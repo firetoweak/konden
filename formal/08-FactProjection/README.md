@@ -2,25 +2,19 @@
 
 ## 维护基线
 
-源码同步提交：`60fd0ceab1085f4f6d849db0469a910dee5941cd`。2026-12-13 复核为 `updated` + `bug`。从 `a4b5bc07` 核对至本次基线，已读相关提交 `6161751a`、`f7663c3b`、`b26ddb98`、`d3a04178`、`6119cb10`、`a89a1ac2`、`61566d4c`、`6d29f6e2`。
+源码同步提交：`cee07089341e98d19d60123f1dddc47acf1344a7`。2026-12-13 复核为 `updated`。从 `a4b5bc07` 起核对了 `6161751a`、`f7663c3b`、`b26ddb98`、`d3a04178`、`6119cb10`、`a89a1ac2`、`61566d4c`、`6d29f6e2`，在 `fa66b32d` 捕获产品反例，随后核对了本次修复。
 
-`6161751a` 将子任务的外部执行汇入父会话，`6d29f6e2` 扩展父视图刷新。`revision` 仍取父日志末条 sequence。旧模型通过的 96,506 个状态假定同版本响应数据一致，遗漏了子日志独立变化的路径。
-
-更新后 `python scripts/ci.py formal --model 8` 和 `$statechart` 均报告 `ChildCompletionStable` 失败。首错后图工具复查其余五项触及 100,000 状态上限。用更新后的模型和 `60fd0cea` 的原配置单独复核这五项，373,600 个去重状态全部通过。完整配置保留失败。
-
-### 同版本响应的反例
-
-1. [主会话页面](../../web/src/features/conversation/Conversation.tsx)发起 GET 和选择会话请求。GET 先读到子任务一轮外部执行的 `running`，响应延迟。
-2. 子日志写入 `finished`，父日志未追加。选择请求从 [AssistantQueries._subtask_external_tasks](../../konden/assistant/conversations.py) 读到同一轮的 `ended`。
-3. 选择响应先经 `putConversation` 写入，随后旧 GET 到达。[getConversation.merge](../../web/src/api/kondenApi.ts) 接纳相同版本，已结束的轮次又显示为运行中，直到再次刷新。实际进程没有重启。
-
-SQLite 复现用 `AssistantQueries.conversation` 取得两份版本 4 的响应。将序列化结果交给隔离的 [Web 乱序用例](../../web/tests/conversationTiming.test.tsx)，控制返回顺序。未修改的缓存代码在 `query-last` 下从 `ended` 退回 `running`，相反顺序通过。未实跑浏览器或真实外部服务。
+`6161751a` 将子任务的外部执行汇入父会话，`6d29f6e2` 扩展父视图刷新。旧模型假定同版本响应数据一致，遗漏子日志独立更新。原实现中，GET 先读取运行中的轮次，子日志随后记录结束，选择会话的响应先显示结束。旧 GET 最后到达，父版本相同，页面又显示运行中。SQLite 和 Web 缓存复现了这个五步反例。
 
 ## 实现与范围
 
-`FinishChild` 对应[外部执行投影](../../konden/assistant/external_execution.py)中同一轮次结束。模型从父已委派、子的一轮外部执行正在运行的切面开始，版本 0 表示该基线。`Response` 合并子状态，`Snapshot` 只保存父状态。`Capture` 取两次读取间没有并发写入的响应，不假设两个 Journal 共享事务。跨读取写入、多子任务、多轮重启与刷新时延未穷尽。
+`FinishChild` 对应[子会话的外部执行](../../konden/assistant/external_execution.py)结束本轮，并推进子日志版本。`Snapshot` 只包含父状态。`Response` 另带子状态及其版本。[父会话查询](../../konden/assistant/conversations.py)从同一份子日志快照投影该会话的全部外部任务并取末条 sequence。父日志不为子进度追加事件。
 
-[启动升级](../../konden/assistant/host/subtask_upgrade.py) 在 Host 独占数据根、启动 Worker 前归档原库、改写旧格式并删除旧缓存。`AppendOnly` 检查升级后的在线追加，格式迁移另由[身份与重试回归](../../tests/assistant/test_subtask_upgrade.py)核对。职责文件的当前正文仍归文件所有，[变化观察](../../konden/assistant/proactive_records.py)只向日志追加事实。
+[Web 契约](../../web/src/api/externalContracts.ts)要求汇入的子任务同时携带所属会话身份和版本。`Deliver` 对应 [mergeConversation](../../web/src/api/kondenApi.ts)，父内容和各子会话的整组外部任务分别按各自版本接纳。没有子任务数据的旧响应不能抹掉已有任务。任务由所属日志累积，结束后仍保留；新一轮可随更新的子日志显示为运行中。
+
+模型从父已委派、子的一轮外部执行正在运行的切面开始，父子版本 0 分别代表各自基线。只建模一个子会话的一次结束。`Capture` 覆盖两次读取之间没有并发写入的情况，不假设两个 Journal 共享事务。跨读取写入、多子任务、多轮次及刷新时延未穷尽。
+
+[启动升级](../../konden/assistant/host/subtask_upgrade.py) 在 Host 独占数据根、启动 Worker 前归档原库、改写旧格式并删除旧缓存。`AppendOnly` 检查升级后的在线追加，格式迁移另由[身份与重试回归](../../tests/assistant/test_subtask_upgrade.py)核对。[职责文件观察](../../konden/assistant/proactive_records.py)只向日志追加事实，当前正文仍归文件所有。
 
 `Commit` 以增量归约推进状态，`Replay` 独立查询上次重置之后的增量及最后一次观察。`Capture` 产生有版本的响应，`Deliver` 可按任意顺序接纳。记忆当前值由独立写入动作拥有。对应 [Journal 的追加、快照及 Checkpoint](../../konden/runtime/journal/sqlite.py)、[运行态读取与重放](../../konden/runtime/runtime.py)、[状态归约](../../konden/runtime/state.py)、[Web 会话投影合并](../../web/src/api/kondenApi.ts) 和 [当前记忆存储](../../konden/assistant/memory.py)。
 
@@ -34,11 +28,17 @@ SQLite 复现用 `AssistantQueries.conversation` 取得两份版本 4 的响应�
 
 `ReplayDeterministic` 比对增量与历史查询两个结果。`MonotonicProjection` 将已展示版本与所有已送达响应的最高版本对照，并核对版本对应的内容。`NoReverseRecovery` 检查当前正文仍来自最后一次正式写入，`CacheDiscardable` 检查有无有效缓存时的重建结果。`AppendOnly` 跨相邻状态比较已提交日志的完整前缀。
 
-`ChildCompletionStable` 检查同一父版本下，已送达的本轮结束状态不能被旧响应覆盖。新增这一检查，原有五条性质、范围与死锁设置均保留。
+`ChildCompletionStable` 要求已送达的子任务本轮结束状态不能被旧响应覆盖。修复前仅在父版本相同的情况下检查。父子版本独立合并后，去掉相同父版本的前提，对所有响应顺序检查。其余五项性质、原有界限和死锁设置均保留。
 
 ## 实测与变异复核
 
-在独立副本把 `Deliver` 的版本判断改成直接接纳 `response`，`MonotonicProjection` 在五步内失败。隔离 Web 源码移除版本判断，已有 `query-last` 回归捕获版本从 5 退至 2。还原后两个异版本用例均通过，同版本缺陷仍在。另在 SQLite 移除 Checkpoint 位置和指纹核验，旧缓存遮蔽新输入，还原后重放和丢弃缓存重建均通过。
+`python scripts/ci.py formal --model 8` 与 `$statechart` 在修复后及撤销变异后均通过，365,500 个去重状态，六条性质均已检查。超过 500 状态的正向出图预算。
+
+在独立副本分别把 `Deliver` 的 `parent` 改为直接接纳 `response`，把 `owner` 改为沿用 `parent.child`。前者让旧响应覆盖新版父投影，触发 `MonotonicProjection`。后者重现本次缺陷，触发 `ChildCompletionStable`。最短反例均为五步。两次变异首错后，图工具复查另五项都触及 100,000 状态上限，未计通过。
+
+[SQLite 回归](../../tests/assistant/test_subtask_observation.py)核对父版本不变、子版本推进。隔离源码改用子日志首条位置时回归失败。[Web 乱序回归](../../web/tests/conversationTiming.test.tsx)覆盖父版本相同、较低和较高，两个子任务分别结束和进入下一轮。恢复旧合并逻辑后三种情况均失败。还原修复后全部通过。
+
+Windows Chrome 在生产构建中重放 SQLite 生成的两份父版本 4 响应，子版本 4 的运行中响应晚于版本 5 的结束响应到达，页面仍显示等待中。名册、摘要和网络顺序受控，未实跑真实模型外派。证据留在任务 `.tools/fix/`。
 
 ## 日落条件
 
