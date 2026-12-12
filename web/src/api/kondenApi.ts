@@ -117,6 +117,36 @@ export function apiErrorDetail(data: unknown): string | undefined {
   return detail.map((item) => item.msg.replace(/^Value error,\s*/, "")).join("\n");
 }
 
+// Each delegated session projects all its external tasks from one Journal snapshot.
+function childExecutions(view: ConversationView) {
+  type ChildTask = Extract<ConversationView["external_tasks"][number], { session_id: string }>;
+  const groups = new Map<string, ChildTask[]>();
+  for (const task of view.external_tasks) {
+    if (task.session_id === undefined) continue;
+    const group = groups.get(task.session_id);
+    if (group) group.push(task);
+    else groups.set(task.session_id, [task]);
+  }
+  return groups;
+}
+
+function mergeConversation(current: ConversationView, incoming: ConversationView): ConversationView {
+  const parent = incoming.revision >= current.revision ? incoming : current;
+  const children = childExecutions(current);
+  for (const [id, tasks] of childExecutions(incoming)) {
+    const previous = children.get(id);
+    if (!previous || tasks[0].session_revision >= previous[0].session_revision) children.set(id, tasks);
+  }
+  if (!children.size) return parent;
+  return {
+    ...parent,
+    external_tasks: [
+      ...parent.external_tasks.filter((task) => task.session_id === undefined),
+      ...Array.from(children.values()).flat(),
+    ],
+  };
+}
+
 async function putConversation(
   dispatch: (action: unknown) => unknown,
   sessionId: string,
@@ -618,9 +648,7 @@ export const kondenApi = createApi({
     getConversation: build.query<ConversationView, string>({
       query: (sessionId) => `/sessions/${encodeURIComponent(sessionId)}`,
       transformResponse: (value: unknown) => conversationViewSchema.parse(value),
-      merge(current, incoming) {
-        if (incoming.revision >= current.revision) return incoming;
-      },
+      merge: mergeConversation,
       providesTags: (_result, _error, sessionId) => [
         { type: "Conversation", id: sessionId },
       ],

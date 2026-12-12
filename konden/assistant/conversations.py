@@ -369,7 +369,7 @@ class AssistantQueries:
             if not self._store.path(child_id).parent.exists():
                 continue
             child_events = await self._store.journal(child_id).snapshot(child_id)
-            found.extend({**task.for_web(), "session_id": child_id}
+            found.extend({**task.for_web(), "session_id": child_id, "session_revision": child_events[-1].sequence}
                          for task in project_tasks(child_events).values())
         return tuple(found)
 

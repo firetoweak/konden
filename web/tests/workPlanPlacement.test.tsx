@@ -37,7 +37,7 @@ it("子任务入口与审批冒泡钻入外部独立页，各页仅一个输入�
   });
   const task: ExternalTask = { task: "coding", agent: "Codex", directory: "C:/work/demo", brief: "检查项目", round: 1,
     status: "running", reply: "正在读取文件", stop_reason: null, files: ["result.txt"], message: null,
-    can_continue: true, instructions: [], session_id: "session/sub-start",
+    can_continue: true, instructions: [], session_id: "session/sub-start", session_revision: 4,
     requests: [{ request: "approval", operation: { title: "写入文件" }, reason: null, status: "user",
       options: [{ optionId: "yes", kind: "allow_once", name: "Yes" }] }],
   };
@@ -48,7 +48,7 @@ it("子任务入口与审批冒泡钻入外部独立页，各页仅一个输入�
     session: { status: "waiting", waiting_for: ["external_fact"], should_wake: false, has_open_subtasks: true,
       control_approvals: [], control_message: null, last_error: null },
   };
-  const child = { ...parent, session_id: task.session_id!, external_tasks: [{ ...task, session_id: undefined }],
+  const child = { ...parent, session_id: task.session_id!, external_tasks: [{ ...task, session_id: undefined, session_revision: undefined }],
     work_plan: { objective: "核对项目", steps: [{ text: "检查", status: "in_progress" as const }], note: null } };
   const requests: { path: string; body: unknown }[] = [];
   vi.stubGlobal("fetch", vi.fn(async (request: Request) => {
@@ -58,6 +58,7 @@ it("子任务入口与审批冒泡钻入外部独立页，各页仅一个输入�
     if (/external-(tasks|requests)/.test(path)) {
       requests.push({ path, body: await request.json() });
       task.round += 1;
+      task.session_revision += 1;
       task.reply = "新轮次已接纳";
       return Response.json({ ok: true, code: "OK", data: {} });
     }
