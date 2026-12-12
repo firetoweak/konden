@@ -2,11 +2,13 @@
 
 ## 维护基线
 
-源码同步提交：`d64d2849bb1827d39103562ec2339b8f35effb5c`。首次维护起点：`2727da792ccc38c72929dfff272528ec686bd7b7`。2026-11-29 按[项目验证技能](../../.claude/skills/verify-konden-formal/SKILL.md)复核，结论为 `updated`。逐项阅读 `675fe12f`（显式休息）、`dc7bdd65`（删除通用授权）、`5cbfef9f`（控制提案）对覆盖路径的改动；它们未改变冻结批次的消费和取消事务。补查 `StepRunner.commit` 及 claim 的全部写入入口。
+源码同步提交：`60fd0ceab1085f4f6d849db0469a910dee5941cd`。2026-12-13 复核为 `in sync`。从 `d64d2849` 核对至本次基线，已读相关提交 `d1b323c3`、`6161751a`、`d3a04178`、`a89a1ac2`、`60306c9a`、`60fd0cea`。
 
-源码复现确认旧模型把两个可交错的步骤合并了：Runtime 先检查预检位置并冻结 `DecisionFrame`，随后才等待 SQLite 领取。二者之间到达的新输入应留给下一步。现拆出 `Validate`，保留真正领取时的 `atClaim`，不缩小输入、Worker、取消、回滚范围或公平性前提。原模型通过不能说明这段原子性假设正确。
+覆盖的 Runtime、Journal、StepRunner 和 Scheduler 无差异。另查事件投递、子任务消息、休息恢复和按需加载。它们改变输入或决策内容，未新增领取、消费或取消事务。
 
-本轮修复 #323 后复核：Scheduler 在 Runtime 取消前暂停进程启动，不改变冻结批次、取消目标定位及取消／提交事务；原模型与配置保持不变，统一 TLC 和 `$statechart` 通过。Host 启动屏障的额外安全性质见 [03 前台打断](../03-ForegroundInterrupt/README.md)。
+统一 TLC 和 `$statechart` 通过，3,354 个去重状态。移除取消排除或位置核验分别触发 `CancelCommitExclusive`、`NoStaleDecision`。隔离 `advance` 跳过预检位置比较，旧预检错误地产生 Step。还原后同一回归通过。
+
+上次修正的原子性假设涉及两个可交错的步骤：Runtime 先检查预检位置并冻结 `DecisionFrame`，随后才等待 SQLite 领取。二者之间到达的新输入应留给下一步。因此模型单列 `Validate`，保留真正领取时的 `atClaim`，不缩小输入、Worker、取消、回滚范围或公平性前提。原模型通过不能说明这段原子性假设正确。
 
 ## 实现与范围
 

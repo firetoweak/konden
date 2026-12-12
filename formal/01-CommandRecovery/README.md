@@ -2,11 +2,11 @@
 
 ## 维护基线
 
-源码同步提交：`d64d2849bb1827d39103562ec2339b8f35effb5c`。首次维护起点：`dc7bdd6544f9dabda836bdccf8a880ad64ebefab`。2026-11-29 按[项目验证技能](../../.claude/skills/verify-konden-formal/SKILL.md)复核，结论为 `in sync`。已读 `3fae2f87`、`5cbfef9f`：前者删除终端活动通知，后者新增控制提案的领域恢复入口；未改变通用尝试唯一性、接管和未知语义。模型与配置未改。
+源码同步提交：`60fd0ceab1085f4f6d849db0469a910dee5941cd`。2026-12-13 复核为 `in sync`。从 `d64d2849` 核对至本次基线，已读相关提交 `d1b323c3`、`28acb485`、`e3e7a3d1`、`6161751a`、`f7663c3b`、`b26ddb98`、`d3a04178`、`a89a1ac2`、`61566d4c`、`6d29f6e2`、`60306c9a`、`c0e416ca`。
 
-原始及恢复后统一 TLC、`$statechart` 均通过，1,366 个去重状态。重复尝试、失权写入和把未知改成失败三条模型变异分别命中指定性质；隔离源码移除 SQL Step 提交的持有者核对后，现有接管回归捕获旧 lease 仍能提交。无变异恢复后 Worker 接管、持久化与终局竞争三个测试文件共 12 项、4 个子测试通过。原始记录在任务 `.tools/formal-source-sync/01/`。
+Worker 进程树清理与领域恢复入口有变化，仍由 Dispatcher 唯一派发，旧 Worker 离场后交接。[rest 恢复](../../konden/assistant/rest.py)对参数合法且无外部副作用的未知尝试按原身份补交 `RESTING`。此类领域补交未建模。
 
-本轮修复 #323 后复核：Host 启动暂停和旧身份禁启不改变唯一尝试、确定证据补交及 Worker 独占接管；退出清理仍先等待旧 IPC 收口再释放 Worker。原模型与配置保持不变，统一 TLC、`$statechart` 及真实 Worker 丢失接管回归通过。启动先后另由 [03 前台打断](../03-ForegroundInterrupt/README.md) 验证。
+统一 TLC 和 `$statechart` 通过，1,366 个去重状态。重复尝试、失权写入、把未知改成失败分别命中下列三项指定性质。隔离 SQLite 跳过 Step 持有者核验，接管回归发现旧租约未被拒绝。还原后同一回归通过。
 
 ## 实现与范围
 

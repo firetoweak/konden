@@ -253,6 +253,34 @@ it.each(["query-last", "mutation-last"])("较新快照不被旧响应覆盖：%s
   await waitFor(() => expect(kondenApi.endpoints.getConversation.select("Ada")(store.getState()).data).toEqual(newer));
 });
 
+it.each([4, 3, 5])("主线查询版本 %i 晚到时，各子任务保留自己的最新执行状态", async (revision) => {
+  const store = createStore();
+  stores.push(store);
+  const get = deferred();
+  const queryView = snapshot("Ada", revision);
+  const selected = snapshot("Ada", 4);
+  const task = {
+    task: "coding", agent: "Codex", directory: "demo", brief: "核对", round: 1, status: "running" as const,
+    reply: "", stop_reason: null, files: [], message: null, can_continue: true, instructions: [], requests: [],
+  };
+  const a = { ...task, session_id: "Ada/sub-a", session_revision: 3 };
+  const b = { ...task, session_id: "Ada/sub-b", session_revision: 7, status: "ended" as const };
+  const finished = { ...a, session_revision: 4, status: "ended" as const };
+  const resumed = { ...b, session_revision: 8, round: 2, status: "running" as const };
+  queryView.external_tasks = [a, resumed];
+  selected.external_tasks = [finished, b];
+
+  vi.stubGlobal("fetch", (request: Request) => request.method === "GET" ? get.promise : Response.json(selected));
+  const query = store.dispatch(kondenApi.endpoints.getConversation.initiate("Ada"));
+  await store.dispatch(kondenApi.endpoints.selectSession.initiate({ sessionId: "Ada", connectionId: "c" })).unwrap();
+  const tasks = () => kondenApi.endpoints.getConversation.select("Ada")(store.getState()).data?.external_tasks;
+  await waitFor(() => expect(tasks()).toEqual([finished, b]));
+  get.resolve(Response.json(queryView));
+  await query.unwrap();
+  expect(tasks()).toEqual([finished, resumed]);
+  expect(kondenApi.endpoints.getConversation.select("Ada")(store.getState()).data?.revision).toBe(Math.max(4, revision));
+});
+
 it("旧连接的选择确认晚到，不能重新绑定已经失效的连接", async () => {
   const store = createStore();
   stores.push(store);

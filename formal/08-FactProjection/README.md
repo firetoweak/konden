@@ -2,27 +2,25 @@
 
 ## 维护基线
 
-源码同步提交：`a4b5bc07b1a14f80fcfe7a70f977eb1522bce833`。首次维护起点：`0162e65ef8f3b7a89e72eb71964dc3821ce7ffd5`。2026-12-01 按[项目验证技能](../../.claude/skills/verify-konden-formal/SKILL.md)复核 #332，结论为 `in sync`，范围和负对照见下文。模型与配置未改。
+源码同步提交：`cee07089341e98d19d60123f1dddc47acf1344a7`。2026-12-13 复核为 `updated`。从 `a4b5bc07` 起核对了 `6161751a`、`f7663c3b`、`b26ddb98`、`d3a04178`、`6119cb10`、`a89a1ac2`、`61566d4c`、`6d29f6e2`，在 `fa66b32d` 捕获产品反例，随后核对了本次修复。
 
-2026-11-29 的维护已读 `d746253e`、`f4cb53c4`、`13209aa6`、`7e0093e8`、`d36ff2cf`、`b0a6135d`、`675fe12f`、`0aa7eb3b`、`dc7bdd65`、`5cbfef9f`：外部会话、授权、轨迹、新建与外发状态增加接口，授权事件和绑定删除；未改变追加／Checkpoint 校验、会话缓存版本接纳或记忆当前值所有权。
-
-原始与恢复后的统一 TLC、`$statechart` 均通过，96,506 个去重状态；超过 500 状态的图预算，没有生成完整状态图，没有缩小范围换图。模型无条件接纳旧响应的变异命中 `MonotonicProjection`；隔离 Web 源码删除同一版本判断，现有 GET／mutation 乱序两条回归都捕获版本从 5 倒退到 2。另将隔离 Journal 的 Checkpoint 位置与指纹核对去掉，真实 SQLite 最小复现捕获后到输入被旧状态抹掉。恢复后 12 项持久化／记忆回归、Checkpoint 丢弃重建复现和上述两条 Web 回归通过。原始记录在任务 `.tools/formal-source-sync/08/`。
-
-2026-12-01，#332 将外部执行事实加入同一会话投影，保留 `getConversation.merge` 的版本接纳规则。统一 TLC 与 `$statechart` 正向复核仍为 96,506 个去重状态，五条性质通过。负对照仍在六个状态内命中 `MonotonicProjection`；负对照的后续搜索达到 100,000 状态上限，其余四条性质未检查完毕。
-
-本轮隔离当前 Web 源码，删除 `merge` 的版本判断，现有 `query-last` 回归捕获 revision 从 5 倒退到 2，`mutation-last` 在此变异下通过。恢复原源码后，两项回归及统一模型复跑通过。追加与 Checkpoint 核验未改，本轮未重复其源码变异。ACP 连接、权限与进程回收不在此模型范围，实际证据见[外部执行验收](../../docs/历史/外部执行验收.md)。原始记录留 `.tools/issue332-source-*` 与 `.tools/issue332-statechart-*`。
+`6161751a` 将子任务的外部执行汇入父会话，`6d29f6e2` 扩展父视图刷新。旧模型假定同版本响应数据一致，遗漏子日志独立更新。原实现中，GET 先读取运行中的轮次，子日志随后记录结束，选择会话的响应先显示结束。旧 GET 最后到达，父版本相同，页面又显示运行中。SQLite 和 Web 缓存复现了这个五步反例。
 
 ## 实现与范围
 
-2026-12-07，#345 在 `938a024a` 基线上增加职责文件观察。`ProactiveRecords.observe` 先追加变化事实，模型投影与压缩只重述读取入口，当前正文仍由普通文件拥有，历史观察不反写正文。对应 `Commit`、`Replay` 与 `WriteCurrent` 的边界，未改变模型动作或范围。统一 TLC 与 `$statechart` 正向通过 96,506 个状态和五条性质，超出 500 状态出图预算，未生成完整图。
+`FinishChild` 对应[子会话的外部执行](../../konden/assistant/external_execution.py)结束本轮，并推进子日志版本。`Snapshot` 只包含父状态。`Response` 另带子状态及其版本。[父会话查询](../../konden/assistant/conversations.py)从同一份子日志快照投影该会话的全部外部任务并取末条 sequence。父日志不为子进度追加事件。
 
-指定的旧响应接纳变异命中 `MonotonicProjection`，最短路径仍为读取旧版、提交、读取新版、先收到新版、再被旧版覆盖。`$statechart` 负对照的后续搜索达到 100,000 状态上限，其余四条性质未检查完毕。恢复后统一模型复跑通过。隔离源码将变化观察改成仅观察一次，主线与子任务的记录更新回归捕获旧观察未更新；恢复后回归通过。另移除文件版本检查，回归捕获旧摘要覆盖用户纠正。文件版本冲突、正文含义和 Web 草稿不在本模型范围，不能用模型通过代替这些实现证据。原始记录留任务 `.tools/formal-*` 与 `.tools/issue345-source-evidence/`。
+[Web 契约](../../web/src/api/externalContracts.ts)要求汇入的子任务同时携带所属会话身份和版本。`Deliver` 对应 [mergeConversation](../../web/src/api/kondenApi.ts)，父内容和各子会话的整组外部任务分别按各自版本接纳。没有子任务数据的旧响应不能抹掉已有任务。任务由所属日志累积，结束后仍保留；新一轮可随更新的子日志显示为运行中。
+
+模型从父已委派、子的一轮外部执行正在运行的切面开始，父子版本 0 分别代表各自基线。只建模一个子会话的一次结束。`Capture` 覆盖两次读取之间没有并发写入的情况，不假设两个 Journal 共享事务。跨读取写入、多子任务、多轮次及刷新时延未穷尽。
+
+[启动升级](../../konden/assistant/host/subtask_upgrade.py) 在 Host 独占数据根、启动 Worker 前归档原库、改写旧格式并删除旧缓存。`AppendOnly` 检查升级后的在线追加，格式迁移另由[身份与重试回归](../../tests/assistant/test_subtask_upgrade.py)核对。[职责文件观察](../../konden/assistant/proactive_records.py)只向日志追加事实，当前正文仍归文件所有。
 
 `Commit` 以增量归约推进状态，`Replay` 独立查询上次重置之后的增量及最后一次观察。`Capture` 产生有版本的响应，`Deliver` 可按任意顺序接纳。记忆当前值由独立写入动作拥有。对应 [Journal 的追加、快照及 Checkpoint](../../konden/runtime/journal/sqlite.py)、[运行态读取与重放](../../konden/runtime/runtime.py)、[状态归约](../../konden/runtime/state.py)、[Web 会话投影合并](../../web/src/api/kondenApi.ts) 和 [当前记忆存储](../../konden/assistant/memory.py)。
 
-最多三条会话事实、两个可乱序抵达的投影响应、一次缓存丢弃和两次记忆写入。用加一、重置与观察区分顺序，用新值和删除区分当前正文与历史。Journal 长度代表此模型的有序版本；源码还校验 Checkpoint 指纹，Web 使用正式 revision 并接纳同版本响应。模型假定同版本来自同一事实切面，持久格式损坏、版本构造和浏览器渲染留给实现检查。
+最多三条会话事实、两个可乱序抵达的投影响应、一次缓存丢弃和两次记忆写入。用加一、重置与观察区分顺序，用新值和删除区分当前正文与历史。Journal 长度代表此模型的有序版本；源码还校验 Checkpoint 指纹，Web 使用正式 revision 并接纳同版本响应。同一版本只固定父日志切面，持久格式损坏、版本构造和浏览器渲染留给实现检查。
 
-`Commit` 抽象确定性归约，不逐种枚举产品事件；真实事务只追加事件，`_snapshot_sync` 按 sequence 读取新增前缀。`Rebuild` 对应 `AgentRuntime.state` 以位置、事实指纹和格式／投影版本校验 Checkpoint，未命中时重放事实；丢弃 Checkpoint 或新建 Journal 都不改事实。`Deliver` 对应 `getConversation.merge`；已检查 `putConversation` 的全部 mutation 写入，以及 [eventBridge](../../web/src/realtime/eventBridge.ts)仅做失效通知，现有 RTK Query 回归确认 upsert 同样经过版本判断。正式 revision 来自 [ConversationView](../../konden/assistant/conversations.py)的末条 sequence。
+`Commit` 抽象确定性归约，不逐种枚举产品事件；在线事务只追加事件，`_snapshot_sync` 按 sequence 读取新增前缀。`Rebuild` 对应 `AgentRuntime.state` 以位置、事实指纹和格式／投影版本校验 Checkpoint，未命中时重放事实；丢弃 Checkpoint 或新建 Journal 都不改事实。`Deliver` 对应 `getConversation.merge`；已检查 `putConversation` 的全部 mutation 写入，以及 [eventBridge](../../web/src/realtime/eventBridge.ts)仅做失效通知，现有 RTK Query 回归确认 upsert 同样经过版本判断。正式 revision 来自 [ConversationView](../../konden/assistant/conversations.py)的末条 sequence。
 
 `WriteCurrent` 对应 `MemoryStore.update` 的独立事务；[MemoryContext.observe](../../konden/assistant/context/memory.py)只把当前值作为被动观察追加，不把历史值写回存储。个人和共同记忆都复用该存储，外发消息的本地瞬态状态也不反写权威会话历史。模型不验证所有产品事件的内容、同版本的临时进程显示或任意网络负载；这些源码映射和回归是有限模型之外的实现证据。
 
@@ -30,11 +28,17 @@
 
 `ReplayDeterministic` 比对增量与历史查询两个结果。`MonotonicProjection` 将已展示版本与所有已送达响应的最高版本对照，并核对版本对应的内容。`NoReverseRecovery` 检查当前正文仍来自最后一次正式写入，`CacheDiscardable` 检查有无有效缓存时的重建结果。`AppendOnly` 跨相邻状态比较已提交日志的完整前缀。
 
+`ChildCompletionStable` 要求已送达的子任务本轮结束状态不能被旧响应覆盖。修复前仅在父版本相同的情况下检查。父子版本独立合并后，去掉相同父版本的前提，对所有响应顺序检查。其余五项性质、原有界限和死锁设置均保留。
+
 ## 实测与变异复核
 
-在仓库根目录运行 `python scripts/ci.py formal --model 8`。Windows、Temurin 21.0.13.1+2、tla2tools 1.7.4、单个 TLC worker，生成 420,402 个状态，去重后 96,506 个。本轮返回码和耗时见任务原始记录。
+`python scripts/ci.py formal --model 8` 与 `$statechart` 在修复后及撤销变异后均通过，365,500 个去重状态，六条性质均已检查。超过 500 状态的正向出图预算。
 
-在模型临时副本中，将 `Deliver` 中赋给 `projection'` 的版本判断改为直接采用 `response`，保留独立记录的最高送达版本。用同一条命令运行，TLC 报告 `MonotonicProjection`。先捕获版本 0，提交事实后捕获版本 1，先送达 1 再送达 0，共 6 个状态。原模型复核运行通过。
+在独立副本分别把 `Deliver` 的 `parent` 改为直接接纳 `response`，把 `owner` 改为沿用 `parent.child`。前者让旧响应覆盖新版父投影，触发 `MonotonicProjection`。后者重现本次缺陷，触发 `ChildCompletionStable`。最短反例均为五步。两次变异首错后，图工具复查另五项都触及 100,000 状态上限，未计通过。
+
+[SQLite 回归](../../tests/assistant/test_subtask_observation.py)核对父版本不变、子版本推进。隔离源码改用子日志首条位置时回归失败。[Web 乱序回归](../../web/tests/conversationTiming.test.tsx)覆盖父版本相同、较低和较高，两个子任务分别结束和进入下一轮。恢复旧合并逻辑后三种情况均失败。还原修复后全部通过。
+
+Windows Chrome 在生产构建中重放 SQLite 生成的两份父版本 4 响应，子版本 4 的运行中响应晚于版本 5 的结束响应到达，页面仍显示等待中。名册、摘要和网络顺序受控，未实跑真实模型外派。证据留在任务 `.tools/fix/`。
 
 ## 日落条件
 

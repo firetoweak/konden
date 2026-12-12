@@ -35,22 +35,40 @@ class SubtaskObservationTest(unittest.IsolatedAsyncioTestCase):
         with TemporaryDirectory() as directory:
             home = KondenHome(Path(directory) / "home")
             store = SessionStore(home.runtime_sessions_root)
-            await store.create("child")
-            runtime = AgentRuntime(store.journal("child"), None, {})
+            await store.create("parent")
+            request = InvokeTool(DELEGATE, (("task", "核对"), ("handoff", "检查文件")))
+            delegate = AsyncMock(return_value={"ok": True, "code": "DELEGATED"})
+            parent = AgentRuntime(
+                store.journal("parent"),
+                ScriptedDecisionMaker((lambda _: ModelDecision(command_requests=(request,)),)),
+                {DELEGATE: ToolBinding(delegate, decision_on_outcome=False)},
+            )
+            await parent.receive_user_message("parent", "核对", delivery_id="task")
+            settled = await settle_session(parent, "parent")
+            child_id = child_session_id("parent", settled.state.steps[0].commands[0].command.command_id)
+            await store.create(child_id)
+            runtime = AgentRuntime(store.journal(child_id), None, {})
             host = HostSupervisor(store, None, home, None, llm=None)
             self.addAsyncCleanup(host.close)
 
             async def fact(action, data):
-                await runtime.receive_domain_fact("child", f"{SOURCE}.{action}", {"task": "coding", **data},
+                await runtime.receive_domain_fact(child_id, f"{SOURCE}.{action}", {"task": "coding", **data},
                     source=SOURCE, delivery_id=action, causation_id="coding", requests_decision=False)
 
             await fact("delegated", {"agent": "codex", "agent_name": "Codex", "directory": directory, "brief": "检查文件"})
             await fact("input", {"round": 1, "text": "检查文件", "actor": "bot"})
-            self.assertEqual(await host._child_status("child", await runtime.snapshot("child")), "running")
+            self.assertEqual(await host._child_status(child_id, await runtime.snapshot(child_id)), "running")
             await fact("started", {"round": 1, "session_id": "native", "resumable": True})
-            self.assertEqual(await host._child_status("child", await runtime.snapshot("child")), "running")
+            self.assertEqual(await host._child_status(child_id, await runtime.snapshot(child_id)), "running")
+            queries = AssistantQueries(store, host)
+            running = await queries.conversation("parent")
             await fact("finished", {"round": 1, "reply": "检查完成", "stop_reason": "end_turn", "files": [], "message": None})
-            self.assertEqual(await host._child_status("child", await runtime.snapshot("child")), "waiting")
+            self.assertEqual(await host._child_status(child_id, await runtime.snapshot(child_id)), "waiting")
+            # The same parent revision can contain two different child snapshots.
+            ended = await queries.conversation("parent")
+            self.assertEqual(running.revision, ended.revision)
+            self.assertEqual(ended.external_tasks[0]["session_id"], child_id)
+            self.assertLess(running.external_tasks[0]["session_revision"], ended.external_tasks[0]["session_revision"])
 
     async def test_summary_lists_old_and_failed_delegations_without_waking_or_selecting(self):
         with TemporaryDirectory() as directory:

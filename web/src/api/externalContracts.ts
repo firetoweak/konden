@@ -20,7 +20,7 @@ const externalOperationSchema = z.object({
   locations: z.array(z.object({ path: z.string(), line: z.number().optional() }).passthrough()).optional(),
   content: z.array(z.unknown()).optional(),
 }).strict();
-export const externalTaskSchema = z.object({
+const externalTask = z.object({
   task: z.string().min(1), agent: z.string(), directory: z.string(), brief: z.string(),
   round: z.number().int().nonnegative(), status: z.enum(["starting", "running", "stopping", "ended", "unknown", "unavailable"]),
   reply: z.string(), stop_reason: z.string().nullable(), files: z.string().array(),
@@ -32,8 +32,12 @@ export const externalTaskSchema = z.object({
       kind: z.enum(["allow_once", "allow_always", "reject_once", "reject_always"]) }).strict()),
     status: z.enum(["bot", "user"]), reason: z.string().nullable(),
   }).strict()),
-  session_id: z.string().min(1).optional(),
 }).strict();
+
+export const externalTaskSchema = z.union([
+  externalTask.extend({ session_id: z.undefined().optional() }),
+  externalTask.extend({ session_id: z.string().min(1), session_revision: z.number().int().positive() }),
+]);
 export type ExternalTask = z.infer<typeof externalTaskSchema>;
 export const externalProgressEventSchema = z.object({
   session_id: z.string(), task: z.string(), round: z.number().int().positive(),
