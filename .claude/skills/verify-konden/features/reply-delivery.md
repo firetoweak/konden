@@ -34,6 +34,8 @@
 
 ## Gotchas
 
+- 2026-12-12，`60fd0cea`，Windows 未启用长路径。隔离 home 的普通路径长 115 个字符，`send_file` 对已读回的 `projects/workspace/landed.txt` 返回 `FILE_UNREADABLE`。等长目录写入对照触发 WinError 206。用 Windows 扩展路径指向同一 home 重启、再过 Doctor 后，原文件交付成功，浏览器下载的 10 字节与源文件相同。复验时保留原失败证据，区分源文件读取与附件副本写入。
+
 - 2026-11-21 主线增量（`129998ef`，Windows Chrome、隔离 Web、真实 DeepSeek）：会话核对到模型用 `send_message` 发给 `user`，文字即时可见。Bot 用 `send_file` 交付工作目录中的合成 PNG，从图片预览点「下载原图」，下载 63467 字节，SHA-256 与原件一致。证据 `.tools/verification/main-20261121/evidence/reply-delivery/`。未重跑图文混排、源文件变更和服务重启。
 
 - 2026-11-18 在隔离 Web 实例复验。GPT-6.1 Sol 用显式私聊回答“你在吗”和升舱总价，DeepSeek Flash 也交付了总价。两者都发出真实澄清卡片，按原问题作答后，刷新仍显示“暂缓”和后续私信。群里的已处理通知没有引发被点名者回帖，直接提问得到引用原消息的 87 美元答复。样本和提示变更见[模型交互可靠性](../../../../docs/历史/模型交互可靠性.md#显式投递后的群回帖)。

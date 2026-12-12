@@ -54,6 +54,11 @@ def free_port() -> int:
 def remove_tree(path: Path) -> None:
     """Delete a run directory, including the read-only objects git writes into the workspace."""
 
+    # Attachment paths can exceed MAX_PATH even when the run directory is short.
+    if os.name == "nt" and not str(path).startswith("\\\\?\\"):
+        name = str(path)
+        path = Path("\\\\?\\UNC\\" + name[2:] if name.startswith("\\\\") else "\\\\?\\" + name)
+
     def force(function, target, error):
         Path(target).chmod(stat.S_IWRITE)
         function(target)

@@ -1,6 +1,6 @@
 # 工具编码回合
 
-让模型改文件、跑命令，时间线依次出现 `read_file`、`apply_patch`、`execute_command`，任务根真实目录里的文件真的变了。工具来源 `konden/tools/builtin/`（`file_read.py`、`file_write.py`、`file_manage.py`、`command_execution.py`、`background_commands.py`），参数校验与 handler 异常转换在 `konden/tools/executor.py`；路径解析与文本读写在 `konden/filesystem/`。所有文件工具与命令直接作用于任务根，没有回退。
+让模型改文件、跑命令，核对时间线中的 `read_file`、`apply_patch`、`execute_command` 以及按需加载工具集的过程，再去任务根目录核对文件内容。工具来源 `konden/tools/builtin/`（`file_read.py`、`file_write.py`、`file_manage.py`、`command_execution.py`、`background_commands.py`），参数校验与 handler 异常转换在 `konden/tools/executor.py`；路径解析与文本读写在 `konden/filesystem/`。所有文件工具与命令直接作用于任务根，没有回退。
 
 需求依据：[执行环境：文件范围与任务根、命令环境](../../../../docs/架构/能力/执行环境.md)、[工具结果边界](../../../../docs/架构/能力/工具与能力.md#归属与呈现)。真实文件与退出结果是判据；产品环境不覆盖项目工具链，未登记的内部异常原样暴露，通用工具 handler 适用显式登记的边界例外。
 
