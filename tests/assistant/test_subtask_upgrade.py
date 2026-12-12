@@ -7,9 +7,9 @@ import pytest
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.subtask_upgrade import upgrade_subtask_journals
 from konden.assistant.subtasks import (
-    SubtaskTools,
     child_session_id,
     project_delegate_intents,
+    project_pending,
     project_task,
     task_fact_arguments,
 )
@@ -66,9 +66,7 @@ def test_upgrade_preserves_identity_evidence_and_retry(tmp_path, explicit_handof
         assert history[0].payload.content == text
         assert (intent.command_id, intent.child_session_id, intent.parent_upto) == (command_id, child, step.sequence)
         assert intent.handoff == args.get("handoff", text)
-        assert {schema["function"]["name"] for schema in SubtaskTools().schemas("parent", history)} == {
-            "start_subtask", "instruct_subtask", "list_subtasks", "stop_subtask",
-        }
+        assert project_pending(history) == {child}
         restored = AgentRuntime(reopened.journal(child), None, {})
         await restored.receive_domain_fact(child, **task_fact_arguments(intent))
         facts = await restored.snapshot(child)

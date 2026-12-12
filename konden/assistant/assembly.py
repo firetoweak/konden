@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 import sys
 
-from konden.assistant import event_tools, external_execution, team
+from konden.assistant import event_tools, external_execution, proactive_tools, team
 from konden.assistant.agent_messages import (
     MESSAGE_SCHEMAS,
     SEND_MESSAGE,
@@ -13,7 +13,6 @@ from konden.assistant.agent_messages import (
 )
 from konden.assistant.agent_tools import (
     AGENT_GIT_SCHEMAS,
-    AGENT_GIT_TOOLS,
     agent_git_bindings,
 )
 from konden.assistant.agents import identity_for_model, project_agent
@@ -76,9 +75,6 @@ from konden.assistant.personal_memory import (
     personal_memory_store,
 )
 from konden.assistant.proactive_records import ProactiveRecords
-from konden.assistant.proactive_tools import TOOLS as PROACTIVE_TOOLS
-from konden.assistant.proactive_tools import TOOLSET as PROACTIVE_TOOLSET
-from konden.assistant.proactive_tools import ProactiveToolsetProvider
 from konden.assistant.rest import REST, REST_SCHEMA, rest_binding
 from konden.assistant.runner import SessionScheduler
 from konden.assistant.sessions import AssistantSessions
@@ -97,8 +93,11 @@ from konden.assistant.subtasks import (
 from konden.assistant.toolsets import (
     LOAD_TOOLSET,
     LOAD_TOOLSET_DESCRIPTION,
+    BoundToolset,
+    ToolsetDescriptor,
     ToolSurface,
     load_toolset_binding,
+    loaded_handler,
 )
 from konden.assistant.work_plan import (
     UPDATE_PLAN,
@@ -107,7 +106,6 @@ from konden.assistant.work_plan import (
 )
 from konden.automation.routine_tool import (
     ROUTINE_SCHEMAS,
-    ROUTINE_TOOLS,
     routine_bindings,
 )
 from konden.automation.tool import (
@@ -150,6 +148,40 @@ class AssistantAssembly:
     compact: CompactBoundary | None = None
 
 
+def _builtin_toolsets(
+    builtin_tools, records, *, child: bool, connected_line: bool, connected_agent: bool,
+) -> list[BoundToolset]:
+    files = {schema["function"]["name"]: schema for schema in builtin_tools.schemas}
+    groups = [
+        BoundToolset(ToolsetDescriptor("builtin:search", "按名称查找文件和目录，或用正则搜索文本。"),
+                     [files["glob"], files["grep"]], resident=child),
+        BoundToolset(ToolsetDescriptor("builtin:edit", "创建、覆盖文件，局部或批量替换文本。"),
+                     [files[name] for name in ("write_file", "apply_patch", "replace_all")]),
+        BoundToolset(ToolsetDescriptor("builtin:memory", "查阅或更新个人记忆和团队共同记忆。"),
+                     [*PERSONAL_MEMORY_SCHEMAS, *SHARED_MEMORY_SCHEMAS]),
+        BoundToolset(ToolsetDescriptor(proactive_tools.TOOLSET, "读取或更新职责与议程。"),
+                     [tool.schema() for tool in records], resident=not child),
+    ]
+    if "execute_command" in files:
+        groups.append(BoundToolset(
+            ToolsetDescriptor("builtin:commands", "执行命令或 CLI，查看输出、列出或停止后台命令。"),
+            [files[name] for name in ("execute_command", "list_commands", "read_command", "stop_command")],
+        ))
+    if connected_line:
+        groups.append(BoundToolset(
+            ToolsetDescriptor("builtin:reminders", "安排或取消一次性提醒。"),
+            [SCHEDULE_ONCE_SCHEMA, CANCEL_SCHEDULE_SCHEMA],
+        ))
+    if connected_agent:
+        groups.extend((
+            BoundToolset(ToolsetDescriptor("builtin:routines", "查看、安排、暂停或删除例行任务。"),
+                         ROUTINE_SCHEMAS),
+            BoundToolset(ToolsetDescriptor("builtin:projects", "挂载或解除代码项目，落地或同步项目分支。"),
+                         AGENT_GIT_SCHEMAS),
+        ))
+    return groups
+
+
 async def build_assistant_assembly(
     config: AssistantConfig,
     sink,
@@ -189,8 +221,6 @@ async def build_assistant_assembly(
     proactive = ProactiveRecords(file_owner.directory)
     await asyncio.to_thread(proactive.initialize)
     connected_line = session_transport is not None
-    # PoC: a sub-task acts as its Bot for external work.
-    external_capable = session_transport is not None
     colleague_bindings = message_bindings(session_transport, journal, sink) if agent is not None else {}
     if agent is not None and not connected_agent:
         colleague_bindings = {SEND_MESSAGE: colleague_bindings[SEND_MESSAGE]}
@@ -289,29 +319,25 @@ async def build_assistant_assembly(
             await observed
 
     question_model = TimedQuestion if session_transport is not None else Question
+    records = proactive_tools.tools(proactive)
+    groups = _builtin_toolsets(
+        builtin_tools, records, child=task is not None,
+        connected_line=connected_line, connected_agent=connected_agent,
+    )
     surface = ToolSurface(
+        bound_toolsets=groups,
         providers=(McpToolsetAdapter(mcp, attachments),
-                   ProactiveToolsetProvider(proactive),
                    *((team.TeamToolsetProvider(session_transport, journal, session_id),) if connected_line else ()),
-                   *((event_tools.EventToolsetProvider(session_transport, session_id),) if external_capable else ())),
+                   *((event_tools.EventToolsetProvider(session_transport, session_id),) if connected_line else ())),
         toolset_owners={
             **(dict.fromkeys(team.TOOLS, team.TOOLSET) if connected_line else {}),
-            **(dict.fromkeys(EVENT_TOOLS, event_tools.TOOLSET) if external_capable else {}),
-            **dict.fromkeys(PROACTIVE_TOOLS, PROACTIVE_TOOLSET),
+            **(dict.fromkeys(EVENT_TOOLS, event_tools.TOOLSET) if connected_line else {}),
         },
         base_schemas=[
-            *builtin_tools.schemas,
+            *(schema for schema in builtin_tools.schemas if schema["function"]["name"] == "read_file"),
             *([ask_user_schema(question_model)] if agent is not None else []),
             REST_SCHEMA,
             *colleague_schemas,
-            *SHARED_MEMORY_SCHEMAS,
-            *PERSONAL_MEMORY_SCHEMAS,
-            *(ROUTINE_SCHEMAS if connected_agent else []),
-            *(AGENT_GIT_SCHEMAS if connected_agent else []),
-            *(
-                [SCHEDULE_ONCE_SCHEMA, CANCEL_SCHEDULE_SCHEMA]
-                if session_transport is not None else []
-            ),
             READ_CONTENT_SCHEMA,
             READ_IMAGE_SCHEMA,
             *([UPDATE_PLAN_SCHEMA] if task is not None else []),
@@ -320,12 +346,6 @@ async def build_assistant_assembly(
             *builtin_tools.names(),
             *(name for name in colleague_bindings if name not in team.TOOLS),
             *external_execution.TOOLS,
-            *(schema["function"]["name"] for schema in SHARED_MEMORY_SCHEMAS),
-            *(schema["function"]["name"] for schema in PERSONAL_MEMORY_SCHEMAS),
-            *ROUTINE_TOOLS,
-            *AGENT_GIT_TOOLS,
-            SCHEDULE_ONCE,
-            CANCEL_SCHEDULE,
             READ_CONTENT,
             "read_image",
             UPDATE_PLAN,
@@ -367,10 +387,11 @@ async def build_assistant_assembly(
             settings,
         ),
         **colleague_bindings,
-        **(external_execution.bindings(session_transport, builtin_tools.files) if external_capable else {}),
+        **(external_execution.bindings(session_transport, builtin_tools.files) if connected_line else {}),
         **memory_tools,
+        **{tool.name: ToolBinding(loaded_handler(tool, gateway, settings)) for tool in records},
         **(routine_bindings(session_transport) if connected_agent else {}),
-        **(event_bindings(session_transport) if external_capable else {}),
+        **(event_bindings(session_transport) if connected_line else {}),
         **(agent_git_bindings(session_transport) if connected_agent else {}),
         **(
             {
@@ -416,7 +437,7 @@ async def build_assistant_assembly(
         context_usage_sink=context_usage_sink,
         subtasks=subtasks,
         compact=compact_context,
-        external_execution=external_capable,
+        external_execution=connected_line,
         team_tools=connected_line,
         loop_guard=LoopGuard(),
         preview=preview,
@@ -462,7 +483,7 @@ async def build_assistant_assembly(
         if (not compact_context.is_reader
                 and not (await runtime.state(session_id)).waiting_command_ids):
             await catalog.sync(runtime, session_id)
-            if external_capable:
+            if connected_line:
                 await external_execution.observe_catalog(runtime, session_id,
                     ExternalAgentRegistry(home.state_root / "external_agents.json"))
             await memory.observe(runtime, session_id)

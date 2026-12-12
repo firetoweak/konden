@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from types import SimpleNamespace
 import unittest
 
 from konden.assistant.toolsets import (
     LOAD_TOOLSET,
+    BoundToolset,
     LoadedTool,
     LoadedToolSnapshot,
     ToolsetDescriptor,
@@ -17,6 +19,7 @@ from konden.runtime import (
     CommandOutcomeReceived,
     InvokeTool,
     ModelDecision,
+    OutcomeStatus,
     RuntimeStatus,
     StepCommitted,
 )
@@ -166,6 +169,21 @@ class ToolsetProgressiveLoadTest(unittest.IsolatedAsyncioTestCase):
         await runtime.receive_user_message(SESSION_ID, "load echo", delivery_id="load-1")
         await settle_session(runtime, SESSION_ID)
         return await runtime.snapshot(SESSION_ID)
+
+    async def test_bound_tools_need_one_committed_load_even_when_retried(self):
+        group = BoundToolset(ToolsetDescriptor("builtin:edit", "编辑"), [{"function": {"name": "write_file"}}])
+        surface, _ = _attached(bound_toolsets=[group])
+        commands = {}
+        state = SimpleNamespace(command=commands.__getitem__)
+        for identity in ("aborted", "retry", "again"):
+            commands[identity] = SimpleNamespace(outcome=None)
+            result = await surface.load(SESSION_ID, group.descriptor.id, activation_command_id=identity)
+            names = _schema_names(surface.schemas(SESSION_ID, state))
+            self.assertEqual("write_file" in names, identity == "again")
+            if identity == "aborted":
+                commands[identity].outcome = SimpleNamespace(status=OutcomeStatus.FAILED)
+            else:
+                commands[identity].outcome = SimpleNamespace(status=OutcomeStatus.SUCCEEDED, value=result)
 
     async def test_unknown_toolset_is_a_model_correctable_error(self):
         surface, _runtime = _attached()

@@ -14,7 +14,7 @@ from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
 from konden.paths import KondenHome
 from tests.fixtures.bots import bot_journal
 from tests.fixtures.rest import finish
-from tests.fixtures.session_worker import config_for
+from tests.fixtures.session_worker import config_for, load_toolsets
 
 
 class ObservingCommandLlm:
@@ -24,8 +24,11 @@ class ObservingCommandLlm:
     async def chat(self, messages, model, **kwargs):
         with (self.root / "model-calls").open("a") as stream:
             stream.write("call\n")
+        if "execute_command" not in {tool["function"]["name"] for tool in kwargs["tools"]}:
+            return load_toolsets("commands")
         background = (self.root / "background-mode").exists()
-        if any(message["role"] == "tool" for message in messages):
+        if any(message["role"] == "tool" and json.loads(message["content"])["code"] != "TOOLSET_LOADED"
+               for message in messages):
             (self.root / "observed.json").write_text(json.dumps(messages), encoding="utf-8")
             (self.root / "handoff").touch()
             return LLMCallResult(finish(kwargs["tools"], "done"), LLMUsage(input_tokens=10, output_tokens=5))

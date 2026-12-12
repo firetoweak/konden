@@ -91,7 +91,7 @@ class ExposedToolSurfaceTests(unittest.IsolatedAsyncioTestCase):
                         *assembly.control.schemas(
                             decision._management.control_names(session_id),
                         ),
-                        *assembly.subtasks.schemas(session_id, ()),
+                        *assembly.subtasks.schemas(session_id),
                     ]
                 finally:
                     await assembly.scheduler.close()

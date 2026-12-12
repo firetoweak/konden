@@ -60,7 +60,7 @@ from konden.runtime import (
 from tests.assistant.test_runner import ScriptedDecisionMaker
 from tests.assistant.test_supervisor import until
 from tests.fixtures.agent_messages import interrupted_send_config
-from tests.fixtures.session_worker import ProcessLlm, config_for
+from tests.fixtures.session_worker import ProcessLlm, config_for, load_toolsets
 
 pytestmark = pytest.mark.process
 
@@ -89,6 +89,10 @@ class MessagingLlm(ProcessLlm):
         if attention is not None:
             calls = (ToolCall("group", SEND_GROUP_MESSAGE, json.dumps(
                 {"group": attention["group"], "text": "收到", "reply_to": attention["message_id"]})),)
+        elif ("PERSONAL_WRITE:" in text or "MEMORY_WRITE:" in text) and READ_SHARED_MEMORY not in {
+            tool["function"]["name"] for tool in tools
+        }:
+            return load_toolsets("memory")
         elif "PERSONAL_WRITE:" in text:
             if READ_PERSONAL_MEMORY not in called:
                 calls = (ToolCall("read-personal", READ_PERSONAL_MEMORY, "{}"),)
@@ -412,7 +416,7 @@ class AgentMessagesProcessTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(command.outcome.value["data"]["notice"], "已送达；不等待对方回复。")
         for request in self.llm.requests:
             self.assertNotIn(self.ada.session_id, json.dumps(request["messages"]))
-            self.assertIn("link_project", {tool["function"]["name"] for tool in request["tools"]})
+            self.assertIn("builtin:projects", str(request["messages"]))
         self.assertTrue(self.host.failures.empty())
 
     async def test_offline_recipient_is_started_and_can_observe_attributed_message(self):

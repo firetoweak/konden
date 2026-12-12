@@ -118,7 +118,7 @@ class CliToolCatalog:
                     ),
                 },
                 "hint": (
-                    "子命令树不预生成；用 execute_command 跑 "
+                    "如尚无 execute_command，先用 load_toolset 加载 builtin:commands。用 execute_command 跑 "
                     "resolved_path 指向的可执行文件并传入 --help，逐层现查，不要猜 flag。"
                     "按 execute_command 指定的 Shell 语法引用该绝对路径。"
                 ),

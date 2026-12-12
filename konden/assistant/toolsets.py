@@ -1,4 +1,4 @@
-"""Assistant Toolset 渐进加载。Runtime 只在加载后看到新的 Binding。"""
+"""工具集按已提交的加载结果展示。内置工具保留原绑定，外部工具加载时绑定。"""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from konden.runtime.model import DecisionState
 LOAD_TOOLSET = "load_toolset"
 
 LOAD_TOOLSET_DESCRIPTION = (
-    "为当前 Session 加载一个 Toolset，并返回本次发现的工具名称与描述。"
+    "按目录 ID 加载一组工具。可同批加载多组，已加载的工具无需再次加载。"
     "其中的工具从下一次决策开始可用。"
 )
 
@@ -42,7 +42,7 @@ LOAD_TOOLSET_SCHEMA: dict[str, object] = {
             "properties": {
                 "toolset_id": {
                     "type": "string",
-                    "description": "目录中的 Toolset ID，例如 mcp:server_id",
+                    "description": "能力目录中的工具组 ID",
                 },
             },
             "required": ["toolset_id"],
@@ -159,11 +159,20 @@ class LoadedToolSnapshot:
             raise TypeError("tool snapshot provider_data must be a mapping")
 
 
+@dataclass(frozen=True, slots=True)
+class BoundToolset:
+    """已由会话绑定的工具。按工作线决定常驻或按需展示，加载不改变执行方式。"""
+
+    descriptor: ToolsetDescriptor
+    schemas: Sequence[dict[str, object]]
+    resident: bool = False
+
+
 @dataclass
 class _LoadedSet:
     revision: int
     tools: tuple[LoadedTool, ...]
-    activation_command_id: str | None = None
+    activation_command_ids: set[str | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,7 +238,7 @@ def project_toolset_activations(
             raise ValueError("load_toolset outcome identity 无效")
         snapshots: list[LoadedToolSnapshot] = [
             LoadedToolSnapshot(**thaw_value(tool))
-            for tool in data["tools"]
+            for tool in (() if "names" in data else data["tools"])
         ]
         activations[toolset_id] = ToolsetActivation(
             toolset_id,
@@ -248,6 +257,7 @@ class ToolSurface:
         *,
         providers: Sequence[ToolsetProvider] = (),
         base_schemas: Sequence[dict[str, object]] = (),
+        bound_toolsets: Sequence[BoundToolset] = (),
         reserved_names: Sequence[str] = (),
         toolset_owners: Mapping[str, str] | None = None,
         gateway: ArtifactGateway | None = None,
@@ -257,6 +267,13 @@ class ToolSurface:
         self._providers = tuple(providers)
         self._base_schemas = list(base_schemas)
         self._reserved = set(reserved_names) | {LOAD_TOOLSET}
+        self._bound = {group.descriptor.id: group for group in bound_toolsets}
+        if len(self._bound) != len(bound_toolsets):
+            raise ValueError("duplicate bound toolset id")
+        for group in bound_toolsets:
+            self._reserved.update(schema["function"]["name"] for schema in group.schemas)
+            if group.resident:
+                self._base_schemas.extend(group.schemas)
         self._gateway = gateway
         self._decorate_bindings = decorate_bindings
         self._settings = (
@@ -271,8 +288,8 @@ class ToolSurface:
         self._runtime = runtime
 
     def registry_descriptors(self) -> tuple[ToolsetDescriptor, ...]:
-        items: list[ToolsetDescriptor] = []
-        seen: set[str] = set()
+        items = [g.descriptor for g in self._bound.values() if not g.resident]
+        seen = set(self._bound)
         for provider in self._providers:
             for descriptor in provider.descriptors():
                 if descriptor.id in seen:
@@ -304,8 +321,11 @@ class ToolSurface:
         schemas = []
         if self._catalogs.get(session_id, ()):
             schemas.append(LOAD_TOOLSET_SCHEMA)
-        for loaded in self._visible_loaded(session_id, decision_state).values():
-            schemas.extend(tool.schema() for tool in loaded.tools)
+        for key, loaded in self._visible_loaded(session_id, decision_state).items():
+            if key in self._bound:
+                schemas.extend(self._bound[key].schemas)
+            else:
+                schemas.extend(tool.schema() for tool in loaded.tools)
         return schemas
 
     async def load(
@@ -332,8 +352,24 @@ class ToolSurface:
                 "hint": "请从可选 Toolset 目录中选择有效 ID。",
             }
         current = available[toolset_id]
+        if toolset_id in self._bound:
+            group = self._bound[toolset_id]
+            loaded = self._loaded.setdefault(session_id, {}).setdefault(
+                toolset_id, _LoadedSet(current.revision, (), set())
+            )
+            loaded.activation_command_ids.add(activation_command_id)
+            return {
+                "ok": True,
+                "code": "TOOLSET_LOADED",
+                "data": {
+                    "toolset_id": toolset_id,
+                    "revision": current.revision,
+                    "names": [schema["function"]["name"] for schema in group.schemas],
+                },
+            }
         existing = self._loaded.get(session_id, {}).get(toolset_id)
         if existing is not None and existing.revision == current.revision:
+            existing.activation_command_ids.add(activation_command_id)
             return _loaded_payload(toolset_id, current.revision, existing.tools)
         provider = self._provider_for(toolset_id)
         try:
@@ -374,6 +410,11 @@ class ToolSurface:
         activations = project_toolset_activations(events)
         restored: dict[str, _LoadedSet] = {}
         for activation in activations:
+            key = activation.toolset_id
+            if key in self._bound:
+                if not self._bound[key].resident:
+                    restored[key] = _LoadedSet(activation.revision, (), {activation.command_id})
+                continue
             tools = self._provider_for(activation.toolset_id).restore(
                 activation.toolset_id,
                 activation.revision,
@@ -393,7 +434,7 @@ class ToolSurface:
             restored[activation.toolset_id] = _LoadedSet(
                 activation.revision,
                 tools,
-                activation.command_id,
+                {activation.command_id},
             )
         if restored:
             self._loaded[session_id] = restored
@@ -429,7 +470,7 @@ class ToolSurface:
         runtime = self._runtime
         if runtime is None:
             raise RuntimeError("ToolSurface 尚未绑定 Runtime")
-        bindings = {tool.name: ToolBinding(_loaded_handler(tool, self._gateway, self._settings)) for tool in tools}
+        bindings = {tool.name: ToolBinding(loaded_handler(tool, self._gateway, self._settings)) for tool in tools}
         if self._decorate_bindings is not None:
             bindings = self._decorate_bindings(bindings)
         for name, binding in bindings.items():
@@ -448,7 +489,7 @@ class ToolSurface:
         self._loaded.setdefault(session_id, {})[toolset_id] = _LoadedSet(
             revision,
             tools,
-            activation_command_id,
+            {activation_command_id},
         )
 
     def _provider_for(self, toolset_id: str) -> ToolsetProvider:
@@ -471,15 +512,14 @@ class ToolSurface:
             return loaded
         visible: dict[str, _LoadedSet] = {}
         for toolset_id, item in loaded.items():
-            if item.activation_command_id is None:
-                visible[toolset_id] = item
-                continue
-            command = decision_state.command(item.activation_command_id)
-            if (
-                command.outcome is not None
-                and command.outcome.status is OutcomeStatus.SUCCEEDED
-            ):
-                visible[toolset_id] = item
+            for command_id in item.activation_command_ids:
+                if command_id is None:
+                    visible[toolset_id] = item
+                    break
+                outcome = decision_state.command(command_id).outcome
+                if outcome is not None and outcome.status is OutcomeStatus.SUCCEEDED and outcome.value["ok"]:
+                    visible[toolset_id] = item
+                    break
         return visible
 
 
@@ -521,7 +561,7 @@ def _loaded_payload(
     }
 
 
-def _loaded_handler(
+def loaded_handler(
     tool: LoadedTool,
     gateway: ArtifactGateway | None,
     settings: ModelContextSettings,

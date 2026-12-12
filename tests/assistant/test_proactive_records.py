@@ -9,7 +9,7 @@ from konden.assistant.proactive_records import (
     latest_observation,
     records_message,
 )
-from konden.assistant.proactive_tools import TOOLSET, ProactiveToolsetProvider
+from konden.assistant.proactive_tools import tools
 from konden.automation.routines import DELETED, PAUSED_BY_USER, RoutineStore
 from konden.runtime import AgentRuntime, ModelDecision
 from tests.fixtures.memory_journal import MemoryJournal
@@ -65,8 +65,7 @@ class ProactiveRecordsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.records.read("role")["content"], "新职责")
 
     async def test_on_demand_tools_share_files_and_reject_invalid_record_names(self):
-        provider = ProactiveToolsetProvider(self.records)
-        read, update = await provider.load(TOOLSET, "1")
+        read, update = tools(self.records)
         data = (await read.execute({}))["data"]
         result = await update.execute({"record": "role", "version": data["role"]["version"], "content": "负责跟进"})
         self.assertTrue(result["ok"])

@@ -18,7 +18,7 @@ from konden.paths import KondenHome
 from tests.execution.test_host_process_process import shell, until
 from tests.fixtures.bots import bot_journal
 from tests.fixtures.rest import finish
-from tests.fixtures.session_worker import config_for
+from tests.fixtures.session_worker import config_for, load_toolsets
 
 pytestmark = [pytest.mark.process, pytest.mark.skipif(sys.platform not in {"win32", "linux", "darwin"}, reason="Host ownership")]
 
@@ -36,7 +36,10 @@ def test_worker_loss_recovers_actual_command_without_reexecution(tmp_path, at_re
 
         class Llm:
             async def chat(self, messages, model, **kwargs):
-                tools = [message for message in messages if message["role"] == "tool"]
+                if "execute_command" not in {tool["function"]["name"] for tool in kwargs["tools"]}:
+                    return load_toolsets("commands")
+                tools = [message for message in messages if message["role"] == "tool"
+                         and json.loads(message["content"])["code"] != "TOOLSET_LOADED"]
                 if tools:
                     results.append(json.loads(tools[-1]["content"]))
                     response = finish(kwargs["tools"], "recovered")
@@ -111,6 +114,8 @@ def test_cancel_seals_launches_before_closing_continuation(tmp_path, at_cancel):
 
         class Llm:
             async def chat(self, messages, model, **kwargs):
+                if "execute_command" not in {tool["function"]["name"] for tool in kwargs["tools"]}:
+                    return load_toolsets("commands")
                 nonlocal calls
                 calls += 1
                 if calls <= 2:
@@ -244,6 +249,8 @@ def test_foreground_cancel_stops_writer_and_does_not_continue(tmp_path):
 
         class Llm:
             async def chat(self, messages, model, **kwargs):
+                if "execute_command" not in {tool["function"]["name"] for tool in kwargs["tools"]}:
+                    return load_toolsets("commands")
                 code = "import time;from pathlib import Path;\nwhile True:\n with Path('writes').open('a') as f: f.write('x')\n time.sleep(.02)"
                 return LLMCallResult(LLMResponse(calls=(ToolCall("write", "execute_command", json.dumps({
                     "command": shell(sys.executable, "-u", "-c", code), "wait_seconds": 30,
