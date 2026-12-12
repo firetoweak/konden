@@ -205,10 +205,10 @@ class AgentProjects:
         async with self._lock(session_id):
             agent = await self._agent(session_id)
             linked = self._require(agent, name)
-            if await self.host.has_active_children(session_id, linked.workspace_id):
+            if await self.host.has_active_children(session_id):
                 raise ProjectLinkRefused(
-                    "CHILDREN_ACTIVE", "还有共享工作区的子任务没有回收。",
-                    hint="先用 stop_subtask 回收子任务，再解除项目。")
+                    "CHILDREN_ACTIVE", "仍有子任务或外部执行可能使用这个目录。",
+                    hint="等子任务和外部执行结束后再解除项目。")
             project = self.host.workspaces.get(linked.workspace_id)
             pending = self._pending(session_id)
             if pending.exists():

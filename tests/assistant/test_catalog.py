@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 
@@ -17,6 +20,34 @@ from tests.fixtures.projection import project_chat_messages
 
 
 class CatalogTest(unittest.IsolatedAsyncioTestCase):
+    async def test_child_can_discover_and_load_registered_cli_without_management(self):
+        from konden.cli.registry import CliRegistry
+        from konden.paths import KondenHome
+        from tests.assistant.test_subtask_messages import CHILD, child, response
+        from tests.cli.test_runtime import make_record
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            record = make_record("demo-cli")
+            await CliRegistry(KondenHome(root / "home").clis_root).add(record)
+            _, llm, assembly, *_ = await child(root, [
+                response(("load_cli", {"cli_id": "demo-cli"})),
+                response(("rest", {})),
+            ])
+            try:
+                await assembly.sessions.resume(CHILD)
+                await assembly.scheduler.join()
+                first, second = llm.chat.await_args_list
+                names = {tool["function"]["name"] for tool in first.kwargs["tools"]}
+                self.assertIn("load_cli", names)
+                self.assertNotIn("load_management_tools", names)
+                self.assertTrue(any(record.name in m["content"] for m in first.args[0] if m["role"] == "user"))
+                result = next(json.loads(m["content"]) for m in second.args[0] if m["role"] == "tool")
+                self.assertEqual(result["code"], "CLI_LOADED")
+                self.assertEqual(result["data"]["resolved_path"], record.resolved_path)
+            finally:
+                await assembly.scheduler.close()
+
     async def test_catalog_updates_are_append_only_and_restore_without_repetition(self):
         runtime = AgentRuntime(MemoryJournal(), None, {})
         await runtime.create_session("s")

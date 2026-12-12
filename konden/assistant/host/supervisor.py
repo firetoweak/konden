@@ -348,8 +348,8 @@ class HostSupervisor:
                 agent = await self.agents.by_session(task.parent_session_id)
         return None if agent is None else GitWorkspace(agent.name)
 
-    async def has_active_children(self, session_id: str, workspace_id: str) -> bool:
-        # Children share all the parent's project files; unlink only after stop_subtask.
+    async def has_active_children(self, session_id: str) -> bool:
+        # Children and external agents can work in any of the Bot's project directories.
         return bool(project_pending(await self.store.journal(session_id).snapshot(session_id))) or any(
             live.owner == session_id for live in self.external_execution.live.values())
 
@@ -1707,9 +1707,6 @@ class HostSupervisor:
             raise errors[0]
         if errors:
             raise BaseExceptionGroup("收回子任务失败", errors)
-        blocked = [result for result in stopped if result is not None and result.get("ok") is False]
-        if blocked:
-            raise ValueError("子任务已停止，工作树已保留：" + "；".join(result["error"] for result in blocked))
         return await self.wait_quiescent(session_id)
 
     async def wait_quiescent(self, session_id):

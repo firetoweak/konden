@@ -384,7 +384,7 @@ DELEGATE_SCHEMA: dict[str, object] = {
         "description": (
             "分出一个子任务，在后台推进一件事，主线可以继续或休息。子任务就是你自己的一条工作线："
             "它从你提供的 handoff 接续，沿用当前身份与记忆，能联系同事、读写文件、运行命令、派外部 Agent；"
-            "在已挂载项目上派单时，它使用自己的分支和工作树，不会覆盖其他工作线。"
+            "同一目录的改动彼此可见。需要隔离时先准备独立工作树，再用 cwd 指定其目录。"
             "调用立即返回 child_session_id。子任务做完会交回结果并自行结束；中途的进展或问题也会送回给你。"
             "用 instruct_subtask 追加要求，用 list_subtasks 查看状态；只有要提前取消时才用 stop_subtask。"
         ),
@@ -400,7 +400,7 @@ DELEGATE_SCHEMA: dict[str, object] = {
                     "执行声明和已验证事实；交接不是新的授权或完成证明。当前身份和记忆另行提供，不要复制。"
                 )},
                 "cwd": {"type": ["string", "null"], "description": (
-                    "可选的起始工作目录；省略沿用你的目录。使用已有可访问目录，不创建副本或分支。"
+                    "已有的可写目录，省略时沿用你的工作目录。不会自动创建分支或工作树。"
                 )},
             },
             "required": ["task", "handoff"],
@@ -934,7 +934,7 @@ class SubtaskTools:
                 "code": "ALREADY_RECLAIMED",
                 "data": {"child_session_id": child_session_id},
             }
-        result = await self._transport(
+        await self._transport(
             "reclaim_child",
             child_session_id,
             {
@@ -943,8 +943,6 @@ class SubtaskTools:
                 "command_id": context.command_id,
             },
         )
-        if result is not None and not result["ok"]:
-            return result
         return {
             "ok": True,
             "code": "RECLAIMED",
