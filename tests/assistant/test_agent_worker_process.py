@@ -143,6 +143,13 @@ class AgentWorkerTest(unittest.IsolatedAsyncioTestCase):
                 agent = await host.create_agent(name="Ada")
                 await asyncio.wait_for(host.wait_quiescent(agent.session_id), 30)
                 (agent.directory / "成果.txt").write_text("保留", encoding="utf-8")
+                # Restart must skip both completed and still-running children of a deleted Bot.
+                await host.receive_user_message(agent.session_id, "DELEGATE_FOR_DELETE", delivery_id="first")
+                await asyncio.wait_for(llm.child_started.wait(), 30)
+                await asyncio.wait_for(host.cancel_turn(agent.session_id), 30)
+                closed, = await host.list_subtasks(agent.session_id)
+                self.assertEqual(closed["status"], "closed")
+                llm.child_started.clear()
                 await host.receive_user_message(agent.session_id, "DELEGATE_FOR_DELETE", delivery_id="child")
                 await asyncio.wait_for(llm.child_started.wait(), 30)
                 command = "Start-Sleep -Seconds 60" if os.name == "nt" else "sleep 60"
