@@ -318,7 +318,7 @@ class HostSupervisor:
         await self.agent_projects.recover()
         for session_id, _events in command_sessions:
             events = await self.store.journal(session_id).snapshot(session_id)
-            if project_finish(events) is not None:
+            if project_finish(events) is not None and not await self.lifecycle.is_deleted(session_id):
                 await self._complete_child_finish(session_id)
         await self.agent_groups.prepare_recovery()
         for agent in joining:
