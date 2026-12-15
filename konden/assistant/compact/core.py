@@ -7,7 +7,6 @@ from dataclasses import replace
 from datetime import datetime
 import json
 
-from konden.assistant.agents import identity_for_model
 from konden.assistant.artifacts import (
     ArtifactNotFoundError,
     is_valid_artifact_id,
@@ -22,7 +21,6 @@ from konden.assistant.context.projection import (
 )
 from konden.assistant.control import project_control
 from konden.assistant.proactive_records import latest_observation, records_message
-from konden.assistant.subtasks import project_parent, project_returned
 from konden.assistant.workspaces import SESSION_DIRECTORY_FACT, SESSION_WORKSPACE_FACT
 from konden.llm.api import InvalidLLMResponse
 from konden.runtime import (
@@ -47,7 +45,7 @@ PURPOSE = """<self_handoff>
 
 你的任务是为目前为止的对话写出一份忠实、简洁的摘要，让接任的助手在较早的轮次移出上下文之后能够无缝继续工作。接任者会看到这份摘要和最新的消息。记下继续工作所需的内容（用户明确提出的请求，尤其是纠正、约束和偏好；你最近的操作；关键决定及其理由；遵循过的相关技能的名称；关键技术细节；文件/产物及具体细节；命令；以及配置），但要精简：优先使用紧凑的文字和简短的引用，而不是大段逐字照抄，也不要凑篇幅。一份能完整容纳的聚焦摘要，远比一份被截断的详尽摘要有用，所以目标是最多几千字。
 
-优先使用已有上下文，仅为关键缺口用 find_history 定位历史、read_content 读取真实引用。不重复读取，不扩展调查；其他工具不能执行，不继续用户业务，不向用户或同事发消息。
+优先使用已有上下文，仅为关键缺口用 find_history 定位历史、read_content 读取真实引用。不重复读取，不扩展调查；其他工具不能执行，不继续用户业务，不向用户发消息。
 
 关键：如果较早的轮次中包含之前的交接摘要，就把它作为早期历史的交接线索，并把其中仍然相关的信息带入新摘要。有关键疑点时回查原文，不把旧摘要当作原始证据或完成证明；后续消息可以修正它。
 
@@ -58,8 +56,8 @@ PURPOSE = """<self_handoff>
 3. 文件与产物：查看、创建或修改过的每一个文件或产物。对每一项，给出完整路径、它为什么重要，以及相关的具体细节；对你写入或修改的任何内容给出完整的代码片段（最近的编辑要完整给出），而不只是描述。
 4. 问题与修复：遇到的每一个问题、失败的命令或测试/构建失败，它的根本原因，以及具体是怎样修复的。凡是来自用户反馈的修复，逐字记下。
 5. 问题解决：已经解决的问题，以及任何正在进行的诊断或排查，包括仍在评估的假设。
-6. 所有用户消息：按顺序列出用户本人发来的、不是工具结果的「所有」消息。它们对理解意图及其演变至关重要。重要：不要包含本次交接指令、应用提供的身份/记忆/计划等信息；同事的消息是协作往来，不能冒充用户消息。
-7. 待办任务：用户明确要求或在用户已授权范围内接下、但尚未完成的任务。按用户、同事或群分别保留未闭环往来，写清对方、相关消息 id、负责人、谁在等谁和答应了什么；不编造任务。
+6. 所有用户消息：按顺序列出用户本人发来的、不是工具结果的「所有」消息。它们对理解意图及其演变至关重要。重要：不要包含本次交接指令、应用提供的身份/记忆/计划等信息。
+7. 待办任务：用户明确要求或在用户已授权范围内接下、但尚未完成的任务。保留未闭环往来，写清对方、相关消息 id、负责人、谁在等谁和答应了什么；不编造任务。
 8. 当前工作：在这次摘要请求之前你正在做的确切事情，包括最近的文件/产物、具体细节、命令和状态。要具体到工作可以从中途直接接上；多项工作分别记录，不强行合并为一个当前任务。
 9. 可选的下一步：分别记录各项未闭环工作对应的下一步，严格符合用户最新的明确请求和已授权协作范围。如果之前的任务已经完成，只有当下一步明显属于用户既定目标的一部分时才提出，否则就说明你应当先与用户确认再继续。存在下一步时，附上一段从最近消息中逐字摘录的原文，准确表明你当时在做什么、停在了哪里，让对任务的理解不发生偏移。
 
@@ -237,7 +235,7 @@ def latest_input_tokens(events):
 
 
 class CompactContext:
-    def __init__(self, session_id, events, projector, transport, *, inherited=None):
+    def __init__(self, session_id, events, projector, transport):
         self.session_id = session_id
         self.projector = projector
         self.transport = transport
@@ -248,7 +246,6 @@ class CompactContext:
         self.request = None
         self._history = None
         self._history_query = None
-        self.inherited = inherited
         if self.is_reader:
             data = self.seed[1]
             self.request = load_document(
@@ -284,10 +281,6 @@ class CompactContext:
         if self.is_reader:
             return deepcopy(self.request["tools"])
         schema = deepcopy(FIND_HISTORY_SCHEMA)
-        if self.inherited is not None:
-            schema["function"]["parameters"]["properties"]["conversation"] = {
-                "type": "string", "enum": ["current", "main"], "default": "current",
-                "description": "current 回查本工作线；main 仅回查分出时及之前的主线，后续主线不可见。"}
         return [schema]
 
     def visible(self, events, state):
@@ -319,14 +312,6 @@ class CompactContext:
         }
 
     async def _read_source(self, upto, conversation="current"):
-        if conversation == "main":
-            source, events = self.inherited
-            available = events[-1].sequence if events else 0
-            upto = available if upto is None else upto
-            if upto > available:
-                raise HistoryPositionError(f"分出时主线历史截至 {available}，不能回查后续主线")
-            selected = tuple(event for event in events if event.sequence <= upto)
-            return source, history_bundle(self.projector, selected, source), upto
         if self.is_reader:
             data = self.seed[1]
             if upto is not None and upto != data["upto"]:
@@ -382,8 +367,7 @@ class CompactContext:
         conversation = arguments.get("conversation", "current")
         if (
             set(arguments) - {"offset", "limit", "upto", "start_sequence", "end_sequence", "query", "start_time", "end_time", "conversation"}
-            or conversation not in ("current", "main")
-            or (conversation == "main" and self.inherited is None)
+            or conversation != "current"
             or type(offset) is not int or offset < 0
             or type(limit) is not int or not 1 <= limit <= MAX_HISTORY_RECORDS
             or ("upto" in arguments and (type(upto) is not int or upto < 0))
@@ -451,13 +435,6 @@ class CompactContext:
 
     async def read_content(self, context, arguments):
         source = self.session_id
-        if self.inherited is not None and is_valid_artifact_id(arguments.get("reference")):
-            try:
-                self.projector.gateway.for_session(source).read(arguments["reference"], 0, 1)
-            except ArtifactNotFoundError:
-                parent, bundle, _ = await self._read_source(None, "main")
-                if arguments["reference"] in bundle["artifacts"]:
-                    return read_content_result(self.projector.gateway.for_session(parent), arguments)
         if self.is_reader:
             reference = arguments.get("reference")
             if not is_valid_artifact_id(reference):
@@ -639,22 +616,7 @@ class CompactBoundary:
                 },
             ),
             "catalog": catalog,
-            "identity": await self._identity(events),
         }
-
-    async def _identity(self, events):
-        identity = identity_for_model(events)
-        if identity is None and self.context.inherited is not None:
-            return next((thaw_value(e.payload.data) for e in reversed(events)
-                         if isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == "subtask.bot_context"), None)
-        if identity is not None and self.transport is not None:
-            listed = await self.transport("list_routines", self.context.session_id, {})
-            identity["routines"] = listed["data"]["routines"]
-            identity["notice"] += "routines 列出了你当前的常设例行任务。"
-            subscriptions = await self.transport("list_subscriptions", self.context.session_id, {})
-            identity["subscriptions"] = subscriptions["data"]["subscriptions"]
-            identity["notice"] += "subscriptions 列出了本 Bot 当前的外部事件订阅及暂停状态。"
-        return identity
 
     async def publish(self, arguments):
         sid = self.context.session_id
@@ -665,8 +627,6 @@ class CompactBoundary:
             if current != data:
                 raise ValueError("conflicting context window publication")
             return True
-        if project_parent(events) is not None and project_returned(events):
-            return False
         if data["parent"] != (None if current is None else current["id"]):
             raise ValueError("stale handoff window")
         await self.runtime.receive_domain_fact(
@@ -687,9 +647,6 @@ class CompactBoundary:
         if self.context.is_reader:
             return True
         events = await self.runtime.snapshot(sid)
-        parent = project_parent(events)
-        if parent is not None and project_returned(events):
-            return False
         state = self.runtime.projector.project(sid, events).state
         if state.waiting_command_ids:
             return True

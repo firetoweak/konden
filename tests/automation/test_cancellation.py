@@ -1,14 +1,11 @@
 from __future__ import annotations
 
-import asyncio
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import AsyncMock
 
-from konden.assistant.host.supervisor import HostSupervisor
-from konden.automation.once import OneShotClock, OneShotSchedules
+from konden.automation.once import OneShotSchedules
 from konden.automation.recovery import recover_schedule_attempts
 from konden.automation.tool import CANCEL_SCHEDULE, cancel_schedule_binding
 from konden.runtime import (
@@ -64,44 +61,6 @@ class CancellationTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(self.store.next_pending())
         with self.assertRaisesRegex(ValueError, "another request"):
             self.store.cancel("cancel", "session", "different")
-
-    async def test_cancel_wakes_clock_and_updates_countdown_projection(self):
-        host = object.__new__(HostSupervisor)
-        host.automation = OneShotClock(self.store)
-        host.schedule_changed_sink = AsyncMock()
-        host.automation.register("check", "session", 300, "observe")
-        host.automation.register("next", "session", 600, "observe again")
-        delivered = asyncio.Queue()
-
-        async def deliver(schedule, _fired_at):
-            delivered.put_nowait(schedule.schedule_id)
-
-        task = asyncio.create_task(host.automation.run(deliver))
-        try:
-            await asyncio.sleep(0)
-            binding = cancel_schedule_binding(host._route)
-            result = await binding.handler(
-                AttemptContext("session", "cancel", "attempt", 1),
-                {"schedule_id": "check"},
-            )
-            self.assertEqual(result["code"], "CANCELLED")
-            self.assertEqual(host.next_scheduled_check("session").schedule_id, "next")
-            await binding.handler(
-                AttemptContext("session", "cancel-next", "attempt-next", 1),
-                {"schedule_id": "next"},
-            )
-            self.assertIsNone(host.next_scheduled_check("session"))
-            self.assertEqual(host.schedule_changed_sink.await_count, 2)
-            host.automation.register(
-                "sentinel", "session", 1, "end test",
-                started_at=datetime.now(UTC) - timedelta(seconds=2),
-            )
-            self.assertEqual(await asyncio.wait_for(delivered.get(), timeout=2), "sentinel")
-            self.assertTrue(delivered.empty())
-        finally:
-            task.cancel()
-            with self.assertRaises(asyncio.CancelledError):
-                await task
 
     async def test_invalid_model_input_does_not_reach_host(self):
         transport = AsyncMock()

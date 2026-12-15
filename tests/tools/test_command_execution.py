@@ -38,7 +38,7 @@ from konden.tools.builtin.command_execution import (
 from konden.tools.executor import ToolsExecutor
 from konden.tools.registry import ToolRegistry
 from konden.tools.spec import EmptyInput, pydantic_tool_spec
-from tests.execution.test_foreground_lifetime_process import gone
+from tests.fixtures.process_state import gone
 
 POWERSHELL = shutil.which("pwsh.exe") or shutil.which("powershell.exe")
 

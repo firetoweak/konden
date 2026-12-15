@@ -5,7 +5,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from konden.assistant.conversations import AssistantQueries
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.workspaces import (
     SESSION_WORKSPACE_FACT,
@@ -32,25 +31,6 @@ async def _append_user_message(store, session_id: str, text: str) -> None:
             delivery=DeliveryIdentity("web", f"delivery-{text}"),
         )
     )
-
-
-class _IdleSessions:
-    def __init__(self, workspaces: WorkspaceRegistry) -> None:
-        self.workspaces = workspaces
-
-    def activity(self, session_id: str) -> str:
-        return "idle"
-
-    def current_failure(self, session_id: str) -> None:
-        return None
-
-    def conversation_status(self, session_id: str):
-        from konden.assistant.compact.store import ConversationStatus
-
-        return ConversationStatus(session_id, session_id, 0, None)
-
-    def next_scheduled_check(self, session_id: str) -> None:
-        return None
 
 
 class SessionWorkspaceBindingTest(unittest.IsolatedAsyncioTestCase):
@@ -104,11 +84,7 @@ class SessionWorkspaceBindingTest(unittest.IsolatedAsyncioTestCase):
 
             registry.delete(record.workspace_id)
 
-            queries = AssistantQueries(store, _IdleSessions(registry))
-            self.assertEqual(
-                (await queries.conversation("bound")).items[0].text,
-                "有归属",
-            )
+            self.assertTrue(any(isinstance(e.payload, UserMessageReceived) for e in await store.journal("bound").snapshot("bound")))
             self.assertTrue(task_root.is_dir())
             self.assertFalse(
                 WorkspaceRegistry.load(root / "workspaces.json").contains(

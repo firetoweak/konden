@@ -1,21 +1,28 @@
 """装配后的文件工具遵守给定目录与权限，并向模型提供相应能力。"""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
 from konden.assistant.assembly import build_assistant_assembly
 from konden.config import AssistantConfig
-from konden.llm.api import LLMCallResult, LLMUsage
+from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
 from konden.paths import KondenHome
 from konden.runtime.dispatcher import AttemptContext
-from tests.fixtures.bots import bot_journal
 from tests.fixtures.memory_journal import MemoryJournal
 from tests.fixtures.rest import finish
-from tests.fixtures.session_worker import load_toolsets
+from tests.fixtures.sessions import session_journal
 from tests.fixtures.workspaces import workspace_record
 from tests.session_scheduler import SettlingScheduler
+
+
+def load_toolsets(*groups):
+    calls = tuple(ToolCall(f"load-{group}", "load_toolset", json.dumps({
+        "toolset_id": f"builtin:{group}",
+    })) for group in groups)
+    return LLMCallResult(LLMResponse(calls=calls), LLMUsage(input_tokens=10, output_tokens=5))
 
 
 async def no_host_settings(operation, *args):
@@ -44,8 +51,8 @@ class DirectWorkspaceTest(unittest.IsolatedAsyncioTestCase):
             llm = CapturingLlm()
             assembly = await build_assistant_assembly(
                 AssistantConfig(model_name="test", compact_threshold_tokens=200_000, llm=llm),
-                lambda *_: None, await bot_journal(MemoryJournal(), "agent", workspace / ".." / workspace.name), session_id="agent",
-                workspace=workspace_record(workspace), home=home,
+                lambda *_: None, await session_journal(MemoryJournal(), "agent", workspace / ".." / workspace.name), session_id="agent",
+                personal_directory=workspace, workspace=workspace_record(workspace), home=home,
                 scheduler_factory=SettlingScheduler, session_transport=no_host_settings,
             )
             try:

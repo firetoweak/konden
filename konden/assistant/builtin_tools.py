@@ -62,7 +62,6 @@ def bind_files(
     *,
     materials_root: Path | None = None,
     personal_root: Path | None = None,
-    colleague_roots: tuple[Path, ...] = (),
 ) -> FileAccess:
     view = workspace_view(workspace)
     read_only = set()
@@ -77,14 +76,6 @@ def bind_files(
         personal = RootBinding("personal_directory", WorkspaceScope.TASK, personal_root)
         if personal.path != view.get(TASK_ROOT_ID).path:
             view = WorkspaceViewSnapshot((*view.roots, personal))
-    for index, root in enumerate(colleague_roots):
-        # The Bot's own directories are deeper writable roots.
-        root.mkdir(parents=True, exist_ok=True)
-        view = WorkspaceViewSnapshot((
-            *view.roots,
-            RootBinding(f"colleague_worktrees_{index}", WorkspaceScope.COLLEAGUES, root),
-        ))
-        read_only.add(f"colleague_worktrees_{index}")
     binding = FileAccess(
         environment_id="local",
         workspace_view=view,
@@ -109,12 +100,10 @@ async def build_builtin_tools(
     *,
     materials_root: Path | None = None,
     personal_root: Path | None = None,
-    colleague_roots: tuple[Path, ...] = (),
     command_environment: Mapping[str, str] | None = None,
     commands: CommandControl | None = None,
 ) -> BuiltinToolRunner:
-    binding = bind_files(workspace, materials_root=materials_root, personal_root=personal_root,
-                         colleague_roots=colleague_roots)
+    binding = bind_files(workspace, materials_root=materials_root, personal_root=personal_root)
     environment = None
     if commands is not None:
         environment = replace(create_local_command_environment(command_environment),

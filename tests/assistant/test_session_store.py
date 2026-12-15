@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import errno
-import json
 import os
 from pathlib import Path
 import tempfile
@@ -50,18 +49,16 @@ class SessionStoreListingTest(unittest.IsolatedAsyncioTestCase):
                 nonlocal blocked
                 if not blocked:
                     blocked = True
-                    with (source / "agent-creation.json").open("rb"):
+                    with (source / "journal.sqlite").open("rb"):
                         return rename(source, target)
                 return rename(source, target)
 
             with patch("konden.assistant.host.session_store.os.rename", side_effect=briefly_read):
-                await store.create("created", workspace_id="workspace-1", agent_creation={"colleagues": ("peer",)})
+                await store.create("created", workspace_id="workspace-1")
 
             journal = SqliteJournal(store.require("created"))
             self.assertEqual(await journal.session_identity(), "created")
             self.assertEqual(len(await journal.snapshot("created")), 1)
-            self.assertEqual(json.loads((store.path("created").parent / "agent-creation.json").read_text()),
-                             {"colleagues": ["peer"]})
             self.assertEqual(list(store.root.glob(".creating-*")), [])
 
     @unittest.skipUnless(os.name == "nt", "Windows directory rename sharing contract")

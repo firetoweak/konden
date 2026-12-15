@@ -17,7 +17,6 @@ from konden.assistant.compact.core import (
 )
 from konden.assistant.compact.store import CompactStore
 from konden.assistant.host.spawn import terminate_worker
-from konden.assistant.subtasks import project_parent, project_returned
 from konden.assistant.workspaces import bound_directory, bound_workspace_id
 from konden.runtime import SqliteJournal
 
@@ -49,10 +48,6 @@ class CompactHost:
 
     def lock(self, session):
         return self.locks.setdefault(session, asyncio.Lock())
-
-    async def _source_returned(self, source):
-        events = await SqliteJournal(self.host.store.require(source)).snapshot(source)
-        return project_parent(events) is not None and project_returned(events)
 
     def _retire(self, job, *, stop_reader=True):
         self.store.retire(job["reader"])
@@ -103,9 +98,6 @@ class CompactHost:
         reader = job["reader"]
         if job["failure"] is not None:
             return
-        if await self._source_returned(job["source"]):
-            self._retire(job)
-            return
         material = json.loads(job["bundle"])
         data = dict(
             source=job["source"],
@@ -135,9 +127,6 @@ class CompactHost:
         job = self.store.job(source)
         if job is None or job["prepared"] is None or job["failure"] is not None:
             return False
-        if await self._source_returned(source):
-            self._retire(job)
-            return None
         published = await self.host.request("compact_publish", source, json.loads(job["prepared"]))
         if not published:
             self._retire(job)
@@ -148,11 +137,6 @@ class CompactHost:
 
     async def boundary(self, source, arguments):
         async with self.lock(source):
-            if await self._source_returned(source):
-                job = self.store.job(source)
-                if job is not None:
-                    self._retire(job)
-                return "wait"
             recovery = await self.recover_prepared(source)
             if recovery is True:
                 return "continue"
@@ -195,7 +179,7 @@ class CompactHost:
             "request": material["inherited"],
         }
         before = window_preamble(
-            job["summary"], p, snapshot["catalog"], snapshot["identity"], frozen["memories"], frozen["controls"],
+            job["summary"], p, snapshot["catalog"], None, frozen["memories"], frozen["controls"],
             frozen.get("proactive"),
         )
         after = projected_tail(bundle["records"], p, q)
@@ -227,9 +211,6 @@ class CompactHost:
             job = self.store.reader_job(reader)
             if job["published"] == 2:
                 return
-            if await self._source_returned(job["source"]):
-                self._retire(job, stop_reader=False)
-                return
             self.store.finish(reader, arguments["handoff"])
             self.notify_status(job["source"])
 
@@ -241,11 +222,7 @@ class CompactHost:
     async def application(self, operation, session, arguments):
         async with self.lock(session):
             self.host.store.require(session)
-            job = self.store.job(session)
-            if job is not None and await self._source_returned(session):
-                self._retire(job)
-            else:
-                await self.recover_prepared(session)
+            await self.recover_prepared(session)
             result = await self.host.request(operation, session, arguments)
             if operation in {"resume", "view"}:
                 job = self.store.job(session)

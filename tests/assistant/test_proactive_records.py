@@ -59,7 +59,7 @@ class ProactiveRecordsTest(unittest.IsolatedAsyncioTestCase):
             rendered = records_message(current)["content"]
             self.assertNotIn("新职责", rendered)
             self.assertNotIn("version", rendered)
-            self.assertIn("builtin:proactive", rendered)
+            self.assertIn("read_proactive_records", rendered)
         preamble = window_preamble("旧交接", 1, None, None, {}, [], old)
         self.assertIn(str(self.records.root).replace("\\", "\\\\"), preamble[-1]["content"])
         self.assertEqual(self.records.read("role")["content"], "新职责")

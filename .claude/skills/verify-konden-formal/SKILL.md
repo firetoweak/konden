@@ -16,8 +16,6 @@ description: 按要保护的保证选择 konden 现有 TLA+ 检查，运行统�
 | 前台打断禁止旧命令再启动，关闭续步并停止原操作后登记未知，终局按原身份接纳一次；否则可能打断后仍启动或记录已中断却仍执行。 | [03 前台打断](../../../formal/03-ForegroundInterrupt/README.md) | `python scripts/ci.py formal --model 3` |
 | 相关并行结果收齐后只触发一次续步，调用与结果按身份配对；否则会提前判断或错配工具结果。 | [04 并行收口与配对](../../../formal/04-ToolPairing/README.md) | `python scripts/ci.py formal --model 4` |
 | 后台交接不阻塞原轮，补报独立去重，前台打断不误停后台；否则会卡住会话、重复补报或误杀任务。 | [05 后台交接与补报](../../../formal/05-BackgroundReport/README.md) | `python scripts/ci.py formal --model 5` |
-| 群发言按身份去重，回应只消费一次，从群记录恢复派单；否则会重复发言、超额回应或漏掉协作。 | [06 群聊投递与恢复](../../../formal/06-GroupDelivery/README.md) | `python scripts/ci.py formal --model 6` |
-| 委派不等于完成，回传只接纳一次，回收必须有明确依据；否则会提前认领成果或重复交付。 | [07 父子委派与回传](../../../formal/07-ChildReturn/README.md) | `python scripts/ci.py formal --model 7` |
 | 事实重放一致，旧响应不能覆盖新投影，缓存不能反写当前值；否则会展示倒退或从旧观察恢复错误状态。 | [08 事实与投影](../../../formal/08-FactProjection/README.md) | `python scripts/ci.py formal --model 8` |
 | MCP 句柄有唯一所有者，失效后不复用，启动与清理错误都保留；否则会泄漏连接或掩盖故障。 | [09 MCP 生命周期](../../../formal/09-McpLifecycle/README.md) | `python scripts/ci.py formal --model 9` |
 
