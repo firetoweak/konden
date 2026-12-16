@@ -37,7 +37,7 @@ def test_late_command_returns_to_original_message_once_across_restart(tmp_path):
             action("rest"),
             action("send_message", recipient="user", text="new topic"),
             action("rest"),
-            action("send_message", recipient="user", text="old result"),
+            action("send_file", path="release", text="old result"),
             action("rest"),
         ]
         async with open_main_session(home, config, sink) as main:
@@ -54,7 +54,10 @@ def test_late_command_returns_to_original_message_once_across_restart(tmp_path):
         async with open_main_session(home, config, sink) as main:
             await main.wait_idle()
             original, newer, reply = (await main.conversation())["messages"].values()
-            assert original["updates"] == ["old result"]
+            update, = original["updates"]
+            assert update["text"] == "old result"
+            assert update["attachments"][0]["name"] == "release"
+            assert not reply["attachments"]
             assert newer["text"] == "change topic"
             assert reply["text"] == "new topic"
             assert llm.chat.await_count == 7

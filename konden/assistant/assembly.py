@@ -8,8 +8,11 @@ import sys
 
 from konden.assistant import event_tools, external_execution, proactive_tools
 from konden.assistant.agent_messages import (
+    FILE_SCHEMA,
     MESSAGE_SCHEMAS,
+    SEND_FILE,
     SEND_MESSAGE,
+    file_binding,
     message_bindings,
 )
 from konden.assistant.artifacts import FileArtifactGateway
@@ -176,6 +179,7 @@ async def build_assistant_assembly(
     scheduler_factory=SessionScheduler,
     session_transport=None,
     command_transport=None,
+    external_transport=None,
     session_tools: SessionTools | None = None,
     model_selection_source=None,
     home: KondenHome | None = None,
@@ -187,6 +191,7 @@ async def build_assistant_assembly(
     connected_line = session_transport is not None
     attachment_gateway = AttachmentGateway(sessions_root)
     attachments = attachment_gateway.for_session(session_id)
+    external_transport = external_transport or session_transport
     command_transport = command_transport or session_transport
     commands = (WorkerCommandPort(command_transport, session_id)
                 if sys.platform in {"win32", "linux", "darwin"} and command_transport is not None else None)
@@ -291,6 +296,7 @@ async def build_assistant_assembly(
             *(schema for schema in builtin_tools.schemas if schema["function"]["name"] == "read_file"),
             ask_user_schema(question_model),
             *MESSAGE_SCHEMAS,
+            *((FILE_SCHEMA,) if session_tools else ()),
             *(session_tools.schemas if session_tools else [REST_SCHEMA]),
             READ_CONTENT_SCHEMA,
             READ_IMAGE_SCHEMA,
@@ -303,6 +309,7 @@ async def build_assistant_assembly(
             ASK_USER,
             REST,
             SEND_MESSAGE,
+            SEND_FILE,
             WRITE_NOTE,
             FORK,
             SEND,
@@ -331,13 +338,14 @@ async def build_assistant_assembly(
     bindings = {
         ASK_USER: clarification_binding(journal, question_model, session_transport, sink),
         **message_bindings(journal, sink),
+        **({SEND_FILE: file_binding(journal, sink, attachments, workspace.task_root)} if session_tools else {}),
         **(session_tools.bindings() if session_tools else rest_binding()),
         **bind_executor_tools(
             builtin_tools,
             gateway,
             settings,
         ),
-        **(external_execution.bindings(session_transport, builtin_tools.files) if connected_line else {}),
+        **(external_execution.bindings(external_transport, builtin_tools.files) if external_transport is not None else {}),
         **memory_tools,
         **{tool.name: ToolBinding(loaded_handler(tool, gateway, settings)) for tool in records},
         **(routine_bindings(session_transport) if connected_line else {}),
@@ -369,6 +377,7 @@ async def build_assistant_assembly(
         config.model_name,
         system_prompt=DEFAULT_ASSISTANT_PROMPT + ("\n\n" + SESSION_GUIDANCE if session_tools else ""),
         inherited_messages=session_tools.prefix if session_tools else None,
+        read_attachment=attachments.read if session_tools else None,
         cache_session_id=home.runtime_sessions_root.as_uri() if session_tools else None,
         environment=environment_prompt(
             workspace.task_root, full_access=workspace.full_access,
@@ -384,7 +393,7 @@ async def build_assistant_assembly(
         reasoning_effort=config.reasoning_effort,
         context_usage_sink=context_usage_sink,
         compact=compact_context,
-        external_execution=connected_line,
+        external_execution=external_transport is not None,
         loop_guard=LoopGuard(),
         preview=preview,
     )
@@ -424,7 +433,7 @@ async def build_assistant_assembly(
         if (not compact_context.is_reader
                 and not (await runtime.state(session_id)).waiting_command_ids):
             await catalog.sync(runtime, session_id)
-            if connected_line:
+            if external_transport is not None:
                 await external_execution.observe_catalog(runtime, session_id,
                     ExternalAgentRegistry(home.state_root / "external_agents.json"))
             await memory.observe(runtime, session_id)

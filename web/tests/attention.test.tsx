@@ -95,3 +95,35 @@ test("便签收起和重看保留原草稿，不发送任何授权或消息", as
   expect(input).toHaveValue("还在想");
   expect(fetch.mock.calls.every((args: unknown[]) => (args[1] as RequestInit).method === "GET")).toBe(true);
 });
+
+test("同名附件按身份移除，失败重试沿用投递编号，单独发送后清空草稿", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const snapshot = {space: "materials", head: null, messages: {}, marks: [], revision: 1};
+  const sent: {artifact_refs: string[]; text: string; delivery_id: string}[] = [];
+  let uploads = 0;
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (url === "/api/attachments") {
+      return Response.json({id: "file:" + ++uploads, name: "same.txt", image: false});
+    }
+    if (url === "/api/send") {
+      sent.push(JSON.parse(String(options.body)));
+      if (sent.length === 1) return new Response("", {status: 503});
+    }
+    return Response.json(snapshot);
+  });
+  const {container} = render(<App/>);
+  await screen.findByLabelText("消息");
+  fireEvent.change(container.querySelector("input[type=file]")!, {target: {
+    files: [new File(["a"], "same.txt"), new File(["b"], "same.txt")],
+  }});
+  await waitFor(() => expect(screen.getAllByLabelText("移除 same.txt")).toHaveLength(2));
+  fireEvent.click(screen.getAllByLabelText("移除 same.txt")[0]);
+  fireEvent.click(screen.getByLabelText("发送"));
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByLabelText("发送"));
+  await waitFor(() => expect(screen.queryByText("same.txt")).toBeNull());
+  expect(sent).toHaveLength(2);
+  expect(sent[0]).toMatchObject({text: "", artifact_refs: ["file:2"]});
+  expect(sent[1]).toEqual(sent[0]);
+  expect(uploads).toBe(2);
+});

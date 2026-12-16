@@ -4,20 +4,29 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 import os
+from pathlib import Path
 from uuid import uuid4
 
 from konden.assistant.agent_messages import recover_message_attempts
 from konden.assistant.artifacts import FileArtifactGateway
 from konden.assistant.assembly import AssistantAssembly, build_assistant_assembly
+from konden.assistant.attachments import (
+    AttachmentGateway,
+    can_share,
+    is_valid_attachment_id,
+)
 from konden.assistant.attention import BOOKMARK, NOTE, conversation, originating_command
+from konden.assistant.builtin_tools import bind_files
 from konden.assistant.clarification import recover_clarification_attempts
 from konden.assistant.commands import COMMAND_FINISHED, SOURCE, recover_command_attempts
 from konden.assistant.compact.core import load_document
 from konden.assistant.control import recover_control_attempts
 from konden.assistant.delivery import USER_MESSAGE_SENT, DeliverySink, emit_delivery
 from konden.assistant.failures import assistant_failure_message
+from konden.assistant.file_attachments import is_file_attachment_id
 from konden.assistant.host.commands import CommandHost
 from konden.assistant.host.data_root import hold_data_root
+from konden.assistant.host.external_execution import ExternalExecution
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.inputs import InputConflict
 from konden.assistant.management import project_management_activations
@@ -31,7 +40,11 @@ from konden.assistant.session_tools import (
 )
 from konden.assistant.sessions import SessionView
 from konden.assistant.toolsets import project_toolset_activations
-from konden.assistant.workspaces import UnboundSessionError, bound_directory
+from konden.assistant.workspaces import (
+    UnboundSessionError,
+    bound_directory,
+    delegation_directory,
+)
 from konden.config import AssistantConfig
 from konden.filesystem.workspace import FileWorkspace
 from konden.llm.api import (
@@ -42,14 +55,22 @@ from konden.llm.api import (
     LLMTransientError,
 )
 from konden.paths import KondenHome
-from konden.runtime import CommandPhase, DomainFactCommitted, StepCommitted
+from konden.runtime import (
+    CommandPhase,
+    DomainFactCommitted,
+    StepCommitted,
+    UserMessageReceived,
+)
 from konden.runtime.state import TURN_STOPPED, last_stop
 
 
 class MainSession:
     """A live handle. Only the Journal survives closing and reopening the handle."""
 
-    def __init__(self, assembly: AssistantAssembly):
+    def __init__(self, assembly: AssistantAssembly, external: ExternalExecution, attachments):
+        self.attachments = attachments
+        self._file_names = {}
+        self._external = external
         self._assembly = assembly
 
     async def conversation(self):
@@ -62,8 +83,28 @@ class MainSession:
             failure = assistant_failure_message(error)
             if failure is None:
                 raise
-        return {**conversation(events), "revision": len(events), "space": events[0].event_id, "failure": failure,
+        view = conversation(events)
+        for event in events:
+            if isinstance(event.payload, UserMessageReceived) and event.artifact_refs:
+                items = []
+                for ref in event.artifact_refs:
+                    image = not is_file_attachment_id(ref)
+                    if not image and ref not in self._file_names:
+                        file = await asyncio.to_thread(self.attachments.files.describe, ref)
+                        self._file_names[ref] = file.name
+                    items.append({"id": ref, "name": "图片" if image else self._file_names[ref], "image": image})
+                view["messages"][event.event_id]["attachments"] = items
+        return {**view, "approvals": await self._external.approvals(), "revision": len(events), "space": events[0].event_id, "failure": failure,
                 "busy": not self._assembly.scheduler.idle}
+
+    async def decide_external(self, owner: str, request: str, option: str):
+        if (owner, request) not in {(a["owner"], a["request"]) for a in await self._external.approvals()}:
+            raise InputConflict("操作请求已处理或失效。")
+        result = await self._external.decide(owner, {
+            "request": request, "decision": option, "reason": "用户在操作卡片上选择。",
+        }, actor="user")
+        if not result["ok"]:
+            raise InputConflict(result["error"])
 
     async def _require_message(self, key: str):
         if key not in (await self.conversation())["messages"]:
@@ -77,13 +118,16 @@ class MainSession:
             source=BOOKMARK, delivery_id=delivery_id,
         )
 
-    async def send(self, text: str, *, delivery_id: str, reply_to: str | None = None) -> SessionView:
+    async def send(self, text: str, *, delivery_id: str, reply_to: str | None = None,
+                   artifact_refs: tuple[str, ...] = ()) -> SessionView:
         """Commit input and wake the main session without waiting for a reply."""
         self._assembly.scheduler.require_open()
+        if not all(is_valid_attachment_id(ref) and self.attachments.owns(ref) for ref in artifact_refs):
+            raise InputConflict("附件不属于当前主线，请重新添加。")
         if reply_to is not None:
             await self._require_message(reply_to)
         return await self._assembly.sessions.accept_input(
-            MAIN_SESSION_ID, text, delivery_id=delivery_id, reply_to=reply_to,
+            MAIN_SESSION_ID, text, delivery_id=delivery_id, reply_to=reply_to, artifact_refs=artifact_refs,
         )
 
     async def wait_idle(self) -> SessionView:
@@ -99,19 +143,32 @@ class _SessionHost:
         self.sink = sink
         self.resources = resources
         self.store = SessionStore(home.runtime_sessions_root)
+        self.attachments = AttachmentGateway(home.runtime_sessions_root)
         self.gateway = FileArtifactGateway(home.runtime_sessions_root)
         self.active: dict[str, AssistantAssembly] = {}
         self.command_environment = dict(os.environ)
+        self.external = ExternalExecution(self)
+        self._external_locks = {}
+        resources.push_async_callback(self.external.close)
         self.commands = CommandHost(self)
         resources.push_async_callback(self.commands.close)
         self.ready = False
         self._delivery_lock = asyncio.Lock()
 
-    async def start(self):
+    async def start(self, workspace):
+        if workspace is not None:
+            workspace = workspace.resolve(strict=True)
+            if not workspace.is_dir():
+                raise NotADirectoryError(workspace)
         if not self.store.path(MAIN_SESSION_ID).parent.exists():
-            directory = self.home.root / "workspace"
-            directory.mkdir(exist_ok=True)
-            await self.store.create(MAIN_SESSION_ID, directory=directory)
+            if workspace is None:
+                workspace = self.home.root / "workspace"
+                workspace.mkdir(exist_ok=True)
+            await self.store.create(MAIN_SESSION_ID, directory=workspace)
+        elif workspace is not None:
+            events = await self.store.journal(MAIN_SESSION_ID).snapshot(MAIN_SESSION_ID)
+            if bound_directory(events) != workspace:
+                raise ValueError("主线已绑定其他工作目录，请沿用原目录或指定新的 --home。")
 
         # Recover cross-session deliveries only after every address can accept
         # facts, and before any session may start a fresh decision.
@@ -129,7 +186,7 @@ class _SessionHost:
             self.ready = True
         for identity, scheduler in pending:
             await scheduler.wake(identity)
-        return MainSession(self.active[MAIN_SESSION_ID])
+        return MainSession(self.active[MAIN_SESSION_ID], self.external, self.attachments.for_session(MAIN_SESSION_ID))
 
     async def _session_tools(self, identity):
         messages = []
@@ -144,6 +201,12 @@ class _SessionHost:
             if current == identity:
                 (ref,) = origin.artifact_refs
                 messages = load_document(self.gateway, parent, ref)["request"]["messages"]
+                for message in messages:
+                    if isinstance(message.get("content"), list):
+                        message["content"] = [
+                            {"type": "text", "text": "历史图片未随对话转交，以本次委派附带的材料为准。"}
+                            if block["type"] == "image" else block for block in message["content"]
+                        ]
             # Only capabilities already active at this decision belong to the fork.
             # The nearest activation wins. Parent commands never run in the child.
             seen = tuple(e for e in events if e.sequence <= origin.payload.step.observed_journal_position)
@@ -152,6 +215,9 @@ class _SessionHost:
             domains.update(a.domain for a in project_management_activations(seen))
             current = parent
         return SessionTools(identity, self._deliver, messages, tuple(toolsets.values()), frozenset(domains))
+
+    def _fork_directory(self, identity):
+        return self.home.state_root / "forks" / self.store.path(identity).parent.name
 
     async def _open(self, identity):
         journal = self.store.journal(identity)
@@ -162,6 +228,7 @@ class _SessionHost:
         if not directory.is_dir():
             raise NotADirectoryError(directory)
 
+        await self.external.restore(identity, await journal.snapshot(identity))
         await recover_command_attempts(journal, identity, self.commands.route)
         await recover_control_attempts(journal, identity)
         await recover_rest_attempts(journal, identity)
@@ -169,10 +236,16 @@ class _SessionHost:
         await recover_clarification_attempts(journal, identity, None, sink)
         await recover_message_attempts(journal, identity, sink)
         tools = await self._session_tools(identity)
+        if identity == MAIN_SESSION_ID:
+            personal = directory if directory == self.home.root / "workspace" else self.home.state_root / "main"
+        else:
+            personal = self._fork_directory(identity)
+        personal.mkdir(parents=True, exist_ok=True)
         assembly = await build_assistant_assembly(
             self.config, sink, journal, session_id=identity, home=self.home, session_tools=tools,
+            external_transport=self._operate_external,
             command_environment=self.command_environment, command_transport=self.commands.route,
-            workspace=FileWorkspace(directory), personal_directory=directory,
+            workspace=FileWorkspace(directory), personal_directory=personal,
             session_failed_sink=self._report_failure if identity != MAIN_SESSION_ID else None,
         )
         assembly.scheduler.propagate_failures = identity == MAIN_SESSION_ID
@@ -219,6 +292,16 @@ class _SessionHost:
             for e in events
         )
 
+    async def external_changed(self, identity, fact_type):
+        if self.ready:
+            await self.active[identity].scheduler.wake(identity)
+
+    async def _operate_external(self, operation, identity, arguments):
+        async with self._external_locks.setdefault(identity, asyncio.Lock()):
+            if await self._stopped(identity, arguments["command_id"]):
+                return {"ok": False, "code": "STOPPED", "error": "此前的委派已被叫停。"}
+            return await self.external.operate(operation, identity, arguments)
+
     async def command_finished(self, identity, initiating_id, delivery_id, data):
         async with self._delivery_lock:
             receiver = self.active[identity]
@@ -245,7 +328,8 @@ class _SessionHost:
             )
             return {"ok": True, "code": "NOTE_UPDATED" if text else "NOTE_CLEARED", "data": None}
         if name == FORK:
-            return await self._fork(sender, command_id, arguments["task"])
+            return await self._fork(sender, command_id, arguments["task"], arguments.get("cwd"),
+                                    tuple(arguments.get("attachments", ())))
         target = arguments["target"]
         if target == sender or target not in self.active:
             return {"ok": False, "code": "INVALID_TARGET", "error": "请使用已知的其他会话地址。"}
@@ -278,18 +362,34 @@ class _SessionHost:
                 e.payload.step.commands for e in reversed(events) if isinstance(e.payload, StepCommitted)
             ), ())],
         }
-        await assembly.scheduler.interrupt(lambda: assembly.runtime.stop_turn(
-            identity, data, source=TURN_STOPPED, delivery_id=command_id,
-        ))
-        await self.commands.stop(identity)
 
-    async def _fork(self, parent, command_id, task):
+        async def close_turn():
+            # A completion either precedes this stop or sees it before requesting a decision.
+            async with self.external.fact_lock(identity):
+                return await assembly.runtime.stop_turn(
+                    identity, data, source=TURN_STOPPED, delivery_id=command_id,
+                )
+
+        async with self._external_locks.setdefault(identity, asyncio.Lock()):
+            await assembly.scheduler.interrupt(close_turn)
+            await self.commands.stop(identity)
+            await self.external.stop_owner(identity)
+
+    async def _fork(self, parent, command_id, task, cwd, refs):
         if parent.count("/") >= 2:
             return {"ok": False, "code": "FORK_DEPTH_LIMIT", "error": "已到第三级，请自行处理或向主线说明阻碍。"}
         identity = f"{parent}/{command_id}"
         if identity not in self.active:
-            directory = self.home.state_root / "forks" / self.store.path(identity).parent.name
-            directory.mkdir(parents=True, exist_ok=True)
+            if refs and not can_share(await self.active[parent].runtime.snapshot(parent), refs):
+                return {"ok": False, "code": "INVALID_ATTACHMENT", "error": "只能转交当前会话收到的附件。"}
+            if cwd is None:
+                directory = self._fork_directory(identity)
+                directory.mkdir(parents=True, exist_ok=True)
+            else:
+                root = bound_directory(await self.active[parent].runtime.snapshot(parent))
+                directory = delegation_directory(bind_files(FileWorkspace(root)), cwd)
+                if isinstance(directory, dict):
+                    return directory
             await self.store.create(identity, directory=directory, initial_fact={
                 "fact_type": FORK_FACT, "source": parent, "delivery_id": command_id,
                 "causation_id": await self._origin(parent, command_id),
@@ -300,7 +400,7 @@ class _SessionHost:
                                    "汇报后没有其他工作时调用 rest。",
                 },
                 "requests_decision": True,
-            })
+            }, materials=(self.attachments.for_session(parent), refs) if refs else None)
             await self._open(identity)
             if self.ready:
                 await self.active[identity].sessions.resume(identity)
@@ -311,13 +411,13 @@ class _SessionHost:
 
 @asynccontextmanager
 async def open_main_session(
-    home: KondenHome, config: AssistantConfig, sink: DeliverySink,
+    home: KondenHome, config: AssistantConfig, sink: DeliverySink, *, workspace: Path | None = None,
 ) -> AsyncIterator[MainSession]:
     """Open the sole user-facing session and resume its durable descendants."""
     with hold_data_root(home):
         async with AsyncExitStack() as resources:
             host = _SessionHost(home, config, sink, resources)
             try:
-                yield await host.start()
+                yield await host.start(workspace)
             finally:
                 host.ready = False
