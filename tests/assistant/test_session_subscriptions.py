@@ -3,13 +3,14 @@ from datetime import UTC, datetime
 from unittest.mock import AsyncMock, Mock
 
 from konden.assistant.host.session_store import SessionStore
+from konden.assistant.host.subscriptions import Subscriptions
 from konden.assistant.main import open_main_session
 from konden.config import AssistantConfig
 from konden.events.github import GitHub
 from konden.events.store import EventStore
 from konden.events.types import EVENT_FACT, ExternalEvent, PollResult
 from konden.paths import KondenHome
-from konden.runtime import CommandOutcomeReceived, DomainFactCommitted, SqliteJournal
+from konden.runtime import DomainFactCommitted
 from tests.assistant.test_fork import assignment, result
 from tests.assistant.test_session_commands_process import action
 from tests.events.test_ingress import Mail
@@ -101,15 +102,14 @@ def test_mail_recovers_registration_receipt_without_recreating_subscription(tmp_
         monkeypatch.setattr("konden.events.mail_agently.AgentlyMail", lambda _: mail)
         registered = asyncio.Event()
         received = asyncio.Event()
-        record = SqliteJournal.record_attempt_fact
+        route = Subscriptions.route
 
-        async def lose_receipt(journal, draft):
-            if isinstance(draft.payload, CommandOutcomeReceived):
-                value = draft.payload.outcome.value
-                if value and value.get("code") == "SUBSCRIBED":
-                    registered.set()
-                    await asyncio.Future()
-            return await record(journal, draft)
+        async def lose_receipt(subscriptions, *args):
+            value = await route(subscriptions, *args)
+            if value.get("code") == "SUBSCRIBED":
+                registered.set()
+                await asyncio.Future()
+            return value
 
         llm.chat.side_effect = [
             action("load_toolset", toolset_id="builtin:events"),
@@ -118,7 +118,7 @@ def test_mail_recovers_registration_receipt_without_recreating_subscription(tmp_
             result("send_message", recipient="user", text="received"),
         ]
         with monkeypatch.context() as patch:
-            patch.setattr(SqliteJournal, "record_attempt_fact", lose_receipt)
+            patch.setattr(Subscriptions, "route", lose_receipt)
             async with open_main_session(home, config, None) as main:
                 await main.send("watch", delivery_id="watch")
                 await registered.wait()

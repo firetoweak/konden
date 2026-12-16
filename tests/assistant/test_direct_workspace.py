@@ -53,7 +53,7 @@ class DirectWorkspaceTest(unittest.IsolatedAsyncioTestCase):
                 AssistantConfig(model_name="test", compact_threshold_tokens=200_000, llm=llm),
                 lambda *_: None, await session_journal(MemoryJournal(), "agent", workspace / ".." / workspace.name), session_id="agent",
                 personal_directory=workspace, workspace=workspace_record(workspace), home=home,
-                scheduler_factory=SettlingScheduler, session_transport=no_host_settings,
+                scheduler_factory=SettlingScheduler, command_transport=no_host_settings,
             )
             try:
                 context = AttemptContext("agent", "write", "attempt-write", 1)

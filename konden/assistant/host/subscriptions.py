@@ -29,10 +29,7 @@ class Subscriptions:
     async def _deliver(self, identity, fact):
         if identity != MAIN_SESSION_ID:
             raise TargetDeleted()
-        receiver = self.host.active[identity]
-        await receiver.runtime.receive_domain_fact(identity, **fact)
-        if self.host.ready:
-            await receiver.scheduler.wake(identity)
+        await self.host.fact(identity, **fact)
 
     async def route(self, operation, identity, arguments):
         if identity != MAIN_SESSION_ID:

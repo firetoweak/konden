@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import AsyncExitStack
 import json
 
 from konden.assistant.artifacts import FileArtifactGateway
-from konden.assistant.assembly import build_assistant_assembly
 from konden.assistant.compact.core import (
     TASK,
     compact_seed,
@@ -17,16 +15,8 @@ from konden.assistant.compact.core import (
     window_preamble,
 )
 from konden.assistant.compact.store import CompactStore
-from konden.assistant.failures import assistant_failure_message
+from konden.assistant.host.supervisor import WorkerExited
 from konden.assistant.workspaces import bound_directory
-from konden.filesystem.workspace import FileWorkspace
-from konden.llm.api import (
-    InvalidLLMResponse,
-    LLMAuthenticationError,
-    LLMContextLengthError,
-    LLMProviderError,
-    LLMTransientError,
-)
 
 
 class CompactHost:
@@ -67,19 +57,10 @@ class CompactHost:
             await journal.prepare_recovery(reader)
             if compact_seed(await journal.snapshot(reader)) != (TASK, data):
                 raise ValueError("invalid handoff reader seed")
-            async with AsyncExitStack() as resources:
-                assembly = await build_assistant_assembly(
-                    self.host.config, None, journal, session_id=reader, home=self.host.home,
-                    compact_transport=self.route, workspace=FileWorkspace(directory),
-                    personal_directory=sessions.path(reader).parent,
-                )
-                resources.push_async_callback(assembly.mcp.client_manager.aclose)
-                resources.push_async_callback(assembly.scheduler.close)
-                await assembly.scheduler.wake(reader)
-                await assembly.scheduler.wait_idle()
-        except (InvalidLLMResponse, LLMAuthenticationError, LLMContextLengthError,
-                LLMProviderError, LLMTransientError) as error:
-            self.store.fail(reader, assistant_failure_message(error))
+            await self.host.workers.wake(reader)
+            await self.host.workers.wait_idle(reader)
+        except WorkerExited as error:
+            self.store.fail(reader, str(error))
         finally:
             self.readers.pop(reader)
 
@@ -87,12 +68,11 @@ class CompactHost:
         if not self.host.ready:
             return "continue"
         async with self.lock(source):
-            boundary = self.host.active[source].compact
             job = self.store.job(source)
             if job is None:
                 if not pressure:
                     return "continue"
-                snapshot = await boundary.snapshot()
+                snapshot = await self.host.workers.request(source, "compact_snapshot")
                 if not snapshot["safe"]:
                     return "continue"
                 job = self.store.start(source, snapshot)
@@ -104,12 +84,12 @@ class CompactHost:
                     self.readers[reader] = self.tasks.create_task(self.read(job))
                 return "continue"
             if job["prepared"] is None:
-                snapshot = await boundary.snapshot()
+                snapshot = await self.host.workers.request(source, "compact_snapshot")
                 if not snapshot["safe"]:
                     return "continue"
                 self.prepare_window(job, snapshot)
                 job = self.store.reader_job(job["reader"])
-            await boundary.publish(json.loads(job["prepared"]))
+            await self.host.workers.request(source, "compact_publish", **json.loads(job["prepared"]))
             self.store.publish(job["reader"])
             return "continue"
 
@@ -162,5 +142,4 @@ class CompactHost:
             if job["published"] == 2:
                 return
             self.store.finish(reader, arguments["handoff"])
-        if self.host.ready:
-            await self.host.active[job["source"]].scheduler.wake(job["source"])
+        await self.host.wake(job["source"])

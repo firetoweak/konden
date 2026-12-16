@@ -169,3 +169,66 @@ test("长对话只挂载末尾附近的消息，同一版本的状态更新保�
   expect(container.querySelectorAll(".tick").length).toBeLessThan(500);
   expect(fetch.mock.calls[1][0]).toBe("/api/conversation?space=long&after=500");
 });
+
+test("提问原地补答保留聊天草稿，重试不重复提交聊天", async () => {
+  mockViewport();
+  const ref = {owner: "main/worker", id: "q"};
+  const asked = {id: "m", parent: null, user: false, text: "图表放哪？", at: "2026-12-16T06:00:00Z",
+    updates: [], branch: false, question: ref};
+  const question = {...ref, question: asked.text, options: ["摘要", "附录"],
+    deadline: {at: asked.at, reached: true, plan: "先放附录"}};
+  let view: object = {space: "one", revision: 4, head: "m", marks: [], messages: {m: asked},
+    busy: false, failure: "连接中断", questions: [question]};
+  const posts: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (!options.body) return Response.json(view);
+    posts.push([url, JSON.parse(String(options.body))]);
+    return new Response(null, {status: 204});
+  });
+  render(<VirtuosoMockContext.Provider value={{viewportHeight:600, itemHeight:100}}><App/></VirtuosoMockContext.Provider>);
+  const composer = await screen.findByLabelText("消息");
+  fireEvent.change(composer, {target: {value: "新话题草稿"}});
+  expect(screen.getByLabelText("发送")).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", {name: "重试"}));
+  expect(await screen.findByText(/仍可补答/)).toHaveTextContent("先放附录");
+  fireEvent.click(await screen.findByRole("button", {name: "摘要"}));
+  expect(posts).toEqual([["/api/retry", {}], ["/api/answer", {owner: ref.owner, question: "q", text: "摘要"}]]);
+  view = {space: "one", revision: 5, head: "m", marks: [], busy: false, questions: [],
+    messages: {m: {...asked, question: {...ref, answer: "摘要"}}}};
+  expect(await screen.findByText("你的回答")).toBeVisible();
+  expect(composer).toHaveValue("新话题草稿");
+  expect(screen.queryByLabelText("自定义回答")).toBeNull();
+});
+
+test("主线对话没变化时分身审批也能刷新，扩展和外部操作按各自身份独立处理", async () => {
+  mockViewport();
+  const base = {space:"one", revision:8, busy:false};
+  const approval = {owner:"main", request:"same", agent:"执行器", directory:"/project",
+    operation:{title:"查看内容"}, options:[{optionId:"once", kind:"allow_once", name:"一次"}]};
+  const proposal = {owner:"main/worker", request:"same", summary:"登记 CLI", risk:"可运行本机命令"};
+  const writes: unknown[] = [];
+  let read = false;
+  let release: () => void = () => {};
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (!options.body) {
+      if (read) return Response.json({...base, approvals:[approval], controls:[proposal]});
+      read = true;
+      return Response.json({...base, head:null, messages:{}, marks:[], approvals:[], controls:[]});
+    }
+    writes.push([url, JSON.parse(String(options.body))]);
+    if (url === "/api/control/decision") await new Promise<void>(resolve => {release = resolve;});
+    return new Response(null, {status:204});
+  });
+  render(<App/>);
+  fireEvent.click(await screen.findByText("扩展操作 · 登记 CLI"));
+  expect(screen.getByText(proposal.risk)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", {name:"拒绝"}));
+  fireEvent.click(screen.getByText(/执行器 请求确认/));
+  fireEvent.click(screen.getByRole("button", {name:"允许一次"}));
+  release();
+  expect(writes).toEqual([
+    ["/api/control/decision", {owner:"main/worker", request:"same", approved:false}],
+    ["/api/external/decision", {owner:"main", request:"same", option:"once"}],
+  ]);
+  await waitFor(() => expect(screen.getByRole("button", {name:"拒绝"})).toBeEnabled());
+});

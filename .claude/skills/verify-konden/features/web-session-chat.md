@@ -1,5 +1,14 @@
 # Web 会话与聊天
 
+## 单主线
+
+入口为 `python -m konden.web`，见 `konden/channels/web.py`、`web/src/App.tsx` 和 `web/src/Interactions.tsx`。依据[仓库说明](../../../../README.md)和[运行语义规约](../../../../docs/架构/运行语义规约.md)。从「消息」输入框发言，确认同一条主线的历史和草稿。检查 X-Konden 为 1 的 GET /api/conversation，刷新走长轮询。
+
+- 让助手用 ask_user 发出两个选项并 rest。点选直接提交，或在「自定义回答」填写后点「回答」。普通发言不替卡片回答。定时问题另验提前回答、到期未答和补答。
+- 委派两级分身并让它们回报 main，在结果回来前换话题。检查新回答留在当前现场，迟到的「后续回复」归入原消息。窄屏可点「回到底部」。
+
+## 旧版记录
+
 从空首页直接新建一位 Bot，再在它的会话里发一条消息并看到回复。入口 `web_chat.py`，路由见 `web/src/app/App.tsx`，接口见 `konden/channels/web/app.py`、`konden/channels/web/channel.py`。创建 Agent 见 [session-sidebar.md](./session-sidebar.md)。
 
 需求依据：[Web：界面设计原则、对话与操作](../../../../docs/架构/入口/Web.md#界面设计原则)、[消息接纳](../../../../docs/架构/入口/入口与授权.md#身份与消息接纳)、[交互与响应](../../../../docs/架构/多智能体/交互与响应.md)。持续对话、草稿与阅读可接续，引用不改变接收方或授权。

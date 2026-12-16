@@ -34,7 +34,8 @@ class EventToolsTest(unittest.IsolatedAsyncioTestCase):
         self.assembly = await build_assistant_assembly(
             AssistantConfig(model_name="test", compact_threshold_tokens=200000, llm=self.llm),
             None, self.journal, session_id="bot", personal_directory=self.root, workspace=workspace_record(self.root),
-            session_transport=self.transport, home=KondenHome(self.root / "home"))
+            event_transport=self.transport, compact_transport=self.transport,
+            home=KondenHome(self.root / "home"))
         self.runtime = self.assembly.runtime
         await self.assembly.catalog.sync(self.runtime, "bot")
         self.transport.reset_mock()

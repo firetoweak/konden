@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from types import MappingProxyType
 
+from konden.assistant.rest import stopped_commands
 from konden.runtime import (
     AgentRuntime,
     CommandOutcome,
@@ -100,6 +101,7 @@ class ControlState:
             "approved": "用户已批准该操作，执行结果会单独送达。",
             "execution_started": "该操作已开始。如果缺少结果，重试前先读回实际状态。",
             "rejected": "用户已拒绝该操作，尚未执行。",
+            "stopped": "原工作已被叫停，这项操作已失效，没有执行。",
             "succeeded": "该操作已完成。",
             "failed": "该操作执行失败。",
         }
@@ -220,7 +222,12 @@ def project_control(events: Sequence[Event]) -> ControlProjection:
                 data=data["data"],
             )
         states[request_id] = updated
-    return ControlProjection(tuple(states.values()))
+    stopped = stopped_commands(events)
+    return ControlProjection(tuple(
+        replace(state, phase="stopped")
+        if state.phase in {"proposed", "approved"} and state.request.command_id in stopped
+        else state for state in states.values()
+    ))
 
 
 def project_pending_approvals(

@@ -1,0 +1,132 @@
+import { useState } from "react";
+import { restoreComposerText, saveComposerText } from "./index";
+import { request } from "./request";
+import type { Reply } from "./ConversationRail";
+
+type Approval = {
+  owner: string; request: string; agent: string; directory: string; reason: string | null;
+  operation: {title?: string; locations?: {path: string}[]};
+  options: {optionId: string; kind: string; name: string}[];
+};
+
+const optionLabels: Record<string, string> = {
+  allow_once: "允许一次", reject_once: "拒绝一次", allow_always: "始终允许", reject_always: "始终拒绝",
+};
+
+type Control = {
+  owner: string; request: string; summary: string; risk: string;
+};
+
+type Question = {
+  owner: string; id: string; question: string; options: string[];
+  deadline: {at: string; plan: string; reached: boolean} | null;
+};
+
+export type Interactions = {
+  approvals?: Approval[]; controls?: Control[]; questions?: Question[];
+};
+
+function useSubmission() {
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  async function post(path: string, body: object) {
+    setSending(true);
+    setError("");
+    try {
+      await request(path, body);
+      return true;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "提交失败，请重试。");
+      return false;
+    } finally {
+      setSending(false);
+    }
+  }
+  return {sending, post, error: error && <div role="alert">{error}</div>};
+}
+
+export function Retry({message, busy}: {message: string; busy: boolean}) {
+  const {sending, post, error} = useSubmission();
+  return <div className="retry" role="alert">
+    <span>{message}</span>
+    <button disabled={sending || busy} onClick={() => void post("retry", {})}>重试</button>
+    {error}
+  </div>;
+}
+
+function ExtensionApproval({item}: {item: Control}) {
+  const {sending, post, error} = useSubmission();
+  const {owner, request, summary, risk} = item;
+  const [title, ...lines] = summary.split("\n");
+  const decide = (approved: boolean) => post("control/decision", {owner, request, approved});
+  return <details>
+    <summary>扩展操作 · {title.replaceAll("`", "")}</summary>
+    {lines.length > 0 && <p>{lines.join("\n")}</p>}
+    <p>{risk}</p>
+    <button disabled={sending} onClick={() => void decide(false)}>拒绝</button>
+    <button disabled={sending} onClick={() => void decide(true)}>批准并执行</button>
+    {error}
+  </details>;
+}
+
+function ExternalApproval({item}: {item: Approval}) {
+  const {sending, post, error} = useSubmission();
+  const {owner, request} = item;
+  return <details>
+    <summary>{item.agent} 请求确认 · {item.operation.title || "外部操作"} {item.operation.locations?.[0]?.path}</summary>
+    {item.reason && <p>{item.reason}</p>}
+    <code>{item.directory}</code>
+    <details className="parameters"><summary>查看操作参数</summary>
+      <pre>{JSON.stringify(item.operation, null, 2)}</pre>
+    </details>
+    {item.options.map(o => <button type="button" key={o.optionId} disabled={sending}
+      onClick={() => void post("external/decision", {owner, request, option: o.optionId})}>
+      {optionLabels[o.kind] ?? o.name}</button>)}
+    {error}
+  </details>;
+}
+
+export function Approvals({approvals, controls}: Interactions) {
+  if (!approvals?.length && !controls?.length) return null;
+  return <section className="approvals" aria-label="待确认操作">
+    {controls?.map(item => <ExtensionApproval key={JSON.stringify([item.owner, item.request])} item={item}/>)}
+    {approvals?.map(item => <ExternalApproval key={JSON.stringify([item.owner, item.request])} item={item}/>)}
+  </section>;
+}
+
+export function QuestionCard({reply, space, questions, children}: {
+  reply: Reply; space: string; questions?: Question[]; children: React.ReactNode;
+}) {
+  const ref = reply.question;
+  const card = ref && questions?.find(q => q.id === ref.id && q.owner === ref.owner);
+  if (ref?.answer) return <>{children}<div className="answered"><span>你的回答</span>{ref.answer}</div></>;
+  if (!card) return children;
+  const draft = JSON.stringify([space, card.owner, card.id]);
+  return <QuestionForm key={draft} card={card} draft={draft}/>;
+}
+
+function QuestionForm({card, draft}: {card: Question; draft: string}) {
+  const {sending, post, error} = useSubmission();
+  const [text, setText] = useState(() => restoreComposerText(draft));
+  const {question, options, deadline, id, owner} = card;
+  async function answer(value: string) {
+    if (await post("answer", {owner, question: id, text: value})) {
+      saveComposerText(draft, "");
+      setText("");
+    }
+  }
+  return <section className="question" aria-label="回答问题">
+    <div>{question}</div>
+    {options.map(option => <button key={option} disabled={sending}
+      onClick={() => void answer(option)}>{option}</button>)}
+    <form onSubmit={e => {e.preventDefault(); if (text.trim() && !sending) void answer(text.trim());}}>
+      <textarea aria-label="自定义回答" rows={1} placeholder="写下你的回答…" value={text} readOnly={sending}
+        onChange={e => {setText(e.target.value); saveComposerText(draft, e.target.value);}}/>
+      <button disabled={sending || !text.trim()}>回答</button>
+    </form>
+    {deadline && <small>{deadline.reached ? "等待时间已到，仍可补答" :
+      "若 " + new Date(deadline.at).toLocaleString("zh-CN", {dateStyle: "short", timeStyle: "short"}) + " 前未答"}
+      {" · "}{deadline.plan}</small>}
+    {error}
+  </section>;
+}

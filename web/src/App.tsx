@@ -10,37 +10,18 @@ import { ConversationRail, excerpt, useUnreadUpdates, type Message } from "./Con
 import "./main.css";
 import { MemoryPanel } from "./MemoryPanel";
 
-type Approval = {
-  owner: string; request: string; agent: string; directory: string; reason: string | null;
-  operation: {title?: string; locations?: {path: string}[]};
-  options: {optionId: string; kind: string; name: string}[];
+import { Approvals, QuestionCard, Retry, type Interactions } from "./Interactions";
+import { request } from "./request";
+
+type Status = Interactions & {
+  space: string; revision: number; busy: boolean; failure?: string;
 };
 
-const optionLabels: Record<string, string> = {
-  allow_once: "允许一次", reject_once: "拒绝一次", allow_always: "始终允许", reject_always: "始终拒绝",
-};
-
-type Snapshot = {
-  approvals?: Approval[];
-  space: string; messages: Record<string, Message>; head: string | null;
+type Snapshot = Status & {
+  messages: Record<string, Message>; head: string | null;
   note?: {id: string; text: string; at: string} | null;
-  marks: string[]; busy: boolean; revision: number; failure?: string;
+  marks: string[];
 };
-
-type Status = Pick<Snapshot, "space" | "revision" | "busy" | "failure" | "approvals">;
-
-async function request(path: string, body?: object) {
-  const response = await fetch("/api/" + path, {
-    method: body ? "POST" : "GET",
-    headers: { "X-Konden": "1", "Content-Type": "application/json" },
-    body: body && JSON.stringify(body),
-  });
-  if (!response.ok) {
-    if (response.status === 409) throw new Error((await response.json()).detail);
-    throw new Error("请求没有完成，请检查本地服务。");
-  }
-  return response;
-}
 
 function Logo() {
   return <svg className="logo" viewBox="0 0 32 32" aria-hidden="true">
@@ -83,8 +64,10 @@ export function App() {
       if (old.revision > next.revision) return old;
       if (old.revision === next.revision) {
         if (old.busy === next.busy && old.failure === next.failure &&
-            JSON.stringify(old.approvals) === JSON.stringify(next.approvals)) return old;
-        return {...old, busy: next.busy, failure: next.failure, approvals: next.approvals};
+            JSON.stringify(old.approvals) === JSON.stringify(next.approvals) &&
+            JSON.stringify(old.controls) === JSON.stringify(next.controls) &&
+            JSON.stringify(old.questions) === JSON.stringify(next.questions)) return old;
+        return {...old, ...next};
       }
       return "messages" in next ? next : old;
     });
@@ -140,18 +123,6 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
   const [panel, setPanel] = useState<"marks" | "history" | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
-  const [deciding, setDeciding] = useState(false);
-  async function decide({owner, request: id}: Approval, option: string) {
-    setDeciding(true);
-    setError("");
-    try {
-      await request("external/decision", {owner, request: id, option});
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "未能提交决定，请重试。");
-    } finally {
-      setDeciding(false);
-    }
-  }
   const draft = space + "." + (peek ?? "live");
   const [text, setText] = useState(() => restoreComposerText(draft));
   const [files, setFiles] = useState(() => restoreFiles(draft));
@@ -227,7 +198,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
       }}>{saved ? <IconBookmarkFilled size={16}/> : <IconBookmark size={16}/>}</button>;
   }
   async function send() {
-    if ((!text.trim() && !files.length) || sending || uploading || data.failure) return;
+    if ((!text.trim() && !files.length) || sending || uploading) return;
     const old = retry.current;
     const refs = files.map(file => file.id);
     const payload = old?.text === text && old.reply_to === peek && JSON.stringify(old.artifact_refs ?? []) === JSON.stringify(refs) ? old
@@ -302,12 +273,17 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
                 {m.attachments.map((file, i) => <Material key={file.id+i} file={file}/>)}
               </div>}
               {m.text && (!m.user || !m.attachments?.length || m.text !== "［附件］") &&
-                <div className="message">{m.user ? m.text : renderText(fromMarkdown(m.text))}</div>}
+                <div className="message">{m.user ? m.text :
+                  <QuestionCard reply={m} space={space} questions={data.questions}>
+                    {renderText(fromMarkdown(m.text))}
+                  </QuestionCard>}</div>}
               {m.updates.map((t,j) => <div className="update" key={j}><strong
                 data-unread={j === m.updates.length - 1 && unread(m) ? m.id : undefined}
                 data-count={j+1}>konden · 后续回复</strong>
                 {t.attachments?.map(file => <Material key={file.id} file={file}/>)}
-                {t.text && renderText(fromMarkdown(t.text))}</div>)}
+                <QuestionCard reply={t} space={space} questions={data.questions}>
+                  {t.text && renderText(fromMarkdown(t.text))}
+                </QuestionCard></div>)}
               <div className="meta">{bookmark(m.id)}<time title={time.full}>{time.short}</time></div>
             </div>
           </article>
@@ -318,19 +294,8 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     <footer>
       {!following && <button className="bottom" onClick={scrollToBottom}><IconArrowDown/>回到底部</button>}
       {peek && <button className="return" onClick={() => navigate(null)}><IconArrowBackUp/>回到原处</button>}
-      {!!data.approvals?.length && <section className="approvals" aria-label="待确认操作">
-        {data.approvals.map(item => <details key={JSON.stringify([item.owner, item.request])}>
-          <summary>{item.agent} 请求确认 · {item.operation.title || "外部操作"} {item.operation.locations?.[0]?.path}</summary>
-          {item.reason && <p>{item.reason}</p>}
-          <code>{item.directory}</code>
-          <details className="parameters"><summary>查看操作参数</summary>
-            <pre>{JSON.stringify(item.operation, null, 2)}</pre>
-          </details>
-          {item.options.map(o => <button type="button" key={o.optionId} disabled={deciding}
-            onClick={() => void decide(item, o.optionId)}>{optionLabels[o.kind] ?? o.name}</button>)}
-        </details>)}
-      </section>}
-      {data.failure && <div role="alert">{data.failure}</div>}
+      <Approvals controls={data.controls} approvals={data.approvals}/>
+      {data.failure && <Retry message={data.failure} busy={data.busy}/>}
       {(error || offline) && <div role="alert">{error || "本地服务未连接，正在重试…"}</div>}
       {(files.length > 0 || uploading) && <div className="materials pending">
         {files.map((file,i) => <Material key={file.id+i} file={file}
@@ -353,7 +318,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
               e.preventDefault(); void send();
             }
           }}/>
-        <button className="send" aria-label="发送" disabled={(!text.trim() && !files.length) || uploading || sending || !!data.failure}><IconArrowUp/></button>
+        <button className="send" aria-label="发送" disabled={(!text.trim() && !files.length) || uploading || sending}><IconArrowUp/></button>
       </form>
     </footer>
     <dialog onClose={() => setPanel(null)} ref={popup} aria-label={panel === "marks" ? "书签" : "历史"} onClick={e => {

@@ -1,5 +1,10 @@
 """Read the user's path without moving the Session's decision cursor."""
-from konden.assistant.clarification import QUESTION_SENT, question_text
+from konden.assistant.clarification import (
+    ANSWER_SOURCE,
+    DEADLINE_REACHED,
+    QUESTION_SENT,
+    question_text,
+)
 from konden.assistant.commands import COMMAND_FINISHED
 from konden.assistant.delivery import USER_MESSAGE_SENT
 from konden.assistant.external_execution import SOURCE as EXTERNAL
@@ -20,7 +25,7 @@ NOTE = "attention.note"
 
 
 def _work_result(fact_type):
-    return fact_type in (COMMAND_FINISHED, TIME_REACHED, ROUTINE_DUE) or fact_type.startswith(EXTERNAL + ".")
+    return fact_type in (COMMAND_FINISHED, TIME_REACHED, DEADLINE_REACHED, ROUTINE_DUE) or fact_type.startswith(EXTERNAL + ".")
 
 
 def originating_command(events, command_id):
@@ -33,6 +38,8 @@ def originating_command(events, command_id):
             sources[event.event_id] = event.causation_id or event.delivery.delivery_id
         elif isinstance(payload, DomainFactCommitted) and _work_result(payload.fact_type):
             sources[event.event_id] = issued.get(event.causation_id)
+        elif isinstance(payload, UserMessageReceived) and event.delivery and event.delivery.source == ANSWER_SOURCE:
+            sources[event.event_id] = issued.get(event.delivery.delivery_id)
         elif isinstance(payload, CommandOutcomeReceived):
             sources[event.event_id] = issued.get(payload.command_id)
         elif isinstance(payload, StepCommitted):
@@ -44,8 +51,8 @@ def originating_command(events, command_id):
     return None
 
 
-def conversation(events):
-    view, _ = _project(events, ())
+def conversation(events, child_answers=None):
+    view, _ = _project(events, (), child_answers)
     return view
 
 
@@ -55,7 +62,8 @@ def continuation_texts(events, visible):
     return quotes
 
 
-def _project(events, visible):
+def _project(events, visible, child_answers=None):
+    questions = {}
     quotes = {}
     messages = {}
     marks = {}
@@ -80,7 +88,13 @@ def _project(events, visible):
             owners[key] = commands.get(payload.command_id, head)
             continue
         attachments = []
+        question = {}
         if isinstance(payload, UserMessageReceived):
+            if event.delivery and event.delivery.source == ANSWER_SOURCE:
+                # A late answer belongs with the card even when the user has changed topics.
+                card, owners[key] = questions[event.delivery.delivery_id]
+                card["answer"] = payload.content
+                continue
             if event.causation_id and key in visible:
                 # Freeze the text now. A later reply can still update the same message.
                 quotes[key] = _continuation_text(messages, event)
@@ -122,11 +136,20 @@ def _project(events, visible):
             owner = commands.get(event.causation_id or event.delivery.delivery_id, head)
             parent = tails.get(owner, owner)
             text = question_text(event) if payload.fact_type == QUESTION_SENT else data["text"]
+            if payload.fact_type == QUESTION_SENT or "question" in data:
+                sender = event.session_id if payload.fact_type == QUESTION_SENT else event.delivery.source
+                ref = event.delivery.delivery_id
+                card = {"owner": sender, "id": ref}
+                if sender == event.session_id:
+                    questions[ref] = card, owner
+                elif child_answers and (sender, ref) in child_answers:
+                    card["answer"] = child_answers[sender, ref]
+                question = {"question": card}
             if payload.fact_type == USER_MESSAGE_SENT and "attachment" in data:
                 attachments.append(dict(data["attachment"]))
             if parent and parent != head:
                 # A late update belongs in the original exchange, even after a jump.
-                messages[parent]["updates"].append({"text": text, "attachments": attachments})
+                messages[parent]["updates"].append({"text": text, "attachments": attachments, **question})
                 continue
             tails[owner] = head = key
             owners[key] = owner
@@ -137,13 +160,16 @@ def _project(events, visible):
             continue
         messages[key] = {
             "id": key, "parent": parent, "text": text, "user": user, "branch": branch,
-            "at": event.occurred_at.isoformat(), "updates": [], "attachments": attachments,
+            "at": event.occurred_at.isoformat(), "updates": [], "attachments": attachments, **question,
         }
     return {"messages": messages, "head": head, "marks": list(reversed(marks)), "note": note}, quotes
 
 
 def _excerpt(entry):
-    return " ".join(filter(None, [entry["text"], *(a["name"] for a in entry["attachments"])]))
+    text = entry["text"]
+    if answer := entry.get("question", {}).get("answer"):
+        text += f"\n用户答复：{answer}"
+    return " ".join(filter(None, [text, *(a["name"] for a in entry["attachments"])]))
 
 
 def _continuation_text(history, message):

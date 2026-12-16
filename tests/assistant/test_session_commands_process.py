@@ -7,6 +7,7 @@ import pytest
 
 from konden.assistant.commands import COMMAND_FINISHED, background_commands
 from konden.assistant.host.session_store import SessionStore
+from konden.assistant.host.supervisor import WorkerExited
 from konden.assistant.main import open_main_session
 from konden.config import AssistantConfig
 from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
@@ -46,6 +47,9 @@ def test_late_command_returns_to_original_message_once_across_restart(tmp_path):
             await main.send("run", delivery_id="old")
             await main.wait_idle()
             assert "COMMAND_BACKGROUND" in str(llm.chat.await_args.args[0])
+            # Handoff ended foreground waiting. It must not have stopped the process.
+            running, = await main._host.commands.manager.list("main")
+            assert running["state"] == "running"
             await main.send("change topic", delivery_id="new")
             await main.wait_idle()
             anchor = next(iter((await main.conversation())["messages"]))
@@ -55,7 +59,9 @@ def test_late_command_returns_to_original_message_once_across_restart(tmp_path):
             while sink.call_count < 2:
                 await asyncio.sleep(.05)
             await main.wait_idle()
-            assert COMMAND_FINISHED in str(llm.chat.await_args.args[0])
+            completion, = (json.loads(m["content"])["data"] for m in llm.chat.await_args.args[0]
+                           if m["role"] == "user" and COMMAND_FINISHED in str(m["content"]))
+            assert completion["state"] == "completed" and completion["stdout"]["content"].strip() == "finished"
         async with open_main_session(home, config, sink) as main:
             await main.wait_idle()
             original, newer, reply, early = (await main.conversation())["messages"].values()
@@ -126,5 +132,44 @@ def test_parent_stop_terminates_background_without_reviving_child(tmp_path):
                           and "COMMAND_COMPLETED" in str(e.payload.outcome.value)
                           for e in await journal.snapshot(identity)):
                 await asyncio.sleep(.05)
+
+    asyncio.run(asyncio.wait_for(run(), 40))
+
+
+def test_worker_loss_recovers_inflight_command_without_starting_it_twice(tmp_path):
+    async def run():
+        home = KondenHome(tmp_path)
+        llm = AsyncMock()
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        marker = tmp_path / "workspace" / "started"
+        command = ("Add-Content started once; " if sys.platform == "win32" else "echo once >> started; ") + WAIT
+        llm.chat.side_effect = [
+            action("load_toolset", toolset_id="builtin:commands"),
+            action("execute_command", command=command, wait_seconds=30),
+            action("rest"),
+            action("rest"),
+        ]
+        async with open_main_session(home, config, None) as main:
+            await main.send("run once", delivery_id="once")
+            while not marker.exists():
+                await asyncio.sleep(.02)
+            original = main._host.workers.live["main"].process
+            pid = original.pid
+            original.kill()
+            with pytest.raises(WorkerExited):
+                await main.wait_idle()
+            assert (await main.conversation())["failure"]
+            await main.retry()
+            await main.wait_idle()
+            assert main._host.workers.live["main"].process.pid != pid
+            assert "COMMAND_BACKGROUND" in str(llm.chat.await_args.args[0])
+            (marker.parent / "release").touch()
+            while llm.chat.await_count < 4:
+                await asyncio.sleep(.02)
+            await main.wait_idle()
+            assert COMMAND_FINISHED in str(llm.chat.await_args.args[0])
+            assert marker.read_text().splitlines() == ["once"]
+            assert len((await main.conversation())["messages"]) == 1
+            assert not (await main.conversation())["failure"]
 
     asyncio.run(asyncio.wait_for(run(), 40))

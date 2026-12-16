@@ -8,6 +8,7 @@ from inspect import isawaitable
 import traceback
 from uuid import uuid4
 
+from konden.assistant.control import ControlDecisionConflict
 from konden.assistant.inputs import InputConflict
 
 
@@ -31,12 +32,14 @@ async def finish_on_cancel(awaitable):
 
 _REQUEST_ERRORS = {
     "input_conflict": InputConflict,
+    "control_conflict": ControlDecisionConflict,
 }
 _REQUEST_ERROR_CODES = {
     error_type: code for code, error_type in _REQUEST_ERRORS.items()
 }
 _REQUEST_ERROR_OPERATIONS = {
-    InputConflict: {"accept_input", "receive_user_message"},
+    InputConflict: {"accept_input"},
+    ControlDecisionConflict: {"resolve_control"},
 }
 
 
@@ -85,7 +88,7 @@ class PipePeer:
 
     async def send(self, message) -> None:
         async with self.send_lock:
-            await asyncio.to_thread(self.connection.send, message)
+            await finish_on_cancel(asyncio.to_thread(self.connection.send, message))
 
     async def request(
         self,
@@ -122,7 +125,7 @@ class PipePeer:
         try:
             result = await self.handler(operation, session_id, arguments)
             await self.send(("response", request_id, result))
-        except InputConflict as error:
+        except (InputConflict, ControlDecisionConflict) as error:
             if operation not in _REQUEST_ERROR_OPERATIONS.get(type(error), ()):
                 raise
             code = _REQUEST_ERROR_CODES[type(error)]
