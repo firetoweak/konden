@@ -88,7 +88,8 @@ class SessionStoreListingTest(unittest.IsolatedAsyncioTestCase):
             journals = store.journals()
 
             self.assertEqual(len(journals), 1)
-            self.assertEqual(
-                await SqliteJournal(journals[0]).session_identity(),
-                "session-visible",
-            )
+            self.assertEqual(await store.identities(), ("session-visible",))
+            await store.create("another")
+            with patch.object(store.journal("session-visible"), "_connect",
+                              side_effect=AssertionError("listing reopened a known Journal")):
+                self.assertCountEqual(await store.identities(), ("session-visible", "another"))

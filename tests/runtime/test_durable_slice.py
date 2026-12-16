@@ -36,7 +36,11 @@ class DurableRuntimeSliceTest(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "journal.sqlite"
             journal = SqliteJournal(path)
+            reader = SqliteJournal(path)
+            with self.assertRaisesRegex(ValueError, "must contain one identity"):
+                await reader.session_identity()
             self.assertTrue(await journal.create_session("session"))
+            self.assertEqual(await reader.session_identity(), "session")
             self.assertFalse(await journal.create_session("session"))
             self.assertTrue(await SqliteJournal(path).session_exists("session"))
 
