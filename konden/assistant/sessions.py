@@ -51,7 +51,9 @@ def session_view(
         should_wake=(
             state.status is RuntimeStatus.RUNNABLE
             or any(
-                command.phase is CommandPhase.PENDING for command in state.commands
+                command.phase is CommandPhase.PENDING
+                and command.command.command_id in state.waiting_command_ids
+                for command in state.commands
             )
         ),
         control_approvals=control_approvals,

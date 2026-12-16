@@ -28,6 +28,16 @@ from konden.runtime.model import (
     StepState,
 )
 
+TURN_STOPPED = "runtime.turn_stopped"
+
+
+def stops_turn(payload) -> bool:
+    return isinstance(payload, DomainFactCommitted) and payload.fact_type == TURN_STOPPED
+
+
+def last_stop(events: tuple[Event, ...]) -> int:
+    return next((event.sequence for event in reversed(events) if stops_turn(event.payload)), 0)
+
 
 @dataclass(frozen=True, slots=True)
 class DecisionFrame:
@@ -330,26 +340,27 @@ class StateProjector:
 
         journal_position = events[-1].sequence if events else 0
         self._include_frame_events(decision, events, (), journal_position)
+        cutoff = last_stop(events)
         consumed_ids = set(consumed)
         pending = tuple(
             event for event in events
-            if event.event_id not in consumed_ids
+            if event.sequence > cutoff and event.event_id not in consumed_ids
             and isinstance(event.payload, UserMessageReceived)
         )
         if not pending:
             pending = next((
                 (event,) for event in events
-                if event.event_id not in consumed_ids
+                if event.sequence > cutoff and event.event_id not in consumed_ids
                 and self._requires_decision(
                     event, decision, operational, events,
-                    issuing_observed, continuation_cancellations, handled_at,
+                    issuing_observed, continuation_cancellations, handled_at, cutoff,
                 )
             ), ())
         # 人的输入成批进入，不等待旧工具；其他外部事实仍保持原来的等待顺序。
         if any(
             _is_external_decision_fact(event.payload)
             and not isinstance(event.payload, UserMessageReceived)
-            and self._blocked_by_in_flight(event, operational, issuing_observed)
+            and self._blocked_by_in_flight(event, operational, issuing_observed, cutoff)
             for event in pending
         ):
             pending = ()
@@ -369,7 +380,8 @@ class StateProjector:
         )
         command_states = tuple(operational.commands.values())
         waiting_command_ids = tuple(
-            state.command.command_id for state in command_states if not _settled(state)
+            state.command.command_id for state in command_states
+            if not _settled(state) and issuing_observed[state.issued_by_event_id] >= cutoff
         )
         waiting_for = (
             () if next_frame is not None
@@ -507,6 +519,7 @@ class StateProjector:
         issuing_observed: dict[str, int],
         continuation_cancellations: dict[str, Event],
         handled_at: dict[str, int],
+        cutoff: int,
     ) -> bool:
         payload = event.payload
         if _is_external_decision_fact(payload):
@@ -526,6 +539,7 @@ class StateProjector:
         command_state = state.commands[payload.command_id]
         if not (
             command_state.command.decision_on_outcome
+            and issuing_observed[command_state.issued_by_event_id] >= cutoff
             and command_state.issued_by_event_id not in continuation_cancellations
             and _parallel_decision_group_closed(state, command_state)
         ):
@@ -561,6 +575,7 @@ class StateProjector:
         message: Event,
         operational: _StateBuilder,
         issuing_observed: dict[str, int],
+        cutoff: int,
     ) -> bool:
         """Whether this external fact must wait for Commands that precede it.
 
@@ -574,10 +589,7 @@ class StateProjector:
         """
 
         for command_state in operational.commands.values():
-            if (
-                issuing_observed[command_state.issued_by_event_id]
-                >= message.sequence
-            ):
+            if not cutoff <= issuing_observed[command_state.issued_by_event_id] < message.sequence:
                 continue
             if not command_state.attempts:
                 continue

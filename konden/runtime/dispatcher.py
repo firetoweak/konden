@@ -56,13 +56,13 @@ TaskFailed = Callable[[BaseException], None]
 class ToolBinding:
     handler: ToolHandler
     decision_on_outcome: bool = True
-    ends_step: bool = False
+    ends_step: bool | Callable[[Mapping[str, object]], bool] = False
 
     def __post_init__(self) -> None:
         if type(self.decision_on_outcome) is not bool:
             raise TypeError("decision_on_outcome must be bool")
-        if type(self.ends_step) is not bool:
-            raise TypeError("ends_step must be bool")
+        if type(self.ends_step) is not bool and not callable(self.ends_step):
+            raise TypeError("ends_step must be bool or callable")
 
 
 async def _stop_heartbeat(task: asyncio.Task[None]) -> None:
@@ -117,6 +117,7 @@ class Dispatcher:
             item
             for item in state.commands
             if item.phase is CommandPhase.PENDING
+            and item.command.command_id in state.waiting_command_ids
             and (
                 item.command.command_id not in self._tasks
                 or self._tasks[item.command.command_id].done()
