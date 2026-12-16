@@ -127,7 +127,7 @@ def test_three_levels_share_tools_but_fourth_is_rejected_and_sleeping_child_reop
                 )), LLMUsage(input_tokens=100, output_tokens=20))
             return result("send", target=origin["parent"], text="已续上" if phase else "已核对")
 
-        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        config = AssistantConfig("openai-chatgpt/gpt-6.3-astra", 200000, llm)
         llm.chat.side_effect = chat
         async with open_main_session(home, config, sink) as main:
             await main.send("开始", delivery_id="first")
@@ -151,6 +151,8 @@ def test_three_levels_share_tools_but_fourth_is_rejected_and_sleeping_child_reop
             await main.wait_idle()
         assert len(await store.identities()) == 3
         assert "已续上" in str(llm.chat.await_args.args[0])
+        cache_ids = {call.kwargs["session_id"] for call in llm.chat.await_args_list}
+        assert len(cache_ids) == 1 and all(cache_ids)
         assert [c.args[0] for c in sink.call_args_list] == ["main", "main"]
 
     asyncio.run(asyncio.wait_for(run(), timeout=40))

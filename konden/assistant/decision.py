@@ -218,6 +218,7 @@ class JournalBackedLlmDecisionMaker:
         environment: str,
         system_prompt: str = DEFAULT_ASSISTANT_PROMPT,
         inherited_messages: list | None = None,
+        cache_session_id: str | None = None,
         projector: ModelContextProjector,
         compact_threshold_tokens: int,
         reasoning_effort: str | None = None,
@@ -234,6 +235,7 @@ class JournalBackedLlmDecisionMaker:
         self._reasoning_effort = reasoning_effort
         self._system_prompt = system_prompt
         self._inherited_messages = inherited_messages
+        self._cache_session_id = cache_session_id
         self._environment = environment
         self._projector = projector
         self._surface = surface
@@ -375,6 +377,8 @@ class JournalBackedLlmDecisionMaker:
             else self._reasoning_effort
         )
         options = {} if effort is None else {"reasoning_effort": effort}
+        if self._cache_session_id is not None:
+            options["session_id"] = self._cache_session_id
         reading = self._compact is not None and self._compact.is_reader
         requires_call = REST in allowed_tool_names and not reading
         native_required = requires_call and supports_required_tool_choice(model, effort)

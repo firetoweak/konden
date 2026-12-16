@@ -52,6 +52,20 @@ def test_topic_changes_and_restart_preserve_one_history_and_deduplicate_input(tm
     asyncio.run(asyncio.wait_for(run(), timeout=30))
 
 
+def test_independent_main_sessions_do_not_share_cache_identity_on_one_connection(tmp_path):
+    async def run():
+        config = AssistantConfig("openai-chatgpt/gpt-6.3-astra", 200000, AsyncMock())
+        config.llm.chat.return_value = reply("收到")
+        for name in ("first", "second"):
+            async with open_main_session(KondenHome(tmp_path / name), config, Mock()) as main:
+                await main.send("你好", delivery_id="hello")
+                await main.wait_idle()
+        first, second = config.llm.chat.await_args_list
+        assert first.kwargs["session_id"] != second.kwargs["session_id"]
+
+    asyncio.run(asyncio.wait_for(run(), timeout=30))
+
+
 def test_reopen_uses_committed_directory_and_rejects_a_second_owner(tmp_path):
     async def run():
         home = KondenHome(tmp_path)

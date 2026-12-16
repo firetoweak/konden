@@ -367,6 +367,7 @@ async def build_assistant_assembly(
         config.model_name,
         system_prompt=DEFAULT_ASSISTANT_PROMPT + ("\n\n" + SESSION_GUIDANCE if session_tools else ""),
         inherited_messages=session_tools.prefix if session_tools else None,
+        cache_session_id=home.runtime_sessions_root.as_uri() if session_tools else None,
         environment=environment_prompt(
             workspace.task_root, full_access=workspace.full_access,
             personal_directory=personal_directory,
