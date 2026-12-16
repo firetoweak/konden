@@ -59,6 +59,7 @@ def conversation(events):
         if isinstance(payload, CommandOutcomeReceived):
             owners[key] = commands.get(payload.command_id, head)
             continue
+        attachments = []
         if isinstance(payload, UserMessageReceived):
             parent = event.causation_id or head
             branch = parent != head
@@ -92,9 +93,11 @@ def conversation(events):
             owner = commands.get(event.causation_id or event.delivery.delivery_id, head)
             parent = tails.get(owner, owner)
             text = question_text(event) if payload.fact_type == QUESTION_SENT else data["text"]
+            if payload.fact_type == USER_MESSAGE_SENT and "attachment" in data:
+                attachments.append(dict(data["attachment"]))
             if parent and parent != head:
                 # A late update belongs in the original exchange, even after a jump.
-                messages[parent]["updates"].append(text)
+                messages[parent]["updates"].append({"text": text, "attachments": attachments})
                 continue
             tails[owner] = head = key
             owners[key] = owner
@@ -105,9 +108,13 @@ def conversation(events):
             continue
         messages[key] = {
             "id": key, "parent": parent, "text": text, "user": user, "branch": branch,
-            "at": event.occurred_at.isoformat(), "updates": [],
+            "at": event.occurred_at.isoformat(), "updates": [], "attachments": attachments,
         }
     return {"messages": messages, "head": head, "marks": list(reversed(marks)), "note": note}
+
+
+def _excerpt(entry):
+    return " ".join(filter(None, [entry["text"], *(a["name"] for a in entry["attachments"])]))
 
 
 def continuation_text(events, message):
@@ -118,8 +125,8 @@ def continuation_text(events, message):
     while cursor and len(lines) < 3:
         entry = history[cursor]
         role = "用户" if entry["user"] else "助手"
-        lines.extend(f"助手：{text}" for text in reversed(entry["updates"]))
-        lines.append(f"{role}：{entry['text']}")
+        lines.extend(f"助手：{_excerpt(update)}" for update in reversed(entry["updates"]))
+        lines.append(f"{role}：{_excerpt(entry)}")
         cursor = entry["parent"]
     quote = "\n".join(reversed(lines))
     return f"用户从以下历史位置接着聊。引用只表明话题，后来已确认的更改和撤销仍然有效。\n【历史引用】\n{quote}\n【本次发言】\n{message.payload.content}"

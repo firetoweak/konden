@@ -83,7 +83,7 @@ def test_fork_copies_only_request_while_main_remains_available(tmp_path):
             await main.wait_idle()
             view = await main.conversation()
             assert view["messages"][view["head"]]["text"] == "先回答人"
-            assert next(iter(view["messages"].values()))["updates"] == ["回收"]
+            assert next(iter(view["messages"].values()))["updates"] == [{"text": "回收", "attachments": []}]
         assert [call.args[0] for call in sink.call_args_list] == ["main", "main"]
         assert len(children) == 1
         inherited, names = children[0]

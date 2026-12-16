@@ -8,8 +8,11 @@ import sys
 
 from konden.assistant import event_tools, external_execution, proactive_tools
 from konden.assistant.agent_messages import (
+    FILE_SCHEMA,
     MESSAGE_SCHEMAS,
+    SEND_FILE,
     SEND_MESSAGE,
+    file_binding,
     message_bindings,
 )
 from konden.assistant.artifacts import FileArtifactGateway
@@ -293,6 +296,7 @@ async def build_assistant_assembly(
             *(schema for schema in builtin_tools.schemas if schema["function"]["name"] == "read_file"),
             ask_user_schema(question_model),
             *MESSAGE_SCHEMAS,
+            *((FILE_SCHEMA,) if session_tools else ()),
             *(session_tools.schemas if session_tools else [REST_SCHEMA]),
             READ_CONTENT_SCHEMA,
             READ_IMAGE_SCHEMA,
@@ -305,6 +309,7 @@ async def build_assistant_assembly(
             ASK_USER,
             REST,
             SEND_MESSAGE,
+            SEND_FILE,
             WRITE_NOTE,
             FORK,
             SEND,
@@ -333,6 +338,7 @@ async def build_assistant_assembly(
     bindings = {
         ASK_USER: clarification_binding(journal, question_model, session_transport, sink),
         **message_bindings(journal, sink),
+        **({SEND_FILE: file_binding(journal, sink, attachments, workspace.task_root)} if session_tools else {}),
         **(session_tools.bindings() if session_tools else rest_binding()),
         **bind_executor_tools(
             builtin_tools,

@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { Material, restoreFiles, saveFiles, upload, type Attachment } from "./Attachments";
 import { IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX } from "@tabler/icons-react";
 import { createClientId, formatMessageTime, restoreComposerText, saveComposerText, useFollowOutput } from "./index";
-import { ConversationRail, useUnreadUpdates, type Message } from "./ConversationRail";
+import { ConversationRail, excerpt, useUnreadUpdates, type Message } from "./ConversationRail";
 import "./main.css";
 
 type Approval = {
@@ -184,7 +184,7 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
   }
   function title(id: string) {
     const m = messages[id];
-    return (!m.user && m.parent ? messages[m.parent].text : m.text).slice(0, 60);
+    return excerpt(!m.user && m.parent ? messages[m.parent] : m).slice(0, 60);
   }
   function bookmark(id: string) {
     const saved = marks.includes(id);
@@ -254,14 +254,16 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
             <article className={m.user ? "user" : "agent"}>
               {!m.user && <Logo/>}
               <div className="body">
-                {m.attachments?.length && <div className="materials">
+                {!!m.attachments?.length && <div className="materials">
                   {m.attachments.map((file, i) => <Material key={file.id+i} file={file}/>)}
                 </div>}
-                {(!m.attachments?.length || m.text !== "［附件］") &&
+                {m.text && (!m.user || !m.attachments?.length || m.text !== "［附件］") &&
                   <div className="message">{m.user ? m.text : renderText(fromMarkdown(m.text))}</div>}
                 {m.updates.map((t,j) => <div className="update" key={j}><strong
                   data-unread={j === m.updates.length - 1 && unread(m) ? m.id : undefined}
-                  data-count={j+1}>konden · 后续回复</strong>{renderText(fromMarkdown(t))}</div>)}
+                  data-count={j+1}>konden · 后续回复</strong>
+                  {t.attachments?.map(file => <Material key={file.id} file={file}/>)}
+                  {t.text && renderText(fromMarkdown(t.text))}</div>)}
                 <div className="meta">{bookmark(m.id)}<time title={time.full}>{time.short}</time></div>
               </div>
             </article>
@@ -326,7 +328,7 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
         {entries.map(id => <div key={id} className="entry">
           <button className={unread(messages[id]) ? "jump has-update" : "jump"} onClick={() => navigate(id)}>
             <strong>{panel === "marks" ? title(id) : messages[id].user ? "你" : "konden"}</strong>
-            <small>{messages[id].updates.at(-1) ?? messages[id].text}</small>
+            <small>{excerpt(messages[id].updates.at(-1) ?? messages[id])}</small>
           </button>{bookmark(id)}
         </div>)}
       </div>

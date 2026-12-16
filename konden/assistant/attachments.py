@@ -175,6 +175,28 @@ class AttachmentStore:
             self._root / "files", self._root.parent / ".materials",
         )
 
+    def snapshot_output(self, root: Path, relative: str) -> dict:
+        path = Path(relative)
+        if not relative.strip() or "\x00" in relative or path.anchor or ".." in path.parts:
+            raise AttachmentRejected("请使用工作目录内的相对文件路径。")
+        target = (root / path).resolve()
+        if not target.is_relative_to(root.resolve()) or not target.is_file():
+            raise AttachmentRejected("工作目录中没有这个文件。")
+        with target.open("rb") as stream:
+            saved = self.save_file_stream(stream, path.name)
+        # Preview only a verified raster. Downloads always use the unmodified snapshot.
+        mime = None
+        if saved.size <= MAX_SOURCE_BYTES:
+            try:
+                with Image.open(self.path(saved.attachment_id), formats=list(_MIME_BY_FORMAT)) as image:
+                    if image.width * image.height <= MAX_PIXELS:
+                        image.load()
+                        mime = _MIME_BY_FORMAT[image.format]
+            except (OSError, SyntaxError, Image.DecompressionBombError):
+                pass
+        return {"id": saved.attachment_id, "name": saved.name, "size": saved.size,
+                "image": mime is not None, "mime": mime}
+
     def save_file_stream(self, stream, name: str, *, snapshot: AttachmentSnapshot | None = None) -> FileAttachment:
         try:
             return self.files.save_stream(stream, name, rollback=snapshot._rollback if snapshot is not None else None)

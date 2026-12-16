@@ -1,6 +1,6 @@
 import asyncio
 from io import BytesIO
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 from PIL import Image
 import pytest
@@ -68,5 +68,55 @@ def test_attachment_selection_is_scoped_and_survives_reopen(tmp_path):
             message = next(iter(view["messages"].values()))
             assert [a["id"] for a in message["attachments"]] == list(refs)
             assert len(view["messages"]) == 2
+
+    asyncio.run(run())
+
+
+def test_file_delivery_recovers_snapshot_after_lost_ack_and_source_replacement(tmp_path):
+    async def run():
+        home = KondenHome(tmp_path)
+        llm = AsyncMock()
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        llm.chat.return_value = result("send_file", path="report.txt")
+        lost = Mock(side_effect=ConnectionError("lost acknowledgement"))
+        source = tmp_path / "workspace" / "report.txt"
+        async with open_main_session(home, config, lost) as main:
+            source.write_bytes(b"original")
+            await main.send("report", delivery_id="request")
+            with pytest.raises(ConnectionError, match="lost acknowledgement"):
+                await main.wait_idle()
+        source.write_bytes(b"replacement")
+        recovered = Mock()
+        async with open_main_session(home, config, recovered) as main:
+            await main.wait_idle()
+            _, message = (await main.conversation())["messages"].values()
+            attachment, = message["attachments"]
+            assert message["text"] == ""
+            assert attachment["name"] == "report.txt"
+            assert main.attachments.read(attachment["id"]) == b"original"
+        recovered.assert_called_once_with(*lost.call_args.args)
+        llm.chat.assert_awaited_once()
+
+    asyncio.run(run())
+
+
+def test_file_delivery_rejects_escape_and_keeps_original_image(tmp_path):
+    async def run():
+        home = KondenHome(tmp_path)
+        llm = AsyncMock()
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        (tmp_path / "private").write_bytes(b"outside")
+        llm.chat.side_effect = [action("send_file", path="../private"),
+                                result("send_file", path="image.png", text="preview")]
+        async with open_main_session(home, config, None) as main:
+            path = tmp_path / "workspace" / "image.png"
+            Image.new("RGB", (2500, 2)).save(path)
+            await main.send("picture", delivery_id="image")
+            await main.wait_idle()
+            assert "FILE_UNAVAILABLE" in str(llm.chat.await_args.args[0])
+            _, reply = (await main.conversation())["messages"].values()
+            image, = reply["attachments"]
+            assert reply["text"] == "preview" and image["mime"] == "image/png"
+            assert main.attachments.read(image["id"]) == path.read_bytes()
 
     asyncio.run(run())

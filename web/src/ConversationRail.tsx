@@ -5,9 +5,15 @@ import { formatMessageTime } from "./index";
 import type { Attachment } from "./Attachments";
 import "./rail.css";
 
+type Reply = {text: string; attachments?: Attachment[]};
+
+export function excerpt(reply: Reply) {
+  return reply.text || reply.attachments?.[0]?.name || "";
+}
+
 export type Message = {
   id: string; parent: string | null; user: boolean; text: string; at: string;
-  updates: string[]; branch: boolean; attachments?: Attachment[];
+  updates: Reply[]; branch: boolean; attachments?: Attachment[];
 };
 
 type Props = {
@@ -134,7 +140,7 @@ export function ConversationRail({path, marks, viewport, unread, navigate}: Prop
         const first = turn[0], pinned = turn.some(m => saved.has(m.id)), fresh = turn.some(unread);
         return <button type="button" key={first.id}
           className={"tick" + (pinned ? " marked" : "") + (fresh ? " dot" : "")}
-          aria-label={`第 ${i+1} 轮${pinned ? "，书签" : ""}${fresh ? "，新回复" : ""}，${first.text.slice(0,48)}`}
+          aria-label={`第 ${i+1} 轮${pinned ? "，书签" : ""}${fresh ? "，新回复" : ""}，${excerpt(first).slice(0,48)}`}
           aria-current={active === i ? "location" : undefined} aria-expanded={selected === turn}
           onMouseEnter={e => show(first.id,e.currentTarget)} onFocus={e => show(first.id,e.currentTarget)}
           onClick={e => e.detail && window.matchMedia("(hover:none)").matches ? show(first.id,e.currentTarget) : locate(turn)}
@@ -149,9 +155,9 @@ export function ConversationRail({path, marks, viewport, unread, navigate}: Prop
     {selected && anchor && preview && <div className="rail-card" style={{top:`clamp(min(145px, 50dvh), ${preview.y}px, max(50dvh, 100dvh - 145px))`}}>
       <div className="rail-info">{mark && <><IconBookmarkFilled size={13}/>书签 · </>}
         {formatMessageTime(anchor.at).short}<small>第 {turns.indexOf(selected)+1} 轮</small></div>
-      <b>{selected[0].text.slice(0,150)}</b>
-      {selected.length > 1 && <p>{selected.at(-1)!.text.slice(0,180)}</p>}
-      {update && <p className="rail-later">后续回复 · {update.updates.at(-1)!.slice(0,150)}</p>}
+      <b>{excerpt(selected[0]).slice(0,150)}</b>
+      {selected.length > 1 && <p>{excerpt(selected.at(-1)!).slice(0,180)}</p>}
+      {update && <p className="rail-later">后续回复 · {excerpt(update.updates.at(-1)!).slice(0,150)}</p>}
       <div className="rail-actions"><button onClick={() => locate(selected)}>定位</button>
         <button onClick={() => {hide(); navigate(anchor.id);}}>从这里接着聊 ↗</button></div>
     </div>}

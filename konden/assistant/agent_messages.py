@@ -1,10 +1,13 @@
 """Direct delivery from the main conversation to its user."""
+import asyncio
 from datetime import UTC, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from konden.assistant.attachments import AttachmentRejected
 from konden.assistant.delivery import USER_MESSAGE_SENT, emit_delivery
+from konden.assistant.session_tools import MAIN_SESSION_ID
 from konden.runtime import (
     AgentRuntime,
     CommandOutcome,
@@ -17,6 +20,50 @@ from konden.runtime import (
 )
 
 SEND_MESSAGE = "send_message"
+SEND_FILE = "send_file"
+
+FILE_SCHEMA = {"type": "function", "function": {
+    "name": SEND_FILE,
+    "description": "主线将工作目录中一个文件的当前副本交给用户。用户可下载原件，支持的图片可预览。分身请用 send 向主线汇报。",
+    "parameters": {"type": "object", "additionalProperties": False, "required": ["path"], "properties": {
+        "path": {"type": "string", "minLength": 1, "description": "当前工作目录内已有文件的相对路径。"},
+        "text": {"type": "string", "description": "可选说明，无需重复文件名或确认已发送。"},
+    }},
+}}
+
+
+class FileArguments(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    path: str = Field(min_length=1)
+    text: str = ""
+
+
+async def _acknowledge_file(sink, session_id, identity, data):
+    if sink is not None:
+        await emit_delivery(sink, session_id, identity, data["text"])
+    return {"ok": True, "code": "FILE_SENT", "data": {"attachment": dict(data["attachment"])}}
+
+
+def file_binding(journal, sink, attachments, root):
+    async def send(context, arguments):
+        if context.session_id != MAIN_SESSION_ID:
+            return {"ok": False, "code": "MAIN_ONLY", "error": "请用 send 向主线汇报成果。"}
+        try:
+            message = FileArguments.model_validate(arguments)
+        except ValidationError as error:
+            return {"ok": False, "code": "INVALID_ARGUMENT", "error": str(error)}
+        try:
+            attachment = await asyncio.to_thread(attachments.snapshot_output, root, message.path)
+        except (AttachmentRejected, FileNotFoundError, PermissionError, IsADirectoryError) as error:
+            return {"ok": False, "code": "FILE_UNAVAILABLE", "error": str(error)}
+        data = {"text": message.text, "attachment": attachment}
+        await AgentRuntime(journal, None, {}).receive_domain_fact(
+            context.session_id, USER_MESSAGE_SENT, data, source=SEND_FILE,
+            delivery_id=context.command_id, artifact_refs=(attachment["id"],),
+        )
+        return await _acknowledge_file(sink, context.session_id, context.command_id, data)
+
+    return ToolBinding(send)
 
 
 class MessageArguments(BaseModel):
@@ -66,10 +113,20 @@ async def recover_message_attempts(journal, session_id, sink=None):
     """Replay the original delivery identity after a worker restart."""
     events = await journal.snapshot(session_id)
     for item in replay(session_id, events).state.commands:
-        if item.phase is not CommandPhase.UNKNOWN or item.command.effect.name != SEND_MESSAGE:
+        if item.phase is not CommandPhase.UNKNOWN or item.command.effect.name not in (SEND_MESSAGE, SEND_FILE):
             continue
         (attempt,) = item.attempts
-        result = await _deliver(journal, sink, session_id, item.command.command_id, item.command.effect.argument_dict())
+        identity = item.command.command_id
+        if item.command.effect.name == SEND_FILE:
+            # A changed path cannot reconstruct the intended file after interruption.
+            sent = next((e for e in events if e.delivery and e.delivery.source == SEND_FILE
+                         and e.delivery.delivery_id == identity), None)
+            if sent is None:
+                result = {"ok": False, "code": "FILE_NOT_SENT", "error": "文件交付被中断，请核对原件后再发送。"}
+            else:
+                result = await _acknowledge_file(sink, session_id, identity, sent.payload.data)
+        else:
+            result = await _deliver(journal, sink, session_id, identity, item.command.effect.argument_dict())
         await journal.record_attempt_fact(EventDraft(
             event_id=f"message-recovered:{item.command.command_id}", session_id=session_id,
             payload=CommandOutcomeReceived(item.command.command_id, attempt.attempt_id,

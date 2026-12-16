@@ -108,3 +108,8 @@ h2{margin:0;font-size:19px}
 .material button span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .material img{display:block;max-width:min(230px,65vw);max-height:160px}
 .pending .material img{max-width:90px;max-height:60px}
+
+.material small{white-space:nowrap;color:var(--muted);margin-left:3px}
+.material .download{align-self:stretch;padding:10px;display:flex;align-items:center;color:var(--green)}
+.material .download:hover{background:#dce9df}
+.update .material{margin:5px 0}
