@@ -22,6 +22,7 @@ from konden.assistant.builtin_tools import bind_files
 from konden.assistant.clarification import recover_clarification_attempts
 from konden.assistant.commands import COMMAND_FINISHED, SOURCE, recover_command_attempts
 from konden.assistant.compact.core import load_document
+from konden.assistant.compact.host import CompactHost
 from konden.assistant.context.memory import PERSONAL_MEMORY
 from konden.assistant.control import recover_control_attempts
 from konden.assistant.delivery import USER_MESSAGE_SENT, DeliverySink, emit_delivery
@@ -172,6 +173,7 @@ class _SessionHost:
         self.attachments = AttachmentGateway(home.runtime_sessions_root)
         self.gateway = FileArtifactGateway(home.runtime_sessions_root)
         self.active: dict[str, AssistantAssembly] = {}
+        self.compact = CompactHost(self)
         self.command_environment = dict(os.environ)
         self.external = ExternalExecution(self)
         self._external_locks = {}
@@ -207,9 +209,11 @@ class _SessionHost:
                  or (is_dream(identity) and not completed(await self.store.journal(identity).snapshot(identity)))]
         for scope in tools:
             await scope.recover(self.store.journal(scope.session_id))
+        await self.resources.enter_async_context(self.compact.tasks)
+        self.resources.callback(self.compact.cancel_readers)
         pending = []
         for identity, assembly in self.active.items():
-            if (await assembly.sessions.restore(identity)).should_wake:
+            if (await assembly.sessions.restore(identity)).should_wake or self.compact.store.job(identity):
                 pending.append((identity, assembly.scheduler))
         async with self._delivery_lock:
             for identity, assembly in self.active.items():
@@ -285,6 +289,7 @@ class _SessionHost:
         personal.mkdir(parents=True, exist_ok=True)
         assembly = await build_assistant_assembly(
             self.config, sink, journal, session_id=identity, home=self.home, session_tools=tools,
+            compact_transport=None if is_dream(identity) else self.compact.route,
             external_transport=self._operate_external, automation_transport=self._schedule,
             event_transport=self.subscriptions.route,
             command_environment=self.command_environment, command_transport=self.commands.route,

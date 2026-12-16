@@ -327,6 +327,11 @@ class JournalBackedLlmDecisionMaker:
             command_requests=_invoke_requests(response.calls, allowed_tool_names),
         )
 
+    def context_prefix(self):
+        if self._compact is not None and self._compact.window is not None:
+            return self._compact.prefix
+        return self._inherited_messages[1:] if self._inherited_messages else None
+
     def with_loop_guard(self, prepared, events, position):
         notice = self._loop_guard.inspect(events, position)
         if notice is not None:
@@ -356,17 +361,12 @@ class JournalBackedLlmDecisionMaker:
             else:
                 if self._compact is not None:
                     visible = self._compact.visible(events, visible)
-                prefix = None
-                if self._compact is not None and self._compact.window is not None:
-                    prefix = self._compact.prefix
-                elif self._inherited_messages:
-                    prefix = self._inherited_messages[1:]
                 prepared = self._projector.prepare(
                     events,
                     visible,
                     frame.state.session_id,
                     prompt,
-                    prefix=prefix,
+                    prefix=self.context_prefix(),
                 )
             prepared, notice = self.with_loop_guard(
                 prepared, events, frame.observed_journal_position
