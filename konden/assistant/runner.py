@@ -224,6 +224,20 @@ class SessionScheduler:
         return (self._task is None and self._background_task is None
                 and self._runtime.dispatcher.active_count == 0)
 
+    def require_open(self) -> None:
+        if self._closed:
+            raise RuntimeError("Session scheduler is closed")
+        if self._failure is not None:
+            raise self._failure
+
+    async def wait_idle(self) -> None:
+        while True:
+            self.require_open()
+            if self.idle:
+                return
+            self.changed.clear()
+            await self.changed.wait()
+
     async def cancel_turn(self, session_id: str) -> None:
         assert session_id == self._session_id
         await self._cancel_background()
@@ -265,6 +279,7 @@ class SessionScheduler:
 
     async def close(self) -> None:
         self._closed = True
+        self.changed.set()
         await self._cancel_background()
         await self._runtime.dispatcher.close()
         task = self._task
