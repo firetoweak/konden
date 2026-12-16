@@ -1,9 +1,10 @@
 .rail{position:fixed;top:78px;bottom:98px;left:0;display:flex;align-items:center;padding-left:17px;z-index:2}
-.rail nav{position:relative;overflow:auto;max-height:100%;scrollbar-width:none;overscroll-behavior:contain}
-.rail .tick{display:flex;justify-content:start;width:48px;height:22px;padding:0 0 0 4px;gap:4px;background:transparent;outline-offset:-2px}
+.rail nav{--tick-height:22px;width:48px;position:relative;overflow:hidden;max-height:100%;scrollbar-width:none;overscroll-behavior:contain}
+.rail nav [data-virtuoso-scroller]{scrollbar-width:none;overscroll-behavior:contain}
+.rail .tick{display:flex;justify-content:start;width:48px;height:var(--tick-height);padding:0 0 0 4px;gap:4px;background:transparent;outline-offset:-2px}
 .rail .tick:hover{background:transparent}
 .tick i{width:9px;height:2px;background:#acbdb3;transition:width .14s}
-.tick:has(+[aria-expanded=true]) i,.tick[aria-expanded=true]+.tick i{width:14px}
+.rail [data-index]:has(+ [data-index] .tick[aria-expanded=true]) i,.rail [data-index]:has(.tick[aria-expanded=true]) + [data-index] i{width:14px}
 .tick.marked i{width:17px;background:#208579}
 .tick:is([aria-current],[aria-expanded=true]) i{width:29px;background:#254c45}
 .tick.marked:is([aria-current],[aria-expanded=true]) i{background:#208579}
@@ -23,6 +24,6 @@
 .update strong{display:block}
 @media(max-width:980px){
  .viewport .thread{width:calc(100% - 62px);margin-left:48px}
- .rail{padding-left:5px}.rail .tick{width:39px}.rail-card{left:43px;width:min(328px,calc(100% - 55px))}
+ .rail{padding-left:5px}.rail nav,.rail .tick{width:39px}.rail-card{left:43px;width:min(328px,calc(100% - 55px))}
 }
-@media(hover:none){.rail .tick{height:32px}}
+@media(hover:none){.rail nav{--tick-height:32px}}

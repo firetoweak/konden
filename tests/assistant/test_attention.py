@@ -29,10 +29,15 @@ def test_note_survives_restart_without_becoming_a_reply_or_bookmark(tmp_path):
                 assert view["messages"][view["head"]]["text"] == key
                 assert not view["marks"]
         async with open_main_session(home, config, None) as main:
-            assert (await main.conversation())["note"] == view["note"]
+            cursor = {"space": view["space"], "after": view["revision"]}
+            status = await main.conversation(**cursor)
+            assert set(status) == {"space", "revision", "busy", "failure", "approvals"}
+            assert not status["busy"]
+            # Equal revisions from different data roots cannot share a conversation.
+            assert (await main.conversation(space="other", after=view["revision"]))["note"] == view["note"]
             await main.send("清空", delivery_id="clear")
             await main.wait_idle()
-            after = await main.conversation()
+            after = await main.conversation(**cursor)
             assert after["note"] is None
             assert len(after["messages"]) == 3
             assert llm.chat.await_count == 3

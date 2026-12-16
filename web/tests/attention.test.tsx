@@ -1,18 +1,34 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { VirtuosoMockContext } from "react-virtuoso";
 import { App } from "../src/App";
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
 });
+
+function mockViewport(scrollHeight = 600) {
+  vi.stubGlobal("ResizeObserver", class {observe() {} unobserve() {} disconnect() {}});
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(scrollHeight);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
+  Object.defineProperty(HTMLElement.prototype, "scrollTo", {
+    configurable: true,
+    value(this: HTMLElement, options: ScrollToOptions) {
+      this.scrollTop = options.top ?? 0;
+      this.dispatchEvent(new Event("scroll"));
+    },
+  });
+}
 
 test("浏览和草稿不分叉，发言后原草稿留在原来的位置", async () => {
   // jsdom does not implement the native dialog methods.
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   HTMLDialogElement.prototype.close = function () { this.open = false; };
-  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   const message = (id: string, text: string, parent: string | null) => ({
     id, text, parent, at: "2026-12-16T06:00:00Z", user: true, updates: [], branch: false,
   });
@@ -49,7 +65,7 @@ test("浏览和草稿不分叉，发言后原草稿留在原来的位置", async
 });
 
 test("刻度按问答分组，预览和定位不改变现场，从书签接续才切换", async () => {
-  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  mockViewport();
   const scroll = vi.fn();
   const base = {at:"2026-12-16T06:00:00Z", branch:false, updates:[]};
   const messages = {
@@ -60,10 +76,10 @@ test("刻度按问答分组，预览和定位不改变现场，从书签接续�
   vi.stubGlobal("fetch", async () => Response.json({
     space:"rail", revision:3, messages, head:"c", marks:["b"],
   }));
-  render(<App/>);
+  render(<VirtuosoMockContext.Provider value={{viewportHeight:600, itemHeight:100}}><App/></VirtuosoMockContext.Provider>);
   const tick = await screen.findByRole("button", {name:/第 1 轮，书签/});
   expect(screen.getAllByRole("button", {name:/^第 .*轮/})).toHaveLength(2);
-  const answer = document.getElementById("msg-b")!;
+  const answer = (await screen.findByText("西湖")).closest("#msg-b")!;
   answer.scrollIntoView = scroll;
   fireEvent.mouseEnter(tick);
   expect(screen.getByText("西湖", {selector:".rail-card p"})).toBeVisible();
@@ -78,7 +94,7 @@ test("刻度按问答分组，预览和定位不改变现场，从书签接续�
 });
 
 test("便签收起和重看保留原草稿，不发送任何授权或消息", async () => {
-  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   const fetch = vi.fn(async () => Response.json({
     space:"note", head:null, messages:{}, marks:[], revision:1,
     note:{id:"n", at:"2026-12-16T06:00:00Z", text:"要走短线吗？"},
@@ -97,7 +113,7 @@ test("便签收起和重看保留原草稿，不发送任何授权或消息", as
 });
 
 test("同名附件按身份移除，失败重试沿用投递编号，单独发送后清空草稿", async () => {
-  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   const snapshot = {space: "materials", head: null, messages: {}, marks: [], revision: 1};
   const sent: {artifact_refs: string[]; text: string; delivery_id: string}[] = [];
   let uploads = 0;
@@ -126,4 +142,25 @@ test("同名附件按身份移除，失败重试沿用投递编号，单独发�
   expect(sent[0]).toMatchObject({text: "", artifact_refs: ["file:2"]});
   expect(sent[1]).toEqual(sent[0]);
   expect(uploads).toBe(2);
+});
+
+test("长对话只挂载末尾附近的消息，同一版本的状态更新保留正文", async () => {
+  mockViewport(500 * 100);
+  const messages = Object.fromEntries(Array.from({length: 500}, (_, i) => [String(i), {
+    id: String(i), parent: i ? String(i-1) : null, user: true, text: "对话 " + i,
+    at: "2026-12-16T06:00:00Z", updates: [], branch: false,
+  }]));
+  const cursor = {space:"long", revision:500};
+  const fetch = vi.fn(async (url:string) => Response.json(url.includes("?")
+    ? {...cursor, busy:true}
+    : {...cursor, messages, head:"499", marks:[], busy:false}));
+  vi.stubGlobal("fetch", fetch);
+  const {container} = render(
+    <VirtuosoMockContext.Provider value={{viewportHeight:600, itemHeight:100}}><App/></VirtuosoMockContext.Provider>
+  );
+  await screen.findByText("正在思考…");
+  expect(await screen.findByText("对话 499")).toBeInTheDocument();
+  expect(screen.queryByText("对话 0")).toBeNull();
+  expect(container.querySelectorAll(".tick").length).toBeLessThan(500);
+  expect(fetch.mock.calls[1][0]).toBe("/api/conversation?space=long&after=500");
 });

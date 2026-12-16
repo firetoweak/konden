@@ -100,7 +100,7 @@ class MainSession:
         self._external = external
         self._assembly = assembly
 
-    async def conversation(self):
+    async def conversation(self, *, space: str | None = None, after: int | None = None):
         events = await self._assembly.runtime.snapshot(MAIN_SESSION_ID)
         failure = None
         try:
@@ -110,6 +110,13 @@ class MainSession:
             failure = assistant_failure_message(error)
             if failure is None:
                 raise
+        status = {
+            "space": events[0].event_id, "revision": len(events),
+            "busy": not self._assembly.scheduler.idle, "failure": failure,
+            "approvals": await self._external.approvals(),
+        }
+        if space == status["space"] and after == status["revision"]:
+            return status
         view = conversation(events)
         for event in events:
             if isinstance(event.payload, UserMessageReceived) and event.artifact_refs:
@@ -121,8 +128,7 @@ class MainSession:
                         self._file_names[ref] = file.name
                     items.append({"id": ref, "name": "图片" if image else self._file_names[ref], "image": image})
                 view["messages"][event.event_id]["attachments"] = items
-        return {**view, "approvals": await self._external.approvals(), "revision": len(events), "space": events[0].event_id, "failure": failure,
-                "busy": not self._assembly.scheduler.idle}
+        return {**view, **status}
 
     async def decide_external(self, owner: str, request: str, option: str):
         if (owner, request) not in {(a["owner"], a["request"]) for a in await self._external.approvals()}:

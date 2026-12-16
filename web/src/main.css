@@ -13,7 +13,8 @@ header{padding:14px clamp(18px,4.2vw,68px);border-bottom:1px solid var(--line);g
 .marks,aside,.update{background:var(--pale);color:#155c51}
 .viewport{flex:1;overflow:auto;scrollbar-gutter:stable both-edges}
 .thread,footer{width:min(calc(100% - 40px),var(--max));margin:0 auto}
-.thread{padding:8px 0 32px}
+.thread{display:flow-root}
+.thread-end{padding-bottom:32px}
 .loading,.empty{text-align:center;color:var(--muted);margin-top:25vh}
 .empty .logo{width:50px;height:50px}
 h1{font-weight:500;font-size:25px;color:#21473f;margin-top:12px}
