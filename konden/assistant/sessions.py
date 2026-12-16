@@ -93,6 +93,13 @@ class AssistantSessions:
         )
 
     async def resume(self, session_id: str) -> SessionView:
+        view = await self.restore(session_id)
+        if view.should_wake:
+            await self._scheduler.wake(session_id)
+        return view
+
+    async def restore(self, session_id: str) -> SessionView:
+        """Rebuild local capabilities without starting another decision."""
         await resume_session(
             self._runtime,
             self._surface,
@@ -101,14 +108,7 @@ class AssistantSessions:
             self._catalog,
         )
         await self.recover_control(session_id)
-        events = await self._runtime.snapshot(session_id)
-        state = await self._runtime.state(session_id)
-        if self._view(state, events).should_wake:
-            await self._scheduler.wake(session_id)
-        return self._view(
-            state,
-            events,
-        )
+        return await self.view(session_id)
 
     async def view(self, session_id: str) -> SessionView:
         events = await self._runtime.snapshot(session_id)

@@ -12,6 +12,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 SMOKE_TESTS = (
     "tests/assistant/test_main_session.py",
+    "tests/assistant/test_fork.py",
     "tests/assistant/test_sessions.py",
     "tests/assistant/test_session_store.py",
     "tests/assistant/test_data_root.py",

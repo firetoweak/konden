@@ -176,7 +176,10 @@ class ManagementSurface:
         domains: Sequence[ManagementDomain],
         gateway: ArtifactGateway,
         settings: ModelContextSettings,
+        *,
+        inherited_domains: frozenset[str] = frozenset(),
     ) -> None:
+        self._inherited_domains = inherited_domains
         self._domains = {domain.id: domain for domain in domains}
         if len(self._domains) != len(domains):
             raise ValueError("管理域 ID 重复")
@@ -330,8 +333,8 @@ class ManagementSurface:
     ) -> frozenset[str]:
         loaded = self._loaded.get(session_id, {})
         if decision_state is None:
-            return frozenset(loaded)
-        visible: set[str] = set()
+            return self._inherited_domains.union(loaded)
+        visible = set(self._inherited_domains)
         for domain_id, command_ids in loaded.items():
             for command_id in command_ids:
                 command = decision_state.command(command_id)

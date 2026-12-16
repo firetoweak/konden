@@ -217,6 +217,7 @@ class JournalBackedLlmDecisionMaker:
         management: ManagementSurface,
         environment: str,
         system_prompt: str = DEFAULT_ASSISTANT_PROMPT,
+        inherited_messages: list | None = None,
         projector: ModelContextProjector,
         compact_threshold_tokens: int,
         reasoning_effort: str | None = None,
@@ -232,6 +233,7 @@ class JournalBackedLlmDecisionMaker:
         self._model = model
         self._reasoning_effort = reasoning_effort
         self._system_prompt = system_prompt
+        self._inherited_messages = inherited_messages
         self._environment = environment
         self._projector = projector
         self._surface = surface
@@ -293,6 +295,8 @@ class JournalBackedLlmDecisionMaker:
     def prompt_for(self, state) -> str:
         if self._compact is not None and self._compact.is_reader:
             return self._compact.request["messages"][0]["content"]
+        if self._inherited_messages:
+            return self._inherited_messages[0]["content"]
         prompt = self._system_prompt
         return f"{prompt}\n\n{self._environment}"
 
@@ -335,12 +339,17 @@ class JournalBackedLlmDecisionMaker:
             else:
                 if self._compact is not None:
                     visible = self._compact.visible(events, visible)
+                prefix = None
+                if self._compact is not None and self._compact.window is not None:
+                    prefix = self._compact.prefix
+                elif self._inherited_messages:
+                    prefix = self._inherited_messages[1:]
                 prepared = self._projector.prepare(
                     events,
                     visible,
                     frame.state.session_id,
                     prompt,
-                    prefix=None if self._compact is None else self._compact.prefix,
+                    prefix=prefix,
                 )
             prepared, notice = self.with_loop_guard(
                 prepared, events, frame.observed_journal_position
