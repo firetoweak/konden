@@ -7,7 +7,37 @@ from konden.assistant.inputs import InputConflict
 from konden.assistant.main import open_main_session
 from konden.config import AssistantConfig
 from konden.paths import KondenHome
+from tests.assistant.test_fork import result
 from tests.assistant.test_main_session import reply
+
+
+def test_note_survives_restart_without_becoming_a_reply_or_bookmark(tmp_path):
+    async def run():
+        home = KondenHome(tmp_path)
+        llm = AsyncMock()
+        llm.chat.side_effect = [
+            result("write_note", text="选哪天？"), result("write_note", text="周日走短线吗？"),
+            result("write_note"),
+        ]
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        async with open_main_session(home, config, None) as main:
+            for key, expected in (("写便签", "选哪天？"), ("改便签", "周日走短线吗？")):
+                await main.send(key, delivery_id=key)
+                await main.wait_idle()
+                view = await main.conversation()
+                assert view["note"]["text"] == expected
+                assert view["messages"][view["head"]]["text"] == key
+                assert not view["marks"]
+        async with open_main_session(home, config, None) as main:
+            assert (await main.conversation())["note"] == view["note"]
+            await main.send("清空", delivery_id="clear")
+            await main.wait_idle()
+            after = await main.conversation()
+            assert after["note"] is None
+            assert len(after["messages"]) == 3
+            assert llm.chat.await_count == 3
+
+    asyncio.run(run())
 
 
 def test_revisit_commits_one_bookmark_and_quotes_without_rewinding_history(tmp_path):

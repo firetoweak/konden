@@ -74,6 +74,7 @@ from konden.assistant.session_tools import (
     MAIN_SESSION_ID,
     SEND,
     SESSION_GUIDANCE,
+    WRITE_NOTE,
     SessionTools,
 )
 from konden.assistant.sessions import AssistantSessions
@@ -300,6 +301,7 @@ async def build_assistant_assembly(
             ASK_USER,
             REST,
             SEND_MESSAGE,
+            WRITE_NOTE,
             FORK,
             SEND,
             FIND_HISTORY,

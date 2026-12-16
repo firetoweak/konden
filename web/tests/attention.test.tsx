@@ -76,3 +76,22 @@ test("刻度按问答分组，预览和定位不改变现场，从书签接续�
   expect(screen.queryByText("聊相册", {selector:".message"})).toBeNull();
   expect(localStorage.getItem("konden.location.rail")).toBe("b");
 });
+
+test("便签收起和重看保留原草稿，不发送任何授权或消息", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const fetch = vi.fn(async () => Response.json({
+    space:"note", head:null, messages:{}, marks:[], revision:1,
+    note:{id:"n", at:"2026-12-16T06:00:00Z", text:"要走短线吗？"},
+  }));
+  vi.stubGlobal("fetch", fetch);
+  render(<App/>);
+  expect(await screen.findByText("要走短线吗？")).toBeVisible();
+  const input = screen.getByLabelText("消息");
+  fireEvent.focus(input);
+  fireEvent.change(input, {target:{value:"还在想"}});
+  expect(screen.queryByText("要走短线吗？")).toBeNull();
+  fireEvent.click(screen.getByRole("button", {name:"便签"}));
+  fireEvent.click(screen.getByText("收起 ↑"));
+  expect(input).toHaveValue("还在想");
+  expect(fetch.mock.calls.every((args: unknown[]) => (args[1] as RequestInit).method === "GET")).toBe(true);
+});

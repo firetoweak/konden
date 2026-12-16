@@ -9,6 +9,7 @@ from konden.runtime import (
 )
 
 BOOKMARK = "attention.bookmark"
+NOTE = "attention.note"
 
 
 def originating_command(events, command_id):
@@ -37,6 +38,7 @@ def conversation(events):
     commands = {}
     tails = {}
     head = None
+    note = None
     for event in events:
         payload = event.payload
         key = event.event_id
@@ -60,6 +62,10 @@ def conversation(events):
             user = True
         elif isinstance(payload, DomainFactCommitted):
             data = payload.data
+            if payload.fact_type == NOTE:
+                note = ({"id": key, "at": event.occurred_at.isoformat(), "text": data["text"]}
+                        if data["text"] else None)
+                continue
             if payload.fact_type == BOOKMARK:
                 if data["saved"]:
                     marks.setdefault(data["message"], None)
@@ -90,7 +96,7 @@ def conversation(events):
             "id": key, "parent": parent, "text": text, "user": user, "branch": branch,
             "at": event.occurred_at.isoformat(), "updates": [],
         }
-    return {"messages": messages, "head": head, "marks": list(reversed(marks))}
+    return {"messages": messages, "head": head, "marks": list(reversed(marks)), "note": note}
 
 
 def continuation_text(events, message):

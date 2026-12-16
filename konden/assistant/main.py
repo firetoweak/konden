@@ -8,7 +8,7 @@ from uuid import uuid4
 from konden.assistant.agent_messages import recover_message_attempts
 from konden.assistant.artifacts import FileArtifactGateway
 from konden.assistant.assembly import AssistantAssembly, build_assistant_assembly
-from konden.assistant.attention import BOOKMARK, conversation, originating_command
+from konden.assistant.attention import BOOKMARK, NOTE, conversation, originating_command
 from konden.assistant.clarification import recover_clarification_attempts
 from konden.assistant.compact.core import load_document
 from konden.assistant.control import recover_control_attempts
@@ -23,6 +23,7 @@ from konden.assistant.session_tools import (
     FORK,
     FORK_FACT,
     MAIN_SESSION_ID,
+    WRITE_NOTE,
     SessionTools,
 )
 from konden.assistant.sessions import SessionView
@@ -213,6 +214,12 @@ class _SessionHost:
             return await self._deliver_current(sender, command_id, name, arguments)
 
     async def _deliver_current(self, sender, command_id, name, arguments):
+        if name == WRITE_NOTE:
+            text = arguments.get("text")
+            await self.active[sender].runtime.receive_domain_fact(
+                sender, NOTE, {"text": text}, source=WRITE_NOTE, delivery_id=command_id,
+            )
+            return {"ok": True, "code": "NOTE_UPDATED" if text else "NOTE_CLEARED", "data": None}
         if name == FORK:
             return await self._fork(sender, command_id, arguments["task"])
         target = arguments["target"]
