@@ -19,6 +19,7 @@ from konden.runtime.model import argument_rejection
 MAIN_SESSION_ID = "main"
 FORK = "fork"
 SEND = "send"
+WRITE_NOTE = "write_note"
 FORK_FACT = "session.fork"
 
 SESSION_GUIDANCE = """
@@ -45,6 +46,17 @@ SEND_SCHEMA = _schema(SEND, "给其他会话发送消息，休眠的收件人会
                       target="填写委派、来信或 fork 结果中给出的地址。主线为 main。", text="消息正文")
 
 
+NOTE_SCHEMA = {"type": "function", "function": {
+    "name": WRITE_NOTE,
+    "description": "主线给用户留一张便签。自行判断哪些事值得用户打开页面时先看，尤其是需要用户判断的问题。"
+                   "有新进展时整张改写，已无需关注时清空。仍用 send_message 直接回应用户。便签不代表授权。"
+                   "分身请用 send 告知 main。",
+    "parameters": {"type": "object", "additionalProperties": False, "properties": {
+        "text": {"type": "string", "minLength": 1, "description": "简短的便签全文。省略此字段清空便签。"},
+    }, "required": []},
+}}
+
+
 @dataclass(frozen=True)
 class SessionTools:
     session_id: str
@@ -55,7 +67,7 @@ class SessionTools:
 
     @property
     def schemas(self):
-        return [SESSION_REST_SCHEMA, SEND_SCHEMA, FORK_SCHEMA]
+        return [SESSION_REST_SCHEMA, SEND_SCHEMA, FORK_SCHEMA, NOTE_SCHEMA]
 
     def bindings(self):
         def bind(name):
@@ -71,7 +83,11 @@ class SessionTools:
         if name == REST and not arguments:
             return {"ok": True, "code": "RESTING", "data": None}
         schema = next(s["function"] for s in self.schemas if s["function"]["name"] == name)
-        if name == REST:
+        if name == WRITE_NOTE:
+            if self.session_id != MAIN_SESSION_ID:
+                return {"ok": False, "code": "MAIN_ONLY", "error": "只有主线能改写便签，请用 send 告知 main。"}
+            expected = ["text"] if arguments else []
+        elif name == REST:
             expected = ["target", "reason"] if "reason" in arguments else ["target"]
         else:
             expected = schema["parameters"]["required"]
@@ -84,7 +100,7 @@ class SessionTools:
         events = await journal.snapshot(self.session_id)
         for item in replay(self.session_id, events).state.commands:
             command = item.command
-            if item.phase is not CommandPhase.UNKNOWN or command.effect.name not in (FORK, SEND, REST):
+            if item.phase is not CommandPhase.UNKNOWN or command.effect.name not in (FORK, SEND, REST, WRITE_NOTE):
                 continue
             (attempt,) = item.attempts
             result = argument_rejection(command.effect) or await self.execute(

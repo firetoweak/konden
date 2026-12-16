@@ -9,6 +9,7 @@ import "./main.css";
 
 type Snapshot = {
   space: string; messages: Record<string, Message>; head: string | null;
+  note?: {id: string; text: string; at: string} | null;
   marks: string[]; busy: boolean; revision: number; failure?: string;
 };
 
@@ -86,7 +87,21 @@ export function App() {
 }
 
 function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snapshot) => void; offline: boolean}) {
-  const {space, head, messages, marks} = data;
+  const {space, head, messages, marks, note} = data;
+  const [noteOpen, setNoteOpen] = useState(Boolean(note));
+  const [seenNote, setSeenNote] = useState(note?.id);
+  useEffect(() => {
+    if (!note) setNoteOpen(false);
+    else if (noteOpen) setSeenNote(note.id);
+  }, [note?.id, noteOpen]);
+  useEffect(() => {
+    if (!noteOpen) return;
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setNoteOpen(false);
+    };
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, [noteOpen]);
   const locationKey = "konden.location." + space;
   const [peek, setPeek] = useState<string | null>(() => {
     const saved = localStorage.getItem(locationKey);
@@ -112,6 +127,7 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
   }, [text]);
   function navigate(id: string | null) {
     if (sending) return;
+    setNoteOpen(false);
     const next = id === head ? null : id;
     if (next) localStorage.setItem(locationKey, next);
     else localStorage.removeItem(locationKey);
@@ -158,15 +174,23 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
     } finally { setSending(false); }
   }
   function open(mode: "marks" | "history") {
+    setNoteOpen(false);
     setPanel(mode);
     popup.current?.showModal();
   }
   const entries = panel === "marks" ? marks : Object.keys(messages).reverse();
   return <div className="shell">
     <header><div className="brand"><Logo/>konden</div>
+      {note && <button className={"note-tab" + (!noteOpen && seenNote !== note.id ? " has-update" : "")}
+        aria-expanded={noteOpen} aria-controls="note" onClick={() => setNoteOpen(!noteOpen)}>便签</button>}
       <button className={Object.values(messages).some(unread) ? "has-update" : ""} onClick={() => open("history")}><IconHistory/>历史</button>
       <button className="marks" onClick={() => open("marks")}><IconBookmark/>书签 {marks.length}</button>
     </header>
+    {note && noteOpen && <section id="note" aria-label="主线便签">
+      <div>便签<time dateTime={note.at} title={formatMessageTime(note.at).full}>{formatMessageTime(note.at).short}</time>
+        <button onClick={() => setNoteOpen(false)}>收起 ↑</button></div>
+      <div className="note-body">{note.text}</div>
+    </section>}
     <div className="viewport" ref={viewportRef}>
       <div className="thread" ref={contentRef}>
         {!head && <div className="empty"><Logo/><h1>今天想聊些什么？</h1></div>}
@@ -202,7 +226,7 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
       {data.failure && <div role="alert">{data.failure}</div>}
       {(error || offline) && <div role="alert">{error || "本地服务未连接，正在重试…"}</div>}
       <form onSubmit={e => {e.preventDefault(); void send();}}>
-        <textarea ref={input} rows={1} aria-label="消息" readOnly={sending} value={text}
+        <textarea ref={input} onFocus={() => setNoteOpen(false)} rows={1} aria-label="消息" readOnly={sending} value={text}
           placeholder={peek ? "从这条消息接着聊…" : "跟 konden 说点什么…"}
           onChange={e => {setText(e.target.value);saveComposerText(draft,e.target.value);}}
           onKeyDown={e => {

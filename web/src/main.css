@@ -78,3 +78,14 @@ h2{margin:0;font-size:19px}
 .message code,.message pre{background:#edf0ea;border-radius:5px;padding:2px 5px}
 .message pre{max-width:100%;overflow:auto;padding:12px;white-space:pre}
 .update strong{font-size:14px}
+
+.note-tab{background:#fff2cb;color:#765c21}
+.note-tab[aria-expanded=true]{background:#f3e3af}
+#note{position:fixed;z-index:4;top:87px;left:50%;transform:translateX(-50%);width:min(610px,calc(100% - 32px));padding:14px 24px 24px;border:1px solid #dfd4ad;border-radius:14px;box-shadow:0 16px 50px #473a1e25;background:linear-gradient(110deg,#fff9df,#fff6d5);color:#493f2b}
+#note>div:first-child{display:flex;align-items:center;font-size:13px;color:#826629;gap:12px}
+#note button{margin-left:auto;color:#685530}
+#note time{opacity:1}
+.note-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.85;max-height:48dvh;overflow:auto}
+.note-body::first-line{font-size:18px;font-weight:600}
+@media(max-width:600px){#note{top:73px;padding:12px 18px 20px}.shell:has(.note-tab) header{gap:2px;padding-inline:10px}}
+@media(max-width:365px){.shell:has(.note-tab) header button{gap:3px;padding-inline:5px}.shell:has(.note-tab) .brand{font-size:20px;gap:3px}}
