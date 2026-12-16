@@ -69,6 +69,13 @@ from konden.assistant.personal_memory import (
 from konden.assistant.proactive_records import ProactiveRecords
 from konden.assistant.rest import REST, REST_SCHEMA, rest_binding
 from konden.assistant.runner import SessionScheduler
+from konden.assistant.session_tools import (
+    FORK,
+    MAIN_SESSION_ID,
+    SEND,
+    SESSION_GUIDANCE,
+    SessionTools,
+)
 from konden.assistant.sessions import AssistantSessions
 from konden.assistant.skills import SkillToolAdapter
 from konden.assistant.toolsets import (
@@ -167,6 +174,7 @@ async def build_assistant_assembly(
     session_failed_sink: Callable[[str, str], Awaitable[None] | None] | None = None,
     scheduler_factory=SessionScheduler,
     session_transport=None,
+    session_tools: SessionTools | None = None,
     model_selection_source=None,
     home: KondenHome | None = None,
 ) -> AssistantAssembly:
@@ -267,6 +275,7 @@ async def build_assistant_assembly(
         builtin_tools, records,
         connected_line=connected_line,
     )
+    interactive = session_tools is None or session_id == MAIN_SESSION_ID
     surface = ToolSurface(
         bound_toolsets=groups,
         providers=(McpToolsetAdapter(mcp, attachments),
@@ -276,9 +285,9 @@ async def build_assistant_assembly(
         },
         base_schemas=[
             *(schema for schema in builtin_tools.schemas if schema["function"]["name"] == "read_file"),
-            ask_user_schema(question_model),
+            *([ask_user_schema(question_model), *MESSAGE_SCHEMAS] if interactive else []),
             REST_SCHEMA,
-            *MESSAGE_SCHEMAS,
+            *(session_tools.schemas if session_tools else []),
             READ_CONTENT_SCHEMA,
             READ_IMAGE_SCHEMA,
         ],
@@ -290,6 +299,8 @@ async def build_assistant_assembly(
             ASK_USER,
             REST,
             SEND_MESSAGE,
+            FORK,
+            SEND,
             FIND_HISTORY,
             SUBMIT,
             *management.names(),
@@ -313,14 +324,15 @@ async def build_assistant_assembly(
         session_transport,
     )
     bindings = {
-        ASK_USER: clarification_binding(journal, question_model, session_transport, sink),
+        **({ASK_USER: clarification_binding(journal, question_model, session_transport, sink),
+            **message_bindings(journal, sink)} if interactive else {}),
+        **(session_tools.bindings() if session_tools else {}),
         **rest_binding(),
         **bind_executor_tools(
             builtin_tools,
             gateway,
             settings,
         ),
-        **message_bindings(journal, sink),
         **(external_execution.bindings(session_transport, builtin_tools.files) if connected_line else {}),
         **memory_tools,
         **{tool.name: ToolBinding(loaded_handler(tool, gateway, settings)) for tool in records},
@@ -351,7 +363,8 @@ async def build_assistant_assembly(
         journal,
         config.llm,
         config.model_name,
-        system_prompt=DEFAULT_ASSISTANT_PROMPT,
+        system_prompt=DEFAULT_ASSISTANT_PROMPT + ("\n\n" + SESSION_GUIDANCE if session_tools else ""),
+        inherited_messages=session_tools.prefix if session_tools else None,
         environment=environment_prompt(
             workspace.task_root, full_access=workspace.full_access,
             personal_directory=personal_directory,
