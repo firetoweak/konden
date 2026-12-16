@@ -29,6 +29,7 @@ class Arguments(BaseModel):
 
 
 class Delegate(Arguments):
+    attachments: list[str] = Field(default_factory=list, description="明确需要交给外部执行器的附件 id。文件副本会保留在启动目录下。")
     brief: str = Field(min_length=1, pattern=r"\S", description="任务目标、必要背景、约束和验收要求；需要独立分支或 worktree 时明确要求或先自行建立。")
     cwd: str | None = Field(default=None, description="已存在的启动目录，绝对路径或相对当前工作目录，须在当前可写范围内；省略时为当前工作目录。")
     agent: str | None = Field(default=None, min_length=1, description="外部 Agent 目录中的 agent 标识；仅启用一个时可省略，多个时须明确选择。")
@@ -61,7 +62,7 @@ def bindings(transport, files: FileAccess) -> dict[str, ToolBinding]:
     def bind(name, model):
         async def handle(context, arguments):
             try:
-                parsed = model.model_validate(dict(arguments))
+                parsed = model.model_validate(thaw_value(arguments))
             except ValidationError as error:
                 return {"ok": False, "code": "INVALID_ARGUMENT", "error": str(error)}
             if isinstance(parsed, Delegate):

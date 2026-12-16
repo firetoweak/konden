@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Nodes } from "mdast";
 import type { ReactNode } from "react";
-import { IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX } from "@tabler/icons-react";
+import { Material, restoreFiles, saveFiles, upload, type Attachment } from "./Attachments";
+import { IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX } from "@tabler/icons-react";
 import { createClientId, formatMessageTime, restoreComposerText, saveComposerText, useFollowOutput } from "./index";
 import { ConversationRail, useUnreadUpdates, type Message } from "./ConversationRail";
 import "./main.css";
@@ -136,9 +137,29 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
   }
   const draft = space + "." + (peek ?? "live");
   const [text, setText] = useState(() => restoreComposerText(draft));
+  const [files, setFiles] = useState(() => restoreFiles(draft));
+  const [uploading, setUploading] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+  function changeFiles(next: Attachment[]) {
+    setFiles(next);
+    saveFiles(draft, next);
+  }
+  async function addFiles(selected: File[]) {
+    if (!selected.length || sending || uploading) return;
+    setUploading(true);
+    setError("");
+    const next = [...files];
+    try {
+      for (const file of selected) {
+        next.push(await upload(file));
+        changeFiles([...next]);
+      }
+    } catch (e) { setError(e instanceof Error ? e.message : "上传失败，请重试。"); }
+    finally { setUploading(false); }
+  }
   const input = useRef<HTMLTextAreaElement>(null);
   const popup = useRef<HTMLDialogElement>(null);
-  const retry = useRef<{text: string; reply_to: string | null; delivery_id: string} | null>(null);
+  const retry = useRef<{text: string; artifact_refs?: string[]; reply_to: string | null; delivery_id: string} | null>(null);
   const {contentRef, viewportRef, following, scrollToBottom} = useFollowOutput(draft, true, true);
   const path: Message[] = [];
   for (let id = peek ?? head; id; id = messages[id].parent) path.push(messages[id]);
@@ -150,13 +171,14 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
     field.style.height = field.scrollHeight + "px";
   }, [text]);
   function navigate(id: string | null) {
-    if (sending) return;
+    if (sending || uploading) return;
     setNoteOpen(false);
     const next = id === head ? null : id;
     if (next) localStorage.setItem(locationKey, next);
     else localStorage.removeItem(locationKey);
     setPeek(next);
     setText(restoreComposerText(space + "." + (next ?? "live")));
+    setFiles(restoreFiles(space + "." + (next ?? "live")));
     popup.current?.close();
     setError("");
   }
@@ -175,10 +197,11 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
       }}>{saved ? <IconBookmarkFilled size={16}/> : <IconBookmark size={16}/>}</button>;
   }
   async function send() {
-    if (!text.trim() || sending || data.failure) return;
+    if ((!text.trim() && !files.length) || sending || uploading || data.failure) return;
     const old = retry.current;
-    const payload = old?.text === text && old.reply_to === peek ? old
-      : {text, delivery_id: createClientId(), reply_to: peek};
+    const refs = files.map(file => file.id);
+    const payload = old?.text === text && old.reply_to === peek && JSON.stringify(old.artifact_refs ?? []) === JSON.stringify(refs) ? old
+      : {text, delivery_id: createClientId(), reply_to: peek, ...(refs.length ? {artifact_refs: refs} : {})};
     retry.current = payload;
     setSending(true);
     try {
@@ -188,8 +211,12 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
         const original = restoreComposerText(space + ".live");
         if (original) saveComposerText(space + "." + head, original);
         saveComposerText(space + ".live", "");
+        const prior = restoreFiles(space + ".live");
+        if (prior.length) saveFiles(space + "." + head, prior);
+        saveFiles(space + ".live", []);
       }
       saveComposerText(draft, "");
+      saveFiles(draft, []);
       update(next);
       navigate(null);
       requestAnimationFrame(() => { scrollToBottom(); input.current?.focus({preventScroll: true}); });
@@ -227,7 +254,11 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
             <article className={m.user ? "user" : "agent"}>
               {!m.user && <Logo/>}
               <div className="body">
-                <div className="message">{m.user ? m.text : renderText(fromMarkdown(m.text))}</div>
+                {m.attachments?.length && <div className="materials">
+                  {m.attachments.map((file, i) => <Material key={file.id+i} file={file}/>)}
+                </div>}
+                {(!m.attachments?.length || m.text !== "［附件］") &&
+                  <div className="message">{m.user ? m.text : renderText(fromMarkdown(m.text))}</div>}
                 {m.updates.map((t,j) => <div className="update" key={j}><strong
                   data-unread={j === m.updates.length - 1 && unread(m) ? m.id : undefined}
                   data-count={j+1}>konden · 后续回复</strong>{renderText(fromMarkdown(t))}</div>)}
@@ -261,8 +292,20 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
       </section>}
       {data.failure && <div role="alert">{data.failure}</div>}
       {(error || offline) && <div role="alert">{error || "本地服务未连接，正在重试…"}</div>}
+      {(files.length > 0 || uploading) && <div className="materials pending">
+        {files.map((file,i) => <Material key={file.id+i} file={file}
+          remove={sending || uploading ? undefined : () => changeFiles(files.filter((_,j) => i !== j))}/>)}
+        {uploading && <span>正在上传…</span>}
+      </div>}
       <form onSubmit={e => {e.preventDefault(); void send();}}>
-        <textarea ref={input} onFocus={() => setNoteOpen(false)} rows={1} aria-label="消息" readOnly={sending} value={text}
+        <input type="file" hidden multiple ref={picker} onChange={e => {
+          void addFiles(Array.from(e.target.files ?? [])); e.target.value = "";
+        }}/>
+        <button type="button" className="attach" aria-label="添加附件" disabled={sending || uploading}
+          onClick={() => picker.current?.click()}><IconPaperclip/></button>
+        <textarea onPaste={e => {
+          if (e.clipboardData.files.length) {e.preventDefault(); void addFiles(Array.from(e.clipboardData.files));}
+        }} ref={input} onFocus={() => setNoteOpen(false)} rows={1} aria-label="消息" readOnly={sending} value={text}
           placeholder={peek ? "从这条消息接着聊…" : "跟 konden 说点什么…"}
           onChange={e => {setText(e.target.value);saveComposerText(draft,e.target.value);}}
           onKeyDown={e => {
@@ -270,7 +313,7 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
               e.preventDefault(); void send();
             }
           }}/>
-        <button className="send" aria-label="发送" disabled={!text.trim() || sending || !!data.failure}><IconArrowUp/></button>
+        <button className="send" aria-label="发送" disabled={(!text.trim() && !files.length) || uploading || sending || !!data.failure}><IconArrowUp/></button>
       </form>
     </footer>
     <dialog ref={popup} aria-label={panel === "marks" ? "书签" : "历史"} onClick={e => {

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Mapping, Sequence, Set
 from copy import deepcopy
 from dataclasses import replace
@@ -44,6 +45,7 @@ from konden.llm.api import (
     LLMApi,
     LLMResponse,
     ToolCall,
+    encode_images,
 )
 from konden.runtime import (
     InvokeTool,
@@ -218,6 +220,7 @@ class JournalBackedLlmDecisionMaker:
         environment: str,
         system_prompt: str = DEFAULT_ASSISTANT_PROMPT,
         inherited_messages: list | None = None,
+        read_attachment: Callable[[str], bytes] | None = None,
         cache_session_id: str | None = None,
         projector: ModelContextProjector,
         compact_threshold_tokens: int,
@@ -235,6 +238,7 @@ class JournalBackedLlmDecisionMaker:
         self._reasoning_effort = reasoning_effort
         self._system_prompt = system_prompt
         self._inherited_messages = inherited_messages
+        self._read_attachment = read_attachment
         self._cache_session_id = cache_session_id
         self._environment = environment
         self._projector = projector
@@ -405,7 +409,10 @@ class JournalBackedLlmDecisionMaker:
             if show_preview:
                 await self._preview.start(session_id, output_id)
             try:
-                result = await self._llm.chat(messages, model, tools=schemas or None, **options)
+                request = messages
+                if self._read_attachment and any(isinstance(m.get("content"), list) for m in messages):
+                    request = await asyncio.to_thread(encode_images, messages, self._read_attachment)
+                result = await self._llm.chat(request, model, tools=schemas or None, **options)
             except BaseException as error:
                 try:
                     await self._preview.abort(session_id)

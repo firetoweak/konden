@@ -12,6 +12,8 @@ from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 import re
+import shutil
+import tempfile
 from uuid import uuid4
 
 from PIL import Image
@@ -23,7 +25,11 @@ from konden.assistant.file_attachments import (
     is_file_attachment_id,
 )
 from konden.runtime import SqliteJournal, ToolBinding
-from konden.runtime.events import CommandOutcomeReceived
+from konden.runtime.events import (
+    CommandOutcomeReceived,
+    DomainFactCommitted,
+    UserMessageReceived,
+)
 from konden.runtime.json_values import thaw_value
 
 MAX_SOURCE_BYTES = 20 * 1024 * 1024
@@ -47,6 +53,14 @@ class AttachmentRejected(ValueError):
 
 class AttachmentNotInSession(LookupError):
     """附件既未挂入本会话，也未由本会话历史引用。"""
+
+
+def can_share(events, refs):
+    available = {ref for event in events
+                 if isinstance(event.payload, UserMessageReceived)
+                 or (isinstance(event.payload, DomainFactCommitted) and event.payload.fact_type == "session.fork")
+                 for ref in event.artifact_refs}
+    return all(is_valid_attachment_id(ref) and ref in available for ref in refs)
 
 
 def is_valid_attachment_id(value: object) -> bool:
@@ -228,6 +242,29 @@ class AttachmentStore:
         if not is_image_attachment_id(attachment_id):
             raise ValueError("attachment id 格式无效")
         return (self._root / attachment_id.removeprefix(_ATTACHMENT_ID_PREFIX)).is_file()
+
+    def export_files(self, directory: Path, refs: list[str]) -> list[str]:
+        root = Path(tempfile.mkdtemp(prefix="konden-materials-", dir=directory))
+        paths = []
+        for index, ref in enumerate(refs):
+            source = self.path(ref)
+            name = source.name if is_file_attachment_id(ref) else "image." + self.inspect(ref).mime.split("/")[1]
+            target = root / str(index + 1) / name
+            target.parent.mkdir()
+            shutil.copyfile(source, target)
+            paths.append(str(target.relative_to(directory)))
+        return paths
+
+    def import_refs(self, source: AttachmentStore, refs: tuple[str, ...]) -> tuple[str, ...]:
+        imported = []
+        for ref in refs:
+            if is_file_attachment_id(ref):
+                path = source.path(ref)
+                with path.open("rb") as stream:
+                    imported.append(self.save_file_stream(stream, path.name).attachment_id)
+            else:
+                imported.append(self.save_image(source.read(ref), source.inspect(ref).mime).attachment_id)
+        return tuple(imported)
 
     def read(self, attachment_id: str) -> bytes:
         # 附件缺失是持久化损坏，原样抛出，不降级成「没图」。

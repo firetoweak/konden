@@ -1,0 +1,72 @@
+import asyncio
+from io import BytesIO
+from unittest.mock import AsyncMock
+
+from PIL import Image
+import pytest
+
+from konden.assistant.attachments import AttachmentGateway
+from konden.assistant.host.session_store import SessionStore
+from konden.assistant.inputs import InputConflict
+from konden.assistant.main import open_main_session
+from konden.config import AssistantConfig
+from konden.paths import KondenHome
+from konden.runtime import DomainFactCommitted
+from tests.assistant.test_fork import result
+from tests.assistant.test_session_commands_process import action
+
+
+def test_attachment_selection_is_scoped_and_survives_reopen(tmp_path):
+    async def run():
+        home = KondenHome(tmp_path)
+        llm = AsyncMock()
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        image = BytesIO()
+        Image.new("RGB", (2, 2)).save(image, format="PNG")
+        child = asyncio.Event()
+        async with open_main_session(home, config, None) as main:
+            store = main.attachments
+            first, second, draft = [store.save_file_stream(BytesIO(data), "same.txt").attachment_id
+                                    for data in (b"original", b"other", b"unsent")]
+            picture = store.save_image(image.getvalue(), "image/png").attachment_id
+            refs = (first, second, picture)
+            calls = []
+
+            async def chat(messages, model, tools, **kwargs):
+                calls.append(messages)
+                if len(calls) == 1:
+                    return result("fork", task="invalid", attachments=[draft])
+                if len(calls) == 2:
+                    assert "INVALID_ATTACHMENT" in str(messages)
+                    return result("fork", task="check", attachments=[first])
+                child.set()
+                return action("rest")
+
+            llm.chat.side_effect = chat
+            await main.send("check", delivery_id="a", artifact_refs=refs)
+            await main.wait_idle()
+            await main.send("again", delivery_id="b")
+            await main.wait_idle()
+            await asyncio.wait_for(child.wait(), 15)
+            assert "data:image/png;base64," in str(calls[0])
+            assert "data:image/png;base64," not in str(calls[2])
+            with pytest.raises(InputConflict):
+                await main.send("check", delivery_id="a", artifact_refs=(second, first, picture))
+        sessions = SessionStore(home.runtime_sessions_root)
+        identity, = [s for s in await sessions.identities() if s != "main"]
+        events = await sessions.journal(identity).snapshot(identity)
+        shared, = [e for e in events if isinstance(e.payload, DomainFactCommitted)
+                   and e.payload.fact_type == "session.fork"]
+        ref, = shared.artifact_refs
+        materials = AttachmentGateway(home.runtime_sessions_root).for_session(identity)
+        assert materials.read(ref) == b"original"
+        assert not any(materials.owns(i) for i in (second, draft, picture))
+        async with open_main_session(home, config, None) as main:
+            await main.send("check", delivery_id="a", artifact_refs=refs)
+            await main.wait_idle()
+            view = await main.conversation()
+            message = next(iter(view["messages"].values()))
+            assert [a["id"] for a in message["attachments"]] == list(refs)
+            assert len(view["messages"]) == 2
+
+    asyncio.run(run())

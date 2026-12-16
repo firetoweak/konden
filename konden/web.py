@@ -4,13 +4,19 @@ import asyncio
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 import uvicorn
 
+from konden.assistant.attachments import (
+    MAX_SOURCE_BYTES,
+    AttachmentRejected,
+    is_image_attachment_id,
+    is_valid_attachment_id,
+)
 from konden.assistant.inputs import InputConflict
 from konden.assistant.main import open_main_session
 from konden.config import AssistantConfig, assistant_config_from_app, load_app_config
@@ -25,7 +31,8 @@ class Delivery(BaseModel):
 
 
 class Send(Delivery):
-    text: str = Field(min_length=1)
+    text: str
+    artifact_refs: list[str] = Field(default_factory=list)
     reply_to: str | None = None
 
 
@@ -80,12 +87,41 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, works
             snapshot = await app.state.main.conversation()
         return snapshot
 
+    @app.post("/api/attachments", status_code=201)
+    async def upload(file: UploadFile):
+        store = app.state.main.attachments
+        if not file.filename:
+            raise HTTPException(422, "缺少附件文件名。")
+        mime = (file.content_type or "").split(";")[0].strip().lower()
+        if mime == "image/jpg":
+            mime = "image/jpeg"
+        try:
+            if mime in {"image/png", "image/jpeg", "image/webp", "image/gif"}:
+                data = await file.read(MAX_SOURCE_BYTES + 1)
+                image = await asyncio.to_thread(store.save_image, data, mime)
+                return {"id": image.attachment_id, "name": file.filename, "image": True}
+            saved = await store.save_file_upload(file.read, file.filename)
+            return {"id": saved.attachment_id, "name": saved.name, "image": False}
+        except AttachmentRejected as error:
+            raise HTTPException(422, str(error)) from error
+
+    @app.get("/api/attachments/{ref}")
+    async def download(ref: str):
+        store = app.state.main.attachments
+        if not is_valid_attachment_id(ref) or not store.owns(ref):
+            raise HTTPException(404, "找不到附件。")
+        path = store.path(ref)
+        if is_image_attachment_id(ref):
+            return FileResponse(path, media_type=store.inspect(ref).mime)
+        return FileResponse(path, media_type="application/octet-stream", filename=path.name)
+
     @app.post("/api/send")
     async def send(body: Send):
-        if not body.text.strip():
+        if not body.text.strip() and not body.artifact_refs:
             raise HTTPException(422, "消息不能为空。")
         try:
-            await app.state.main.send(body.text, delivery_id=body.delivery_id, reply_to=body.reply_to)
+            await app.state.main.send(body.text if body.text.strip() else "［附件］", delivery_id=body.delivery_id,
+                                      reply_to=body.reply_to, artifact_refs=tuple(body.artifact_refs))
         except InputConflict as error:
             raise HTTPException(409, str(error)) from error
         notify()

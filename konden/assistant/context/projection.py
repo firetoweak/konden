@@ -341,6 +341,8 @@ def _translate_visible_events(
                 {"fact": payload.fact_type, "data": shown_data},
                 ensure_ascii=False,
             )
+            if payload.fact_type == "session.fork" and event.artifact_refs:
+                content = _user_content(event, content, attachments, source="本次委派附带")
             if payload.fact_type == "assistant.catalog":
                 content = "<capability_catalog>\n" + content + "\n</capability_catalog>"
             elif payload.fact_type in MEMORY_FACTS:

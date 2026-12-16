@@ -2,11 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { IconBookmarkFilled } from "@tabler/icons-react";
 import { formatMessageTime } from "./index";
+import type { Attachment } from "./Attachments";
 import "./rail.css";
 
 export type Message = {
   id: string; parent: string | null; user: boolean; text: string; at: string;
-  updates: string[]; branch: boolean;
+  updates: string[]; branch: boolean; attachments?: Attachment[];
 };
 
 type Props = {

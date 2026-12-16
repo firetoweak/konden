@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 from uuid import uuid4
 
+from konden.assistant.attachments import AttachmentStore
 from konden.assistant.runner import SessionNotFoundError
 from konden.assistant.workspaces import directory_binding, workspace_binding
 from konden.runtime import CanonicalState, Event, SqliteJournal, StateProjector
@@ -83,6 +84,7 @@ class SessionStore:
         directory: Path | None = None,
         initial_fact: dict | None = None,
         additional_facts: tuple[dict, ...] = (),
+        materials: tuple[AttachmentStore, tuple[str, ...]] | None = None,
     ) -> None:
         if workspace_id is not None and directory is not None:
             raise ValueError("Session binds either a project or a directory")
@@ -104,7 +106,10 @@ class SessionStore:
                 )
             )
         facts = (() if initial_fact is None else (initial_fact,)) + additional_facts
-        for initial_fact in facts:
+        for index, initial_fact in enumerate(facts):
+            refs = ()
+            if index == 0 and materials:
+                refs = await asyncio.to_thread(AttachmentStore(staging / ".attachments").import_refs, *materials)
             await journal.accept_delivery(
                 EventDraft(
                     event_id=f"event_{uuid4().hex}",
@@ -116,6 +121,7 @@ class SessionStore:
                     ),
                     occurred_at=datetime.now(UTC),
                     causation_id=initial_fact.get("causation_id"),
+                    artifact_refs=refs,
                     delivery=DeliveryIdentity(
                         initial_fact["source"], initial_fact["delivery_id"]
                     ),

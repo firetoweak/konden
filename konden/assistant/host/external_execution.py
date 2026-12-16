@@ -10,6 +10,7 @@ from inspect import isawaitable
 import json
 from pathlib import Path
 
+from konden.assistant.attachments import can_share
 from konden.assistant.external_execution import (
     DECIDE,
     DELEGATE,
@@ -186,11 +187,18 @@ class ExternalExecution:
                 return failure("CWD_NOT_FOUND", f"工作目录不存在: {directory}")
             if not directory.is_dir():
                 return failure("CWD_NOT_A_DIRECTORY", f"工作目录不是目录: {directory}")
+            brief = arguments["brief"]
+            if refs := arguments.get("attachments"):
+                if not can_share(await self.host.store.journal(owner).snapshot(owner), refs):
+                    return failure("INVALID_ATTACHMENT", "只能转交当前会话收到的附件。")
+                store = self.host.attachments.for_session(owner)
+                paths = await asyncio.to_thread(store.export_files, directory, refs)
+                brief += "\n本次提供的材料副本（相对启动目录）" + json.dumps(paths, ensure_ascii=False)
             await self._fact(owner, identity[1], "delegated", {
                 "agent": agent.id, "agent_name": agent.name,
-                "directory": str(directory), "brief": arguments["brief"]}, key="initial")
+                "directory": str(directory), "brief": brief}, key="initial")
             task = (await self._tasks(owner))[identity[1]]
-            return await self._launch(owner, task, arguments["brief"], "bot")
+            return await self._launch(owner, task, brief, "bot")
 
     async def _launch(self, owner, task, text, actor):
         try:
