@@ -29,7 +29,7 @@ type Snapshot = {
 
 type Status = Pick<Snapshot, "space" | "revision" | "busy" | "failure" | "approvals">;
 
-async function request<T = Snapshot>(path: string, body?: object): Promise<T> {
+async function request(path: string, body?: object) {
   const response = await fetch("/api/" + path, {
     method: body ? "POST" : "GET",
     headers: { "X-Konden": "1", "Content-Type": "application/json" },
@@ -39,7 +39,7 @@ async function request<T = Snapshot>(path: string, body?: object): Promise<T> {
     if (response.status === 409) throw new Error((await response.json()).detail);
     throw new Error("请求没有完成，请检查本地服务。");
   }
-  return response.json();
+  return response;
 }
 
 function Logo() {
@@ -94,9 +94,11 @@ export function App() {
     let timer: number;
     let cursor = "";
     async function refresh() {
+      // Keep one read in flight. Changes during this window share the next snapshot.
       let delay = 50;
       try {
-        const next = await request<Snapshot | Status>("conversation" + cursor);
+        const response = await request("conversation" + cursor);
+        const next: Snapshot | Status = await response.json();
         if (closed) return;
         update(next);
         setOffline(false);
@@ -110,11 +112,11 @@ export function App() {
     void refresh();
     return () => { closed = true; clearTimeout(timer); };
   }, []);
-  return data ? <Conversation key={data.space} data={data} update={update} offline={offline}/>
+  return data ? <Conversation key={data.space} data={data} offline={offline}/>
     : <p className="loading">{offline ? "本地服务未连接，正在重试…" : "正在打开对话…"}</p>;
 }
 
-function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snapshot) => void; offline: boolean}) {
+function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
   const {space, head, messages, marks, note} = data;
   const [noteOpen, setNoteOpen] = useState(Boolean(note));
   const [seenNote, setSeenNote] = useState(note?.id);
@@ -143,7 +145,7 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
     setDeciding(true);
     setError("");
     try {
-      update(await request("external/decision", {owner, request: id, option}));
+      await request("external/decision", {owner, request: id, option});
     } catch (e) {
       setError(e instanceof Error ? e.message : "未能提交决定，请重试。");
     } finally {
@@ -219,7 +221,7 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
     return <button className={"pin" + (saved ? " saved" : "")} title={saved ? "移除书签" : "保存书签"}
       aria-label={saved ? "移除书签" : "保存书签"} aria-pressed={saved} onClick={async () => {
         try {
-          update(await request("bookmark", {message: id, saved: !saved, delivery_id: createClientId()}));
+          await request("bookmark", {message: id, saved: !saved, delivery_id: createClientId()});
           setError("");
         } catch { setError("未能更新书签，请重试。"); }
       }}>{saved ? <IconBookmarkFilled size={16}/> : <IconBookmark size={16}/>}</button>;
@@ -233,7 +235,7 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
     retry.current = payload;
     setSending(true);
     try {
-      const next = await request("send", payload);
+      await request("send", payload);
       retry.current = null;
       if (peek && head) {
         const original = restoreComposerText(space + ".live");
@@ -245,7 +247,6 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
       }
       saveComposerText(draft, "");
       saveFiles(draft, []);
-      update(next);
       savedPosition.current = undefined;
       navigate(null);
       requestAnimationFrame(() => { scrollToBottom(); input.current?.focus({preventScroll: true}); });
