@@ -22,23 +22,32 @@ from konden.assistant.builtin_tools import bind_files
 from konden.assistant.clarification import recover_clarification_attempts
 from konden.assistant.commands import COMMAND_FINISHED, SOURCE, recover_command_attempts
 from konden.assistant.compact.core import load_document
+from konden.assistant.context.memory import PERSONAL_MEMORY
 from konden.assistant.control import recover_control_attempts
 from konden.assistant.delivery import USER_MESSAGE_SENT, DeliverySink, emit_delivery
+from konden.assistant.experience import DREAM, REVIEW, completed, is_dream
+from konden.assistant.experience import directory as review_directory
 from konden.assistant.failures import assistant_failure_message
 from konden.assistant.file_attachments import is_file_attachment_id
 from konden.assistant.host.commands import CommandHost
 from konden.assistant.host.data_root import hold_data_root
+from konden.assistant.host.dreams import DAILY, DreamSettings
 from konden.assistant.host.external_execution import ExternalExecution
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.subscriptions import Subscriptions
 from konden.assistant.inputs import InputConflict
 from konden.assistant.management import project_management_activations
+from konden.assistant.personal_memory import (
+    personal_memory_store,
+    recover_memory_attempts,
+)
 from konden.assistant.rest import REST, recover_rest_attempts
 from konden.assistant.session_tools import (
     FORK,
     FORK_FACT,
     MAIN_SESSION_ID,
     SEND,
+    START_DREAM,
     WRITE_NOTE,
     SessionTools,
 )
@@ -83,7 +92,8 @@ from konden.runtime.state import TURN_STOPPED, last_stop
 class MainSession:
     """A live handle. Only the Journal survives closing and reopening the handle."""
 
-    def __init__(self, assembly: AssistantAssembly, external: ExternalExecution, attachments):
+    def __init__(self, assembly: AssistantAssembly, external: ExternalExecution, attachments, dreams):
+        self.dreams = dreams
         self.attachments = attachments
         self._file_names = {}
         self._external = external
@@ -191,8 +201,10 @@ class _SessionHost:
 
         # Recover cross-session deliveries only after every address can accept
         # facts, and before any session may start a fresh decision.
-        tools = [await self._open(identity) for identity in sorted(await self.store.identities())
-                 if identity == MAIN_SESSION_ID or identity.startswith(MAIN_SESSION_ID + "/")]
+        identities = sorted(await self.store.identities())
+        tools = [await self._open(identity) for identity in identities
+                 if identity == MAIN_SESSION_ID or identity.startswith(MAIN_SESSION_ID + "/")
+                 or (is_dream(identity) and not completed(await self.store.journal(identity).snapshot(identity)))]
         for scope in tools:
             await scope.recover(self.store.journal(scope.session_id))
         pending = []
@@ -211,14 +223,15 @@ class _SessionHost:
         self.resources.push_async_callback(self._close_background, listeners)
         for identity, scheduler in pending:
             await scheduler.wake(identity)
-        return MainSession(self.active[MAIN_SESSION_ID], self.external, self.attachments.for_session(MAIN_SESSION_ID))
+        return MainSession(self.active[MAIN_SESSION_ID], self.external, self.attachments.for_session(MAIN_SESSION_ID),
+                           DreamSettings(self))
 
     async def _session_tools(self, identity):
         messages = []
         toolsets = {}
         domains = set()
         current = identity
-        while current != MAIN_SESSION_ID:
+        while current != MAIN_SESSION_ID and not is_dream(current):
             parent, command_id = current.rsplit("/", 1)
             events = await self.store.journal(parent).snapshot(parent)
             origin = next(event for event in events if isinstance(event.payload, StepCommitted)
@@ -257,6 +270,7 @@ class _SessionHost:
         await recover_command_attempts(journal, identity, self.commands.route)
         await recover_control_attempts(journal, identity)
         await recover_rest_attempts(journal, identity)
+        await recover_memory_attempts(journal, identity, personal_memory_store(self.home))
         await recover_schedule_attempts(journal, identity, self._schedule)
         await recover_routine_attempts(journal, identity, self._schedule)
         await self.subscriptions.recover(journal, identity)
@@ -299,7 +313,7 @@ class _SessionHost:
             await emit_delivery(self.sink, sender, command_id, text)
 
     async def _report_failure(self, identity, text):
-        parent, _ = identity.rsplit("/", 1)
+        parent = MAIN_SESSION_ID if is_dream(identity) else identity.rsplit("/", 1)[0]
         await self._notify(identity, parent, "session.failure", text, uuid4().hex)
 
     async def _notify(self, sender, target, fact, text, delivery_id, attachment=None):
@@ -348,6 +362,8 @@ class _SessionHost:
             if operation == LIST_ROUTINES:
                 return {"ok": True, "code": "ROUTINES_READ",
                         "data": {"routines": [r.for_model() for r in store.list(identity)]}}
+            if arguments.get("routine_id") == DAILY:
+                return {"ok": False, "code": "USER_MANAGED", "error": "每日梦游时间由用户在记忆设置中管理。"}
             if operation == SAVE_ROUTINE:
                 result = store.save(session_id=identity, **arguments)
             elif operation == SET_ROUTINE_STATE:
@@ -410,7 +426,7 @@ class _SessionHost:
         attachment = None
         if name in (SEND, REST):
             target = arguments["target"]
-            if target == sender or target not in self.active:
+            if target == sender or target not in self.active or is_dream(target):
                 return {"ok": False, "code": "INVALID_TARGET", "error": "请使用已知的其他会话地址。"}
         if name == SEND and "path" in arguments:
             if not self.ready:
@@ -434,6 +450,8 @@ class _SessionHost:
             return await self._deliver_current(sender, command_id, name, arguments, attachment)
 
     async def _deliver_current(self, sender, command_id, name, arguments, attachment):
+        if name == START_DREAM:
+            return await self._dream(command_id)
         if name == WRITE_NOTE:
             text = arguments.get("text")
             await self.active[sender].runtime.receive_domain_fact(
@@ -485,6 +503,24 @@ class _SessionHost:
             await assembly.scheduler.interrupt(close_turn)
             await self.commands.stop(identity)
             await self.external.stop_owner(identity)
+
+    async def _dream(self, command_id):
+        identity = DREAM + command_id
+        if not self.store.path(identity).exists():
+            workspace = self._fork_directory(identity)
+            workspace.mkdir(parents=True, exist_ok=True)
+            memory = personal_memory_store(self.home).read()
+            await self.store.create(identity, directory=workspace, initial_fact={
+                "fact_type": PERSONAL_MEMORY, "source": PERSONAL_MEMORY, "delivery_id": str(memory.version),
+                "data": memory.model_dump(), "requests_decision": False,
+            }, additional_facts=({
+                "fact_type": REVIEW, "source": START_DREAM, "delivery_id": command_id,
+                "data": {"sessions": await review_directory(self.store)}, "requests_decision": True,
+            },))
+            await self._open(identity)
+            if self.ready:
+                await self.active[identity].sessions.resume(identity)
+        return {"ok": True, "code": "DREAM_STARTED", "data": {"session": identity}}
 
     async def _fork(self, parent, command_id, task, cwd, refs):
         if parent.count("/") >= 2:

@@ -30,6 +30,11 @@ class Delivery(BaseModel):
     delivery_id: str = Field(min_length=1, max_length=128)
 
 
+class DreamSchedule(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    time: str | None = Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+
+
 class Send(Delivery):
     text: str
     artifact_refs: list[str] = Field(default_factory=list)
@@ -86,6 +91,27 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, works
                 await asyncio.wait_for(signal.wait(), timeout=0.45 if snapshot["busy"] else 2)
             snapshot = await app.state.main.conversation()
         return snapshot
+
+    @app.get("/api/memory")
+    async def memory():
+        return await app.state.main.dreams.view()
+
+    @app.get("/api/memory/{ref}")
+    async def memory_source(ref: str):
+        result = await app.state.main.dreams.source(ref)
+        if result is None:
+            raise HTTPException(404, "没有这条记忆。")
+        return result
+
+    @app.post("/api/dream/schedule")
+    async def dream_schedule(body: DreamSchedule):
+        app.state.main.dreams.schedule(body.time)
+        return await app.state.main.dreams.view()
+
+    @app.post("/api/dream")
+    async def dream(body: Delivery):
+        await app.state.main.dreams.request(body.delivery_id)
+        return await app.state.main.dreams.view()
 
     @app.post("/api/attachments", status_code=201)
     async def upload(file: UploadFile):

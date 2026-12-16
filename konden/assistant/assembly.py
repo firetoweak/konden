@@ -56,7 +56,9 @@ from konden.assistant.decision import (
 from konden.assistant.delivery import (
     PreviewEmitter,
 )
+from konden.assistant.experience import is_dream
 from konden.assistant.host.command_port import WorkerCommandPort
+from konden.assistant.host.session_store import SessionStore
 from konden.assistant.loop_guard import LoopGuard
 from konden.assistant.management import (
     ManagementDomain,
@@ -142,7 +144,7 @@ def _builtin_toolsets(
                      [files["glob"], files["grep"]]),
         BoundToolset(ToolsetDescriptor("builtin:edit", "创建、覆盖文件，局部或批量替换文本。"),
                      [files[name] for name in ("write_file", "apply_patch", "replace_all")]),
-        BoundToolset(ToolsetDescriptor("builtin:memory", "查阅或更新个人记忆。"),
+        BoundToolset(ToolsetDescriptor("builtin:memory", "查阅 Agent 长期记忆、逐条溯源或更新。分身只读。"),
                      PERSONAL_MEMORY_SCHEMAS),
         BoundToolset(ToolsetDescriptor(proactive_tools.TOOLSET, "读取或更新职责与议程。"),
                      [tool.schema() for tool in records], resident=True),
@@ -216,10 +218,10 @@ async def build_assistant_assembly(
         settings=settings,
     )
     home.initialize()
-    personal_memory = personal_memory_store(home, personal_directory)
+    personal_memory = personal_memory_store(home)
     memory = MemoryContext(personal_memory)
     memory_tools = {
-        **personal_memory_bindings(personal_memory, session_id),
+        **personal_memory_bindings(personal_memory, session_id, SessionStore(sessions_root)),
     }
     mcp = build_mcp(home, task_root=workspace.task_root)
     skills = build_skills(
@@ -368,6 +370,8 @@ async def build_assistant_assembly(
         **control.bindings(journal),
         **compact_context.bindings(),
     }
+    if is_dream(session_id):
+        bindings = {**memory_tools, **rest_binding()}
     if "execute_command" in bindings:
         bindings["execute_command"] = with_command_interrupts(bindings["execute_command"], command_interrupts)
     bindings = _with_tool_progress(bindings, tool_progress_sink)
@@ -434,6 +438,9 @@ async def build_assistant_assembly(
     )
 
     async def before_advance():
+        if is_dream(session_id):
+            await memory.observe(runtime, session_id)
+            return True
         if (not compact_context.is_reader
                 and not (await runtime.state(session_id)).waiting_command_ids):
             await catalog.sync(runtime, session_id)
