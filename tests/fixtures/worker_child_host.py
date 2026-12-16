@@ -9,6 +9,7 @@ import threading
 from konden.assistant.host.spawn import (
     enter_worker_process_group,
     exit_worker_tree_with_parent,
+    reclaim_worker_tree,
     start_worker,
 )
 
@@ -18,7 +19,12 @@ def worker(root, admitted):
     parent = multiprocessing.parent_process()
     threading.Thread(target=exit_worker_tree_with_parent, args=(parent,), daemon=True).start()
     admitted.wait()
-    subprocess.run([sys.executable, "-m", "tests.fixtures.worker_child_host", str(root), "child"], check=True)
+    try:
+        subprocess.run([sys.executable, "-m", "tests.fixtures.worker_child_host", str(root), "child"], check=True)
+    finally:
+        # Killing the direct child unblocks run() before the parent watcher
+        # has necessarily reaped the detached grandchild.
+        reclaim_worker_tree()
 
 
 def host(root):
