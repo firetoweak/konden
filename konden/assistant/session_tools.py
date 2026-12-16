@@ -20,9 +20,11 @@ MAIN_SESSION_ID = "main"
 FORK = "fork"
 SEND = "send"
 WRITE_NOTE = "write_note"
+START_DREAM = "start_dream"
 FORK_FACT = "session.fork"
 
 SESSION_GUIDANCE = """
+长期记忆全量共享。主线可直接维护长期记忆，也可调用 start_dream 发起独立梦游整理经历。分身只读。
 主线地址是 main，负责与用户交互，可以自行执行，也可用 fork 并行委派。换话题无需 fork。
 周期性例行任务和外部事件订阅由主线持有。分身需要长期跟进时，用 send 告诉 main 前因后果和建议。主线可采纳、调整或拒绝，收到建议不代表已经登记。
 收到 runtime.turn_stopped 表示父级主动叫停了当时的工作。按新来信行动，只问进度就只汇报，不自行续做。重新委派后先核实未确认的影响。
@@ -55,6 +57,10 @@ SEND_SCHEMA = _schema(SEND, "给其他会话发送消息，休眠的收件人会
                       text="消息正文", path="可选，附上工作目录内一个文件的当前副本，填写相对路径。")
 
 
+DREAM_SCHEMA = _schema(START_DREAM, "仅主线可发起一次独立梦游。后台回顾新增经历、整理长期记忆，不直接联系用户。"
+                       "每次都是新会话，返回只表示已启动。")
+
+
 NOTE_SCHEMA = {"type": "function", "function": {
     "name": WRITE_NOTE,
     "description": "主线给用户留一张便签。自行判断哪些事值得用户打开页面时先看，尤其是需要用户判断的问题。"
@@ -76,7 +82,7 @@ class SessionTools:
 
     @property
     def schemas(self):
-        return [SESSION_REST_SCHEMA, SEND_SCHEMA, FORK_SCHEMA, NOTE_SCHEMA]
+        return [SESSION_REST_SCHEMA, SEND_SCHEMA, FORK_SCHEMA, NOTE_SCHEMA, DREAM_SCHEMA]
 
     def bindings(self):
         def bind(name):
@@ -92,6 +98,8 @@ class SessionTools:
         if name == REST and not arguments:
             return {"ok": True, "code": "RESTING", "data": None}
         schema = next(s["function"] for s in self.schemas if s["function"]["name"] == name)
+        if name == START_DREAM and self.session_id != MAIN_SESSION_ID:
+            return {"ok": False, "code": "MAIN_ONLY", "error": "请用 send 向主线建议梦游。"}
         if name == WRITE_NOTE:
             if self.session_id != MAIN_SESSION_ID:
                 return {"ok": False, "code": "MAIN_ONLY", "error": "只有主线能改写便签，请用 send 告知 main。"}
@@ -117,7 +125,7 @@ class SessionTools:
         events = await journal.snapshot(self.session_id)
         for item in replay(self.session_id, events).state.commands:
             command = item.command
-            if item.phase is not CommandPhase.UNKNOWN or command.effect.name not in (FORK, SEND, REST, WRITE_NOTE):
+            if item.phase is not CommandPhase.UNKNOWN or command.effect.name not in (FORK, SEND, REST, WRITE_NOTE, START_DREAM):
                 continue
             (attempt,) = item.attempts
             result = argument_rejection(command.effect) or await self.execute(

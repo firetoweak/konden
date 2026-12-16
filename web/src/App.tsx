@@ -7,6 +7,7 @@ import { IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmar
 import { createClientId, formatMessageTime, restoreComposerText, saveComposerText, useFollowOutput } from "./index";
 import { ConversationRail, excerpt, useUnreadUpdates, type Message } from "./ConversationRail";
 import "./main.css";
+import { MemoryPanel } from "./MemoryPanel";
 
 type Approval = {
   owner: string; request: string; agent: string; directory: string; reason: string | null;
@@ -232,6 +233,7 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
   const entries = panel === "marks" ? marks : Object.keys(messages).reverse();
   return <div className="shell">
     <header><div className="brand"><Logo/>konden</div>
+      <MemoryPanel/>
       {note && <button className={"note-tab" + (!noteOpen && seenNote !== note.id ? " has-update" : "")}
         aria-expanded={noteOpen} aria-controls="note" onClick={() => setNoteOpen(!noteOpen)}>便签</button>}
       <button className={Object.values(messages).some(unread) ? "has-update" : ""} onClick={() => open("history")}><IconHistory/>历史</button>
