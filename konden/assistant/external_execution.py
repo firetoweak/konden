@@ -8,12 +8,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from konden.assistant.workspaces import delegation_directory
 from konden.external_execution.registry import ExternalAgentRegistry
 from konden.filesystem import FileAccess
-from konden.filesystem.workspace import EnvironmentInputError
 from konden.runtime import DomainFactCommitted, ToolBinding
 from konden.runtime.json_values import thaw_value
-from konden.tools.results import environment_error
 from konden.tools.spec import PydanticParameters
 
 SOURCE = "external.execution"
@@ -66,14 +65,9 @@ def bindings(transport, files: FileAccess) -> dict[str, ToolBinding]:
             except ValidationError as error:
                 return {"ok": False, "code": "INVALID_ARGUMENT", "error": str(error)}
             if isinstance(parsed, Delegate):
-                try:
-                    directory = files.resolver.resolve("." if parsed.cwd is None else parsed.cwd, access="write").native_path
-                except EnvironmentInputError as error:
-                    return environment_error(error)
-                if not directory.exists():
-                    return {"ok": False, "code": "CWD_NOT_FOUND", "error": f"工作目录不存在: {parsed.cwd}"}
-                if not directory.is_dir():
-                    return {"ok": False, "code": "CWD_NOT_A_DIRECTORY", "error": f"工作目录不是目录: {parsed.cwd}"}
+                directory = delegation_directory(files, "." if parsed.cwd is None else parsed.cwd)
+                if isinstance(directory, dict):
+                    return directory
                 parsed = parsed.model_copy(update={"cwd": str(directory)})
             return await transport(name, context.session_id, {**parsed.model_dump(), "command_id": context.command_id})
         return ToolBinding(handle)

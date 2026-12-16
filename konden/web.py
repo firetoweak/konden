@@ -41,7 +41,7 @@ class Bookmark(Delivery):
     saved: bool
 
 
-def create_app(home: KondenHome, config: AssistantConfig, assets: Path):
+def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, workspace: Path | None = None):
     changed = asyncio.Event()
 
     def notify(*_):
@@ -52,7 +52,7 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path):
 
     @asynccontextmanager
     async def lifespan(app):
-        async with config.llm, open_main_session(home, config, notify) as main:
+        async with config.llm, open_main_session(home, config, notify, workspace=workspace) as main:
             app.state.main = main
             yield
 
@@ -117,6 +117,7 @@ def main():
     parser = argparse.ArgumentParser(description="启动 Konden 本地主线")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--home", type=Path, default=KondenHome.default().root)
+    parser.add_argument("--workspace", type=Path, help="首次启动时绑定已有项目目录，重启沿用")
     parser.add_argument("--connections", type=Path)
     parser.add_argument("--model")
     args = parser.parse_args()
@@ -129,7 +130,8 @@ def main():
     assets = Path(__file__).resolve().parents[1] / "web" / "dist"
     if not (assets / "index.html").exists():
         parser.error("请先在 web 目录运行 npm run build。")
-    uvicorn.run(create_app(home, config, assets), host="127.0.0.1", port=args.port, proxy_headers=False)
+    uvicorn.run(create_app(home, config, assets, workspace=args.workspace),
+                host="127.0.0.1", port=args.port, proxy_headers=False)
 
 
 if __name__ == "__main__":

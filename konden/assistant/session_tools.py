@@ -29,19 +29,22 @@ SESSION_GUIDANCE = """
 """.strip()
 
 
-def _schema(name, description, **fields):
+def _schema(name, description, *, optional=(), **fields):
     return {"type": "function", "function": {
         "name": name, "description": description,
         "parameters": {
-            "type": "object", "additionalProperties": False, "required": list(fields),
+            "type": "object", "additionalProperties": False, "required": [key for key in fields if key not in optional],
             "properties": {key: {"type": "string", "minLength": 1, "description": text}
                            for key, text in fields.items()},
         },
     }}
 
 
-FORK_SCHEMA = _schema(FORK, "派生独立工作的分身，返回其地址和独立目录。分身可见本次决策所见的对话，不会看到后续输入。",
-                      task="明确目标、所需背景、限制和期望回报。工作目录初始为空。主线算第一级，最多三级。")
+FORK_SCHEMA = _schema(
+    FORK, "派生并行分身，返回地址和工作目录。分身可见本次决策所见的对话，不会看到后续输入。",
+    optional=("cwd",), task="明确目标、所需背景、限制和期望回报。主线算第一级，最多三级。",
+    cwd="省略时创建独立目录。填 . 共享当前项目，或指定项目内已有目录。修改直接作用于该目录，不会复制文件。",
+)
 SEND_SCHEMA = _schema(SEND, "给其他会话发送消息，休眠的收件人会被唤醒。送达不表示任务完成。",
                       target="填写委派、来信或 fork 结果中给出的地址。主线为 main。", text="消息正文")
 
@@ -87,6 +90,8 @@ class SessionTools:
             if self.session_id != MAIN_SESSION_ID:
                 return {"ok": False, "code": "MAIN_ONLY", "error": "只有主线能改写便签，请用 send 告知 main。"}
             expected = ["text"] if arguments else []
+        elif name == FORK and "cwd" in arguments:
+            expected = ["task", "cwd"]
         elif name == REST:
             expected = ["target", "reason"] if "reason" in arguments else ["target"]
         else:

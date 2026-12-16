@@ -4,12 +4,14 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 import os
+from pathlib import Path
 from uuid import uuid4
 
 from konden.assistant.agent_messages import recover_message_attempts
 from konden.assistant.artifacts import FileArtifactGateway
 from konden.assistant.assembly import AssistantAssembly, build_assistant_assembly
 from konden.assistant.attention import BOOKMARK, NOTE, conversation, originating_command
+from konden.assistant.builtin_tools import bind_files
 from konden.assistant.clarification import recover_clarification_attempts
 from konden.assistant.commands import COMMAND_FINISHED, SOURCE, recover_command_attempts
 from konden.assistant.compact.core import load_document
@@ -32,7 +34,11 @@ from konden.assistant.session_tools import (
 )
 from konden.assistant.sessions import SessionView
 from konden.assistant.toolsets import project_toolset_activations
-from konden.assistant.workspaces import UnboundSessionError, bound_directory
+from konden.assistant.workspaces import (
+    UnboundSessionError,
+    bound_directory,
+    delegation_directory,
+)
 from konden.config import AssistantConfig
 from konden.filesystem.workspace import FileWorkspace
 from konden.llm.api import (
@@ -121,11 +127,20 @@ class _SessionHost:
         self.ready = False
         self._delivery_lock = asyncio.Lock()
 
-    async def start(self):
+    async def start(self, workspace):
+        if workspace is not None:
+            workspace = workspace.resolve(strict=True)
+            if not workspace.is_dir():
+                raise NotADirectoryError(workspace)
         if not self.store.path(MAIN_SESSION_ID).parent.exists():
-            directory = self.home.root / "workspace"
-            directory.mkdir(exist_ok=True)
-            await self.store.create(MAIN_SESSION_ID, directory=directory)
+            if workspace is None:
+                workspace = self.home.root / "workspace"
+                workspace.mkdir(exist_ok=True)
+            await self.store.create(MAIN_SESSION_ID, directory=workspace)
+        elif workspace is not None:
+            events = await self.store.journal(MAIN_SESSION_ID).snapshot(MAIN_SESSION_ID)
+            if bound_directory(events) != workspace:
+                raise ValueError("主线已绑定其他工作目录，请沿用原目录或指定新的 --home。")
 
         # Recover cross-session deliveries only after every address can accept
         # facts, and before any session may start a fresh decision.
@@ -167,6 +182,9 @@ class _SessionHost:
             current = parent
         return SessionTools(identity, self._deliver, messages, tuple(toolsets.values()), frozenset(domains))
 
+    def _fork_directory(self, identity):
+        return self.home.state_root / "forks" / self.store.path(identity).parent.name
+
     async def _open(self, identity):
         journal = self.store.journal(identity)
         await journal.prepare_recovery(identity)
@@ -184,11 +202,16 @@ class _SessionHost:
         await recover_clarification_attempts(journal, identity, None, sink)
         await recover_message_attempts(journal, identity, sink)
         tools = await self._session_tools(identity)
+        if identity == MAIN_SESSION_ID:
+            personal = directory if directory == self.home.root / "workspace" else self.home.state_root / "main"
+        else:
+            personal = self._fork_directory(identity)
+        personal.mkdir(parents=True, exist_ok=True)
         assembly = await build_assistant_assembly(
             self.config, sink, journal, session_id=identity, home=self.home, session_tools=tools,
             external_transport=self._operate_external,
             command_environment=self.command_environment, command_transport=self.commands.route,
-            workspace=FileWorkspace(directory), personal_directory=directory,
+            workspace=FileWorkspace(directory), personal_directory=personal,
             session_failed_sink=self._report_failure if identity != MAIN_SESSION_ID else None,
         )
         assembly.scheduler.propagate_failures = identity == MAIN_SESSION_ID
@@ -271,7 +294,7 @@ class _SessionHost:
             )
             return {"ok": True, "code": "NOTE_UPDATED" if text else "NOTE_CLEARED", "data": None}
         if name == FORK:
-            return await self._fork(sender, command_id, arguments["task"])
+            return await self._fork(sender, command_id, arguments["task"], arguments.get("cwd"))
         target = arguments["target"]
         if target == sender or target not in self.active:
             return {"ok": False, "code": "INVALID_TARGET", "error": "请使用已知的其他会话地址。"}
@@ -317,13 +340,19 @@ class _SessionHost:
             await self.commands.stop(identity)
             await self.external.stop_owner(identity)
 
-    async def _fork(self, parent, command_id, task):
+    async def _fork(self, parent, command_id, task, cwd):
         if parent.count("/") >= 2:
             return {"ok": False, "code": "FORK_DEPTH_LIMIT", "error": "已到第三级，请自行处理或向主线说明阻碍。"}
         identity = f"{parent}/{command_id}"
         if identity not in self.active:
-            directory = self.home.state_root / "forks" / self.store.path(identity).parent.name
-            directory.mkdir(parents=True, exist_ok=True)
+            if cwd is None:
+                directory = self._fork_directory(identity)
+                directory.mkdir(parents=True, exist_ok=True)
+            else:
+                root = bound_directory(await self.active[parent].runtime.snapshot(parent))
+                directory = delegation_directory(bind_files(FileWorkspace(root)), cwd)
+                if isinstance(directory, dict):
+                    return directory
             await self.store.create(identity, directory=directory, initial_fact={
                 "fact_type": FORK_FACT, "source": parent, "delivery_id": command_id,
                 "causation_id": await self._origin(parent, command_id),
@@ -345,13 +374,13 @@ class _SessionHost:
 
 @asynccontextmanager
 async def open_main_session(
-    home: KondenHome, config: AssistantConfig, sink: DeliverySink,
+    home: KondenHome, config: AssistantConfig, sink: DeliverySink, *, workspace: Path | None = None,
 ) -> AsyncIterator[MainSession]:
     """Open the sole user-facing session and resume its durable descendants."""
     with hold_data_root(home):
         async with AsyncExitStack() as resources:
             host = _SessionHost(home, config, sink, resources)
             try:
-                yield await host.start()
+                yield await host.start(workspace)
             finally:
                 host.ready = False

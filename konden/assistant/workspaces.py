@@ -5,11 +5,23 @@ from __future__ import annotations
 from pathlib import Path
 
 from konden.filesystem.registry import WorkspaceRecord, WorkspaceRegistry
-from konden.filesystem.workspace import FileWorkspace
+from konden.filesystem.workspace import EnvironmentInputError, FileAccess, FileWorkspace
 from konden.runtime import DomainFactCommitted, Event
 
 SESSION_WORKSPACE_FACT = "session.workspace"
 SESSION_DIRECTORY_FACT = "session.directory"
+
+
+def delegation_directory(files: FileAccess, cwd: str) -> Path | dict:
+    try:
+        directory = files.resolver.resolve(cwd, access="write").native_path
+    except EnvironmentInputError as error:
+        return {"ok": False, "code": error.code, "error": str(error)}
+    if not directory.exists():
+        return {"ok": False, "code": "CWD_NOT_FOUND", "error": f"工作目录不存在: {cwd}"}
+    if not directory.is_dir():
+        return {"ok": False, "code": "CWD_NOT_A_DIRECTORY", "error": f"工作目录不是目录: {cwd}"}
+    return directory
 
 
 def directory_binding(directory: Path) -> DomainFactCommitted:

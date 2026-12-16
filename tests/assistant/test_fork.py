@@ -356,3 +356,48 @@ def test_parent_rest_stops_subtree_and_new_message_reopens_only_its_recipient(tm
         assert "账本有误" in resumed[0][1] and "上次做到哪里" in resumed[0][1]
 
     asyncio.run(asyncio.wait_for(run(), timeout=30))
+
+
+def test_explicit_project_is_pinned_and_fork_never_creates_or_escapes_it(tmp_path):
+    async def run():
+        project = tmp_path / "project"
+        module = project / "module"
+        module.mkdir(parents=True)
+        (project / "file").touch()
+        home = KondenHome(tmp_path / "home")
+        llm = AsyncMock()
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        attempts = iter(["missing", "file", "..", ".", "module"])
+        children = []
+
+        async def chat(messages, model, tools, **kwargs):
+            origin = assignment(messages)
+            if origin:
+                children.append(Path(origin["directory"]))
+                return LLMCallResult(LLMResponse(calls=(ToolCall("stop", "rest", "{}"),)),
+                                     LLMUsage(input_tokens=100, output_tokens=10))
+            return result("fork", task="read", cwd=next(attempts))
+
+        llm.chat.side_effect = chat
+        async with open_main_session(home, config, Mock(), workspace=project) as main:
+            for index, code in enumerate(("CWD_NOT_FOUND", "CWD_NOT_A_DIRECTORY", "PATH_OUTSIDE_WORKSPACE_VIEW")):
+                await main.send("reject", delivery_id=str(index))
+                await main.wait_idle()
+                events = await SessionStore(home.runtime_sessions_root).journal("main").snapshot("main")
+                assert code in str([e.payload.outcome.value for e in events if isinstance(e.payload, CommandOutcomeReceived)])
+            assert not children
+            for index in range(2):
+                await main.send("share", delivery_id=f"share-{index}")
+                await main.wait_idle()
+                while len(children) <= index:
+                    await asyncio.sleep(.02)
+        assert children == [project.resolve(), module.resolve()]
+        async with open_main_session(home, config, Mock()):
+            pass
+        with pytest.raises(ValueError, match="已绑定"):
+            async with open_main_session(home, config, Mock(), workspace=module):
+                pytest.fail("rebound")
+        assert sorted(p.name for p in project.iterdir()) == ["file", "module"]
+        assert not list(module.iterdir())
+
+    asyncio.run(asyncio.wait_for(run(), 40))
