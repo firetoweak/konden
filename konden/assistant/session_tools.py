@@ -50,7 +50,8 @@ FORK_SCHEMA["function"]["parameters"]["properties"]["attachments"] = {
     "description": "本次要交给分身的附件 id 列表。默认不附带，分身以本次委派提供的文件路径为准。",
 }
 SEND_SCHEMA = _schema(SEND, "给其他会话发送消息，休眠的收件人会被唤醒。送达不表示任务完成。",
-                      target="填写委派、来信或 fork 结果中给出的地址。主线为 main。", text="消息正文")
+                      optional=("path",), target="填写委派、来信或 fork 结果中给出的地址。主线为 main。",
+                      text="消息正文", path="可选，附上工作目录内一个文件的当前副本，填写相对路径。")
 
 
 NOTE_SCHEMA = {"type": "function", "function": {
@@ -99,6 +100,8 @@ class SessionTools:
             if not isinstance(refs, list | tuple) or not all(isinstance(ref, str) for ref in refs):
                 return {"ok": False, "code": "INVALID_ARGUMENT", "error": "attachments 需要附件 id 列表。"}
             expected = ["task", "cwd"] if "cwd" in arguments else ["task"]
+        elif name == SEND:
+            expected = ["target", "text", "path"] if "path" in arguments else ["target", "text"]
         elif name == REST:
             expected = ["target", "reason"] if "reason" in arguments else ["target"]
         else:

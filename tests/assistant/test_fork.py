@@ -168,8 +168,19 @@ def test_recovery_reuses_created_child_and_accepted_message_after_lost_acknowled
         home = KondenHome(tmp_path)
         llm = AsyncMock()
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
-        llm.chat.side_effect = [result("fork", task="核对"), result("send", target="main", text="已核对"),
-                                result("send_message", recipient="user", text="完成")]
+        source = None
+
+        async def chat(messages, model, tools, **kwargs):
+            nonlocal source
+            if origin := assignment(messages):
+                source = Path(origin["directory"]) / "proof.txt"
+                source.write_bytes(b"proof")
+                return result("send", target="main", text="已核对", path="proof.txt")
+            if llm.chat.await_count == 1:
+                return result("fork", task="核对")
+            return result("send_message", recipient="user", text="完成")
+
+        llm.chat.side_effect = chat
         accepted = asyncio.Event()
         pending = {"FORKED", "MESSAGE_ACCEPTED"}
         record = SqliteJournal.record_attempt_fact
@@ -190,6 +201,7 @@ def test_recovery_reuses_created_child_and_accepted_message_after_lost_acknowled
             async with open_main_session(home, config, sink) as main:
                 await main.send("开始", delivery_id="start")
                 await accepted.wait()
+        source.unlink()
         async with open_main_session(home, config, sink) as main:
             await main.wait_idle()
         store = SessionStore(home.runtime_sessions_root)
@@ -199,8 +211,11 @@ def test_recovery_reuses_created_child_and_accepted_message_after_lost_acknowled
         assert sum(isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == "session.message"
                    for e in events) == 1
         for identity in identities:
-            _, state = await store.projected(identity)
+            history, state = await store.projected(identity)
             assert all(c.phase is CommandPhase.TERMINAL for c in state.commands)
+            if identity != "main":
+                assert any(isinstance(e.payload, CommandOutcomeReceived) and e.payload.outcome.value
+                           and e.payload.outcome.value.get("code") == "MESSAGE_ACCEPTED" for e in history)
         assert llm.chat.await_count == 3
         sink.assert_called_once()
 

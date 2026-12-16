@@ -337,6 +337,10 @@ def _translate_visible_events(
                     message=shown_data.get("message"),
                     data=shown_data.get("data"),
                 ).for_model()
+            if payload.fact_type == "session.message" and event.artifact_refs:
+                ref, = event.artifact_refs
+                shown_data["attachment"]["path"] = str(attachments.files.materialize(ref))
+                shown_data["notice"] = "来信附带的文件只读，主线可用 send_file 的 attachment_id 转交原件。"
             content = json.dumps(
                 {"fact": payload.fact_type, "data": shown_data},
                 ensure_ascii=False,

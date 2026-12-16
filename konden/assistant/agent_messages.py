@@ -13,6 +13,7 @@ from konden.runtime import (
     CommandOutcome,
     CommandOutcomeReceived,
     CommandPhase,
+    DomainFactCommitted,
     EventDraft,
     OutcomeStatus,
     ToolBinding,
@@ -24,8 +25,9 @@ SEND_FILE = "send_file"
 
 FILE_SCHEMA = {"type": "function", "function": {
     "name": SEND_FILE,
-    "description": "主线将工作目录中一个文件的当前副本交给用户。用户可下载原件，支持的图片可预览。分身请用 send 向主线汇报。",
-    "parameters": {"type": "object", "additionalProperties": False, "required": ["path"], "properties": {
+    "description": "主线将一个文件交给用户。path 与 attachment_id 二选一。用户可下载原件，支持的图片可预览。分身请用 send 向主线汇报。",
+    "parameters": {"type": "object", "additionalProperties": False, "required": [], "properties": {
+        "attachment_id": {"type": "string", "minLength": 1, "description": "其他会话通过 send 发来的文件 id，直接转交原件。"},
         "path": {"type": "string", "minLength": 1, "description": "当前工作目录内已有文件的相对路径。"},
         "text": {"type": "string", "description": "可选说明，无需重复文件名或确认已发送。"},
     }},
@@ -34,7 +36,8 @@ FILE_SCHEMA = {"type": "function", "function": {
 
 class FileArguments(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
-    path: str = Field(min_length=1)
+    path: str | None = Field(default=None, min_length=1)
+    attachment_id: str | None = Field(default=None, min_length=1)
     text: str = ""
 
 
@@ -52,8 +55,20 @@ def file_binding(journal, sink, attachments, root):
             message = FileArguments.model_validate(arguments)
         except ValidationError as error:
             return {"ok": False, "code": "INVALID_ARGUMENT", "error": str(error)}
+        if (message.path is None) == (message.attachment_id is None):
+            return {"ok": False, "code": "INVALID_ARGUMENT", "error": "请只填写 path 或 attachment_id 其中之一。"}
         try:
-            attachment = await asyncio.to_thread(attachments.snapshot_output, root, message.path)
+            if message.path is not None:
+                attachment = await asyncio.to_thread(attachments.snapshot_output, root, message.path)
+            else:
+                events = await journal.snapshot(context.session_id)
+                attachment = next((dict(e.payload.data["attachment"]) for e in reversed(events)
+                                   if isinstance(e.payload, DomainFactCommitted)
+                                   and e.payload.fact_type == "session.message"
+                                   and message.attachment_id in e.artifact_refs), None)
+                if attachment is None:
+                    return {"ok": False, "code": "FILE_UNAVAILABLE", "error": "请使用其他会话发来的文件 id。"}
+                attachments.files.describe(message.attachment_id)
         except (AttachmentRejected, FileNotFoundError, PermissionError, IsADirectoryError) as error:
             return {"ok": False, "code": "FILE_UNAVAILABLE", "error": str(error)}
         data = {"text": message.text, "attachment": attachment}

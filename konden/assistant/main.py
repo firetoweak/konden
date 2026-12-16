@@ -12,6 +12,7 @@ from konden.assistant.artifacts import FileArtifactGateway
 from konden.assistant.assembly import AssistantAssembly, build_assistant_assembly
 from konden.assistant.attachments import (
     AttachmentGateway,
+    AttachmentRejected,
     can_share,
     is_valid_attachment_id,
 )
@@ -35,6 +36,7 @@ from konden.assistant.session_tools import (
     FORK,
     FORK_FACT,
     MAIN_SESSION_ID,
+    SEND,
     WRITE_NOTE,
     SessionTools,
 )
@@ -273,10 +275,13 @@ class _SessionHost:
         parent, _ = identity.rsplit("/", 1)
         await self._notify(identity, parent, "session.failure", text, uuid4().hex)
 
-    async def _notify(self, sender, target, fact, text, delivery_id):
+    async def _notify(self, sender, target, fact, text, delivery_id, attachment=None):
         receiver = self.active[target]
+        data = {"sender": sender, "text": text}
+        if attachment:
+            data["attachment"] = attachment
         await receiver.runtime.receive_domain_fact(
-            target, fact, {"sender": sender, "text": text},
+            target, fact, data, artifact_refs=(attachment["id"],) if attachment else (),
             source=f"{fact}:{sender}", delivery_id=delivery_id, requests_decision=True,
             causation_id=await self._origin(sender, delivery_id),
         )
@@ -314,13 +319,33 @@ class _SessionHost:
                 await receiver.scheduler.wake(identity)
 
     async def _deliver(self, sender, command_id, name, arguments):
+        attachment = None
+        if name in (SEND, REST):
+            target = arguments["target"]
+            if target == sender or target not in self.active:
+                return {"ok": False, "code": "INVALID_TARGET", "error": "请使用已知的其他会话地址。"}
+        if name == SEND and "path" in arguments:
+            if not self.ready:
+                # Recovery can confirm receipt but cannot recreate the original bytes.
+                events = await self.active[target].runtime.snapshot(target)
+                if any(e.delivery and e.delivery.source == f"session.message:{sender}"
+                       and e.delivery.delivery_id == command_id for e in events):
+                    return {"ok": True, "code": "MESSAGE_ACCEPTED", "data": {"target": target}}
+                return {"ok": False, "code": "FILE_NOT_SENT", "error": "文件未送达，请核对文件后重新发送。"}
+            root = bound_directory(await self.active[sender].runtime.snapshot(sender))
+            try:
+                attachment = await asyncio.to_thread(
+                    self.attachments.for_session(target).snapshot_output, root, arguments["path"],
+                )
+            except (AttachmentRejected, FileNotFoundError, PermissionError, IsADirectoryError) as error:
+                return {"ok": False, "code": "FILE_UNAVAILABLE", "error": str(error)}
         # A concurrent fork must either join the stopped subtree or never start.
         async with self._delivery_lock:
             if sender != MAIN_SESSION_ID and await self._stopped(sender, command_id):
                 return {"ok": False, "code": "STOPPED", "error": "此前的委派已被叫停。"}
-            return await self._deliver_current(sender, command_id, name, arguments)
+            return await self._deliver_current(sender, command_id, name, arguments, attachment)
 
-    async def _deliver_current(self, sender, command_id, name, arguments):
+    async def _deliver_current(self, sender, command_id, name, arguments, attachment):
         if name == WRITE_NOTE:
             text = arguments.get("text")
             await self.active[sender].runtime.receive_domain_fact(
@@ -331,8 +356,6 @@ class _SessionHost:
             return await self._fork(sender, command_id, arguments["task"], arguments.get("cwd"),
                                     tuple(arguments.get("attachments", ())))
         target = arguments["target"]
-        if target == sender or target not in self.active:
-            return {"ok": False, "code": "INVALID_TARGET", "error": "请使用已知的其他会话地址。"}
         if name == REST:
             if target.rpartition("/")[0] != sender:
                 return {"ok": False, "code": "NOT_DIRECT_CHILD", "error": "只能叫停自己直接委派的分身。"}
@@ -341,7 +364,7 @@ class _SessionHost:
                 for identity in affected:
                     group.create_task(self._stop(identity, sender, command_id, target, arguments.get("reason")))
             return {"ok": True, "code": "SUBTREE_STOPPED", "data": {"target": target, "count": len(affected)}}
-        await self._notify(sender, target, "session.message", arguments["text"], command_id)
+        await self._notify(sender, target, "session.message", arguments["text"], command_id, attachment)
         return {"ok": True, "code": "MESSAGE_ACCEPTED", "data": {"target": target}}
 
     async def _stop(self, identity, sender, command_id, target, reason):
@@ -396,7 +419,7 @@ class _SessionHost:
                 "data": {
                     "parent": parent, "address": identity, "task": task, "directory": str(directory),
                     "instruction": "你是并行分身。只执行本次委派，之前的对话是背景。进度、结果、阻碍和待确认问题"
-                                   "都只用 send 发给 main。不要直接联系用户，不使用 send_message 或 ask_user。"
+                                   "都只用 send 发给 main。可用 path 附上成果文件。不要直接联系用户，不使用 send_message 或 ask_user。"
                                    "汇报后没有其他工作时调用 rest。",
                 },
                 "requests_decision": True,
