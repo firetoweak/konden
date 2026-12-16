@@ -37,8 +37,6 @@ from konden.assistant.model_trace import (
 )
 from konden.assistant.rest import REST
 from konden.assistant.skills import SkillToolAdapter
-from konden.assistant.subtasks import SubtaskTools
-from konden.assistant.team import schemas as team_schemas
 from konden.assistant.toolsets import ToolSurface
 from konden.assistant.work_plan import WORK_PLAN_CONTEXT
 from konden.llm.api import (
@@ -223,15 +221,12 @@ class JournalBackedLlmDecisionMaker:
         compact_threshold_tokens: int,
         reasoning_effort: str | None = None,
         context_usage_sink: Callable[[str, int, int], None] | None = None,
-        subtasks: SubtaskTools | None = None,
         compact: CompactContext | None = None,
         loop_guard: LoopGuard,
         preview: PreviewEmitter,
         external_execution: bool = False,
-        team_tools: bool = False,
     ) -> None:
         self._external_execution = external_execution
-        self._team_tools = team_tools
         self._journal = journal
         self._llm = llm
         self._model = model
@@ -246,7 +241,6 @@ class JournalBackedLlmDecisionMaker:
         self._management = management
         self._context_usage_sink = context_usage_sink
         self._compact_threshold_tokens = compact_threshold_tokens
-        self._subtasks = subtasks
         self._compact = compact
         self._loop_guard = loop_guard
         self._preview = preview
@@ -269,8 +263,7 @@ class JournalBackedLlmDecisionMaker:
             return deepcopy(self._compact.schemas())
         schemas = self._surface.base_schemas()
         if self._external_execution:
-            child = self._subtasks is not None and self._subtasks.is_subtask(state.session_id)
-            schemas.extend(external_schemas(events, child=child))
+            schemas.extend(external_schemas(events))
         schemas = [*schemas, *self._skill_tools.schemas()]
         schemas = [*schemas, *self._cli_tools.schemas()]
         schemas = [
@@ -287,18 +280,7 @@ class JournalBackedLlmDecisionMaker:
         schemas = [*schemas, *control_schemas]
         if self._compact is not None:
             schemas = [*schemas, *self._compact.schemas()]
-        if self._subtasks is not None:
-            session_id = state.session_id
-            schemas = [*schemas, *self._subtasks.schemas(session_id)]
-            allowed = self._subtasks.tool_names(session_id)
-            if allowed is not None:
-                schemas = [
-                    schema for schema in schemas if _schema_name(schema) in allowed
-                ]
         loaded = self._surface.toolset_schemas(state.session_id, state)
-        if self._team_tools:
-            loaded_names = {_schema_name(schema) for schema in loaded}
-            schemas.extend(schema for schema in team_schemas(events) if _schema_name(schema) not in loaded_names)
         if self._external_execution:
             loaded_names = {_schema_name(schema) for schema in loaded}
             schemas.extend(schema for schema in event_schemas(events) if _schema_name(schema) not in loaded_names)
@@ -309,15 +291,9 @@ class JournalBackedLlmDecisionMaker:
         return self.prompt_for(frame.state)
 
     def prompt_for(self, state) -> str:
-        session_id = state.session_id
         if self._compact is not None and self._compact.is_reader:
             return self._compact.request["messages"][0]["content"]
         prompt = self._system_prompt
-        if self._subtasks is not None:
-            override = self._subtasks.system_prompt(session_id)
-            if override is not None:
-                # 子使用独立提示词；能力目录仍由自己的 Journal 提供。
-                prompt = override
         return f"{prompt}\n\n{self._environment}"
 
     def _decision_from_response(

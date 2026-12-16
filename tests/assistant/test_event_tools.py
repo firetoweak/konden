@@ -7,7 +7,6 @@ import unittest
 from unittest.mock import AsyncMock
 
 from konden.assistant import event_tools
-from konden.assistant.agents import AgentCreated, fact_arguments
 from konden.assistant.assembly import build_assistant_assembly
 from konden.automation.absence import RESUME_REQUESTED, RESUME_SOURCE
 from konden.config import AssistantConfig
@@ -32,11 +31,9 @@ class EventToolsTest(unittest.IsolatedAsyncioTestCase):
         await runtime.create_session("bot")
         await runtime.receive_domain_fact("bot", "session.directory", {"directory": str(self.root)},
                                           source="workspace", delivery_id="directory")
-        await runtime.receive_domain_fact("bot", **fact_arguments(
-            AgentCreated(name="Ada", directory=str(self.root)), delivery_id="created"))
         self.assembly = await build_assistant_assembly(
             AssistantConfig(model_name="test", compact_threshold_tokens=200000, llm=self.llm),
-            None, self.journal, session_id="bot", workspace=workspace_record(self.root),
+            None, self.journal, session_id="bot", personal_directory=self.root, workspace=workspace_record(self.root),
             session_transport=self.transport, home=KondenHome(self.root / "home"))
         self.runtime = self.assembly.runtime
         await self.assembly.catalog.sync(self.runtime, "bot")
@@ -79,18 +76,6 @@ class EventToolsTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(mutations[0].args[2]["command_id"])
         await self.assembly.surface.rehydrate("bot", await self.journal.snapshot("bot"))
         self.assertTrue(set(TOOLS) <= set(await self.schemas()))
-
-    async def test_compact_snapshot_restates_current_active_and_paused_subscriptions(self):
-        subscriptions = [{"subscription_id": "new", "status": "active"},
-                         {"subscription_id": "held", "status": "paused_by_user"}]
-
-        async def read(operation, _session_id, _arguments):
-            values = {"list_routines": {"routines": []}, "list_subscriptions": {"subscriptions": subscriptions}}
-            return {"ok": True, "data": values[operation]}
-
-        self.transport.side_effect = read
-        snapshot = await self.assembly.compact.snapshot()
-        self.assertEqual(snapshot["identity"]["subscriptions"], subscriptions)
 
     async def test_legacy_and_mail_facts_keep_external_content_untrusted(self):
         for identity, data in (("old", {"kind": "pushed", "branch_owner": "former-child"}),

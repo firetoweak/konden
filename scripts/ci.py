@@ -11,11 +11,11 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SMOKE_TESTS = (
-    "tests/scripts/test_start_process.py",
-    "tests/scripts/test_dev_process.py",
+    "tests/assistant/test_sessions.py",
+    "tests/assistant/test_session_store.py",
     "tests/assistant/test_data_root.py",
     "tests/assistant/test_worker_spawn.py",
-    "tests/assistant/test_supervisor.py::SupervisorTest::test_child_recovery_preserves_unfinished_read_and_reports_once",
+    "tests/assistant/test_runner.py",
     "tests/execution/test_host_process_process.py::test_owned_process_output_exit_and_session_isolation",
 )
 
@@ -53,7 +53,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--model", help="只验证指定的 formal 模型，可用编号或名称")
     parser.add_argument("--clean", action="store_true",
                         help="在独立虚拟环境与干净 HEAD 中验证；不携带本机产物")
-    parser.add_argument("--process-group", choices=("compact", "supervisor", "execution", "integration"),
+    parser.add_argument("--process-group", choices=("execution", "integration"),
                         help="只验证指定 process 测试组；不指定时验证全部 process 用例")
     parser.add_argument("--workers", type=int, default=1,
                         help="process 组内并行 worker 数；默认串行")
@@ -104,12 +104,11 @@ def main(argv: list[str] | None = None) -> None:
         if target == "python":
             run([sys.executable, "-m", "ruff", "check",
                  "--target-version", f"py{expected_python.replace('.', '')}",
-                 "konden", "thinllm", "scripts", "tests", ".claude",
-                 "web_chat.py"])
+                 "konden", "thinllm", "scripts", "tests", ".claude"])
             run([sys.executable, "-m", "pytest", "--durations=20",
                  "--junitxml=.tools/test-results/python.xml"])
         elif target == "smoke":
-            run([sys.executable, "-m", "pytest", *SMOKE_TESTS, "-m", "process", "-v",
+            run([sys.executable, "-m", "pytest", *SMOKE_TESTS, "--all", "-v",
                  "-o", "faulthandler_timeout=120", "--durations=20",
                  "--junitxml=.tools/test-results/smoke.xml"])
         elif target == "process":
@@ -125,10 +124,8 @@ def main(argv: list[str] | None = None) -> None:
             from scripts.formal import check
             check(args.model)
         elif target == "docs":
-            run([sys.executable, "-m", "unittest", "tests/architecture/test_reference_consistency.py"])
             run([npm, "test", "--", "tests/markdownLinks.test.ts"], cwd=ROOT / "web")
         else:
-            run([sys.executable, "tests/architecture/web_routes.py"])
             run([npm, "test"], cwd=ROOT / "web")
             run([npm, "run", "build"], cwd=ROOT / "web")
 

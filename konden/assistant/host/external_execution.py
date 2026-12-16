@@ -18,13 +18,7 @@ from konden.assistant.external_execution import (
     STOP,
     project_tasks,
 )
-from konden.assistant.host.agent_roster import AgentDeletedError
 from konden.assistant.host.ipc import WorkerFailed
-from konden.assistant.subtasks import (
-    project_finish,
-    project_returned,
-    project_task,
-)
 from konden.external_execution.connection import AcpConnection, parse
 from konden.external_execution.protocol import (
     AcpDisconnected,
@@ -125,15 +119,10 @@ class ExternalExecution:
             try:
                 await self.host.request("fact", owner, arguments)
                 return
-            except AgentDeletedError:
-                return
             except WorkerFailed:
                 await asyncio.sleep(5)
 
     async def operate(self, operation, owner, arguments, *, actor="bot"):
-        events = await self.host.store.journal(owner).snapshot(owner)
-        if project_finish(events) is not None or project_returned(events):
-            return failure("CHILD_FINISHED", "这条工作线正在结束或已经结束，不能继续外部任务。")
         if operation == DELEGATE:
             return await self.delegate(owner, arguments)
         if operation == DECIDE:
@@ -176,10 +165,6 @@ class ExternalExecution:
                 agent = self.registry.require(selected)
             except ExternalAgentNotFound as error:
                 return failure("EXTERNAL_AGENT_NOT_FOUND", str(error))
-            parent = project_task(await self.host.store.journal(owner).snapshot(owner))
-            bot = await self.host.agents.by_session(owner if parent is None else parent.parent_session_id)
-            if bot is None:
-                return failure("EXTERNAL_REQUIRES_BOT", "外部任务需要由 Bot 派单。")
             directory = Path(arguments["cwd"])
             if not directory.is_absolute():
                 raise ValueError("external cwd must be an absolute path resolved by the Worker")
@@ -191,12 +176,9 @@ class ExternalExecution:
                 "agent": agent.id, "agent_name": agent.name,
                 "directory": str(directory), "brief": arguments["brief"]}, key="initial")
             task = (await self._tasks(owner))[identity[1]]
-            return await self._launch(owner, task, f"{bot.name} · {arguments['brief']}", "bot")
+            return await self._launch(owner, task, arguments["brief"], "bot")
 
     async def _launch(self, owner, task, text, actor):
-        events = await self.host.store.journal(owner).snapshot(owner)
-        if project_finish(events) is not None or project_returned(events):
-            return failure("CHILD_FINISHED", "这条工作线正在结束或已经结束，不能启动外部执行。")
         try:
             agent = self.registry.require(task.agent)
         except ExternalAgentNotFound as error:

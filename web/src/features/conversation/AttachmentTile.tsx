@@ -81,7 +81,3 @@ export function AttachmentTile({
     </>
   );
 }
-
-export function attachmentUrl(sessionId: string, attachmentId: string) {
-  return `/api/sessions/${encodeURIComponent(sessionId)}/attachments/${encodeURIComponent(attachmentId)}`;
-}

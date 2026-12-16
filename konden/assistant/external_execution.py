@@ -80,13 +80,13 @@ def bindings(transport, files: FileAccess) -> dict[str, ToolBinding]:
     return {name: bind(name, contract[0]) for name, contract in _CONTRACTS.items()}
 
 
-def schemas(events, *, child: bool = False) -> list[dict]:
+def schemas(events) -> list[dict]:
     catalog = None
     for event in events:
         if isinstance(event.payload, DomainFactCommitted) and event.payload.fact_type == CATALOG:
             catalog = event.payload.data["agents"]
     names = [DELEGATE] if catalog else []
-    if (child and catalog) or project_tasks(events):
+    if project_tasks(events):
         names.extend((INSTRUCT, STOP, DECIDE))
     return [{"type": "function", "function": {"name": name, "description": _CONTRACTS[name][1],
              "parameters": PydanticParameters(_CONTRACTS[name][0]).schema()}} for name in names]

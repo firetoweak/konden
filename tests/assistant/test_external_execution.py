@@ -18,12 +18,9 @@ from konden.assistant.external_execution import (
 )
 from konden.assistant.host.external_execution import ExternalExecution
 from konden.assistant.host.session_store import SessionStore
-from konden.channels.web.hub import WebEventHub
 from konden.external_execution.connection import parse
 from konden.external_execution.protocol import (
     AcpProtocolError,
-    InitializeResult,
-    PermissionRequest,
     SessionUpdate,
 )
 from konden.external_execution.registry import ExternalAgent, ExternalAgents
@@ -70,39 +67,15 @@ def test_model_surface_uses_committed_catalog_and_omits_launch_details(tmp_path)
         await store.create("bot", directory=tmp_path)
         runtime = AgentRuntime(store.journal("bot"), None, {})
         assert schemas(await runtime.snapshot("bot")) == []
-        assert schemas(await runtime.snapshot("bot"), child=True) == []
         await runtime.receive_domain_fact("bot", CATALOG, {"agents": [{"agent": "codex", "name": "Codex"}]},
             source=SOURCE, delivery_id="catalog", requests_decision=False)
         events = await runtime.snapshot("bot")
         assert [schema["function"]["name"] for schema in schemas(events)] == ["delegate_external"]
-        assert {schema["function"]["name"] for schema in schemas(events, child=True)} == set(TOOLS)
         assert fact_for_model(DomainFactCommitted(f"{SOURCE}.started", {
             "task": "original", "round": 1, "session_id": "native", "resumable": True})) == {"task": "original", "round": 1}
     asyncio.run(scenario())
 
 
-def test_acp_nullable_updates_leave_display_unchanged_and_no_paths_reported():
-    async def scenario():
-        initialized = parse(InitializeResult, {"protocolVersion": 1,
-            "agentCapabilities": {"sessionCapabilities": {"resume": {}, "close": None}}})
-        assert initialized.resumable and not initialized.closeable
-        hub = WebEventHub()
-        queue = hub.subscribe()
-        await hub.external_progress("bot", {"task": "task", "round": 1, "update": {
-            "sessionUpdate": "tool_call", "toolCallId": "operation", "title": "写入", "kind": "edit", "status": "pending"}})
-        queue.get_nowait()
-        update = parse(SessionUpdate, {"sessionId": "native", "update": {
-            "sessionUpdate": "tool_call_update", "toolCallId": "operation", "title": None,
-            "kind": None, "status": None, "locations": None, "content": None}})
-        await hub.external_progress("bot", {"task": "task", "round": 1, "update": update.update})
-        assert queue.get_nowait().data["progress"]["tool"] == {
-            "id": "operation", "title": "写入", "kind": "edit", "status": "pending"}
-        request = parse(PermissionRequest, {"sessionId": "native", "toolCall": {
-            "toolCallId": "operation", "locations": [{"path": "/project/file", "line": None}], "content": None},
-            "options": [{"optionId": "yes", "name": "允许一次", "kind": "allow_once"}]})
-        assert request.toolCall.model_dump(exclude_none=True, exclude_unset=True) == {
-            "toolCallId": "operation", "locations": [{"path": "/project/file"}]}
-    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize("update", [
@@ -123,10 +96,9 @@ def test_delegate_resolves_cwd_with_command_permissions_and_validates_before_dis
         (work / "child").mkdir()
         (work / "file").touch()
         materials = tmp_path / "materials"
-        colleagues = tmp_path / "colleagues"
-        peer = colleagues / "peer"
+        peer = tmp_path / "unbound"
         peer.mkdir(parents=True)
-        files = bind_files(FileWorkspace(work), materials_root=materials, colleague_roots=(colleagues,))
+        files = bind_files(FileWorkspace(work), materials_root=materials)
         transport = AsyncMock(return_value={"ok": True})
         delegate = bindings(transport, files)[DELEGATE].handler
         context = SimpleNamespace(session_id="bot", command_id="dispatch")
@@ -137,7 +109,7 @@ def test_delegate_resolves_cwd_with_command_permissions_and_validates_before_dis
         for arguments, code in (({"cwd": "missing"}, "CWD_NOT_FOUND"),
                                 ({"cwd": "file"}, "CWD_NOT_A_DIRECTORY"),
                                 ({"cwd": str(materials)}, "ENVIRONMENT_PERMISSION_DENIED"),
-                                ({"cwd": str(peer)}, "ENVIRONMENT_PERMISSION_DENIED"),
+                                ({"cwd": str(peer)}, "PATH_OUTSIDE_WORKSPACE_VIEW"),
                                 ({"brief": "   "}, "INVALID_ARGUMENT"),
                                 ({"project": "old"}, "INVALID_ARGUMENT")):
             transport.reset_mock()
@@ -153,9 +125,7 @@ def test_delegate_requires_agent_choice_only_when_multiple_enabled(tmp_path):
         home.initialize()
         store = SessionStore(home.runtime_sessions_root)
         await store.create("bot", directory=tmp_path)
-        bot = SimpleNamespace(name="Bot", projects=[])
-        execution = ExternalExecution(SimpleNamespace(home=home, store=store,
-            agents=SimpleNamespace(by_session=AsyncMock(return_value=bot))))
+        execution = ExternalExecution(SimpleNamespace(home=home, store=store))
         execution._launch = AsyncMock(return_value={"ok": True})
         one = ExternalAgent(id="one", name="One", command=["unused"])
         two = ExternalAgent(id="two", name="Two", command=["unused"])

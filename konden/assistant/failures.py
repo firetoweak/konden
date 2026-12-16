@@ -30,7 +30,7 @@ def assistant_failure_message(error: BaseException) -> str | None:
             )
         if error.code == "missing_tool_call":
             return (
-                "模型这一拍只回了正文，没有调用任何工具；Bot 的回复和休息都必须通过工具表达。"
+                "模型这一拍只回了正文，没有调用任何工具；回复和休息都必须通过工具表达。"
                 "下一条消息会从同一触发重试。"
             )
         return f"模型响应不符合约定：{error}"

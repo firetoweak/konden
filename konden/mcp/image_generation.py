@@ -31,7 +31,7 @@ async def list_tools(context, params):
         name="generate_image",
         description="按文字描述生成一张图片，使用用户选择的图片模型与 OpenAI API 连接，按服务用量计费。"
                     "原图保存在当前工作目录的 generated-images/，返回相对路径、尺寸与 PNG 预览。"
-                    "预览用于检查；向用户交付原图用 send_file 发送返回的 path，可省略 text。"
+                    "预览用于检查，原图保存在返回的 path。"
                     "仅支持文字生成，不接受参考图片或局部编辑。请求中断后先核对用量，再决定是否重试。",
         inputSchema=ImageInput.model_json_schema(),
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),

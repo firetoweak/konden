@@ -7,18 +7,13 @@ for the grace period, it pauses the routines that are still running.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
 from datetime import datetime, timedelta
 
-from konden.assistant.agent_messages import SEND_FILE
 from konden.assistant.delivery import USER_MESSAGE_SENT
 from konden.automation.routines import ROUTINE_DUE, AbsenceWatch
 from konden.events.ingress import EVENT_FACT
 from konden.runtime import (
-    CommandOutcomeReceived,
     DomainFactCommitted,
-    OutcomeStatus,
-    replay,
 )
 
 # Starting values, tuned the same way as hop and origin limits.
@@ -59,13 +54,8 @@ def next_absence_action(
     return None
 
 
-def counts_since(session_id: str, events, since: datetime | None) -> tuple[int, int]:
-    """Successful reply/file deliveries and routine fires strictly after ``since``."""
-    deliveries = {
-        command.command.command_id: command.command.effect.name
-        for command in replay(session_id, events).state.commands
-        if command.command.effect.name in {SEND_FILE}
-    }
+def counts_since(events, since: datetime | None) -> tuple[int, int]:
+    """Successful reply deliveries and routine fires strictly after ``since``."""
     reports = triggers = 0
     for event in events:
         if since is not None and event.occurred_at <= since:
@@ -75,9 +65,4 @@ def counts_since(session_id: str, events, since: datetime | None) -> tuple[int, 
             triggers += 1
         elif isinstance(payload, DomainFactCommitted) and payload.fact_type == USER_MESSAGE_SENT:
             reports += 1
-        elif (isinstance(payload, CommandOutcomeReceived) and payload.command_id in deliveries
-              and payload.outcome.status is OutcomeStatus.SUCCEEDED):
-            value = payload.outcome.value
-            if isinstance(value, Mapping) and value.get("code") == "FILE_SENT":
-                reports += 1
     return reports, triggers

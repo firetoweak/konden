@@ -3,16 +3,13 @@ import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
 
-from konden.assistant.agent_git import identity as git_identity
 from konden.assistant.commands import (
     COMMAND_FINISHED,
     SOURCE,
     background_commands,
     completed_commands,
 )
-from konden.assistant.host.agent_roster import AgentDeletedError
 from konden.assistant.host.ipc import WorkerFailed
-from konden.assistant.subtasks import project_returned
 from konden.execution.command import CommandStartError, ShellNotFoundError
 from konden.execution.processes import CommandManager
 from konden.runtime import CommandOutcomeReceived, SqliteJournal
@@ -48,11 +45,9 @@ class CommandHost:
             await self.manager.resume_launches(session_id, arguments["command_ids"])
             return None
         if operation == "command_execute":
-            workspace = await self.host._git_workspace(session_id)
             try:
                 result = await self.manager.execute(
                     session_id, identity, arguments["command"], Path(arguments["cwd"]), arguments["wait_seconds"],
-                    environment_overlay=None if workspace is None else git_identity(workspace.author),
                 )
             except ShellNotFoundError as exc:
                 return {"ok": False, "code": "SHELL_NOT_FOUND", "shell": exc.shell_name,
@@ -104,15 +99,13 @@ class CommandHost:
         if result["state"] == "unknown":
             data["notice"] = "应用已重新启动，命令不再运行且不会重启；没有退出记录，可能已部分执行，请先核对现场。"
         while True:
-            if session_id in self.host.intentionally_stopped or project_returned(await journal.snapshot(session_id)):
+            if session_id in self.host.intentionally_stopped:
                 return
             try:
                 await self.host.request("fact", session_id, {
                     "source": SOURCE, "fact_type": COMMAND_FINISHED, "delivery_id": identity,
                     "requests_decision": True, "causation_id": initiating_id, "data": data,
                 })
-            except AgentDeletedError:
-                return
             except WorkerFailed:
                 # Journal acceptance is idempotent; retry delivery, never execution.
                 await asyncio.sleep(30)

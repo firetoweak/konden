@@ -99,8 +99,8 @@ def records_message(data):
         "fact": RECORDS_FACT,
         "data": {"role": data["role"]["path"], "agenda": data["agenda"]["path"],
                  "notes_directory": data["notes_directory"],
-                 "notice": "职责与议程记录已可用或有更新。主线与子任务共用这些文件。"
-                 "主线先用 read_proactive_records 读取最新正文。子任务需要查阅或更新时用 load_toolset 加载 builtin:proactive。"
+                 "notice": "职责与议程记录已可用或有更新。"
+                 "用 read_proactive_records 读取最新正文。"
                  "不要用旧交接摘要覆盖当前记录。notes 使用文件工具按需读取。"
                  "议程文字不会自动安排唤醒；实际安排用例行任务、提醒或事件订阅工具查看和维护。"},
     }, ensure_ascii=False)}

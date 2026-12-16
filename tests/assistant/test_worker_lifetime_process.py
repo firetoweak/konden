@@ -9,6 +9,8 @@ import time
 
 import pytest
 
+from tests.fixtures.process_state import gone
+
 pytestmark = [
     pytest.mark.process,
     pytest.mark.skipif(
@@ -16,35 +18,6 @@ pytestmark = [
         reason="Windows, Linux or macOS Worker ownership",
     ),
 ]
-
-
-def gone(pid: int) -> bool:
-    if sys.platform == "darwin":
-        state = subprocess.run(
-            ["/bin/ps", "-p", str(pid), "-o", "stat="],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if state.returncode == 1:
-            return True
-        state.check_returncode()
-        return state.stdout.strip().startswith("Z")
-    if os.name != "nt":
-        stat = Path("/proc", str(pid), "stat")
-        try:
-            fields = stat.read_text(encoding="utf-8").rsplit(")", 1)[1].split()
-        except FileNotFoundError:
-            return True
-        return fields[0] == "Z"
-    from konden.execution.local.windows_job import SYNCHRONIZE, _kernel32
-    process = _kernel32.OpenProcess(SYNCHRONIZE, False, pid)
-    if not process:
-        return True
-    try:
-        return _kernel32.WaitForSingleObject(process, 0) == 0
-    finally:
-        _kernel32.CloseHandle(process)
 
 
 def describe(pid: int) -> str:
@@ -97,12 +70,12 @@ def test_killed_host_reclaims_worker_owned_process_tree(tmp_path):
             host.kill()
             host.wait(timeout=15)
             try:
-                until(lambda: all(gone(pid) for pid in pids))
+                until(lambda: all(gone(pid, allow_zombie=True) for pid in pids))
             except TimeoutError:
                 live = {
                     name: describe(pid)
                     for name, pid in processes.items()
-                    if not gone(pid)
+                    if not gone(pid, allow_zombie=True)
                 }
                 raise TimeoutError(f"Worker process tree remained alive: {live}") from None
         finally:
@@ -110,5 +83,5 @@ def test_killed_host_reclaims_worker_owned_process_tree(tmp_path):
                 host.kill()
                 host.wait(timeout=15)
             for pid in pids:
-                if not gone(pid):
+                if not gone(pid, allow_zombie=True):
                     os.kill(pid, 9)

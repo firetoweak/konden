@@ -38,11 +38,7 @@ force-sort-within-sections = true
 # 测试使用示例凭据、临时路径和夹具默认值。循环闭包在同一轮迭代内消费。
 "tests/**" = ["S105", "S106", "S107", "S108", "B008", "B023"]
 "konden/assistant/decision.py" = ["BLE001"]
-"konden/assistant/host/agent_projects.py" = ["BLE001"]
-"konden/assistant/host/agent_worktrees.py" = ["BLE001"]
 "konden/assistant/host/llm_port.py" = ["BLE001"]
-"konden/assistant/host/supervisor.py" = ["BLE001"]
-"konden/assistant/host/worker.py" = ["BLE001"]
 "konden/assistant/runner.py" = ["BLE001"]
 "konden/filesystem/lifecycle.py" = ["BLE001"]
 "konden/mcp/application.py" = ["BLE001"]
@@ -53,7 +49,6 @@ force-sort-within-sections = true
 "konden/tools/executor.py" = ["BLE001"]
 # 等待被取消的子任务时须完整传播异常组，suppress 会从组内移除匹配的子异常。
 "konden/assistant/compact/host.py" = ["SIM105"]
-"konden/channels/web/app.py" = ["B008"]      # File(...) 是 FastAPI 的依赖声明
 "konden/execution/processes.py" = ["B008"]   # CaptureLimit 是不可变默认值
 # UP042 会改变已有枚举的 str() 和 f-string 输出。这些模块保留带类型名的表示。
 "konden/filesystem/workspace.py" = ["UP042"]
