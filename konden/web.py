@@ -90,7 +90,7 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, works
             with suppress(TimeoutError):
                 await asyncio.wait_for(signal.wait(), timeout=0.45 if snapshot["busy"] else 2)
             snapshot = await app.state.main.conversation(space=space, after=after)
-        return snapshot
+        return JSONResponse(snapshot)
 
     @app.get("/api/memory")
     async def memory():
@@ -141,7 +141,7 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, works
             return FileResponse(path, media_type=store.inspect(ref).mime)
         return FileResponse(path, media_type="application/octet-stream", filename=path.name)
 
-    @app.post("/api/send")
+    @app.post("/api/send", status_code=204)
     async def send(body: Send):
         if not body.text.strip() and not body.artifact_refs:
             raise HTTPException(422, "消息不能为空。")
@@ -151,25 +151,22 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, works
         except InputConflict as error:
             raise HTTPException(409, str(error)) from error
         notify()
-        return await read()
 
-    @app.post("/api/external/decision")
+    @app.post("/api/external/decision", status_code=204)
     async def decide(body: ExternalDecision):
         try:
             await app.state.main.decide_external(body.owner, body.request, body.option)
         except InputConflict as error:
             raise HTTPException(409, str(error)) from error
         notify()
-        return await read()
 
-    @app.post("/api/bookmark")
+    @app.post("/api/bookmark", status_code=204)
     async def bookmark(body: Bookmark):
         try:
             await app.state.main.bookmark(body.message, body.saved, delivery_id=body.delivery_id)
         except (InputConflict, DeliveryConflictError) as error:
             raise HTTPException(409, "书签位置或请求已改变，请刷新。") from error
         notify()
-        return await read()
 
     app.mount("/", StaticFiles(directory=assets, html=True))
     return app
