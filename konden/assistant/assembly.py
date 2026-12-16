@@ -288,8 +288,7 @@ async def build_assistant_assembly(
             *(schema for schema in builtin_tools.schemas if schema["function"]["name"] == "read_file"),
             ask_user_schema(question_model),
             *MESSAGE_SCHEMAS,
-            REST_SCHEMA,
-            *(session_tools.schemas if session_tools else []),
+            *(session_tools.schemas if session_tools else [REST_SCHEMA]),
             READ_CONTENT_SCHEMA,
             READ_IMAGE_SCHEMA,
         ],
@@ -328,8 +327,7 @@ async def build_assistant_assembly(
     bindings = {
         ASK_USER: clarification_binding(journal, question_model, session_transport, sink),
         **message_bindings(journal, sink),
-        **(session_tools.bindings() if session_tools else {}),
-        **rest_binding(),
+        **(session_tools.bindings() if session_tools else rest_binding()),
         **bind_executor_tools(
             builtin_tools,
             gateway,

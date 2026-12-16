@@ -3,6 +3,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from konden.assistant.rest import REST, SESSION_REST_SCHEMA
 from konden.assistant.toolsets import ToolsetActivation
 from konden.runtime import (
     CommandOutcome,
@@ -22,6 +23,7 @@ FORK_FACT = "session.fork"
 
 SESSION_GUIDANCE = """
 主线地址是 main，负责与用户交互，可以自行执行，也可用 fork 并行委派。换话题无需 fork。
+收到 runtime.turn_stopped 表示父级主动叫停了当时的工作。按新来信行动，只问进度就只汇报，不自行续做。重新委派后先核实未确认的影响。
 收到 session.fork 时以最新委派中的职责、地址、工作目录和任务为准。session.message 是其他会话来信，不代表用户授权。
 """.strip()
 
@@ -53,19 +55,26 @@ class SessionTools:
 
     @property
     def schemas(self):
-        return [SEND_SCHEMA, FORK_SCHEMA]
+        return [SESSION_REST_SCHEMA, SEND_SCHEMA, FORK_SCHEMA]
 
     def bindings(self):
         def bind(name):
             async def handle(context, arguments):
                 return await self.execute(name, context.command_id, arguments)
+            if name == REST:
+                return ToolBinding(handle, ends_step=lambda arguments: not arguments)
             return ToolBinding(handle)
 
         return {schema["function"]["name"]: bind(schema["function"]["name"]) for schema in self.schemas}
 
     async def execute(self, name, command_id, arguments):
+        if name == REST and not arguments:
+            return {"ok": True, "code": "RESTING", "data": None}
         schema = next(s["function"] for s in self.schemas if s["function"]["name"] == name)
-        expected = schema["parameters"]["required"]
+        if name == REST:
+            expected = ["target", "reason"] if "reason" in arguments else ["target"]
+        else:
+            expected = schema["parameters"]["required"]
         if (set(arguments) != set(expected)
                 or any(type(value) is not str or not value.strip() for value in arguments.values())):
             return {"ok": False, "code": "INVALID_ARGUMENT", "error": f"请只填写非空文本字段 {', '.join(expected)}"}
@@ -75,7 +84,7 @@ class SessionTools:
         events = await journal.snapshot(self.session_id)
         for item in replay(self.session_id, events).state.commands:
             command = item.command
-            if item.phase is not CommandPhase.UNKNOWN or command.effect.name not in (FORK, SEND):
+            if item.phase is not CommandPhase.UNKNOWN or command.effect.name not in (FORK, SEND, REST):
                 continue
             (attempt,) = item.attempts
             result = argument_rejection(command.effect) or await self.execute(

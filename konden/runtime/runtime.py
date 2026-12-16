@@ -24,7 +24,7 @@ from konden.runtime.projections import (
     ReplayView,
     replay,
 )
-from konden.runtime.state import StateProjector
+from konden.runtime.state import TURN_STOPPED, StateProjector, stops_turn
 from konden.runtime.step import DecisionMaker, IdFactory, StepRunner, random_id
 
 
@@ -91,7 +91,7 @@ class AgentRuntime:
                 name: binding.decision_on_outcome
                 for name, binding in tool_bindings.items()
             },
-            ends_step={name for name, binding in tool_bindings.items() if binding.ends_step},
+            ends_step={name: binding.ends_step for name, binding in tool_bindings.items()},
         )
         self.dispatcher = Dispatcher(
             journal,
@@ -124,6 +124,11 @@ class AgentRuntime:
     async def session_exists(self, session_id: str) -> bool:
         return await self._journal.session_exists(session_id)
 
+    def _preempts(self, payload) -> bool:
+        return stops_turn(payload) or (
+            self._preempt_on_user_message and isinstance(payload, UserMessageReceived)
+        )
+
     async def _append_external(
         self,
         session_id: str,
@@ -133,7 +138,7 @@ class AgentRuntime:
         causation_id: str | None = None,
         artifact_refs: tuple[str, ...] = (),
     ) -> Event:
-        preempt = self._preempt_on_user_message and isinstance(payload, UserMessageReceived)
+        preempt = self._preempts(payload)
         result = await self._journal.accept_delivery(
             EventDraft(
                 event_id=self._id_factory("event"),
@@ -151,6 +156,14 @@ class AgentRuntime:
             if active and active.position < result.event.sequence:
                 active.cancel_requested.set()
         return result.event
+
+    async def stop_turn(self, session_id: str, data: object, *, source: str, delivery_id: str) -> None:
+        """Fence old decisions and wait for previously issued commands to register."""
+        await self.receive_domain_fact(
+            session_id, TURN_STOPPED, data, source=source, delivery_id=delivery_id,
+        )
+        async with self._step_locks.setdefault(session_id, asyncio.Lock()):
+            pass
 
     async def receive_domain_fact(
         self,
@@ -336,11 +349,10 @@ class AgentRuntime:
 
             async def decide() -> Event | None:
                 # 输入可能在最初的快照与登记 active 之间到达，此时还没有可撤销的租约。
-                if self._preempt_on_user_message:
-                    current = await self._journal.snapshot(session_id)
-                    if any(isinstance(e.payload, UserMessageReceived) for e in current[len(events):]):
-                        await self._journal.release_step(lease)
-                        return None
+                current = await self._journal.snapshot(session_id)
+                if any(self._preempts(e.payload) for e in current[len(events):]):
+                    await self._journal.release_step(lease)
+                    return None
                 return await self.step_runner.commit(frame, lease)
 
             operation = asyncio.create_task(

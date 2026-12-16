@@ -17,6 +17,7 @@ from konden.runtime.model import (
 from konden.runtime.state import DecisionFrame, StateProjector
 
 IdFactory = Callable[[str], str]
+EndRule = bool | Callable[[Mapping[str, object]], bool]
 
 
 def random_id(prefix: str) -> str:
@@ -57,7 +58,7 @@ class StepRunner:
         decision_maker: DecisionMaker,
         id_factory: IdFactory = random_id,
         decision_on_outcome: Mapping[str, bool] | None = None,
-        ends_step: set[str] | None = None,
+        ends_step: Mapping[str, EndRule] | None = None,
     ) -> None:
         self._journal = journal
         self._projector = projector
@@ -65,7 +66,7 @@ class StepRunner:
         self._decision_on_outcome = dict(
             {} if decision_on_outcome is None else decision_on_outcome
         )
-        self._ends_step = set() if ends_step is None else set(ends_step)
+        self._ends_step = dict(ends_step or {})
         self._id_factory = id_factory
 
     def bind(
@@ -73,13 +74,16 @@ class StepRunner:
         name: str,
         *,
         decision_on_outcome: bool,
-        ends_step: bool = False,
+        ends_step: EndRule = False,
     ) -> None:
         self._decision_on_outcome[name] = decision_on_outcome
-        if ends_step:
-            self._ends_step.add(name)
-        else:
-            self._ends_step.discard(name)
+        self._ends_step[name] = ends_step
+
+    def _ends_batch(self, request) -> bool:
+        if argument_rejection(request) is not None:
+            return False
+        rule = self._ends_step.get(request.name, False)
+        return rule(request.argument_dict()) if callable(rule) else rule
 
     async def commit(
         self,
@@ -96,10 +100,7 @@ class StepRunner:
             artifact_refs = ()
             decision_metadata = None
         commands: list[Command] = []
-        ends_step = any(
-            request.name in self._ends_step and argument_rejection(request) is None
-            for request in decision.command_requests
-        )
+        ends_step = any(self._ends_batch(request) for request in decision.command_requests)
         for request in decision.command_requests:
             command_id = self._id_factory("command")
             decision_on_outcome = (

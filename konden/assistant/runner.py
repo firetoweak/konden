@@ -240,13 +240,16 @@ class SessionScheduler:
 
     async def cancel_turn(self, session_id: str) -> None:
         assert session_id == self._session_id
+        await self.interrupt(lambda: self._runtime.cancel_turn(session_id))
+
+    async def interrupt(self, close_turn: Callable[[], Awaitable[object]]) -> None:
         await self._cancel_background()
         interrupts = self.command_interrupts
         if interrupts is None:
-            await self._runtime.cancel_turn(session_id)
+            await close_turn()
         else:
             async with interrupts.block_launches():
-                await self._runtime.cancel_turn(session_id)
+                await close_turn()
                 lives = interrupts.signal()
             interrupted, errors = await interrupts.wait(lives)
             for live, result in interrupted:

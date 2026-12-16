@@ -29,6 +29,20 @@ REST_SCHEMA = {"type": "function", "function": {
 }}
 
 
+SESSION_REST_SCHEMA = {"type": "function", "function": {
+    "name": REST,
+    "description": (
+        "不填参数时只让自己休眠，分身继续工作，不通知父级。若还要看同批工具的结果，先不要休眠。"
+        "填写 target 时叫停直属分身及其全部下级，你自己继续工作。可用 reason 说明原因。"
+        "叫停不能撤销已有影响。之后可用 send 询问或重新委派。"
+    ),
+    "parameters": {"type": "object", "additionalProperties": False, "properties": {
+        "target": {"type": "string", "minLength": 1, "description": "自己直接委派的分身地址"},
+        "reason": {"type": "string", "minLength": 1, "description": "叫停原因，仅与 target 一起填写"},
+    }},
+}}
+
+
 async def _rest(context, arguments):
     return {"ok": True, "code": "RESTING", "data": None}
 
@@ -38,7 +52,7 @@ def rest_binding() -> dict[str, ToolBinding]:
 
 
 async def recover_rest_attempts(journal, session_id: str) -> None:
-    """rest 没有外部副作用，重启后直接补交确定结果，避免残留伪未知操作。"""
+    """只补交无参自主休眠。带目标的叫停要在整棵树恢复后逐个确认。"""
     events = await journal.snapshot(session_id)
     for item in replay(session_id, events).state.commands:
         if (
@@ -46,6 +60,7 @@ async def recover_rest_attempts(journal, session_id: str) -> None:
             or not isinstance(item.command.effect, InvokeTool)
             or item.command.effect.name != REST
             or argument_rejection(item.command.effect) is not None
+            or item.command.effect.argument_dict()
         ):
             continue
         (attempt,) = item.attempts

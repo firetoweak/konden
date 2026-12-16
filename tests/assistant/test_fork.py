@@ -3,6 +3,8 @@ import json
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
+import pytest
+
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.main import open_main_session
 from konden.config import AssistantConfig
@@ -252,5 +254,100 @@ def test_fork_inherits_tool_activation_at_decision_and_can_reach_user(tmp_path):
         sink.assert_called_once()
         assert sink.call_args.args[0] == assignment(child.args[0])["address"]
         assert sink.call_args.args[2] == "直达测试"
+
+    asyncio.run(asyncio.wait_for(run(), timeout=30))
+
+
+@pytest.mark.parametrize("crash", [False, True])
+def test_parent_rest_stops_subtree_and_new_message_reopens_only_its_recipient(tmp_path, monkeypatch, crash):
+    async def run():
+        home = KondenHome(tmp_path)
+        llm, sink = AsyncMock(), Mock()
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        started, cancelled, reported = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        addresses, parent_calls, resumed = [], [], []
+        partial, first_stopped = asyncio.Event(), asyncio.Event()
+        accept = SqliteJournal.accept_delivery
+
+        async def pause_at_grandchild(journal, draft, **kwargs):
+            if (isinstance(draft.payload, DomainFactCommitted)
+                    and draft.payload.fact_type == "runtime.turn_stopped"):
+                if draft.session_id == addresses[-1]:
+                    await first_stopped.wait()
+                    partial.set()
+                    await asyncio.Future()
+                receipt = await accept(journal, draft, **kwargs)
+                first_stopped.set()
+                return receipt
+            return await accept(journal, draft, **kwargs)
+
+        async def chat(messages, model, tools, **kwargs):
+            origin = assignment(messages)
+            if origin is None:
+                parent_calls.append(messages)
+                if len(parent_calls) == 1:
+                    return result("fork", task="核对账本")
+                if len(parent_calls) == 2:
+                    return LLMCallResult(LLMResponse(calls=(ToolCall(
+                        "invalid", "rest", json.dumps({"target": addresses[-1]})
+                    ),)), LLMUsage(input_tokens=100, output_tokens=10))
+                if len(parent_calls) == 3:
+                    assert "NOT_DIRECT_CHILD" in str(messages)
+                    assert not cancelled.is_set()
+                    return LLMCallResult(LLMResponse(calls=(ToolCall(
+                        "stop", "rest", json.dumps({"target": addresses[0], "reason": "账本有误"})
+                    ),)), LLMUsage(input_tokens=100, output_tokens=10))
+                if len(parent_calls) == 4:
+                    return result("send_message", recipient="user", text="已叫停")
+                if len(parent_calls) == 5:
+                    return result("send", target=addresses[0], text="上次做到哪里？")
+                reported.set()
+                return result("send_message", recipient="user", text="已汇报")
+            if origin["address"] not in addresses:
+                addresses.append(origin["address"])
+                if len(addresses) == 1:
+                    return result("fork", task="查明差额")
+                started.set()
+                try:
+                    await asyncio.Future()
+                except asyncio.CancelledError:
+                    cancelled.set()
+                    raise
+            resumed.append((origin["address"], str(messages)))
+            return result("send", target="main", text="已主动叫停，未继续核对")
+
+        llm.chat.side_effect = chat
+        async with open_main_session(home, config, sink) as main:
+            await main.send("开始对账", delivery_id="start")
+            await started.wait()
+            await main.wait_idle()
+            assert len(parent_calls) == 1
+            if crash:
+                monkeypatch.setattr(SqliteJournal, "accept_delivery", pause_at_grandchild)
+            await main.send("停下", delivery_id="stop")
+            if crash:
+                await partial.wait()
+            else:
+                await main.wait_idle()
+                assert cancelled.is_set()
+        monkeypatch.setattr(SqliteJournal, "accept_delivery", accept)
+        async with open_main_session(home, config, sink) as main:
+            await main.wait_idle()
+            assert "SUBTREE_STOPPED" in str(parent_calls[3])
+            assert [c.args[2] for c in sink.call_args_list] == ["已叫停"]
+        store = SessionStore(home.runtime_sessions_root)
+        for address in addresses:
+            events, state = await store.projected(address)
+            stops = [e.payload.data for e in events if isinstance(e.payload, DomainFactCommitted)
+                     and e.payload.fact_type == "runtime.turn_stopped"]
+            assert len(stops) == 1 and stops[0]["reason"] == "账本有误"
+            assert not state.next_trigger_event_ids
+        async with open_main_session(home, config, sink) as main:
+            await main.send("只问进展", delivery_id="status")
+            await reported.wait()
+            await main.wait_idle()
+        assert len(resumed) == 1
+        assert resumed[0][0] == addresses[0]
+        assert "账本有误" in resumed[0][1] and "上次做到哪里" in resumed[0][1]
 
     asyncio.run(asyncio.wait_for(run(), timeout=30))

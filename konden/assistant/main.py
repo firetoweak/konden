@@ -1,5 +1,6 @@
 """One durable foreground Session per data root, independent of conversation views."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from uuid import uuid4
@@ -14,7 +15,7 @@ from konden.assistant.delivery import DeliverySink
 from konden.assistant.host.data_root import hold_data_root
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.management import project_management_activations
-from konden.assistant.rest import recover_rest_attempts
+from konden.assistant.rest import REST, recover_rest_attempts
 from konden.assistant.session_tools import (
     FORK,
     FORK_FACT,
@@ -27,7 +28,8 @@ from konden.assistant.workspaces import UnboundSessionError, bound_directory
 from konden.config import AssistantConfig
 from konden.filesystem.workspace import FileWorkspace
 from konden.paths import KondenHome
-from konden.runtime import StepCommitted
+from konden.runtime import CommandPhase, DomainFactCommitted, StepCommitted
+from konden.runtime.state import TURN_STOPPED, last_stop
 
 
 class MainSession:
@@ -57,6 +59,7 @@ class _SessionHost:
         self.gateway = FileArtifactGateway(home.runtime_sessions_root)
         self.active: dict[str, AssistantAssembly] = {}
         self.ready = False
+        self._delivery_lock = asyncio.Lock()
 
     async def start(self):
         if not self.store.path(MAIN_SESSION_ID).parent.exists():
@@ -66,7 +69,7 @@ class _SessionHost:
 
         # Recover cross-session deliveries only after every address can accept
         # facts, and before any session may start a fresh decision.
-        tools = [await self._open(identity) for identity in await self.store.identities()
+        tools = [await self._open(identity) for identity in sorted(await self.store.identities())
                  if identity == MAIN_SESSION_ID or identity.startswith(MAIN_SESSION_ID + "/")]
         for scope in tools:
             await scope.recover(self.store.journal(scope.session_id))
@@ -140,13 +143,57 @@ class _SessionHost:
             await receiver.scheduler.wake(target)
 
     async def _deliver(self, sender, command_id, name, arguments):
+        # A concurrent fork must either join the stopped subtree or never start.
+        async with self._delivery_lock:
+            if sender != MAIN_SESSION_ID:
+                events = await self.active[sender].runtime.snapshot(sender)
+                cutoff = last_stop(events)
+                if cutoff and any(
+                    isinstance(e.payload, StepCommitted) and e.sequence < cutoff
+                    and any(c.command_id == command_id for c in e.payload.step.commands)
+                    for e in events
+                ):
+                    return {"ok": False, "code": "STOPPED", "error": "此前的委派已被叫停。"}
+            return await self._deliver_current(sender, command_id, name, arguments)
+
+    async def _deliver_current(self, sender, command_id, name, arguments):
         if name == FORK:
             return await self._fork(sender, command_id, arguments["task"])
         target = arguments["target"]
         if target == sender or target not in self.active:
             return {"ok": False, "code": "INVALID_TARGET", "error": "请使用已知的其他会话地址。"}
+        if name == REST:
+            if target.rpartition("/")[0] != sender:
+                return {"ok": False, "code": "NOT_DIRECT_CHILD", "error": "只能叫停自己直接委派的分身。"}
+            affected = [s for s in self.active if s == target or s.startswith(target + "/")]
+            async with asyncio.TaskGroup() as group:
+                for identity in affected:
+                    group.create_task(self._stop(identity, sender, command_id, target, arguments.get("reason")))
+            return {"ok": True, "code": "SUBTREE_STOPPED", "data": {"target": target, "count": len(affected)}}
         await self._notify(sender, target, "session.message", arguments["text"], command_id)
         return {"ok": True, "code": "MESSAGE_ACCEPTED", "data": {"target": target}}
+
+    async def _stop(self, identity, sender, command_id, target, reason):
+        assembly = self.active[identity]
+        events, state = await self.store.projected(identity)
+        if any(e.delivery and e.delivery.source == TURN_STOPPED
+               and e.delivery.delivery_id == command_id for e in events):
+            return
+        assignment = next(e.payload.data for e in events if isinstance(e.payload, DomainFactCommitted)
+                          and e.payload.fact_type == FORK_FACT)
+        data = {
+            "sender": sender, "target": target, "reason": reason, "task": assignment["task"],
+            "address": identity, "parent": assignment["parent"], "directory": assignment["directory"],
+            "instruction": "父级已叫停原工作。仅按新消息行动，若只问进度就只汇报。",
+            "unconfirmed": [item.command.effect.name for item in state.commands
+                            if item.phase is CommandPhase.UNKNOWN],
+            "last_actions": [c.effect.name for c in next((
+                e.payload.step.commands for e in reversed(events) if isinstance(e.payload, StepCommitted)
+            ), ())],
+        }
+        await assembly.scheduler.interrupt(lambda: assembly.runtime.stop_turn(
+            identity, data, source=TURN_STOPPED, delivery_id=command_id,
+        ))
 
     async def _fork(self, parent, command_id, task):
         if parent.count("/") >= 2:

@@ -30,7 +30,7 @@ from konden.runtime import (
     ToolBinding,
 )
 from konden.runtime.json_values import thaw_value
-from konden.runtime.state import StateProjector
+from konden.runtime.state import StateProjector, last_stop
 
 TASK = "compact.task"
 CREATED = "compact.handoff_created"
@@ -289,10 +289,11 @@ class CompactContext:
         # 之前的每个 Step 连同它的全部命令事件都已落盘。
         self.refresh(events)
         cutoff = 0 if self.window is None else self.window["cutover"]
+        stopped_at = last_stop(events)
         allowed = {
             e.event_id
             for e in events
-            if e.sequence > cutoff
+            if (e.sequence > cutoff or e.sequence == stopped_at)
             and not (
                 isinstance(e.payload, DomainFactCommitted)
                 and e.payload.fact_type in (WINDOW, CREATED)
