@@ -1,0 +1,114 @@
+import asyncio
+import json
+import sys
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from konden.assistant.commands import COMMAND_FINISHED, background_commands
+from konden.assistant.host.session_store import SessionStore
+from konden.assistant.main import open_main_session
+from konden.config import AssistantConfig
+from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
+from konden.paths import KondenHome
+from konden.runtime import CommandOutcomeReceived, DomainFactCommitted
+from tests.assistant.test_fork import assignment
+
+pytestmark = pytest.mark.process
+
+WAIT = ("while (!(Test-Path release)) { Start-Sleep -Milliseconds 100 }; echo finished"
+        if sys.platform == "win32" else "while [ ! -f release ]; do sleep .1; done; echo finished")
+
+
+def action(name, **arguments):
+    return LLMCallResult(LLMResponse(calls=(ToolCall("act", name, json.dumps(arguments)),)),
+                         LLMUsage(input_tokens=100, output_tokens=20))
+
+
+def test_late_command_returns_to_original_message_once_across_restart(tmp_path):
+    async def run():
+        home = KondenHome(tmp_path)
+        llm = AsyncMock()
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        sink = Mock()
+        llm.chat.side_effect = [
+            action("load_toolset", toolset_id="builtin:commands"),
+            action("execute_command", command=WAIT, wait_seconds=0),
+            action("rest"),
+            action("send_message", recipient="user", text="new topic"),
+            action("rest"),
+            action("send_message", recipient="user", text="old result"),
+            action("rest"),
+        ]
+        async with open_main_session(home, config, sink) as main:
+            await main.send("run", delivery_id="old")
+            await main.wait_idle()
+            assert "COMMAND_BACKGROUND" in str(llm.chat.await_args.args[0])
+            await main.send("change topic", delivery_id="new")
+            await main.wait_idle()
+            (tmp_path / "workspace" / "release").touch()
+            while sink.call_count < 2:
+                await asyncio.sleep(.05)
+            await main.wait_idle()
+            assert COMMAND_FINISHED in str(llm.chat.await_args.args[0])
+        async with open_main_session(home, config, sink) as main:
+            await main.wait_idle()
+            original, newer, reply = (await main.conversation())["messages"].values()
+            assert original["updates"] == ["old result"]
+            assert newer["text"] == "change topic"
+            assert reply["text"] == "new topic"
+            assert llm.chat.await_count == 7
+
+    asyncio.run(asyncio.wait_for(run(), 40))
+
+
+def test_parent_stop_terminates_background_without_reviving_child(tmp_path):
+    async def run():
+        home = KondenHome(tmp_path)
+        store = SessionStore(home.runtime_sessions_root)
+        llm = AsyncMock()
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        child = asyncio.Future()
+        parent_actions = iter([action("fork", task="run"), action("rest")])
+        worker_actions = iter([action("load_toolset", toolset_id="builtin:commands"),
+                               action("execute_command", command=WAIT, wait_seconds=0), action("rest")])
+
+        async def chat(messages, model, **kwargs):
+            origin = assignment(messages)
+            if origin is None:
+                return next(parent_actions)
+            if not child.done():
+                child.set_result(origin["address"])
+            return next(worker_actions)
+
+        llm.chat.side_effect = chat
+        async with open_main_session(home, config, Mock()) as main:
+            await main.send("start", delivery_id="start")
+            await main.wait_idle()
+            identity = await child
+            journal = store.journal(identity)
+            while not list(background_commands(await journal.snapshot(identity))):
+                await asyncio.sleep(.05)
+            parent_actions = iter([action("rest", target=identity, reason="stop"), action("rest")])
+            await main.send("stop", delivery_id="stop")
+            await main.wait_idle()
+            while True:
+                facts = [e.payload for e in await journal.snapshot(identity)
+                         if isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == COMMAND_FINISHED]
+                if facts:
+                    break
+                await asyncio.sleep(.05)
+            assert facts[0].data["state"] == "stopped"
+            assert not facts[0].requests_decision
+
+            # Closing the old work must not permanently disable the session's shell.
+            parent_actions = iter([action("send", target=identity, text="fresh work"), action("rest")])
+            worker_actions = iter([action("execute_command", command="echo fresh"), action("rest")])
+            await main.send("resume", delivery_id="resume")
+            await main.wait_idle()
+            while not any(isinstance(e.payload, CommandOutcomeReceived)
+                          and "COMMAND_COMPLETED" in str(e.payload.outcome.value)
+                          for e in await journal.snapshot(identity)):
+                await asyncio.sleep(.05)
+
+    asyncio.run(asyncio.wait_for(run(), 40))
