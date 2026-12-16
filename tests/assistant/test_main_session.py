@@ -1,0 +1,123 @@
+import asyncio
+import json
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from konden.assistant.host.data_root import DataRootInUse
+from konden.assistant.host.session_store import SessionStore
+from konden.assistant.main import MAIN_SESSION_ID, open_main_session
+from konden.config import AssistantConfig
+from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
+from konden.paths import KondenHome
+
+
+def reply(text):
+    return LLMCallResult(
+        LLMResponse(calls=(
+            ToolCall("reply", "send_message", json.dumps({"recipient": "user", "text": text})),
+            ToolCall("pause", "rest", "{}"),
+        )),
+        LLMUsage(input_tokens=100, output_tokens=10),
+    )
+
+
+def test_topic_changes_and_restart_preserve_one_history_and_deduplicate_input(tmp_path):
+    async def run():
+        home = KondenHome(tmp_path)
+        sink = Mock()
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, AsyncMock())
+        config.llm.chat.side_effect = [reply("记住了"), reply("周五"), reply("青柠")]
+        async with open_main_session(home, config, sink) as main:
+            await main.wait_idle()
+            config.llm.chat.assert_not_awaited()
+            await main.send("先记住青柠", delivery_id="first")
+            await main.wait_idle()
+            await main.send("换个话题，哪天开会？", delivery_id="meeting")
+            await main.wait_idle()
+            assert config.llm.chat.await_count == 2
+
+        async with open_main_session(home, config, sink) as main:
+            await main.send("换个话题，哪天开会？", delivery_id="meeting")
+            await main.wait_idle()
+            assert config.llm.chat.await_count == 2
+            await main.send("回到水果", delivery_id="back")
+            await main.wait_idle()
+            assert config.llm.chat.await_count == 3
+            messages = str(config.llm.chat.await_args.args[0])
+            assert messages.index("先记住青柠") < messages.index("哪天开会") < messages.index("回到水果")
+        assert [call.args[2] for call in sink.call_args_list] == ["记住了", "周五", "青柠"]
+        assert await SessionStore(home.runtime_sessions_root).identities() == (MAIN_SESSION_ID,)
+
+    asyncio.run(asyncio.wait_for(run(), timeout=30))
+
+
+def test_reopen_uses_committed_directory_and_rejects_a_second_owner(tmp_path):
+    async def run():
+        home = KondenHome(tmp_path)
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, AsyncMock())
+        store = SessionStore(home.runtime_sessions_root)
+        directory = tmp_path / "chosen"
+        directory.mkdir()
+        await store.create(MAIN_SESSION_ID, directory=directory)
+        async with open_main_session(home, config, Mock()):
+            with pytest.raises(DataRootInUse):
+                async with open_main_session(home, config, Mock()):
+                    pytest.fail("two owners")
+        directory.rename(tmp_path / "moved")
+        with pytest.raises(NotADirectoryError):
+            async with open_main_session(home, config, Mock()):
+                pytest.fail("lost workspace replaced")
+        assert not (home.root / "workspace").exists()
+
+    asyncio.run(run())
+
+
+def test_reply_lost_after_commit_reuses_output_id_without_another_decision(tmp_path):
+    async def run():
+        home = KondenHome(tmp_path)
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, AsyncMock())
+        config.llm.chat.side_effect = [reply("已收到")]
+        disconnected = Mock(side_effect=ConnectionError("lost acknowledgement"))
+        async with open_main_session(home, config, disconnected) as original:
+            await original.send("确认一下", delivery_id="request")
+            with pytest.raises(ConnectionError, match="lost acknowledgement"):
+                await original.wait_idle()
+
+        recovered = Mock()
+        async with open_main_session(home, config, recovered) as current:
+            with pytest.raises(RuntimeError, match="closed"):
+                await original.send("旧入口", delivery_id="stale")
+            await current.wait_idle()
+        disconnected.assert_called_once()
+        recovered.assert_called_once_with(*disconnected.call_args.args)
+        config.llm.chat.assert_awaited_once()
+
+    asyncio.run(asyncio.wait_for(run(), timeout=30))
+
+
+def test_shutdown_during_decision_resumes_committed_input_without_resending(tmp_path):
+    async def run():
+        home = KondenHome(tmp_path)
+        entered = asyncio.Event()
+
+        async def blocked(*args, **kwargs):
+            entered.set()
+            await asyncio.Future()
+
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, AsyncMock())
+        config.llm.chat.side_effect = blocked
+        sink = Mock()
+        async with open_main_session(home, config, sink) as main:
+            await main.send("待办提醒", delivery_id="pending")
+            await entered.wait()
+        sink.assert_not_called()
+
+        config.llm.chat.side_effect = [reply("继续处理")]
+        async with open_main_session(home, config, sink) as resumed:
+            await resumed.wait_idle()
+        assert "待办提醒" in str(config.llm.chat.await_args.args[0])
+        sink.assert_called_once()
+        assert sink.call_args.args[2] == "继续处理"
+
+    asyncio.run(asyncio.wait_for(run(), timeout=30))

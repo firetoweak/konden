@@ -18,9 +18,8 @@ async def _session(root, *responses, model="openai/gpt-6.1-sol"):
     home = KondenHome(root / "home")
     directory = root / "workspace"
     store = SessionStore(home.runtime_sessions_root)
-    directory.mkdir(exist_ok=True)
-    if not store.path("ada").exists():
-        await store.create("ada", directory=directory)
+    directory.mkdir()
+    await store.create("ada", directory=directory)
     llm = AsyncMock()
     llm.chat.side_effect = [
         LLMCallResult(response, LLMUsage(input_tokens=100 + index, output_tokens=1, cached_input_tokens=index))
@@ -34,33 +33,6 @@ async def _session(root, *responses, model="openai/gpt-6.1-sol"):
         session_failed_sink=lambda _session_id, text: failures.append(text),
     )
     return store, llm, assembly, failures
-
-
-def test_rest_survives_reassembly_and_only_new_input_wakes_the_same_session(tmp_path):
-    async def run():
-        rest = LLMResponse(calls=(ToolCall("pause", "rest", "{}"),))
-        _, _, original, _ = await _session(tmp_path, rest)
-        try:
-            await original.sessions.accept_input("ada", "先记住青柠", delivery_id="first")
-            await original.scheduler.join()
-        finally:
-            await original.scheduler.close()
-
-        _, llm, resumed, failures = await _session(tmp_path, rest)
-        try:
-            await resumed.sessions.resume("ada")
-            await resumed.sessions.accept_input("ada", "先记住青柠", delivery_id="first")
-            await resumed.scheduler.join()
-            llm.chat.assert_not_awaited()
-            await resumed.sessions.accept_input("ada", "继续", delivery_id="second")
-            await resumed.scheduler.join()
-            llm.chat.assert_awaited_once()
-            assert "先记住青柠" in str(llm.chat.await_args.args[0])
-            assert failures == []
-        finally:
-            await resumed.scheduler.close()
-
-    asyncio.run(run())
 
 
 def test_session_can_deliver_two_cards_and_rest_in_one_batch_without_another_model_call(tmp_path):
