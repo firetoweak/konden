@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import datetime
+from itertools import pairwise
 import json
 
 from konden.assistant.artifacts import (
@@ -13,6 +14,7 @@ from konden.assistant.artifacts import (
     is_valid_artifact_id,
 )
 from konden.assistant.attachments import AttachmentGateway, AttachmentStore
+from konden.assistant.attention import BOOKMARK, continuation_text
 from konden.assistant.clarification import (
     ANSWER_SOURCE,
     DEADLINE_REACHED,
@@ -47,7 +49,6 @@ from konden.runtime.events import (
 from konden.runtime.json_values import thaw_value
 from konden.runtime.model import (
     CommandOutcome,
-    CommandPhase,
     CommandState,
     DecisionState,
     InvokeTool,
@@ -56,13 +57,14 @@ from konden.runtime.model import (
     argument_rejection,
 )
 
-PROJECTOR_VERSION = 32
+PROJECTOR_VERSION = 33
 MESSAGE_EXTENSIONS = "message_extensions"
 DEFAULT_SIZE_EXTERNALIZE_CHARS = 32_000
 DEFAULT_PREVIEW_CHARS = 2_000
 DEFAULT_MAX_TOOL_IMAGES = 5
 
 _INTERNAL_FACT_TYPES = frozenset({
+    BOOKMARK,
     SESSION_WORKSPACE_FACT,
     SESSION_DIRECTORY_FACT,
     "compact.task", "compact.handoff_created", "compact.window_rolled_over",
@@ -145,14 +147,14 @@ def _tool_result_json(payload: Mapping[str, object]) -> str:
     return json.dumps(result, ensure_ascii=False)
 
 
-def _outstanding_text(state: CommandState, tool_name: str) -> str:
+def _outstanding_text(started: bool, tool_name: str) -> str:
     """未终局的 Command 也要有工具协议表示，否则这一帧的 tool_calls 配不平。
 
     ok 为 null 而非 false：它既没成功也没失败。事实说到这里为止，接下来
     是等、是改道还是告诉用户，交给模型判断。
     """
 
-    if state.phase is CommandPhase.UNKNOWN:
+    if started:
         # 起过 attempt 却没有结果。Journal 分不出「还在跑」和「已中断」，
         # 那是进程事实，不在事件里，所以这里只说到它知道的为止。
         code = "NO_RESULT_YET"
@@ -267,12 +269,18 @@ def _translate_visible_events(
         if isinstance(event.payload, StepCommitted) else event.sequence,
         event.sequence,
     ))
+    # 后续决策已经见过未完成的调用时，保留当时的回答，把结果放在收到它的位置。
+    next_view = {
+        earlier.committed_event_id: later.step.observed_journal_position
+        for earlier, later in pairwise(state.steps)
+    }
+    late: dict[str, list[_Projected]] = {}
     for event in ordered:
         if event.event_id not in visible:
             continue
         payload = event.payload
         if isinstance(payload, UserMessageReceived):
-            text = payload.content
+            text = continuation_text(events, event) if event.causation_id else payload.content
             if event.delivery is not None and event.delivery.source == ANSWER_SOURCE:
                 question_id = event.delivery.delivery_id
                 if not is_retired_question_id(question_id):
@@ -346,7 +354,11 @@ def _translate_visible_events(
             ))
             continue
         if isinstance(payload, StepCommitted):
-            items.extend(_project_step(steps[event.event_id], sequences))
+            step = steps[event.event_id]
+            items.extend(_project_step(step, sequences, next_view.get(event.event_id), late))
+        elif event.event_id in late:
+            items.append(_received_at(event))
+            items.extend(late[event.event_id])
     return _hoist_tool_images(items)
 
 
@@ -357,7 +369,7 @@ def _received_at(event) -> _Projected:
             "role": "system",
             "content": (
                 "<message_received_at>"
-                f"{event.occurred_at.astimezone().isoformat(timespec='minutes')}"
+                f"{event.occurred_at.astimezone().isoformat(timespec='seconds')}"
                 "</message_received_at>"
             ),
         },
@@ -384,7 +396,10 @@ def _shown_tool(state: CommandState) -> InvokeTool | None:
     return effect
 
 
-def _project_step(step: StepState, sequences: Mapping[str, int]) -> list[_Projected]:
+def _project_step(
+    step: StepState, sequences: Mapping[str, int], next_view: int | None,
+    late: dict[str, list[_Projected]],
+) -> list[_Projected]:
     """一个回合译成一组消息：assistant 及其每个命令的表示，缺一不可。
 
     以回合为单位生成，而不是等 Outcome 事件在流里漂过来。配平因此是构造
@@ -433,10 +448,25 @@ def _project_step(step: StepState, sequences: Mapping[str, int]) -> list[_Projec
                             observed_position=step.step.observed_journal_position))
     for state, effect in shown:
         command_id = state.command.command_id
-        if state.outcome is not None:
+        result_id = state.canonical_outcome_event_id
+        result_at = sequences[result_id] if result_id else 0
+        if next_view is not None and result_id and result_at > next_view:
+            late[result_id] = [
+                _Projected({
+                    "role": "user",
+                    "content": f"此时才收到此前 {effect.name} 调用（{command_id}）的结果。以下是工具输出。",
+                }, "notice", sequence=result_at),
+                _Projected({"role": "user", "content": outcome_text(state.outcome)},
+                           "late_result", command_id, result_at),
+            ]
+            result_at = 0
+        if result_at:
             content = outcome_text(state.outcome)
         else:
-            content = _outstanding_text(state, effect.name)
+            started = bool(state.attempts) and (
+                next_view is None or sequences[state.attempts[0].started_event_id] <= next_view
+            )
+            content = _outstanding_text(started, effect.name)
         items.append(
             _Projected(
                 {
@@ -447,8 +477,7 @@ def _project_step(step: StepState, sequences: Mapping[str, int]) -> list[_Projec
                 "tool",
                 command_id,
                 step.sequence,
-                result_position=(sequences[state.canonical_outcome_event_id]
-                                 if state.canonical_outcome_event_id is not None else 0),
+                result_position=result_at,
             )
         )
     return items
@@ -484,12 +513,12 @@ def _hoist_tool_images(items: list[_Projected]) -> list[_Projected]:
     hoisted: list[_Projected] = []
     start = 0
     while start < len(items):
-        if items[start].kind != "tool":
+        if items[start].kind not in {"tool", "late_result"}:
             hoisted.append(items[start])
             start += 1
             continue
         end = start
-        while end < len(items) and items[end].kind == "tool":
+        while end < len(items) and items[end].kind == items[start].kind:
             end += 1
         run = items[start:end]
         hoisted.extend(run)
@@ -749,7 +778,9 @@ class ModelContextProjector:
         changed: list[str] = []
         read_ids = _content_read_ids(items)
         for item in items:
-            if item.kind != "tool":
+            if item.kind not in {"tool", "late_result"}:
+                continue
+            if item.kind == "tool" and not item.result_position:
                 continue
             if item.command_id is None:
                 raise ValueError("projected tool message lacks command id")

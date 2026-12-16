@@ -1,0 +1,232 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import type { Nodes } from "mdast";
+import type { ReactNode } from "react";
+import { IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX } from "@tabler/icons-react";
+import { createClientId, formatMessageTime, restoreComposerText, saveComposerText, useFollowOutput } from "./index";
+import { ConversationRail, useUnreadUpdates, type Message } from "./ConversationRail";
+import "./main.css";
+
+type Snapshot = {
+  space: string; messages: Record<string, Message>; head: string | null;
+  marks: string[]; busy: boolean; revision: number; failure?: string;
+};
+
+async function request(path: string, body?: object): Promise<Snapshot> {
+  const response = await fetch("/api/" + path, {
+    method: body ? "POST" : "GET",
+    headers: { "X-Konden": "1", "Content-Type": "application/json" },
+    body: body && JSON.stringify(body),
+  });
+  if (!response.ok) {
+    if (response.status === 409) throw new Error((await response.json()).detail);
+    throw new Error("请求没有完成，请检查本地服务。");
+  }
+  return response.json();
+}
+
+function Logo() {
+  return <svg className="logo" viewBox="0 0 32 32" aria-hidden="true">
+    <path d="M5 3v26m1-12C19 17 15 5 27 5M7 17c10 0 9 10 20 10" stroke="currentColor" strokeWidth="4" strokeLinecap="round" fill="none"/>
+    <circle cx="25" cy="16" r="3.4" fill="#bf7638"/>
+  </svg>;
+}
+
+function renderText(node: Nodes, key = 0): ReactNode {
+  const children = "children" in node ? node.children.map(renderText) : null;
+  switch (node.type) {
+    case "text": return node.value;
+    case "strong": return <strong key={key}>{children}</strong>;
+    case "emphasis": return <em key={key}>{children}</em>;
+    case "inlineCode": return <code key={key}>{node.value}</code>;
+    case "code": return <pre key={key}>{node.value}</pre>;
+    case "heading": return <h3 key={key}>{children}</h3>;
+    case "list": return node.ordered ? <ol key={key}>{children}</ol> : <ul key={key}>{children}</ul>;
+    case "listItem": return <li key={key}>{children}</li>;
+    case "paragraph": return <p key={key}>{children}</p>;
+    case "break": return <br key={key}/>;
+    case "link": return /^https?:\/\//i.test(node.url)
+      ? <a key={key} href={node.url} target="_blank" rel="noreferrer">{children}</a> : children;
+    case "image": return node.alt;
+    case "html": return node.value;
+    default: return children;
+  }
+}
+
+export function App() {
+  const [data, setData] = useState<Snapshot>();
+  const [offline, setOffline] = useState(false);
+  function update(next: Snapshot) {
+    setData(old => old && old.space === next.space && (old.revision > next.revision ||
+      (old.revision === next.revision && old.busy === next.busy && old.failure === next.failure)) ? old : next);
+  }
+  useEffect(() => {
+    let closed = false;
+    let timer: number;
+    let revision: number | undefined;
+    async function refresh() {
+      let delay = 50;
+      try {
+        const next = await request(revision === undefined ? "conversation" : "conversation?after=" + revision);
+        if (closed) return;
+        update(next);
+        setOffline(false);
+        revision = next.revision;
+      } catch {
+        delay = 2000;
+        if (!closed) setOffline(true);
+      }
+      if (!closed) timer = window.setTimeout(refresh, delay);
+    }
+    void refresh();
+    return () => { closed = true; clearTimeout(timer); };
+  }, []);
+  return data ? <Conversation key={data.space} data={data} update={update} offline={offline}/>
+    : <p className="loading">{offline ? "本地服务未连接，正在重试…" : "正在打开对话…"}</p>;
+}
+
+function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snapshot) => void; offline: boolean}) {
+  const {space, head, messages, marks} = data;
+  const locationKey = "konden.location." + space;
+  const [peek, setPeek] = useState<string | null>(() => {
+    const saved = localStorage.getItem(locationKey);
+    return saved && messages[saved] && saved !== head ? saved : null;
+  });
+  const [panel, setPanel] = useState<"marks" | "history" | null>(null);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const draft = space + "." + (peek ?? "live");
+  const [text, setText] = useState(() => restoreComposerText(draft));
+  const input = useRef<HTMLTextAreaElement>(null);
+  const popup = useRef<HTMLDialogElement>(null);
+  const retry = useRef<{text: string; reply_to: string | null; delivery_id: string} | null>(null);
+  const {contentRef, viewportRef, following, scrollToBottom} = useFollowOutput(draft, true, true);
+  const path: Message[] = [];
+  for (let id = peek ?? head; id; id = messages[id].parent) path.push(messages[id]);
+  path.reverse();
+  const unread = useUnreadUpdates(space, viewportRef, path);
+  useLayoutEffect(() => {
+    const field = input.current!;
+    field.style.height = "auto";
+    field.style.height = field.scrollHeight + "px";
+  }, [text]);
+  function navigate(id: string | null) {
+    if (sending) return;
+    const next = id === head ? null : id;
+    if (next) localStorage.setItem(locationKey, next);
+    else localStorage.removeItem(locationKey);
+    setPeek(next);
+    setText(restoreComposerText(space + "." + (next ?? "live")));
+    popup.current?.close();
+    setError("");
+  }
+  function title(id: string) {
+    const m = messages[id];
+    return (!m.user && m.parent ? messages[m.parent].text : m.text).slice(0, 60);
+  }
+  function bookmark(id: string) {
+    const saved = marks.includes(id);
+    return <button className={"pin" + (saved ? " saved" : "")} title={saved ? "移除书签" : "保存书签"}
+      aria-label={saved ? "移除书签" : "保存书签"} aria-pressed={saved} onClick={async () => {
+        try {
+          update(await request("bookmark", {message: id, saved: !saved, delivery_id: createClientId()}));
+          setError("");
+        } catch { setError("未能更新书签，请重试。"); }
+      }}>{saved ? <IconBookmarkFilled size={16}/> : <IconBookmark size={16}/>}</button>;
+  }
+  async function send() {
+    if (!text.trim() || sending || data.failure) return;
+    const old = retry.current;
+    const payload = old?.text === text && old.reply_to === peek ? old
+      : {text, delivery_id: createClientId(), reply_to: peek};
+    retry.current = payload;
+    setSending(true);
+    try {
+      const next = await request("send", payload);
+      retry.current = null;
+      if (peek && head) {
+        const original = restoreComposerText(space + ".live");
+        if (original) saveComposerText(space + "." + head, original);
+        saveComposerText(space + ".live", "");
+      }
+      saveComposerText(draft, "");
+      update(next);
+      navigate(null);
+      requestAnimationFrame(() => { scrollToBottom(); input.current?.focus({preventScroll: true}); });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "未确认送达，请重试。");
+    } finally { setSending(false); }
+  }
+  function open(mode: "marks" | "history") {
+    setPanel(mode);
+    popup.current?.showModal();
+  }
+  const entries = panel === "marks" ? marks : Object.keys(messages).reverse();
+  return <div className="shell">
+    <header><div className="brand"><Logo/>konden</div>
+      <button className={Object.values(messages).some(unread) ? "has-update" : ""} onClick={() => open("history")}><IconHistory/>历史</button>
+      <button className="marks" onClick={() => open("marks")}><IconBookmark/>书签 {marks.length}</button>
+    </header>
+    <div className="viewport" ref={viewportRef}>
+      <div className="thread" ref={contentRef}>
+        {!head && <div className="empty"><Logo/><h1>今天想聊些什么？</h1></div>}
+        {path.map((m,i) => {
+          const time = formatMessageTime(m.at);
+          return <div key={m.id} id={"msg-" + m.id} data-turn={m.user || !i ? "" : undefined}>
+            {(!i || new Date(path[i-1].at).toDateString() !== new Date(m.at).toDateString()) &&
+              <div className="date">{new Date(m.at).toLocaleDateString("zh-CN",{month:"long",day:"numeric",weekday:"short"})}</div>}
+            {m.branch && <div className="branch"><IconGitBranch/>从这里接着聊</div>}
+            <article className={m.user ? "user" : "agent"}>
+              {!m.user && <Logo/>}
+              <div className="body">
+                <div className="message">{m.user ? m.text : renderText(fromMarkdown(m.text))}</div>
+                {m.updates.map((t,j) => <div className="update" key={j}><strong
+                  data-unread={j === m.updates.length - 1 && unread(m) ? m.id : undefined}
+                  data-count={j+1}>konden · 后续回复</strong>{renderText(fromMarkdown(t))}</div>)}
+                <div className="meta">{bookmark(m.id)}<time title={time.full}>{time.short}</time></div>
+              </div>
+            </article>
+          </div>;
+        })}
+        {peek && <aside><IconBookmark/><div><strong>回到「{title(peek)}」</strong>
+          <small>在这里发言后，原来的位置会保存在书签里。</small></div>
+          <button onClick={() => navigate(null)}>返回原处</button></aside>}
+        {!peek && data.busy && <div className="thinking" role="status"><Logo/>正在思考…</div>}
+      </div>
+    </div>
+    <ConversationRail key={draft} path={path} marks={marks} viewport={viewportRef}
+      unread={unread} navigate={navigate}/>
+    <footer>
+      {!following && <button className="bottom" onClick={scrollToBottom}><IconArrowDown/>回到底部</button>}
+      {peek && <button className="return" onClick={() => navigate(null)}><IconArrowBackUp/>回到原处</button>}
+      {data.failure && <div role="alert">{data.failure}</div>}
+      {(error || offline) && <div role="alert">{error || "本地服务未连接，正在重试…"}</div>}
+      <form onSubmit={e => {e.preventDefault(); void send();}}>
+        <textarea ref={input} rows={1} aria-label="消息" readOnly={sending} value={text}
+          placeholder={peek ? "从这条消息接着聊…" : "跟 konden 说点什么…"}
+          onChange={e => {setText(e.target.value);saveComposerText(draft,e.target.value);}}
+          onKeyDown={e => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault(); void send();
+            }
+          }}/>
+        <button className="send" aria-label="发送" disabled={!text.trim() || sending || !!data.failure}><IconArrowUp/></button>
+      </form>
+    </footer>
+    <dialog ref={popup} aria-label={panel === "marks" ? "书签" : "历史"} onClick={e => {
+      if (e.target === e.currentTarget) popup.current?.close();
+    }}>
+      <div className="panel"><div className="panelTitle"><h2>{panel === "marks" ? "书签" : "历史"}</h2>
+        <button aria-label="关闭" onClick={() => popup.current?.close()}><IconX/></button></div>
+        <small>选择一个位置，回到当时的对话</small>
+        {!entries.length && <p>{panel === "marks" ? "点击消息旁的书签，保存想回看的位置。" : "还没有消息。"}</p>}
+        {entries.map(id => <div key={id} className="entry">
+          <button className={unread(messages[id]) ? "jump has-update" : "jump"} onClick={() => navigate(id)}>
+            <strong>{panel === "marks" ? title(id) : messages[id].user ? "你" : "konden"}</strong>
+            <small>{messages[id].updates.at(-1) ?? messages[id].text}</small>
+          </button>{bookmark(id)}
+        </div>)}
+      </div>
+    </dialog>
+  </div>;
+}

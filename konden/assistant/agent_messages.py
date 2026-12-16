@@ -21,6 +21,7 @@ SEND_MESSAGE = "send_message"
 
 class MessageArguments(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
+    bookmark: bool = False
     recipient: Literal["user"]
     text: str = Field(min_length=1)
 
@@ -30,6 +31,7 @@ MESSAGE_SCHEMAS = [
         "name": SEND_MESSAGE,
         "description": "向用户发送消息。",
         "parameters": {"type": "object", "properties": {
+            "bookmark": {"type": "boolean", "description": "需要为用户保留这条回复的回看入口时设为 true。"},
             "recipient": {"type": "string", "enum": ["user"], "description": "用户的地址，固定填 user。"},
             "text": {"type": "string", "minLength": 1, "description": "要交给用户的消息正文。"},
         }, "required": ["recipient", "text"], "additionalProperties": False},
@@ -52,7 +54,8 @@ async def _deliver(journal, sink, session_id, identity, arguments):
     if not message.text.strip():
         return {"ok": False, "code": "INVALID_ARGUMENT", "error": "消息不能为空。"}
     await AgentRuntime(journal, None, {}).receive_domain_fact(
-        session_id, USER_MESSAGE_SENT, {"text": message.text}, source=SEND_MESSAGE, delivery_id=identity,
+        session_id, USER_MESSAGE_SENT, message.model_dump(exclude={"recipient"}, exclude_defaults=True),
+        source=SEND_MESSAGE, delivery_id=identity,
     )
     if sink is not None:
         await emit_delivery(sink, session_id, identity, message.text)

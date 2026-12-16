@@ -448,6 +448,10 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
         for index in (1, 2):
             await runtime.receive_user_message(self.SESSION, f"question {index}", delivery_id=f"q{index}")
             await runtime.advance(self.SESSION)
+        before = await runtime.snapshot(self.SESSION)
+        earlier = self._projector().prepare(
+            before, StateProjector().project_visible(self.SESSION, before), self.SESSION, "sys",
+        )
         release.set()
         while runtime.dispatcher.active_count:
             await asyncio.sleep(0)
@@ -456,7 +460,14 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
             events, StateProjector().project_visible(self.SESSION, events), self.SESSION, "sys",
         )
         self.assertEqual(prepared.age_dehydrated_command_ids, ())
-        self.assertEqual(json.loads(self._tool_messages(prepared.messages)[0]["content"]), _result("LATE_RESULT"))
+        self.assertEqual(prepared.messages[:len(earlier.messages)], earlier.messages)
+        stamp, notice, result = prepared.messages[len(earlier.messages):]
+        received = events[-1].occurred_at.astimezone().isoformat(timespec="seconds")
+        self.assertIn(received, stamp["content"])
+        tool, = self._tool_messages(prepared.messages)
+        self.assertEqual(json.loads(tool["content"])["code"], "NO_RESULT_YET")
+        self.assertIn(tool["tool_call_id"], notice["content"])
+        self.assertEqual(json.loads(result["content"]), _result("LATE_RESULT"))
 
     async def test_latest_user_turn_is_not_age_dehydrated(self):
         async def ping(_context, _arguments):

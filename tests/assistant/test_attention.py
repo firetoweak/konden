@@ -1,0 +1,54 @@
+import asyncio
+from unittest.mock import AsyncMock
+
+import pytest
+
+from konden.assistant.inputs import InputConflict
+from konden.assistant.main import open_main_session
+from konden.config import AssistantConfig
+from konden.paths import KondenHome
+from tests.assistant.test_main_session import reply
+
+
+def test_revisit_commits_one_bookmark_and_quotes_without_rewinding_history(tmp_path):
+    async def run():
+        home = KondenHome(tmp_path)
+        llm = AsyncMock()
+        llm.chat.side_effect = [reply(t) for t in ("周六去西湖", "改到周日", "我来复测", "周日出发", "带伞")]
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        async with open_main_session(home, config, None) as main:
+            async def say(text, key, anchor=None):
+                await main.send(text, delivery_id=key, reply_to=anchor)
+                await main.wait_idle()
+                return (await main.conversation())["head"]
+
+            c = await say("杭州半日游", "trip")
+            await main.bookmark(c, True, delivery_id="pin")
+            await say("改成周日吧", "change")
+            f = await say("复测笔记同步", "test")
+            assert (await main.conversation())["marks"] == [c]
+            with pytest.raises(InputConflict):
+                await say("继续", "bad", "missing")
+            g = await say("继续", "continue", c)
+            assert await say("继续", "continue", c) == g
+            assert llm.chat.await_count == 4
+            request = llm.chat.await_args.args[0]
+            assert "杭州半日游" in str(request[-1]) and "继续" in str(request[-1])
+            assert "改成周日吧" in str(request[:-1]) and "复测笔记同步" in str(request[:-1])
+            h = await say("还有什么？", "more")
+            data = await main.conversation()
+            assert data["marks"] == [f, c]
+            path = []
+            while h:
+                item = data["messages"][h]
+                path.append(item["text"])
+                h = item["parent"]
+            assert path[::-1] == ["杭州半日游", "周六去西湖", "继续", "周日出发", "还有什么？", "带伞"]
+        async with open_main_session(home, config, None) as main:
+            assert (await main.conversation())["messages"] == data["messages"]
+            await main.bookmark(f, False, delivery_id="remove")
+            after = await main.conversation()
+            assert after["marks"] == [c] and f in after["messages"]
+            assert llm.chat.await_count == 5
+
+    asyncio.run(asyncio.wait_for(run(), 35))
