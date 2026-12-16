@@ -505,18 +505,14 @@ def history_bundle(projector, events, session_id):
     """Original model messages and referenced artifacts at one Journal position."""
     whole = StateProjector().project_visible(session_id, events)
     raw = {}
+    artifacts = set()
     for item in _translate_visible_events(
         events, whole, "", projector.attachments_for(session_id)
     ):
         if item.sequence:
             raw.setdefault(str(item.sequence), []).append(item.message)
-    artifacts = set()
-
-
-    for values in raw.values():
-        for message in values:
-            if message["role"] == "tool":
-                artifacts.update(content_references(json.loads(message["content"])))
+        if item.kind in {"tool", "late_result"}:
+            artifacts.update(content_references(json.loads(item.message["content"])))
     for event in events:
         payload = event.payload
         if isinstance(payload, DomainFactCommitted):

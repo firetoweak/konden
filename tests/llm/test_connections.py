@@ -2,6 +2,7 @@ import asyncio
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 import unittest
 from unittest.mock import patch
 
@@ -44,6 +45,31 @@ class ConnectionsTest(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.connections.__aexit__(None, None, None)
         self.directory.cleanup()
+
+    async def test_preempting_cold_start_keeps_one_nonblocking_connection(self):
+        loop = asyncio.get_running_loop()
+        started = asyncio.Event()
+        release = Event()
+        factory = self.connections._factory
+
+        def slow(endpoint):
+            loop.call_soon_threadsafe(started.set)
+            if not release.wait(5):
+                raise AssertionError("client creation blocked the event loop")
+            return factory(endpoint)
+
+        async with ModelConnections(self.path, client_factory=slow) as connections:
+            first = asyncio.create_task(connections.chat([], "deepseek/pro"))
+            await started.wait()
+            first.cancel()
+            try:
+                with self.assertRaises(asyncio.CancelledError):
+                    await first
+            finally:
+                release.set()
+            self.assertEqual(await connections.chat([], "deepseek/flash"), ("old", "deepseek/flash"))
+            self.assertEqual(len(self.clients), 1)
+        self.assertTrue(self.clients[0].closed)
 
     async def test_hot_update_keeps_inflight_client_until_its_request_finishes(self):
         task = asyncio.create_task(self.connections.chat(["wait"], "deepseek/pro"))
