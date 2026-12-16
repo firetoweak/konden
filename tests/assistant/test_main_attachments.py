@@ -1,5 +1,7 @@
 import asyncio
 from io import BytesIO
+import json
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 from PIL import Image
@@ -12,7 +14,7 @@ from konden.assistant.main import open_main_session
 from konden.config import AssistantConfig
 from konden.paths import KondenHome
 from konden.runtime import DomainFactCommitted
-from tests.assistant.test_fork import result
+from tests.assistant.test_fork import assignment, result
 from tests.assistant.test_session_commands_process import action
 
 
@@ -68,6 +70,52 @@ def test_attachment_selection_is_scoped_and_survives_reopen(tmp_path):
             message = next(iter(view["messages"].values()))
             assert [a["id"] for a in message["attachments"]] == list(refs)
             assert len(view["messages"]) == 2
+
+    asyncio.run(run())
+
+
+def test_fork_sends_snapshot_and_only_main_decides_to_forward_it(tmp_path):
+    async def run():
+        home = KondenHome(tmp_path)
+        llm = AsyncMock()
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        delivered = asyncio.Event()
+        sink = Mock(side_effect=lambda *_: delivered.set())
+        source = None
+
+        async def chat(messages, model, tools, **kwargs):
+            nonlocal source
+            if origin := assignment(messages):
+                source = Path(origin["directory"]) / "report.txt"
+                source.write_bytes(b"original")
+                if "FILE_UNAVAILABLE" not in str(messages):
+                    return action("send", target="main", text="invalid", path="../report.txt")
+                return result("send", target="main", text="report", path=source.name)
+            incoming = [json.loads(m["content"])["data"] for m in messages
+                        if str(m["content"]).startswith('{"fact": "session.message"')]
+            if not incoming:
+                return result("fork", task="report")
+            item, = incoming
+            attachment = item["attachment"]
+            source.write_bytes(b"changed")
+            assert Path(attachment["path"]).read_bytes() == b"original"
+            sink.assert_not_called()
+            if "FILE_UNAVAILABLE" not in str(messages):
+                return action("send_file", attachment_id=draft)
+            return result("send_file", attachment_id=attachment["id"])
+
+        llm.chat.side_effect = chat
+        async with open_main_session(home, config, sink) as main:
+            draft = main.attachments.save_file_stream(BytesIO(b"draft"), "other.txt").attachment_id
+            await main.send("report", delivery_id="a")
+            await asyncio.wait_for(delivered.wait(), 10)
+            await main.wait_idle()
+        async with open_main_session(home, config, sink) as main:
+            _, reply = (await main.conversation())["messages"].values()
+            file, = reply["attachments"]
+            assert main.attachments.read(file["id"]) == b"original"
+            assert file["name"] == "report.txt"
+            sink.assert_called_once()
 
     asyncio.run(run())
 

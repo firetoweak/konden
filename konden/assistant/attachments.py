@@ -58,7 +58,8 @@ class AttachmentNotInSession(LookupError):
 def can_share(events, refs):
     available = {ref for event in events
                  if isinstance(event.payload, UserMessageReceived)
-                 or (isinstance(event.payload, DomainFactCommitted) and event.payload.fact_type == "session.fork")
+                 or (isinstance(event.payload, DomainFactCommitted) and
+                     event.payload.fact_type in ("session.fork", "session.message"))
                  for ref in event.artifact_refs}
     return all(is_valid_attachment_id(ref) and ref in available for ref in refs)
 
