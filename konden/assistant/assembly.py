@@ -175,6 +175,7 @@ async def build_assistant_assembly(
     session_failed_sink: Callable[[str, str], Awaitable[None] | None] | None = None,
     scheduler_factory=SessionScheduler,
     session_transport=None,
+    command_transport=None,
     session_tools: SessionTools | None = None,
     model_selection_source=None,
     home: KondenHome | None = None,
@@ -186,8 +187,9 @@ async def build_assistant_assembly(
     connected_line = session_transport is not None
     attachment_gateway = AttachmentGateway(sessions_root)
     attachments = attachment_gateway.for_session(session_id)
-    commands = (WorkerCommandPort(session_transport, session_id)
-                if sys.platform in {"win32", "linux", "darwin"} and session_transport is not None else None)
+    command_transport = command_transport or session_transport
+    commands = (WorkerCommandPort(command_transport, session_id)
+                if sys.platform in {"win32", "linux", "darwin"} and command_transport is not None else None)
     builtin_tools = await build_builtin_tools(
         workspace, materials_root=attachments.files.materials,
         personal_root=personal_directory,

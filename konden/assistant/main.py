@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
+import os
 from uuid import uuid4
 
 from konden.assistant.agent_messages import recover_message_attempts
@@ -10,10 +11,12 @@ from konden.assistant.artifacts import FileArtifactGateway
 from konden.assistant.assembly import AssistantAssembly, build_assistant_assembly
 from konden.assistant.attention import BOOKMARK, NOTE, conversation, originating_command
 from konden.assistant.clarification import recover_clarification_attempts
+from konden.assistant.commands import COMMAND_FINISHED, SOURCE, recover_command_attempts
 from konden.assistant.compact.core import load_document
 from konden.assistant.control import recover_control_attempts
 from konden.assistant.delivery import USER_MESSAGE_SENT, DeliverySink, emit_delivery
 from konden.assistant.failures import assistant_failure_message
+from konden.assistant.host.commands import CommandHost
 from konden.assistant.host.data_root import hold_data_root
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.inputs import InputConflict
@@ -98,6 +101,9 @@ class _SessionHost:
         self.store = SessionStore(home.runtime_sessions_root)
         self.gateway = FileArtifactGateway(home.runtime_sessions_root)
         self.active: dict[str, AssistantAssembly] = {}
+        self.command_environment = dict(os.environ)
+        self.commands = CommandHost(self)
+        resources.push_async_callback(self.commands.close)
         self.ready = False
         self._delivery_lock = asyncio.Lock()
 
@@ -117,7 +123,10 @@ class _SessionHost:
         for identity, assembly in self.active.items():
             if (await assembly.sessions.restore(identity)).should_wake:
                 pending.append((identity, assembly.scheduler))
-        self.ready = True
+        async with self._delivery_lock:
+            for identity, assembly in self.active.items():
+                await self.commands.restore(identity, await assembly.runtime.snapshot(identity))
+            self.ready = True
         for identity, scheduler in pending:
             await scheduler.wake(identity)
         return MainSession(self.active[MAIN_SESSION_ID])
@@ -153,6 +162,7 @@ class _SessionHost:
         if not directory.is_dir():
             raise NotADirectoryError(directory)
 
+        await recover_command_attempts(journal, identity, self.commands.route)
         await recover_control_attempts(journal, identity)
         await recover_rest_attempts(journal, identity)
         sink = self.sink if identity == MAIN_SESSION_ID else self._forward
@@ -161,6 +171,7 @@ class _SessionHost:
         tools = await self._session_tools(identity)
         assembly = await build_assistant_assembly(
             self.config, sink, journal, session_id=identity, home=self.home, session_tools=tools,
+            command_environment=self.command_environment, command_transport=self.commands.route,
             workspace=FileWorkspace(directory), personal_directory=directory,
             session_failed_sink=self._report_failure if identity != MAIN_SESSION_ID else None,
         )
@@ -199,18 +210,31 @@ class _SessionHost:
         if self.ready:
             await receiver.scheduler.wake(target)
 
+    async def _stopped(self, identity, command_id):
+        events = await self.active[identity].runtime.snapshot(identity)
+        cutoff = last_stop(events)
+        return bool(cutoff) and any(
+            isinstance(e.payload, StepCommitted) and e.sequence < cutoff
+            and any(c.command_id == command_id for c in e.payload.step.commands)
+            for e in events
+        )
+
+    async def command_finished(self, identity, initiating_id, delivery_id, data):
+        async with self._delivery_lock:
+            receiver = self.active[identity]
+            stopped = await self._stopped(identity, initiating_id)
+            await receiver.runtime.receive_domain_fact(
+                identity, COMMAND_FINISHED, data, source=SOURCE, delivery_id=delivery_id,
+                causation_id=initiating_id, requests_decision=not stopped,
+            )
+            if self.ready and not stopped:
+                await receiver.scheduler.wake(identity)
+
     async def _deliver(self, sender, command_id, name, arguments):
         # A concurrent fork must either join the stopped subtree or never start.
         async with self._delivery_lock:
-            if sender != MAIN_SESSION_ID:
-                events = await self.active[sender].runtime.snapshot(sender)
-                cutoff = last_stop(events)
-                if cutoff and any(
-                    isinstance(e.payload, StepCommitted) and e.sequence < cutoff
-                    and any(c.command_id == command_id for c in e.payload.step.commands)
-                    for e in events
-                ):
-                    return {"ok": False, "code": "STOPPED", "error": "此前的委派已被叫停。"}
+            if sender != MAIN_SESSION_ID and await self._stopped(sender, command_id):
+                return {"ok": False, "code": "STOPPED", "error": "此前的委派已被叫停。"}
             return await self._deliver_current(sender, command_id, name, arguments)
 
     async def _deliver_current(self, sender, command_id, name, arguments):
@@ -257,6 +281,7 @@ class _SessionHost:
         await assembly.scheduler.interrupt(lambda: assembly.runtime.stop_turn(
             identity, data, source=TURN_STOPPED, delivery_id=command_id,
         ))
+        await self.commands.stop(identity)
 
     async def _fork(self, parent, command_id, task):
         if parent.count("/") >= 2:
@@ -292,4 +317,7 @@ async def open_main_session(
     with hold_data_root(home):
         async with AsyncExitStack() as resources:
             host = _SessionHost(home, config, sink, resources)
-            yield await host.start()
+            try:
+                yield await host.start()
+            finally:
+                host.ready = False

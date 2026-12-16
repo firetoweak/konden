@@ -1,5 +1,6 @@
 """Read the user's path without moving the Session's decision cursor."""
 from konden.assistant.clarification import QUESTION_SENT, question_text
+from konden.assistant.commands import COMMAND_FINISHED
 from konden.assistant.delivery import USER_MESSAGE_SENT
 from konden.runtime import (
     CommandOutcomeReceived,
@@ -20,6 +21,8 @@ def originating_command(events, command_id):
         payload = event.payload
         if isinstance(payload, DomainFactCommitted) and payload.fact_type in ("session.message", "session.fork"):
             sources[event.event_id] = event.causation_id or event.delivery.delivery_id
+        elif isinstance(payload, DomainFactCommitted) and payload.fact_type == COMMAND_FINISHED:
+            sources[event.event_id] = issued.get(event.causation_id)
         elif isinstance(payload, CommandOutcomeReceived):
             sources[event.event_id] = issued.get(payload.command_id)
         elif isinstance(payload, StepCommitted):
@@ -62,6 +65,9 @@ def conversation(events):
             user = True
         elif isinstance(payload, DomainFactCommitted):
             data = payload.data
+            if payload.fact_type == COMMAND_FINISHED:
+                owners[key] = commands.get(event.causation_id, head)
+                continue
             if payload.fact_type == NOTE:
                 note = ({"id": key, "at": event.occurred_at.isoformat(), "text": data["text"]}
                         if data["text"] else None)
