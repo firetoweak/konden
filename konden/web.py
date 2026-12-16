@@ -1,6 +1,7 @@
 """Loopback-only V3.1 conversation host. Run with python -m konden.web."""
 import argparse
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -34,9 +35,17 @@ class Bookmark(Delivery):
 
 
 def create_app(home: KondenHome, config: AssistantConfig, assets: Path):
+    changed = asyncio.Event()
+
+    def notify(*_):
+        # A wakeup only. Every reader reconstructs the conversation from the Journal.
+        nonlocal changed
+        changed.set()
+        changed = asyncio.Event()
+
     @asynccontextmanager
     async def lifespan(app):
-        async with config.llm, open_main_session(home, config, None) as main:
+        async with config.llm, open_main_session(home, config, notify) as main:
             app.state.main = main
             yield
 
@@ -55,8 +64,14 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path):
         return response
 
     @app.get("/api/conversation")
-    async def read():
-        return await app.state.main.conversation()
+    async def read(after: int | None = None):
+        signal = changed
+        snapshot = await app.state.main.conversation()
+        if after == snapshot["revision"]:
+            with suppress(TimeoutError):
+                await asyncio.wait_for(signal.wait(), timeout=0.45 if snapshot["busy"] else 2)
+            snapshot = await app.state.main.conversation()
+        return snapshot
 
     @app.post("/api/send")
     async def send(body: Send):
@@ -66,6 +81,7 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path):
             await app.state.main.send(body.text, delivery_id=body.delivery_id, reply_to=body.reply_to)
         except InputConflict as error:
             raise HTTPException(409, str(error)) from error
+        notify()
         return await read()
 
     @app.post("/api/bookmark")
@@ -74,6 +90,7 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path):
             await app.state.main.bookmark(body.message, body.saved, delivery_id=body.delivery_id)
         except (InputConflict, DeliveryConflictError) as error:
             raise HTTPException(409, "书签位置或请求已改变，请刷新。") from error
+        notify()
         return await read()
 
     app.mount("/", StaticFiles(directory=assets, html=True))

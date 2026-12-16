@@ -47,3 +47,32 @@ test("浏览和草稿不分叉，发言后原草稿留在原来的位置", async
   fireEvent.click(screen.getByText("返回原处"));
   expect(screen.getByLabelText("消息")).toHaveValue("");
 });
+
+test("刻度按问答分组，预览和定位不改变现场，从书签接续才切换", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const scroll = vi.fn();
+  const base = {at:"2026-12-16T06:00:00Z", branch:false, updates:[]};
+  const messages = {
+    a: {...base, id:"a", user:true, text:"去哪散步", parent:null},
+    b: {...base, id:"b", user:false, text:"西湖", parent:"a"},
+    c: {...base, id:"c", user:true, text:"聊相册", parent:"b"},
+  };
+  vi.stubGlobal("fetch", async () => Response.json({
+    space:"rail", revision:3, messages, head:"c", marks:["b"],
+  }));
+  render(<App/>);
+  const tick = await screen.findByRole("button", {name:/第 1 轮，书签/});
+  expect(screen.getAllByRole("button", {name:/^第 .*轮/})).toHaveLength(2);
+  const answer = document.getElementById("msg-b")!;
+  answer.scrollIntoView = scroll;
+  fireEvent.mouseEnter(tick);
+  expect(screen.getByText("西湖", {selector:".rail-card p"})).toBeVisible();
+  fireEvent.click(screen.getByText("定位"));
+  expect(scroll).toHaveBeenCalledOnce();
+  expect(screen.queryByText("返回原处")).toBeNull();
+  fireEvent.mouseEnter(tick);
+  fireEvent.click(screen.getByText(/从这里接着聊/));
+  expect(screen.getByText("返回原处")).toBeVisible();
+  expect(screen.queryByText("聊相册", {selector:".message"})).toBeNull();
+  expect(localStorage.getItem("konden.location.rail")).toBe("b");
+});

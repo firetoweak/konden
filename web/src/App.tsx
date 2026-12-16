@@ -4,12 +4,9 @@ import type { Nodes } from "mdast";
 import type { ReactNode } from "react";
 import { IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX } from "@tabler/icons-react";
 import { createClientId, formatMessageTime, restoreComposerText, saveComposerText, useFollowOutput } from "./index";
+import { ConversationRail, useUnreadUpdates, type Message } from "./ConversationRail";
 import "./main.css";
 
-type Message = {
-  id: string; parent: string | null; user: boolean; text: string; at: string;
-  updates: string[]; branch: boolean;
-};
 type Snapshot = {
   space: string; messages: Record<string, Message>; head: string | null;
   marks: string[]; busy: boolean; revision: number; failure?: string;
@@ -60,20 +57,23 @@ export function App() {
   const [data, setData] = useState<Snapshot>();
   const [offline, setOffline] = useState(false);
   function update(next: Snapshot) {
-    setData(old => old && old.space === next.space && old.revision > next.revision ? old : next);
+    setData(old => old && old.space === next.space && (old.revision > next.revision ||
+      (old.revision === next.revision && old.busy === next.busy && old.failure === next.failure)) ? old : next);
   }
   useEffect(() => {
     let closed = false;
     let timer: number;
+    let revision: number | undefined;
     async function refresh() {
-      let delay = 2000;
+      let delay = 50;
       try {
-        const next = await request("conversation");
+        const next = await request(revision === undefined ? "conversation" : "conversation?after=" + revision);
         if (closed) return;
         update(next);
         setOffline(false);
-        if (next.busy) delay = 450;
+        revision = next.revision;
       } catch {
+        delay = 2000;
         if (!closed) setOffline(true);
       }
       if (!closed) timer = window.setTimeout(refresh, delay);
@@ -104,6 +104,7 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
   const path: Message[] = [];
   for (let id = peek ?? head; id; id = messages[id].parent) path.push(messages[id]);
   path.reverse();
+  const unread = useUnreadUpdates(space, viewportRef, path);
   useLayoutEffect(() => {
     const field = input.current!;
     field.style.height = "auto";
@@ -163,7 +164,7 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
   const entries = panel === "marks" ? marks : Object.keys(messages).reverse();
   return <div className="shell">
     <header><div className="brand"><Logo/>konden</div>
-      <button onClick={() => open("history")}><IconHistory/>历史</button>
+      <button className={Object.values(messages).some(unread) ? "has-update" : ""} onClick={() => open("history")}><IconHistory/>历史</button>
       <button className="marks" onClick={() => open("marks")}><IconBookmark/>书签 {marks.length}</button>
     </header>
     <div className="viewport" ref={viewportRef}>
@@ -171,7 +172,7 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
         {!head && <div className="empty"><Logo/><h1>今天想聊些什么？</h1></div>}
         {path.map((m,i) => {
           const time = formatMessageTime(m.at);
-          return <div key={m.id}>
+          return <div key={m.id} id={"msg-" + m.id} data-turn={m.user || !i ? "" : undefined}>
             {(!i || new Date(path[i-1].at).toDateString() !== new Date(m.at).toDateString()) &&
               <div className="date">{new Date(m.at).toLocaleDateString("zh-CN",{month:"long",day:"numeric",weekday:"short"})}</div>}
             {m.branch && <div className="branch"><IconGitBranch/>从这里接着聊</div>}
@@ -179,7 +180,9 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
               {!m.user && <Logo/>}
               <div className="body">
                 <div className="message">{m.user ? m.text : renderText(fromMarkdown(m.text))}</div>
-                {m.updates.map((t,j) => <div className="update" key={j}><strong>konden · 后续回复</strong>{renderText(fromMarkdown(t))}</div>)}
+                {m.updates.map((t,j) => <div className="update" key={j}><strong
+                  data-unread={j === m.updates.length - 1 && unread(m) ? m.id : undefined}
+                  data-count={j+1}>konden · 后续回复</strong>{renderText(fromMarkdown(t))}</div>)}
                 <div className="meta">{bookmark(m.id)}<time title={time.full}>{time.short}</time></div>
               </div>
             </article>
@@ -191,6 +194,8 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
         {!peek && data.busy && <div className="thinking" role="status"><Logo/>正在思考…</div>}
       </div>
     </div>
+    <ConversationRail key={draft} path={path} marks={marks} viewport={viewportRef}
+      unread={unread} navigate={navigate}/>
     <footer>
       {!following && <button className="bottom" onClick={scrollToBottom}><IconArrowDown/>回到底部</button>}
       {peek && <button className="return" onClick={() => navigate(null)}><IconArrowBackUp/>回到原处</button>}
@@ -216,7 +221,7 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
         <small>选择一个位置，回到当时的对话</small>
         {!entries.length && <p>{panel === "marks" ? "点击消息旁的书签，保存想回看的位置。" : "还没有消息。"}</p>}
         {entries.map(id => <div key={id} className="entry">
-          <button className="jump" onClick={() => navigate(id)}>
+          <button className={unread(messages[id]) ? "jump has-update" : "jump"} onClick={() => navigate(id)}>
             <strong>{panel === "marks" ? title(id) : messages[id].user ? "你" : "konden"}</strong>
             <small>{messages[id].updates.at(-1) ?? messages[id].text}</small>
           </button>{bookmark(id)}
