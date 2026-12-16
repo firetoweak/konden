@@ -230,8 +230,10 @@ class JournalBackedLlmDecisionMaker:
         loop_guard: LoopGuard,
         preview: PreviewEmitter,
         external_execution: bool = False,
+        event_subscriptions: bool = False,
     ) -> None:
         self._external_execution = external_execution
+        self._event_subscriptions = event_subscriptions
         self._journal = journal
         self._llm = llm
         self._model = model
@@ -289,7 +291,7 @@ class JournalBackedLlmDecisionMaker:
         if self._compact is not None:
             schemas = [*schemas, *self._compact.schemas()]
         loaded = self._surface.toolset_schemas(state.session_id, state)
-        if self._external_execution:
+        if self._event_subscriptions:
             loaded_names = {_schema_name(schema) for schema in loaded}
             schemas.extend(schema for schema in event_schemas(events) if _schema_name(schema) not in loaded_names)
         schemas = [*schemas, *loaded]

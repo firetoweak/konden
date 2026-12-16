@@ -44,6 +44,10 @@ def _failure(code: str, error: str) -> dict:
     return {"ok": False, "code": code, "error": error}
 
 
+def subscription_id(session_id: str, command_id: str) -> str:
+    return "sub-" + hashlib.sha256(f"{session_id}:{command_id}".encode()).hexdigest()[:24]
+
+
 class EventIngress:
     def __init__(self, state_root: Path, deliver: Deliver, describe: Describe, *, adapter=None, github=None):
         from .github import GitHub
@@ -112,20 +116,16 @@ class EventIngress:
             filters["kinds"] = sorted(set(kinds))
         return f"github:{repo}", filters
 
-    async def _readiness(self, key: str, *, refresh: bool) -> dict:
+    async def _readiness(self, key: str | None, *, refresh: bool) -> dict:
         if key == MAIL_KEY:
             return await self.adapter.readiness(refresh=refresh)
         return await self.github.readiness(key, refresh=refresh)
 
-    async def _sources_ready(self, items: list[dict], *, refresh: bool = False) -> list[dict]:
-        keys = sorted({item["source_key"] for item in items
-                       if item["source"] == "github" and item["status"] not in {"expired", "cancelled"}})
-        readiness = await asyncio.gather(
-            self._readiness(MAIL_KEY, refresh=refresh),
-            self.github.readiness(refresh=refresh),
-            *(self._readiness(key, refresh=refresh) for key in keys),
-        )
-        for key, result in zip([MAIL_KEY, None, *keys], readiness, strict=True):
+    async def _sources_ready(self, items: list[dict], *, refresh: bool = False, subscribed_only=False) -> list[dict]:
+        active = {item["source_key"] for item in items if item["status"] not in {"expired", "cancelled"}}
+        keys = sorted(active) if subscribed_only else [MAIL_KEY, None, *sorted(active - {MAIL_KEY})]
+        readiness = await asyncio.gather(*(self._readiness(key, refresh=refresh) for key in keys))
+        for key, result in zip(keys, readiness, strict=True):
             if key is None:
                 continue
             error = self.store.source_state(key)
@@ -144,7 +144,7 @@ class EventIngress:
             original = self.store.result(session_id, command_id)
             if original is not None:
                 return original
-            identity = "sub-" + hashlib.sha256(f"{session_id}:{command_id}".encode()).hexdigest()[:24]
+            identity = subscription_id(session_id, command_id)
             return await self._create(session_id, arguments, identity, command=(session_id, command_id))
 
     async def create_by_user(self, bot_session_id: str, arguments: dict) -> dict:
@@ -198,8 +198,9 @@ class EventIngress:
         if info is None:
             return _failure("SESSION_FINISHED", "这条工作线已结束。")
         items = self.store.subscriptions(info.bot, owner=None if session_id == info.bot else session_id)
+        sources = await self._sources_ready(items, subscribed_only=True)
         return {"ok": True, "code": "SUBSCRIPTIONS_READ", "data": {
-            "subscriptions": [self._shown(item) for item in items], "sources": await self._sources_ready(items),
+            "subscriptions": [self._shown(item) for item in items], "sources": sources,
         }}
 
     async def unsubscribe(self, session_id: str, identity: str, *, command_id: str | None = None) -> dict:

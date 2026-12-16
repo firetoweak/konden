@@ -30,6 +30,7 @@ from konden.assistant.host.commands import CommandHost
 from konden.assistant.host.data_root import hold_data_root
 from konden.assistant.host.external_execution import ExternalExecution
 from konden.assistant.host.session_store import SessionStore
+from konden.assistant.host.subscriptions import Subscriptions
 from konden.assistant.inputs import InputConflict
 from konden.assistant.management import project_management_activations
 from konden.assistant.rest import REST, recover_rest_attempts
@@ -167,6 +168,7 @@ class _SessionHost:
         resources.push_async_callback(self.external.close)
         self.clock = OneShotClock(OneShotSchedules(home.state_root / "automation.sqlite"))
         self.routines = RoutineClock(RoutineStore(home.state_root / "routines.sqlite"))
+        self.subscriptions = Subscriptions(self)
         self.commands = CommandHost(self)
         resources.push_async_callback(self.commands.close)
         self.ready = False
@@ -202,9 +204,11 @@ class _SessionHost:
                 await self.commands.restore(identity, await assembly.runtime.snapshot(identity))
             self.ready = True
         timer = asyncio.create_task(self.clock.run(self._remind))
-        self.resources.push_async_callback(self._close_clock, timer)
+        self.resources.push_async_callback(self._close_background, timer)
         routine_timer = asyncio.create_task(self.routines.run(self._routine_due))
-        self.resources.push_async_callback(self._close_clock, routine_timer)
+        self.resources.push_async_callback(self._close_background, routine_timer)
+        listeners = asyncio.create_task(self.subscriptions.ingress.run())
+        self.resources.push_async_callback(self._close_background, listeners)
         for identity, scheduler in pending:
             await scheduler.wake(identity)
         return MainSession(self.active[MAIN_SESSION_ID], self.external, self.attachments.for_session(MAIN_SESSION_ID))
@@ -255,6 +259,7 @@ class _SessionHost:
         await recover_rest_attempts(journal, identity)
         await recover_schedule_attempts(journal, identity, self._schedule)
         await recover_routine_attempts(journal, identity, self._schedule)
+        await self.subscriptions.recover(journal, identity)
         sink = self.sink if identity == MAIN_SESSION_ID else self._forward
         await recover_clarification_attempts(journal, identity, None, sink)
         await recover_message_attempts(journal, identity, sink)
@@ -267,6 +272,7 @@ class _SessionHost:
         assembly = await build_assistant_assembly(
             self.config, sink, journal, session_id=identity, home=self.home, session_tools=tools,
             external_transport=self._operate_external, automation_transport=self._schedule,
+            event_transport=self.subscriptions.route,
             command_environment=self.command_environment, command_transport=self.commands.route,
             workspace=FileWorkspace(directory), personal_directory=personal,
             session_failed_sink=self._report_failure if identity != MAIN_SESSION_ID else None,
@@ -328,10 +334,10 @@ class _SessionHost:
                 return {"ok": False, "code": "STOPPED", "error": "此前的委派已被叫停。"}
             return await self.external.operate(operation, identity, arguments)
 
-    async def _close_clock(self, timer):
-        timer.cancel()
+    async def _close_background(self, task):
+        task.cancel()
         with suppress(asyncio.CancelledError):
-            await timer
+            await task
 
     async def _schedule(self, operation, identity, arguments):
         if operation in ROUTINE_TOOLS:

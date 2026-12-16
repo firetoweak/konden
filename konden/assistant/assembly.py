@@ -180,6 +180,7 @@ async def build_assistant_assembly(
     scheduler_factory=SessionScheduler,
     session_transport=None,
     automation_transport=None,
+    event_transport=None,
     command_transport=None,
     external_transport=None,
     session_tools: SessionTools | None = None,
@@ -190,7 +191,7 @@ async def build_assistant_assembly(
     home = KondenHome.default() if home is None else home
     proactive = ProactiveRecords(personal_directory)
     await asyncio.to_thread(proactive.initialize)
-    connected_line = session_transport is not None
+    event_transport = event_transport or session_transport
     attachment_gateway = AttachmentGateway(sessions_root)
     attachments = attachment_gateway.for_session(session_id)
     external_transport = external_transport or session_transport
@@ -291,9 +292,9 @@ async def build_assistant_assembly(
         bound_toolsets=groups,
         inherited=session_tools.toolsets if session_tools else (),
         providers=(McpToolsetAdapter(mcp, attachments),
-                   *((event_tools.EventToolsetProvider(session_transport, session_id),) if connected_line else ())),
+                   *((event_tools.EventToolsetProvider(event_transport, session_id),) if event_transport is not None else ())),
         toolset_owners={
-            **(dict.fromkeys(EVENT_TOOLS, event_tools.TOOLSET) if connected_line else {}),
+            **(dict.fromkeys(EVENT_TOOLS, event_tools.TOOLSET) if event_transport is not None else {}),
         },
         base_schemas=[
             *(schema for schema in builtin_tools.schemas if schema["function"]["name"] == "read_file"),
@@ -352,7 +353,7 @@ async def build_assistant_assembly(
         **memory_tools,
         **{tool.name: ToolBinding(loaded_handler(tool, gateway, settings)) for tool in records},
         **(routine_bindings(automation_transport) if automation_transport is not None else {}),
-        **(event_bindings(session_transport) if connected_line else {}),
+        **(event_bindings(event_transport) if event_transport is not None else {}),
         **(
             {
                 SCHEDULE_ONCE: schedule_once_binding(automation_transport),
@@ -396,7 +397,7 @@ async def build_assistant_assembly(
         reasoning_effort=config.reasoning_effort,
         context_usage_sink=context_usage_sink,
         compact=compact_context,
-        external_execution=external_transport is not None,
+        external_execution=external_transport is not None, event_subscriptions=event_transport is not None,
         loop_guard=LoopGuard(),
         preview=preview,
     )

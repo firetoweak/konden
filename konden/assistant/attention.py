@@ -5,6 +5,9 @@ from konden.assistant.delivery import USER_MESSAGE_SENT
 from konden.assistant.external_execution import SOURCE as EXTERNAL
 from konden.automation.once import TIME_REACHED
 from konden.automation.routines import ROUTINE_DUE
+from konden.events.ingress import subscription_id
+from konden.events.tool import SUBSCRIBE
+from konden.events.types import EVENT_FACT
 from konden.runtime import (
     CommandOutcomeReceived,
     DomainFactCommitted,
@@ -46,6 +49,7 @@ def conversation(events):
     marks = {}
     owners = {}
     commands = {}
+    subscriptions = {}
     tails = {}
     head = None
     note = None
@@ -57,6 +61,8 @@ def conversation(events):
             owner = owners.get(payload.step.trigger_event_ids[-1], head)
             for command in payload.step.commands:
                 commands[command.command_id] = owner
+                if command.effect.name == SUBSCRIBE:
+                    subscriptions[subscription_id(event.session_id, command.command_id)] = owner
             continue
         if isinstance(payload, CommandOutcomeReceived):
             owners[key] = commands.get(payload.command_id, head)
@@ -75,6 +81,12 @@ def conversation(events):
             data = payload.data
             if _work_result(payload.fact_type):
                 owners[key] = commands.get(event.causation_id, head)
+                continue
+            if payload.fact_type == EVENT_FACT:
+                # A single delivery may match subscriptions from unrelated exchanges.
+                origins = {subscriptions.get(item["subscription_id"]) for item in data["subscriptions"]}
+                if len(origins) == 1 and None not in origins:
+                    owners[key] = origins.pop()
                 continue
             if payload.fact_type == NOTE:
                 note = ({"id": key, "at": event.occurred_at.isoformat(), "text": data["text"]}
