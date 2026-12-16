@@ -13,6 +13,7 @@ from konden.assistant.artifacts import (
     is_valid_artifact_id,
 )
 from konden.assistant.attachments import AttachmentGateway, AttachmentStore
+from konden.assistant.attention import BOOKMARK, continuation_text
 from konden.assistant.clarification import (
     ANSWER_SOURCE,
     DEADLINE_REACHED,
@@ -63,6 +64,7 @@ DEFAULT_PREVIEW_CHARS = 2_000
 DEFAULT_MAX_TOOL_IMAGES = 5
 
 _INTERNAL_FACT_TYPES = frozenset({
+    BOOKMARK,
     SESSION_WORKSPACE_FACT,
     SESSION_DIRECTORY_FACT,
     "compact.task", "compact.handoff_created", "compact.window_rolled_over",
@@ -272,7 +274,7 @@ def _translate_visible_events(
             continue
         payload = event.payload
         if isinstance(payload, UserMessageReceived):
-            text = payload.content
+            text = continuation_text(events, event) if event.causation_id else payload.content
             if event.delivery is not None and event.delivery.source == ANSWER_SOURCE:
                 question_id = event.delivery.delivery_id
                 if not is_retired_question_id(question_id):

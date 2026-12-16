@@ -8,12 +8,15 @@ from uuid import uuid4
 from konden.assistant.agent_messages import recover_message_attempts
 from konden.assistant.artifacts import FileArtifactGateway
 from konden.assistant.assembly import AssistantAssembly, build_assistant_assembly
+from konden.assistant.attention import BOOKMARK, conversation, originating_command
 from konden.assistant.clarification import recover_clarification_attempts
 from konden.assistant.compact.core import load_document
 from konden.assistant.control import recover_control_attempts
-from konden.assistant.delivery import DeliverySink
+from konden.assistant.delivery import USER_MESSAGE_SENT, DeliverySink, emit_delivery
+from konden.assistant.failures import assistant_failure_message
 from konden.assistant.host.data_root import hold_data_root
 from konden.assistant.host.session_store import SessionStore
+from konden.assistant.inputs import InputConflict
 from konden.assistant.management import project_management_activations
 from konden.assistant.rest import REST, recover_rest_attempts
 from konden.assistant.session_tools import (
@@ -27,6 +30,13 @@ from konden.assistant.toolsets import project_toolset_activations
 from konden.assistant.workspaces import UnboundSessionError, bound_directory
 from konden.config import AssistantConfig
 from konden.filesystem.workspace import FileWorkspace
+from konden.llm.api import (
+    InvalidLLMResponse,
+    LLMAuthenticationError,
+    LLMContextLengthError,
+    LLMProviderError,
+    LLMTransientError,
+)
 from konden.paths import KondenHome
 from konden.runtime import CommandPhase, DomainFactCommitted, StepCommitted
 from konden.runtime.state import TURN_STOPPED, last_stop
@@ -38,10 +48,39 @@ class MainSession:
     def __init__(self, assembly: AssistantAssembly):
         self._assembly = assembly
 
-    async def send(self, text: str, *, delivery_id: str) -> SessionView:
+    async def conversation(self):
+        events = await self._assembly.runtime.snapshot(MAIN_SESSION_ID)
+        failure = None
+        try:
+            self._assembly.scheduler.require_open()
+        except (InvalidLLMResponse, LLMAuthenticationError, LLMContextLengthError,
+                LLMProviderError, LLMTransientError) as error:
+            failure = assistant_failure_message(error)
+            if failure is None:
+                raise
+        return {**conversation(events), "revision": len(events), "space": events[0].event_id, "failure": failure,
+                "busy": not self._assembly.scheduler.idle}
+
+    async def _require_message(self, key: str):
+        if key not in (await self.conversation())["messages"]:
+            raise InputConflict("找不到这个对话位置，请刷新后重试。")
+
+    async def bookmark(self, key: str, saved: bool, *, delivery_id: str):
+        self._assembly.scheduler.require_open()
+        await self._require_message(key)
+        await self._assembly.runtime.receive_domain_fact(
+            MAIN_SESSION_ID, BOOKMARK, {"message": key, "saved": saved},
+            source=BOOKMARK, delivery_id=delivery_id,
+        )
+
+    async def send(self, text: str, *, delivery_id: str, reply_to: str | None = None) -> SessionView:
         """Commit input and wake the main session without waiting for a reply."""
         self._assembly.scheduler.require_open()
-        return await self._assembly.sessions.accept_input(MAIN_SESSION_ID, text, delivery_id=delivery_id)
+        if reply_to is not None:
+            await self._require_message(reply_to)
+        return await self._assembly.sessions.accept_input(
+            MAIN_SESSION_ID, text, delivery_id=delivery_id, reply_to=reply_to,
+        )
 
     async def wait_idle(self) -> SessionView:
         """Wait for local activity to settle. Outstanding questions may still exist."""
@@ -115,11 +154,12 @@ class _SessionHost:
 
         await recover_control_attempts(journal, identity)
         await recover_rest_attempts(journal, identity)
-        await recover_clarification_attempts(journal, identity, None, self.sink)
-        await recover_message_attempts(journal, identity, self.sink)
+        sink = self.sink if identity == MAIN_SESSION_ID else self._forward
+        await recover_clarification_attempts(journal, identity, None, sink)
+        await recover_message_attempts(journal, identity, sink)
         tools = await self._session_tools(identity)
         assembly = await build_assistant_assembly(
-            self.config, self.sink, journal, session_id=identity, home=self.home, session_tools=tools,
+            self.config, sink, journal, session_id=identity, home=self.home, session_tools=tools,
             workspace=FileWorkspace(directory), personal_directory=directory,
             session_failed_sink=self._report_failure if identity != MAIN_SESSION_ID else None,
         )
@@ -128,6 +168,21 @@ class _SessionHost:
         self.resources.push_async_callback(assembly.scheduler.close)
         self.active[identity] = assembly
         return tools
+
+    async def _origin(self, sender, command_id):
+        if sender == MAIN_SESSION_ID:
+            return command_id
+        events = await self.store.journal(sender).snapshot(sender)
+        return originating_command(events, command_id) or sender.split("/")[1]
+
+    async def _forward(self, sender, command_id, text):
+        # A direct user delivery from a descendant must also reach the main transcript.
+        await self.active[MAIN_SESSION_ID].runtime.receive_domain_fact(
+            MAIN_SESSION_ID, USER_MESSAGE_SENT, {"text": text}, source=sender,
+            delivery_id=command_id, causation_id=await self._origin(sender, command_id),
+        )
+        if self.sink is not None:
+            await emit_delivery(self.sink, sender, command_id, text)
 
     async def _report_failure(self, identity, text):
         parent, _ = identity.rsplit("/", 1)
@@ -138,6 +193,7 @@ class _SessionHost:
         await receiver.runtime.receive_domain_fact(
             target, fact, {"sender": sender, "text": text},
             source=f"{fact}:{sender}", delivery_id=delivery_id, requests_decision=True,
+            causation_id=await self._origin(sender, delivery_id),
         )
         if self.ready:
             await receiver.scheduler.wake(target)
@@ -204,6 +260,7 @@ class _SessionHost:
             directory.mkdir(parents=True, exist_ok=True)
             await self.store.create(identity, directory=directory, initial_fact={
                 "fact_type": FORK_FACT, "source": parent, "delivery_id": command_id,
+                "causation_id": await self._origin(parent, command_id),
                 "data": {
                     "parent": parent, "address": identity, "task": task, "directory": str(directory),
                     "instruction": "你是并行分身。只执行本次委派，之前的对话是背景。进度、结果、阻碍和待确认问题"

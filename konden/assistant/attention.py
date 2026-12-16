@@ -1,0 +1,108 @@
+"""Read the user's path without moving the Session's decision cursor."""
+from konden.assistant.clarification import QUESTION_SENT, question_text
+from konden.assistant.delivery import USER_MESSAGE_SENT
+from konden.runtime import (
+    CommandOutcomeReceived,
+    DomainFactCommitted,
+    StepCommitted,
+    UserMessageReceived,
+)
+
+BOOKMARK = "attention.bookmark"
+
+
+def originating_command(events, command_id):
+    """Follow a worker's actual trigger, including later mail to a sleeping worker."""
+    sources = {}
+    issued = {}
+    for event in events:
+        payload = event.payload
+        if isinstance(payload, DomainFactCommitted) and payload.fact_type in ("session.message", "session.fork"):
+            sources[event.event_id] = event.causation_id or event.delivery.delivery_id
+        elif isinstance(payload, CommandOutcomeReceived):
+            sources[event.event_id] = issued.get(payload.command_id)
+        elif isinstance(payload, StepCommitted):
+            source = sources.get(payload.step.trigger_event_ids[-1])
+            for command in payload.step.commands:
+                if command.command_id == command_id:
+                    return source
+                issued[command.command_id] = source
+    return None
+
+
+def conversation(events):
+    messages = {}
+    marks = {}
+    owners = {}
+    commands = {}
+    tails = {}
+    head = None
+    for event in events:
+        payload = event.payload
+        key = event.event_id
+        if isinstance(payload, StepCommitted):
+            # The newest input of a preempted batch owns the new reply.
+            owner = owners.get(payload.step.trigger_event_ids[-1], head)
+            for command in payload.step.commands:
+                commands[command.command_id] = owner
+            continue
+        if isinstance(payload, CommandOutcomeReceived):
+            owners[key] = commands.get(payload.command_id, head)
+            continue
+        if isinstance(payload, UserMessageReceived):
+            parent = event.causation_id or head
+            branch = parent != head
+            if branch and head:
+                marks.setdefault(head, None)
+            owners[key] = key
+            tails[key] = head = key
+            text = payload.content
+            user = True
+        elif isinstance(payload, DomainFactCommitted):
+            data = payload.data
+            if payload.fact_type == BOOKMARK:
+                if data["saved"]:
+                    marks.setdefault(data["message"], None)
+                else:
+                    marks.pop(data["message"], None)
+                continue
+            if payload.fact_type in ("session.message", "session.failure"):
+                cause = event.causation_id or data["sender"].split("/")[1]
+                owners[key] = commands.get(cause, head)
+                continue
+            if payload.fact_type not in (USER_MESSAGE_SENT, QUESTION_SENT):
+                continue
+            owner = commands.get(event.causation_id or event.delivery.delivery_id, head)
+            parent = tails.get(owner, owner)
+            text = question_text(event) if payload.fact_type == QUESTION_SENT else data["text"]
+            if parent and parent != head:
+                # A late update belongs in the original exchange, even after a jump.
+                messages[parent]["updates"].append(text)
+                continue
+            tails[owner] = head = key
+            owners[key] = owner
+            user = branch = False
+            if data.get("bookmark"):
+                marks.setdefault(key, None)
+        else:
+            continue
+        messages[key] = {
+            "id": key, "parent": parent, "text": text, "user": user, "branch": branch,
+            "at": event.occurred_at.isoformat(), "updates": [],
+        }
+    return {"messages": messages, "head": head, "marks": list(reversed(marks))}
+
+
+def continuation_text(events, message):
+    """Quote only the selected historical context, never later additions."""
+    history = conversation(tuple(e for e in events if e.sequence < message.sequence))["messages"]
+    cursor = message.causation_id
+    lines = []
+    while cursor and len(lines) < 3:
+        entry = history[cursor]
+        role = "用户" if entry["user"] else "助手"
+        lines.extend(f"助手：{text}" for text in reversed(entry["updates"]))
+        lines.append(f"{role}：{entry['text']}")
+        cursor = entry["parent"]
+    quote = "\n".join(reversed(lines))
+    return f"用户从以下历史位置接着聊。引用只表明话题，后来已确认的更改和撤销仍然有效。\n【历史引用】\n{quote}\n【本次发言】\n{message.payload.content}"

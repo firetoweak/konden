@@ -115,6 +115,7 @@ class SessionStore:
                         requests_decision=initial_fact["requests_decision"],
                     ),
                     occurred_at=datetime.now(UTC),
+                    causation_id=initial_fact.get("causation_id"),
                     delivery=DeliveryIdentity(
                         initial_fact["source"], initial_fact["delivery_id"]
                     ),

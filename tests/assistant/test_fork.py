@@ -81,6 +81,9 @@ def test_fork_copies_only_request_while_main_remains_available(tmp_path):
             release.set()
             await reported.wait()
             await main.wait_idle()
+            view = await main.conversation()
+            assert view["messages"][view["head"]]["text"] == "先回答人"
+            assert next(iter(view["messages"].values()))["updates"] == ["回收"]
         assert [call.args[0] for call in sink.call_args_list] == ["main", "main"]
         assert len(children) == 1
         inherited, names = children[0]
@@ -243,6 +246,8 @@ def test_fork_inherits_tool_activation_at_decision_and_can_reach_user(tmp_path):
             await main.send("开始", delivery_id="start")
             await reply.wait()
             await main.wait_idle()
+            view = await main.conversation()
+            assert view["messages"][view["head"]]["text"] == "直达测试"
         first, parent, child = llm.chat.await_args_list
 
         def names(c):
