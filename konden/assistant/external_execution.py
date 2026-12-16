@@ -97,6 +97,8 @@ async def observe_catalog(runtime, session_id, registry: ExternalAgentRegistry):
     previous = next((event for event in reversed(events)
                      if isinstance(event.payload, DomainFactCommitted) and event.payload.fact_type == CATALOG), None)
     agents = registry.catalog()
+    if previous is None and not agents:
+        return
     if previous is None or thaw_value(previous.payload.data)["agents"] != agents:
         revision = hashlib.sha256(json.dumps(agents, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         await runtime.receive_domain_fact(session_id, CATALOG, {"agents": agents}, source=SOURCE,

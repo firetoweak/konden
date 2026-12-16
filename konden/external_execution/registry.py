@@ -59,7 +59,7 @@ class ExternalAgentRegistry:
 
     def read(self) -> ExternalAgents:
         if not self.path.exists():
-            return ExternalAgents(agents=[default_codex()])
+            return ExternalAgents(agents=[default_codex()] if CODEX_ENTRY.is_file() else [])
         return ExternalAgents.model_validate_json(self.path.read_text(encoding="utf-8"))
 
     def save(self, settings: ExternalAgents) -> None:

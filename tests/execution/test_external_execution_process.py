@@ -19,9 +19,14 @@ from konden.assistant.external_execution import (
 )
 from konden.assistant.host.external_execution import ExternalExecution
 from konden.assistant.host.session_store import SessionStore
+from konden.assistant.inputs import InputConflict
+from konden.assistant.main import open_main_session
+from konden.config import AssistantConfig
 from konden.external_execution.registry import ExternalAgent, ExternalAgents
 from konden.paths import KondenHome
 from konden.runtime import DomainFactCommitted
+from tests.assistant.test_fork import assignment, result
+from tests.assistant.test_session_commands_process import action
 
 pytestmark = pytest.mark.process
 
@@ -32,18 +37,12 @@ class Host:
         self.home.initialize()
         self.store = SessionStore(self.home.runtime_sessions_root)
         self.command_environment = dict(os.environ)
-        self.intentionally_stopped = set()
         bot = SimpleNamespace(name="Ada", projects=[])
         self.agents = SimpleNamespace(by_session=AsyncMock(return_value=bot))
         self.notifications = []
-        self.watchers = []
 
-    def _track(self, _owner, task):
-        self.watchers.append(task)
-
-    async def request(self, operation, owner, arguments):
-        assert operation == "fact"
-        self.notifications.append((owner, arguments))
+    async def external_changed(self, owner, fact_type):
+        self.notifications.append((owner, fact_type))
 
 
 async def start(root):
@@ -85,7 +84,7 @@ def test_stop_reaps_command_before_return_and_instruction_resumes(tmp_path):
             assert task.round == 2 and task.reply == "continued"
             assert task.instructions[-1]["actor"] == "user"
             assert not execution.live
-            assert any(fact["fact_type"] == f"{SOURCE}.finished" for _, fact in host.notifications)
+            assert any(fact == f"{SOURCE}.finished" for _, fact in host.notifications)
         finally:
             await execution.close()
     asyncio.run(scenario())
@@ -159,4 +158,100 @@ def test_stop_expires_waiting_requests_and_late_decision_cannot_authorize(tmp_pa
             assert late["code"] == "EXTERNAL_REQUEST_EXPIRED"
         finally:
             await execution.close()
+    asyncio.run(scenario())
+
+def test_main_routes_only_escalated_requests_and_wakes_for_reply(tmp_path):
+    async def scenario():
+        host, execution = await start(tmp_path)
+        llm = AsyncMock()
+        delegated = False
+        reported = asyncio.Event()
+
+        async def chat(messages, model, tools, **kwargs):
+            nonlocal delegated
+            if not delegated:
+                assert any(t["function"]["name"] == DELEGATE for t in tools)
+                delegated = True
+                return action(DELEGATE, brief="PERMISSION")
+            tasks = project_tasks(await journal.snapshot("main"))
+            for task in tasks.values():
+                for request in task.requests.values():
+                    if request.status == "bot":
+                        return action(DECIDE, request=request.id, decision="user", reason="confirm")
+                if task.status == "ended" and task.reply == "finished":
+                    reported.set()
+            return action("rest")
+
+        llm.chat.side_effect = chat
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        async with open_main_session(host.home, config, None) as main:
+            journal = host.store.journal("main")
+            await main.send("external", delivery_id="initial")
+
+            async def both():
+                return len((await main.conversation())["approvals"]) == 2
+
+            await until(both)
+            first, second = (await main.conversation())["approvals"]
+            assert first["request"] != second["request"]
+            with pytest.raises(InputConflict):
+                await main.decide_external("other", first["request"], "allow_once")
+            await main.decide_external("main", first["request"], "reject_once")
+            with pytest.raises(InputConflict):
+                await main.decide_external("main", first["request"], "allow_once")
+            assert (await main.conversation())["approvals"] == [second]
+            await main.decide_external("main", second["request"], "reject_once")
+            await asyncio.wait_for(reported.wait(), 15)
+            assert not (await main.conversation())["approvals"]
+        await execution.close()
+
+    asyncio.run(scenario())
+
+
+def test_parent_stop_expires_child_approval_without_restarting_it(tmp_path):
+    async def scenario():
+        host, execution = await start(tmp_path)
+        llm = AsyncMock()
+        address = None
+        stop = False
+
+        async def chat(messages, model, tools, **kwargs):
+            nonlocal address, stop
+            origin = assignment(messages)
+            if not origin:
+                if stop:
+                    stop = False
+                    return action("rest", target=address, reason="cancel")
+                if address is None:
+                    return result("fork", task="external")
+                return action("rest")
+            if address is None:
+                address = origin["address"]
+                return action(DELEGATE, brief="PERMISSION")
+            for task in project_tasks(await host.store.journal(address).snapshot(address)).values():
+                for request in task.requests.values():
+                    if request.status == "bot":
+                        return action(DECIDE, request=request.id, decision="user", reason="confirm")
+            return action("rest")
+
+        llm.chat.side_effect = chat
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        async with open_main_session(host.home, config, None) as main:
+            await main.send("start", delivery_id="start")
+            await main.wait_idle()
+
+            async def pending():
+                return len((await main.conversation())["approvals"]) == 2
+
+            await until(pending)
+            stop = True
+            await main.send("cancel", delivery_id="cancel")
+            await main.wait_idle()
+            assert not (await main.conversation())["approvals"]
+            events = await host.store.journal(address).snapshot(address)
+            terminal, = [e.payload for e in events if isinstance(e.payload, DomainFactCommitted)
+                         and e.payload.fact_type == f"{SOURCE}.finished"]
+            assert not terminal.requests_decision
+        await execution.close()
+
     asyncio.run(scenario())

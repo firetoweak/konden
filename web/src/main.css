@@ -89,3 +89,11 @@ h2{margin:0;font-size:19px}
 .note-body::first-line{font-size:18px;font-weight:600}
 @media(max-width:600px){#note{top:73px;padding:12px 18px 20px}.shell:has(.note-tab) header{gap:2px;padding-inline:10px}}
 @media(max-width:365px){.shell:has(.note-tab) header button{gap:3px;padding-inline:5px}.shell:has(.note-tab) .brand{font-size:20px;gap:3px}}
+
+.approvals{max-height:34dvh;overflow:auto;margin-bottom:10px;border:1px solid #dcc5a8;border-radius:14px;background:#fffaf1;font-size:14px;overflow-wrap:anywhere}
+.approvals details{padding:12px 16px}
+.approvals details+details{border-top:1px solid #eadbc8}
+.approvals summary{cursor:pointer;color:#824718;font-weight:600}
+.approvals pre{white-space:pre-wrap;max-height:12dvh;overflow:auto;background:#f4efe6;padding:10px;border-radius:8px}
+.approvals .parameters{padding:9px 0}.approvals .parameters summary{font-size:13px;font-weight:400;color:var(--green)}
+.approvals button{background:white;border:1px solid #ccdad1;margin:2px 6px 2px 0;color:var(--green)}

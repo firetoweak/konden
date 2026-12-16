@@ -29,6 +29,13 @@ class Send(Delivery):
     reply_to: str | None = None
 
 
+class ExternalDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    owner: str
+    request: str
+    option: str
+
+
 class Bookmark(Delivery):
     message: str
     saved: bool
@@ -79,6 +86,15 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path):
             raise HTTPException(422, "消息不能为空。")
         try:
             await app.state.main.send(body.text, delivery_id=body.delivery_id, reply_to=body.reply_to)
+        except InputConflict as error:
+            raise HTTPException(409, str(error)) from error
+        notify()
+        return await read()
+
+    @app.post("/api/external/decision")
+    async def decide(body: ExternalDecision):
+        try:
+            await app.state.main.decide_external(body.owner, body.request, body.option)
         except InputConflict as error:
             raise HTTPException(409, str(error)) from error
         notify()

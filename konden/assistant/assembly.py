@@ -176,6 +176,7 @@ async def build_assistant_assembly(
     scheduler_factory=SessionScheduler,
     session_transport=None,
     command_transport=None,
+    external_transport=None,
     session_tools: SessionTools | None = None,
     model_selection_source=None,
     home: KondenHome | None = None,
@@ -187,6 +188,7 @@ async def build_assistant_assembly(
     connected_line = session_transport is not None
     attachment_gateway = AttachmentGateway(sessions_root)
     attachments = attachment_gateway.for_session(session_id)
+    external_transport = external_transport or session_transport
     command_transport = command_transport or session_transport
     commands = (WorkerCommandPort(command_transport, session_id)
                 if sys.platform in {"win32", "linux", "darwin"} and command_transport is not None else None)
@@ -337,7 +339,7 @@ async def build_assistant_assembly(
             gateway,
             settings,
         ),
-        **(external_execution.bindings(session_transport, builtin_tools.files) if connected_line else {}),
+        **(external_execution.bindings(external_transport, builtin_tools.files) if external_transport is not None else {}),
         **memory_tools,
         **{tool.name: ToolBinding(loaded_handler(tool, gateway, settings)) for tool in records},
         **(routine_bindings(session_transport) if connected_line else {}),
@@ -384,7 +386,7 @@ async def build_assistant_assembly(
         reasoning_effort=config.reasoning_effort,
         context_usage_sink=context_usage_sink,
         compact=compact_context,
-        external_execution=connected_line,
+        external_execution=external_transport is not None,
         loop_guard=LoopGuard(),
         preview=preview,
     )
@@ -424,7 +426,7 @@ async def build_assistant_assembly(
         if (not compact_context.is_reader
                 and not (await runtime.state(session_id)).waiting_command_ids):
             await catalog.sync(runtime, session_id)
-            if connected_line:
+            if external_transport is not None:
                 await external_execution.observe_catalog(runtime, session_id,
                     ExternalAgentRegistry(home.state_root / "external_agents.json"))
             await memory.observe(runtime, session_id)

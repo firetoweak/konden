@@ -2,6 +2,7 @@
 from konden.assistant.clarification import QUESTION_SENT, question_text
 from konden.assistant.commands import COMMAND_FINISHED
 from konden.assistant.delivery import USER_MESSAGE_SENT
+from konden.assistant.external_execution import SOURCE as EXTERNAL
 from konden.runtime import (
     CommandOutcomeReceived,
     DomainFactCommitted,
@@ -13,6 +14,10 @@ BOOKMARK = "attention.bookmark"
 NOTE = "attention.note"
 
 
+def _work_result(fact_type):
+    return fact_type == COMMAND_FINISHED or fact_type.startswith(EXTERNAL + ".")
+
+
 def originating_command(events, command_id):
     """Follow a worker's actual trigger, including later mail to a sleeping worker."""
     sources = {}
@@ -21,7 +26,7 @@ def originating_command(events, command_id):
         payload = event.payload
         if isinstance(payload, DomainFactCommitted) and payload.fact_type in ("session.message", "session.fork"):
             sources[event.event_id] = event.causation_id or event.delivery.delivery_id
-        elif isinstance(payload, DomainFactCommitted) and payload.fact_type == COMMAND_FINISHED:
+        elif isinstance(payload, DomainFactCommitted) and _work_result(payload.fact_type):
             sources[event.event_id] = issued.get(event.causation_id)
         elif isinstance(payload, CommandOutcomeReceived):
             sources[event.event_id] = issued.get(payload.command_id)
@@ -65,7 +70,7 @@ def conversation(events):
             user = True
         elif isinstance(payload, DomainFactCommitted):
             data = payload.data
-            if payload.fact_type == COMMAND_FINISHED:
+            if _work_result(payload.fact_type):
                 owners[key] = commands.get(event.causation_id, head)
                 continue
             if payload.fact_type == NOTE:

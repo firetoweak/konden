@@ -18,6 +18,7 @@ from konden.assistant.delivery import USER_MESSAGE_SENT, DeliverySink, emit_deli
 from konden.assistant.failures import assistant_failure_message
 from konden.assistant.host.commands import CommandHost
 from konden.assistant.host.data_root import hold_data_root
+from konden.assistant.host.external_execution import ExternalExecution
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.inputs import InputConflict
 from konden.assistant.management import project_management_activations
@@ -49,7 +50,8 @@ from konden.runtime.state import TURN_STOPPED, last_stop
 class MainSession:
     """A live handle. Only the Journal survives closing and reopening the handle."""
 
-    def __init__(self, assembly: AssistantAssembly):
+    def __init__(self, assembly: AssistantAssembly, external: ExternalExecution):
+        self._external = external
         self._assembly = assembly
 
     async def conversation(self):
@@ -62,8 +64,17 @@ class MainSession:
             failure = assistant_failure_message(error)
             if failure is None:
                 raise
-        return {**conversation(events), "revision": len(events), "space": events[0].event_id, "failure": failure,
+        return {**conversation(events), "approvals": await self._external.approvals(), "revision": len(events), "space": events[0].event_id, "failure": failure,
                 "busy": not self._assembly.scheduler.idle}
+
+    async def decide_external(self, owner: str, request: str, option: str):
+        if (owner, request) not in {(a["owner"], a["request"]) for a in await self._external.approvals()}:
+            raise InputConflict("操作请求已处理或失效。")
+        result = await self._external.decide(owner, {
+            "request": request, "decision": option, "reason": "用户在操作卡片上选择。",
+        }, actor="user")
+        if not result["ok"]:
+            raise InputConflict(result["error"])
 
     async def _require_message(self, key: str):
         if key not in (await self.conversation())["messages"]:
@@ -102,6 +113,9 @@ class _SessionHost:
         self.gateway = FileArtifactGateway(home.runtime_sessions_root)
         self.active: dict[str, AssistantAssembly] = {}
         self.command_environment = dict(os.environ)
+        self.external = ExternalExecution(self)
+        self._external_locks = {}
+        resources.push_async_callback(self.external.close)
         self.commands = CommandHost(self)
         resources.push_async_callback(self.commands.close)
         self.ready = False
@@ -129,7 +143,7 @@ class _SessionHost:
             self.ready = True
         for identity, scheduler in pending:
             await scheduler.wake(identity)
-        return MainSession(self.active[MAIN_SESSION_ID])
+        return MainSession(self.active[MAIN_SESSION_ID], self.external)
 
     async def _session_tools(self, identity):
         messages = []
@@ -162,6 +176,7 @@ class _SessionHost:
         if not directory.is_dir():
             raise NotADirectoryError(directory)
 
+        await self.external.restore(identity, await journal.snapshot(identity))
         await recover_command_attempts(journal, identity, self.commands.route)
         await recover_control_attempts(journal, identity)
         await recover_rest_attempts(journal, identity)
@@ -171,6 +186,7 @@ class _SessionHost:
         tools = await self._session_tools(identity)
         assembly = await build_assistant_assembly(
             self.config, sink, journal, session_id=identity, home=self.home, session_tools=tools,
+            external_transport=self._operate_external,
             command_environment=self.command_environment, command_transport=self.commands.route,
             workspace=FileWorkspace(directory), personal_directory=directory,
             session_failed_sink=self._report_failure if identity != MAIN_SESSION_ID else None,
@@ -218,6 +234,16 @@ class _SessionHost:
             and any(c.command_id == command_id for c in e.payload.step.commands)
             for e in events
         )
+
+    async def external_changed(self, identity, fact_type):
+        if self.ready:
+            await self.active[identity].scheduler.wake(identity)
+
+    async def _operate_external(self, operation, identity, arguments):
+        async with self._external_locks.setdefault(identity, asyncio.Lock()):
+            if await self._stopped(identity, arguments["command_id"]):
+                return {"ok": False, "code": "STOPPED", "error": "此前的委派已被叫停。"}
+            return await self.external.operate(operation, identity, arguments)
 
     async def command_finished(self, identity, initiating_id, delivery_id, data):
         async with self._delivery_lock:
@@ -278,10 +304,18 @@ class _SessionHost:
                 e.payload.step.commands for e in reversed(events) if isinstance(e.payload, StepCommitted)
             ), ())],
         }
-        await assembly.scheduler.interrupt(lambda: assembly.runtime.stop_turn(
-            identity, data, source=TURN_STOPPED, delivery_id=command_id,
-        ))
-        await self.commands.stop(identity)
+
+        async def close_turn():
+            # A completion either precedes this stop or sees it before requesting a decision.
+            async with self.external.fact_lock(identity):
+                return await assembly.runtime.stop_turn(
+                    identity, data, source=TURN_STOPPED, delivery_id=command_id,
+                )
+
+        async with self._external_locks.setdefault(identity, asyncio.Lock()):
+            await assembly.scheduler.interrupt(close_turn)
+            await self.commands.stop(identity)
+            await self.external.stop_owner(identity)
 
     async def _fork(self, parent, command_id, task):
         if parent.count("/") >= 2:

@@ -7,7 +7,18 @@ import { createClientId, formatMessageTime, restoreComposerText, saveComposerTex
 import { ConversationRail, useUnreadUpdates, type Message } from "./ConversationRail";
 import "./main.css";
 
+type Approval = {
+  owner: string; request: string; agent: string; directory: string; reason: string | null;
+  operation: {title?: string; locations?: {path: string}[]};
+  options: {optionId: string; kind: string; name: string}[];
+};
+
+const optionLabels: Record<string, string> = {
+  allow_once: "允许一次", reject_once: "拒绝一次", allow_always: "始终允许", reject_always: "始终拒绝",
+};
+
 type Snapshot = {
+  approvals?: Approval[];
   space: string; messages: Record<string, Message>; head: string | null;
   note?: {id: string; text: string; at: string} | null;
   marks: string[]; busy: boolean; revision: number; failure?: string;
@@ -59,7 +70,8 @@ export function App() {
   const [offline, setOffline] = useState(false);
   function update(next: Snapshot) {
     setData(old => old && old.space === next.space && (old.revision > next.revision ||
-      (old.revision === next.revision && old.busy === next.busy && old.failure === next.failure)) ? old : next);
+      (old.revision === next.revision && old.busy === next.busy && old.failure === next.failure &&
+       JSON.stringify(old.approvals) === JSON.stringify(next.approvals))) ? old : next);
   }
   useEffect(() => {
     let closed = false;
@@ -110,6 +122,18 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
   const [panel, setPanel] = useState<"marks" | "history" | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
+  const [deciding, setDeciding] = useState(false);
+  async function decide({owner, request: id}: Approval, option: string) {
+    setDeciding(true);
+    setError("");
+    try {
+      update(await request("external/decision", {owner, request: id, option}));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "未能提交决定，请重试。");
+    } finally {
+      setDeciding(false);
+    }
+  }
   const draft = space + "." + (peek ?? "live");
   const [text, setText] = useState(() => restoreComposerText(draft));
   const input = useRef<HTMLTextAreaElement>(null);
@@ -223,6 +247,18 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
     <footer>
       {!following && <button className="bottom" onClick={scrollToBottom}><IconArrowDown/>回到底部</button>}
       {peek && <button className="return" onClick={() => navigate(null)}><IconArrowBackUp/>回到原处</button>}
+      {!!data.approvals?.length && <section className="approvals" aria-label="待确认操作">
+        {data.approvals.map(item => <details key={JSON.stringify([item.owner, item.request])}>
+          <summary>{item.agent} 请求确认 · {item.operation.title || "外部操作"} {item.operation.locations?.[0]?.path}</summary>
+          {item.reason && <p>{item.reason}</p>}
+          <code>{item.directory}</code>
+          <details className="parameters"><summary>查看操作参数</summary>
+            <pre>{JSON.stringify(item.operation, null, 2)}</pre>
+          </details>
+          {item.options.map(o => <button type="button" key={o.optionId} disabled={deciding}
+            onClick={() => void decide(item, o.optionId)}>{optionLabels[o.kind] ?? o.name}</button>)}
+        </details>)}
+      </section>}
       {data.failure && <div role="alert">{data.failure}</div>}
       {(error || offline) && <div role="alert">{error || "本地服务未连接，正在重试…"}</div>}
       <form onSubmit={e => {e.preventDefault(); void send();}}>
