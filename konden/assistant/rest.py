@@ -33,6 +33,7 @@ SESSION_REST_SCHEMA = {"type": "function", "function": {
     "name": REST,
     "description": (
         "不填参数时只让自己休眠，分身继续工作，不通知父级。若还要看同批工具的结果，先不要休眠。"
+        "可无限期休眠。若需要稍后重新判断，先用 builtin:reminders 安排唤醒。新消息和后台结果也会唤醒你。"
         "填写 target 时叫停直属分身及其全部下级，你自己继续工作。可用 reason 说明原因。"
         "叫停不能撤销已有影响。之后可用 send 询问或重新委派。"
     ),

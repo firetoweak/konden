@@ -40,6 +40,7 @@ class RoutineStoreTest(unittest.TestCase):
 
     def test_schedules_run_at_most_every_five_minutes(self):
         for schedule, code in (("@every 4m", "SCHEDULE_TOO_FREQUENT"), ("* * * * *", "SCHEDULE_TOO_FREQUENT"),
+                               ("0 0 31 2 *", "INVALID_SCHEDULE"), ("@every 99999999d", "INVALID_SCHEDULE"),
                                ("every day", "INVALID_SCHEDULE"), ("@every 5m", "ROUTINE_SAVED"),
                                ("0 9 * * 1-5", "ROUTINE_SAVED")):
             with self.subTest(schedule=schedule):
