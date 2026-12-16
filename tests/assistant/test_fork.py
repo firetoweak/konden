@@ -22,6 +22,12 @@ from konden.runtime import (
 )
 
 
+def assignment(messages):
+    return next((json.loads(m["content"])["data"] for m in reversed(messages)
+                 if m["role"] == "user" and isinstance(m["content"], str)
+                 and m["content"].startswith('{"fact": "session.fork"')), None)
+
+
 def result(name, **arguments):
     return LLMCallResult(LLMResponse(calls=(
         ToolCall("act", name, json.dumps(arguments, ensure_ascii=False)),
@@ -39,7 +45,7 @@ def test_fork_copies_only_request_while_main_remains_available(tmp_path):
 
         async def chat(messages, model, tools, **kwargs):
             names = {tool["function"]["name"] for tool in tools}
-            if "send_message" not in names:
+            if assignment(messages):
                 children.append((messages, names))
                 entered.set()
                 await release.wait()
@@ -68,14 +74,15 @@ def test_fork_copies_only_request_while_main_remains_available(tmp_path):
         assert inherited[:len(parent_requests[0])] == parent_requests[0]
         assert "切到新话题" not in str(inherited)
         assert "研究青柠" in str(inherited)
-        assert "ask_user" not in names
-        assert {"fork", "send", "rest"} <= names
+        assert {"ask_user", "send_message", "fork", "send", "rest"} <= names
+        assert "都只用 send 发给 main" in assignment(inherited)["instruction"]
+        assert all(c.kwargs["tools"] == llm.chat.await_args_list[0].kwargs["tools"] for c in llm.chat.await_args_list)
         assert len(await SessionStore(home.runtime_sessions_root).identities()) == 2
 
     asyncio.run(asyncio.wait_for(run(), timeout=30))
 
 
-def test_three_levels_route_results_via_parent_and_reopen_sleeping_child(tmp_path):
+def test_three_levels_share_tools_but_fourth_is_rejected_and_sleeping_child_reopens(tmp_path):
     async def run():
         home = KondenHome(tmp_path)
         store = SessionStore(home.runtime_sessions_root)
@@ -89,7 +96,7 @@ def test_three_levels_route_results_via_parent_and_reopen_sleeping_child(tmp_pat
         async def chat(messages, model, tools, **kwargs):
             names = {tool["function"]["name"] for tool in tools}
             observed.append(names)
-            if "send_message" in names:
+            if not assignment(messages):
                 if len(observed) == 1:
                     return result("fork", task="拆解")
                 if "再次唤醒" in str(messages) and "已续上" not in str(messages):
@@ -102,7 +109,11 @@ def test_three_levels_route_results_via_parent_and_reopen_sleeping_child(tmp_pat
                 assignments.append(origin)
                 if origin["task"] == "拆解":
                     return result("fork", task="核对")
-                return result("send", target=origin["parent"], text="核对完毕")
+                return LLMCallResult(LLMResponse(calls=(
+                    ToolCall("limit", "fork", '{"task":"越级委派"}'),
+                    ToolCall("report", "send", '{"target":"main","text":"已核对"}'),
+                    ToolCall("sleep", "rest", "{}"),
+                )), LLMUsage(input_tokens=100, output_tokens=20))
             return result("send", target=origin["parent"], text="已续上" if phase else "已核对")
 
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
@@ -116,8 +127,10 @@ def test_three_levels_route_results_via_parent_and_reopen_sleeping_child(tmp_pat
         directories = {Path(item["directory"]) for item in assignments}
         assert len(directories) == 2
         assert all(path.is_dir() and not path.is_relative_to(home.root / "workspace") for path in directories)
-        assert "fork" in observed[1] and "fork" not in observed[2]
-        assert "send_message" not in observed[2] and "ask_user" not in observed[2]
+        assert observed[0] == observed[1] == observed[2]
+        _, state = await store.projected(assignments[1]["address"])
+        rejected = next(c for c in state.commands if c.command.effect.name == "fork")
+        assert rejected.outcome.value["code"] == "FORK_DEPTH_LIMIT"
         assert len(await store.identities()) == 3
         phase = 1
         finished.clear()
@@ -191,5 +204,40 @@ def test_child_model_failure_wakes_parent_without_sending_an_error_to_the_user(t
         assert "session.failure" in str(llm.chat.await_args.args[0])
         sink.assert_called_once()
         assert sink.call_args.args[2] == "稍后重试"
+
+    asyncio.run(asyncio.wait_for(run(), timeout=30))
+
+
+def test_fork_inherits_tool_activation_at_decision_and_can_reach_user(tmp_path):
+    async def run():
+        home = KondenHome(tmp_path)
+        llm = AsyncMock()
+        reply = asyncio.Event()
+        sink = Mock(side_effect=lambda *_: reply.set())
+        llm.chat.side_effect = [
+            LLMCallResult(LLMResponse(calls=(
+                ToolCall("search", "load_toolset", '{"toolset_id":"builtin:search"}'),
+                ToolCall("manage", "load_management_tools", '{"domain":"cli"}'),
+            )), LLMUsage(input_tokens=100, output_tokens=20)),
+            result("fork", task="搜索"),
+            # Deliberately violate the reporting instruction to verify this is a real binding.
+            result("send_message", recipient="user", text="直达测试"),
+        ]
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        async with open_main_session(home, config, sink) as main:
+            await main.send("开始", delivery_id="start")
+            await reply.wait()
+            await main.wait_idle()
+        first, parent, child = llm.chat.await_args_list
+
+        def names(c):
+            return {s["function"]["name"] for s in c.kwargs["tools"]}
+
+        assert {"glob", "grep"} < names(parent) - names(first)
+        assert parent.kwargs["tools"] == child.kwargs["tools"]
+        assert child.args[0][:len(parent.args[0])] == parent.args[0]
+        sink.assert_called_once()
+        assert sink.call_args.args[0] == assignment(child.args[0])["address"]
+        assert sink.call_args.args[2] == "直达测试"
 
     asyncio.run(asyncio.wait_for(run(), timeout=30))

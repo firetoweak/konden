@@ -71,7 +71,6 @@ from konden.assistant.rest import REST, REST_SCHEMA, rest_binding
 from konden.assistant.runner import SessionScheduler
 from konden.assistant.session_tools import (
     FORK,
-    MAIN_SESSION_ID,
     SEND,
     SESSION_GUIDANCE,
     SessionTools,
@@ -256,6 +255,7 @@ async def build_assistant_assembly(
         ),
         gateway,
         settings,
+        inherited_domains=session_tools.domains if session_tools else frozenset(),
     )
     skill_tools = SkillToolAdapter(skills, gateway, settings,
                                   project_root=workspace.task_root)
@@ -275,9 +275,9 @@ async def build_assistant_assembly(
         builtin_tools, records,
         connected_line=connected_line,
     )
-    interactive = session_tools is None or session_id == MAIN_SESSION_ID
     surface = ToolSurface(
         bound_toolsets=groups,
+        inherited=session_tools.toolsets if session_tools else (),
         providers=(McpToolsetAdapter(mcp, attachments),
                    *((event_tools.EventToolsetProvider(session_transport, session_id),) if connected_line else ())),
         toolset_owners={
@@ -285,7 +285,8 @@ async def build_assistant_assembly(
         },
         base_schemas=[
             *(schema for schema in builtin_tools.schemas if schema["function"]["name"] == "read_file"),
-            *([ask_user_schema(question_model), *MESSAGE_SCHEMAS] if interactive else []),
+            ask_user_schema(question_model),
+            *MESSAGE_SCHEMAS,
             REST_SCHEMA,
             *(session_tools.schemas if session_tools else []),
             READ_CONTENT_SCHEMA,
@@ -324,8 +325,8 @@ async def build_assistant_assembly(
         session_transport,
     )
     bindings = {
-        **({ASK_USER: clarification_binding(journal, question_model, session_transport, sink),
-            **message_bindings(journal, sink)} if interactive else {}),
+        ASK_USER: clarification_binding(journal, question_model, session_transport, sink),
+        **message_bindings(journal, sink),
         **(session_tools.bindings() if session_tools else {}),
         **rest_binding(),
         **bind_executor_tools(

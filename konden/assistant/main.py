@@ -13,6 +13,7 @@ from konden.assistant.control import recover_control_attempts
 from konden.assistant.delivery import DeliverySink
 from konden.assistant.host.data_root import hold_data_root
 from konden.assistant.host.session_store import SessionStore
+from konden.assistant.management import project_management_activations
 from konden.assistant.rest import recover_rest_attempts
 from konden.assistant.session_tools import (
     FORK,
@@ -21,6 +22,7 @@ from konden.assistant.session_tools import (
     SessionTools,
 )
 from konden.assistant.sessions import SessionView
+from konden.assistant.toolsets import project_toolset_activations
 from konden.assistant.workspaces import UnboundSessionError, bound_directory
 from konden.config import AssistantConfig
 from konden.filesystem.workspace import FileWorkspace
@@ -77,16 +79,27 @@ class _SessionHost:
             await scheduler.wake(identity)
         return MainSession(self.active[MAIN_SESSION_ID])
 
-    async def _prefix(self, identity):
-        if identity == MAIN_SESSION_ID:
-            return []
-        parent, command_id = identity.rsplit("/", 1)
-        events = await self.store.journal(parent).snapshot(parent)
-        step = next(event for event in events if isinstance(event.payload, StepCommitted)
-                    and any(command.command_id == command_id for command in event.payload.step.commands))
-        (ref,) = step.artifact_refs
-        manifest = load_document(self.gateway, parent, ref)
-        return manifest["request"]["messages"]
+    async def _session_tools(self, identity):
+        messages = []
+        toolsets = {}
+        domains = set()
+        current = identity
+        while current != MAIN_SESSION_ID:
+            parent, command_id = current.rsplit("/", 1)
+            events = await self.store.journal(parent).snapshot(parent)
+            origin = next(event for event in events if isinstance(event.payload, StepCommitted)
+                          and any(c.command_id == command_id for c in event.payload.step.commands))
+            if current == identity:
+                (ref,) = origin.artifact_refs
+                messages = load_document(self.gateway, parent, ref)["request"]["messages"]
+            # Only capabilities already active at this decision belong to the fork.
+            # The nearest activation wins. Parent commands never run in the child.
+            seen = tuple(e for e in events if e.sequence <= origin.payload.step.observed_journal_position)
+            for activation in project_toolset_activations(seen):
+                toolsets.setdefault(activation.toolset_id, activation)
+            domains.update(a.domain for a in project_management_activations(seen))
+            current = parent
+        return SessionTools(identity, self._deliver, messages, tuple(toolsets.values()), frozenset(domains))
 
     async def _open(self, identity):
         journal = self.store.journal(identity)
@@ -99,13 +112,11 @@ class _SessionHost:
 
         await recover_control_attempts(journal, identity)
         await recover_rest_attempts(journal, identity)
-        sink = self.sink if identity == MAIN_SESSION_ID else None
-        if identity == MAIN_SESSION_ID:
-            await recover_clarification_attempts(journal, identity, None, sink)
-            await recover_message_attempts(journal, identity, sink)
-        tools = SessionTools(identity, self._deliver, await self._prefix(identity))
+        await recover_clarification_attempts(journal, identity, None, self.sink)
+        await recover_message_attempts(journal, identity, self.sink)
+        tools = await self._session_tools(identity)
         assembly = await build_assistant_assembly(
-            self.config, sink, journal, session_id=identity, home=self.home, session_tools=tools,
+            self.config, self.sink, journal, session_id=identity, home=self.home, session_tools=tools,
             workspace=FileWorkspace(directory), personal_directory=directory,
             session_failed_sink=self._report_failure if identity != MAIN_SESSION_ID else None,
         )
@@ -138,13 +149,20 @@ class _SessionHost:
         return {"ok": True, "code": "MESSAGE_ACCEPTED", "data": {"target": target}}
 
     async def _fork(self, parent, command_id, task):
+        if parent.count("/") >= 2:
+            return {"ok": False, "code": "FORK_DEPTH_LIMIT", "error": "已到第三级，请自行处理或向主线说明阻碍。"}
         identity = f"{parent}/{command_id}"
         if identity not in self.active:
             directory = self.home.state_root / "forks" / self.store.path(identity).parent.name
             directory.mkdir(parents=True, exist_ok=True)
             await self.store.create(identity, directory=directory, initial_fact={
                 "fact_type": FORK_FACT, "source": parent, "delivery_id": command_id,
-                "data": {"parent": parent, "address": identity, "task": task, "directory": str(directory)},
+                "data": {
+                    "parent": parent, "address": identity, "task": task, "directory": str(directory),
+                    "instruction": "你是并行分身。只执行本次委派，之前的对话是背景。进度、结果、阻碍和待确认问题"
+                                   "都只用 send 发给 main。不要直接联系用户，不使用 send_message 或 ask_user。"
+                                   "汇报后没有其他工作时调用 rest。",
+                },
                 "requests_decision": True,
             })
             await self._open(identity)
