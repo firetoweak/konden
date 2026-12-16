@@ -2,11 +2,11 @@
 
 ## 维护基线
 
-源码同步提交：`60fd0ceab1085f4f6d849db0469a910dee5941cd`。2026-12-13 复核为 `updated`。从 `34981acd` 核对至本次基线，已读相关提交 `d1b323c3`、`e3e7a3d1`、`6161751a`、`f7663c3b`、`b26ddb98`、`d3a04178`、`6119cb10`、`a89a1ac2`、`61566d4c`。
+源码同步提交：`03b199a00869d65bb97187f978d78ec88374b7e3`。2026-12-16 复核为 `updated`。
 
-`a89a1ac2` 删除 `deliver` 及其隐藏分支。修正 `Calls` 的可见调用映射。事件、职责和子任务事实影响消息呈现，已提交命令的分组、配对和最后相关终局续步未变。模型与配置沿用。
+`Stop` 记录叫停时已产生的续步次数，对应 Session 持久化叫停事实。`StateProjector` 按命令所属决策的观察位置区分新旧工作。此前发出的命令可以补交结果，但不会再因此触发判断。无参休眠仍在签发时关闭同批续步，带目标的叫停给发起者返回结果，只有目标子树关闭旧工作。该模型只检查单组命令，不覆盖跨会话传播、重启和进程退出。
 
-统一 TLC 和 `$statechart` 通过，1,809 个去重状态。提前续步触发 `OneFollowUpPerGroup`。源码跳过收齐判断时，内存调度用例仍通过。SQLite 复现在首条结果落账、另一命令仍运行时观察到 `RUNNABLE` 和 1 个触发，正常为 `WAITING` 和 0 个触发。另改错 `tool_call_id`，上下文回归捕获错配。还原后同一回归通过。
+统一 TLC 与 `$statechart` 覆盖 5,057 个状态，六项性质通过。移除 `Receive` 的叫停判断，最短反例为派发、叫停、两个相关结果依次返回，最后一次错误唤醒。隔离源码去掉 `_requires_decision` 的位置判断，`test_stopped_work_cannot_wake_when_its_only_tool_returns` 捕获旧结果把会话变回可运行。恢复后通过。
 
 ## 实现与范围
 
@@ -18,7 +18,7 @@
 
 ## 检查的性质
 
-`OneFollowUpPerGroup` 和 `WakeAfterGroup` 合起来要求所有相关调用收口时恰有一次续步。`NoPartialAsTerminal` 区分输出证据与已收口结果，`NoWakeForIrrelevant` 限制唤醒来源。`EveryCallPaired` 检查每次投影中调用与结果身份一一对应，在结果处理弱公平且运行最终收口的前提下，占位最终获得可配对的终局。
+`OneFollowUpPerGroup` 和 `WakeAfterGroup` 合起来要求未被叫停的相关调用全部收口时恰有一次续步。`NoWakeAfterStop` 要求叫停之后本组续步次数不再增加。`NoPartialAsTerminal` 区分输出证据与已收口结果，`NoWakeForIrrelevant` 限制唤醒来源。`EveryCallPaired` 检查每次投影中调用与结果身份一一对应，在结果处理弱公平且运行最终收口的前提下，占位最终获得可配对的终局。
 
 ## 实测与变异复核
 
