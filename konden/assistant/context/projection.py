@@ -321,7 +321,7 @@ def _translate_visible_events(
             elif payload.fact_type == ROUTINE_DUE:
                 shown_data = {key: shown_data[key] for key in ("routine_id", "name", "intent", "planned_at", "fired_at")}
                 shown_data["notice"] = (
-                    "现在执行这个例行任务保存的意图。报告有用的结果或阻碍；"
+                    "例行任务已到时间，结合当前情况判断是否行动、是否需要告知用户。"
                     "仅有例行状态且没有需要通知的变化时，直接结束。")
             elif payload.fact_type == EVENT_FACT:
                 shown_data["notice"] = (

@@ -19,7 +19,7 @@ from pathlib import Path
 import re
 import sqlite3
 
-from croniter import croniter
+from croniter import CroniterBadDateError, croniter
 
 from konden.automation.once import ScheduleDeliveryUnavailable
 
@@ -94,7 +94,12 @@ def next_run(schedule: str, after: datetime) -> datetime:
 def validate_schedule(schedule: str) -> None:
     every = _EVERY.match(schedule)
     if every is not None:
-        if timedelta(**{_UNITS[every.group(2)]: int(every.group(1))}) < MIN_INTERVAL:
+        try:
+            interval = timedelta(**{_UNITS[every.group(2)]: int(every.group(1))})
+            datetime.now(UTC) + interval
+        except (OverflowError, ValueError) as error:
+            raise RoutineError("INVALID_SCHEDULE", "运行间隔超出可用日期范围。") from error
+        if interval < MIN_INTERVAL:
             raise RoutineError("SCHEDULE_TOO_FREQUENT", "两次运行至少间隔 5 分钟。")
         return
     if not croniter.is_valid(schedule) or len(schedule.split()) != 5:
@@ -103,7 +108,10 @@ def validate_schedule(schedule: str) -> None:
             "schedule 需要是 5 段 cron（如 '*/10 9-18 * * 1-5'）或 '@every 30m' / '@every 2h' / '@every 1d'。",
         )
     runs = croniter(schedule, datetime.now().astimezone())
-    times = [runs.get_next(datetime) for _ in range(10)]
+    try:
+        times = [runs.get_next(datetime) for _ in range(10)]
+    except CroniterBadDateError as error:
+        raise RoutineError("INVALID_SCHEDULE", "找不到符合时间表的日期，请核对月份和日期。") from error
     if any(later - earlier < MIN_INTERVAL for earlier, later in pairwise(times)):
         raise RoutineError("SCHEDULE_TOO_FREQUENT", "两次运行至少间隔 5 分钟。")
 

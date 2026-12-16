@@ -20,7 +20,7 @@ WAIT = ("while (!(Test-Path release)) { Start-Sleep -Milliseconds 100 }; echo fi
         if sys.platform == "win32" else "while [ ! -f release ]; do sleep .1; done; echo finished")
 
 
-def action(name, **arguments):
+def action(name, /, **arguments):
     return LLMCallResult(LLMResponse(calls=(ToolCall("act", name, json.dumps(arguments)),)),
                          LLMUsage(input_tokens=100, output_tokens=20))
 

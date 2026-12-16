@@ -4,6 +4,7 @@ from konden.assistant.commands import COMMAND_FINISHED
 from konden.assistant.delivery import USER_MESSAGE_SENT
 from konden.assistant.external_execution import SOURCE as EXTERNAL
 from konden.automation.once import TIME_REACHED
+from konden.automation.routines import ROUTINE_DUE
 from konden.runtime import (
     CommandOutcomeReceived,
     DomainFactCommitted,
@@ -16,7 +17,7 @@ NOTE = "attention.note"
 
 
 def _work_result(fact_type):
-    return fact_type in (COMMAND_FINISHED, TIME_REACHED) or fact_type.startswith(EXTERNAL + ".")
+    return fact_type in (COMMAND_FINISHED, TIME_REACHED, ROUTINE_DUE) or fact_type.startswith(EXTERNAL + ".")
 
 
 def originating_command(events, command_id):

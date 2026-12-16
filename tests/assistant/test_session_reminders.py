@@ -6,7 +6,7 @@ import pytest
 
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.main import open_main_session
-from konden.automation import once
+from konden.automation import once, routines
 from konden.config import AssistantConfig
 from konden.paths import KondenHome
 from konden.runtime import DomainFactCommitted
@@ -18,6 +18,84 @@ class Tomorrow(datetime):
     @classmethod
     def now(cls, tz=None):
         return datetime.now(tz) + timedelta(days=1)
+
+
+def test_worker_may_propose_but_cannot_register_a_routine(tmp_path):
+    async def run():
+        home = KondenHome(tmp_path)
+        llm = AsyncMock()
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        rejected = asyncio.Event()
+        sink = Mock(side_effect=lambda *_: rejected.set())
+        child_calls = []
+
+        async def chat(messages, model, tools, **kwargs):
+            if assignment(messages):
+                child_calls.append(messages)
+                if len(child_calls) == 1:
+                    return action("load_toolset", toolset_id="builtin:routines")
+                if len(child_calls) == 2:
+                    return action("save_routine", name="audit", schedule="@every 1h", intent="inspect")
+                assert "MAIN_ONLY" in str(messages)
+                return result("send", target="main", text="files change often, suggest hourly audit")
+            if llm.chat.await_count == 1:
+                return result("fork", task="assess")
+            assert "suggest hourly audit" in str(messages)
+            return result("send_message", recipient="user", text="no ongoing audit needed")
+
+        llm.chat.side_effect = chat
+        async with open_main_session(home, config, sink) as main:
+            await main.send("assess", delivery_id="start")
+            await rejected.wait()
+            await main.wait_idle()
+        assert not routines.RoutineStore(home.state_root / "routines.sqlite").list()
+        assert len(child_calls) == 3
+
+    asyncio.run(asyncio.wait_for(run(), 30))
+
+
+def test_overdue_routine_runs_once_in_original_topic_and_main_can_pause_it(tmp_path, monkeypatch):
+    async def run():
+        home = KondenHome(tmp_path)
+        llm = AsyncMock()
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        received = asyncio.Event()
+        sink = Mock(side_effect=lambda *args: received.set() if args[2] == "verified" else None)
+        llm.chat.side_effect = [
+            action("load_toolset", toolset_id="builtin:routines"),
+            action("save_routine", name="audit", intent="check inventory", schedule="@every 1h"),
+            action("rest"),
+            result("send_message", recipient="user", text="new topic"),
+        ]
+        async with open_main_session(home, config, sink) as main:
+            await main.send("audit", delivery_id="start")
+            await main.wait_idle()
+            assert "ROUTINE_SAVED" in str(llm.chat.await_args.args[0])
+            await main.send("other", delivery_id="other")
+            await main.wait_idle()
+        store = routines.RoutineStore(home.state_root / "routines.sqlite")
+        routine, = store.list("main")
+        monkeypatch.setattr(routines, "datetime", Tomorrow)
+        llm.chat.side_effect = [
+            action("list_routines"),
+            action("set_routine_state", routine_id=routine.routine_id, state="paused"),
+            result("send_message", recipient="user", text="verified"),
+        ]
+        async with open_main_session(home, config, sink) as main:
+            await received.wait()
+            await main.wait_idle()
+            context = str(llm.chat.await_args.args[0])
+            assert all(token in context for token in (routines.ROUTINE_DUE, "ROUTINES_READ", "ROUTINE_UPDATED"))
+            original, newer, reply = (await main.conversation())["messages"].values()
+            update, = original["updates"]
+            assert update["text"] == "verified"
+            assert newer["text"] == "other" and reply["text"] == "new topic"
+        fire, = store.fires("main", routine.routine_id)
+        assert fire.delivered_at and fire.intent == "check inventory"
+        assert store.list("main")[0].state == routines.PAUSED
+        assert store.next_due() is None
+
+    asyncio.run(asyncio.wait_for(run(), 30))
 
 
 def test_overdue_reminder_returns_to_original_topic_once(tmp_path, monkeypatch):
