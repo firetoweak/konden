@@ -10,10 +10,12 @@ from konden.runtime import (
     EventDraft,
     InvokeTool,
     OutcomeStatus,
+    StepCommitted,
     replay,
 )
 from konden.runtime.dispatcher import ToolBinding
 from konden.runtime.model import argument_rejection
+from konden.runtime.state import last_stop
 
 REST = "rest"
 
@@ -42,6 +44,16 @@ SESSION_REST_SCHEMA = {"type": "function", "function": {
         "reason": {"type": "string", "minLength": 1, "description": "叫停原因，仅与 target 一起填写"},
     }},
 }}
+
+
+def stopped_commands(events):
+    """Only a parent stop invalidates earlier instructions, never natural rest."""
+    cutoff = last_stop(events)
+    if not cutoff:
+        return frozenset()
+    return frozenset(command.command_id for event in events
+                     if event.sequence < cutoff and isinstance(event.payload, StepCommitted)
+                     for command in event.payload.step.commands)
 
 
 async def _rest(context, arguments):

@@ -38,12 +38,10 @@ class DreamSettings:
         clock.changed.set()
 
     async def request(self, delivery_id):
-        main = self.host.active[MAIN_SESSION_ID]
-        await main.runtime.receive_domain_fact(
+        await self.host.fact(
             MAIN_SESSION_ID, "dream.request", {"request": "用户请求现在梦游，请调用 start_dream。"},
             source="user.dream", delivery_id=delivery_id, requests_decision=True,
         )
-        await main.scheduler.wake(MAIN_SESSION_ID)
 
     async def view(self):
         current = self.memory.read()
@@ -55,7 +53,7 @@ class DreamSettings:
         return {
             "content": current.content, "tokens": await asyncio.to_thread(token_count, current.content),
             "limit": LIMIT, "time": time, "enabled": bool(daily and daily.state == ACTIVE),
-            "running": any(is_dream(s) and not a.scheduler.idle for s, a in self.host.active.items()),
+            "running": any(is_dream(s) and a.busy for s, a in self.host.workers.live.items()),
         }
 
     async def source(self, ref):

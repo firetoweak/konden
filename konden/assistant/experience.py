@@ -3,7 +3,13 @@ import json
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from konden.assistant.clarification import QUESTION_SENT, question_text, questions_by_id
+from konden.assistant.context.memory import MEMORY_FACTS
+from konden.assistant.context.projection import visible_fact
+from konden.assistant.control import project_control
+from konden.assistant.delivery import USER_MESSAGE_SENT
 from konden.assistant.host.session_store import SessionStore
+from konden.assistant.proactive_records import RECORDS_FACT
 from konden.runtime import (
     CommandOutcomeReceived,
     DomainFactCommitted,
@@ -31,7 +37,7 @@ def is_dream(identity):
     return identity.startswith(DREAM)
 
 
-def _record(event):
+def _record(event, questions, controls):
     p = event.payload
     if isinstance(p, UserMessageReceived):
         return "用户", p.content
@@ -40,10 +46,16 @@ def _record(event):
         return "助手", json.dumps([p.step.decision.content, *calls], ensure_ascii=False)
     if isinstance(p, CommandOutcomeReceived):
         return "工具", json.dumps(thaw_value(p.outcome.value), ensure_ascii=False)
-    if isinstance(p, DomainFactCommitted) and p.fact_type not in {
-        "assistant.catalog", "agent.memory", "session.directory", "bot.proactive_records",
-    }:
-        return p.fact_type, json.dumps(thaw_value(p.data), ensure_ascii=False)
+    if isinstance(p, DomainFactCommitted):
+        if p.fact_type in MEMORY_FACTS or p.fact_type in ("assistant.catalog", RECORDS_FACT):
+            return None
+        if p.fact_type == QUESTION_SENT:
+            return "助手", question_text(event)
+        if p.fact_type == USER_MESSAGE_SENT:
+            return "助手", p.data["text"]
+        shown = visible_fact(p, questions, controls)
+        if shown is not None:
+            return p.fact_type, json.dumps(shown, ensure_ascii=False)
     return None
 
 
@@ -65,14 +77,16 @@ async def read_experience(sessions, memory, request):
                     and any(c.command_id == command_id for c in e.payload.step.commands))
         first = max((e.sequence for e in events if e.sequence <= last and isinstance(e.payload, UserMessageReceived)),
                     default=1)
-    first, last = request.start or first, request.end or last
+    first, last = max(first, request.start or first), min(last, request.end or last)
+    questions = questions_by_id(events)
+    controls = {state.request.id: state for state in project_control(events).states}
     records = []
     remaining = 6000
     more = None
     for event in events:
         if not first <= event.sequence <= last:
             continue
-        record = _record(event)
+        record = _record(event, questions, controls)
         if not record or request.query not in record[1]:
             continue
         kind, text = record

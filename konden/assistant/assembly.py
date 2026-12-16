@@ -180,7 +180,6 @@ async def build_assistant_assembly(
     thinking_sink=None,
     session_failed_sink: Callable[[str, str], Awaitable[None] | None] | None = None,
     scheduler_factory=SessionScheduler,
-    session_transport=None,
     compact_transport=None,
     automation_transport=None,
     event_transport=None,
@@ -194,13 +193,8 @@ async def build_assistant_assembly(
     home = KondenHome.default() if home is None else home
     proactive = ProactiveRecords(personal_directory)
     await asyncio.to_thread(proactive.initialize)
-    compact_transport = compact_transport or session_transport
-    event_transport = event_transport or session_transport
     attachment_gateway = AttachmentGateway(sessions_root)
     attachments = attachment_gateway.for_session(session_id)
-    external_transport = external_transport or session_transport
-    automation_transport = automation_transport or session_transport
-    command_transport = command_transport or session_transport
     commands = (WorkerCommandPort(command_transport, session_id)
                 if sys.platform in {"win32", "linux", "darwin"} and command_transport is not None else None)
     builtin_tools = await build_builtin_tools(
@@ -286,7 +280,7 @@ async def build_assistant_assembly(
         if isinstance(observed, Awaitable):
             await observed
 
-    question_model = TimedQuestion if session_transport is not None else Question
+    question_model = TimedQuestion if automation_transport is not None else Question
     records = proactive_tools.tools(proactive)
     groups = _builtin_toolsets(
         builtin_tools, records,
@@ -344,7 +338,7 @@ async def build_assistant_assembly(
         compact_transport,
     )
     bindings = {
-        ASK_USER: clarification_binding(journal, question_model, session_transport, sink),
+        ASK_USER: clarification_binding(journal, question_model, automation_transport, sink),
         **message_bindings(journal, sink),
         **({SEND_FILE: file_binding(journal, sink, attachments, workspace.task_root)} if session_tools else {}),
         **(session_tools.bindings() if session_tools else rest_binding()),
@@ -430,7 +424,7 @@ async def build_assistant_assembly(
         )
         compact.scheduler = scheduler
 
-        scheduler.propagate_failures = compact_context.is_reader
+        scheduler.propagate_failures = compact_context.is_reader and session_failed_sink is None
     sessions = AssistantSessions(
         runtime,
         surface,

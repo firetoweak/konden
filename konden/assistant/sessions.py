@@ -19,6 +19,7 @@ from konden.assistant.control import (
 )
 from konden.assistant.inputs import InputConflict
 from konden.assistant.management import ManagementSurface
+from konden.assistant.rest import stopped_commands
 from konden.assistant.runner import (
     SessionScheduler,
     resume_session,
@@ -130,6 +131,8 @@ class AssistantSessions:
             state = projection.get(request_id)
             if state is None:
                 raise ControlDecisionConflict(f"未知控制请求: {request_id}")
+            if state.phase == "stopped":
+                raise ControlDecisionConflict("原工作已被叫停，这项操作已失效。")
             if state.phase == "rejected":
                 if approved:
                     raise ControlDecisionConflict("控制请求已经被拒绝")
@@ -227,7 +230,8 @@ class AssistantSessions:
         artifact_refs: tuple[str, ...] = (),
     ) -> SessionView:
         if source == ANSWER_SOURCE:
-            if delivery_id not in questions_by_id(await self._runtime.snapshot(session_id)):
+            events = await self._runtime.snapshot(session_id)
+            if delivery_id not in questions_by_id(events) or delivery_id in stopped_commands(events):
                 raise InputConflict("当前会话没有这个澄清问题。")
             artifact_refs = ()
         await self.receive_user_message(

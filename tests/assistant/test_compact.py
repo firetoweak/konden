@@ -4,12 +4,12 @@ from unittest.mock import AsyncMock, Mock
 from konden.assistant.artifacts import FileArtifactGateway
 from konden.assistant.compact.core import (
     PURPOSE,
-    CompactBoundary,
     load_document,
     window_fact,
 )
 from konden.assistant.compact.store import CompactStore
 from konden.assistant.host.session_store import SessionStore
+from konden.assistant.host.supervisor import SessionWorkers
 from konden.assistant.main import open_main_session
 from konden.config import AssistantConfig
 from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage
@@ -67,16 +67,20 @@ def test_prepared_window_survives_shutdown_without_repeating_summary(tmp_path, m
         config = AssistantConfig("openai/gpt-6.1-sol", 100, llm)
         blocked = asyncio.Event()
 
-        async def interrupt(self, arguments):
-            blocked.set()
-            await asyncio.Future()
+        request = SessionWorkers.request
+
+        async def interrupt(self, identity, operation, **arguments):
+            if operation == "compact_publish":
+                blocked.set()
+                await asyncio.Future()
+            return await request(self, identity, operation, **arguments)
 
         llm.chat.side_effect = [
             action("rest"),
             LLMCallResult(LLMResponse(content="ready"), LLMUsage(input_tokens=110, output_tokens=5)),
         ]
         with monkeypatch.context() as patch:
-            patch.setattr(CompactBoundary, "publish", interrupt)
+            patch.setattr(SessionWorkers, "request", interrupt)
             async with open_main_session(home, config, None) as main:
                 await main.send("preserve this", delivery_id="a")
                 await blocked.wait()

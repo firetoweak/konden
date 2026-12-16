@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 
-from konden.web import create_app
+from konden.channels.web import create_app
 
 
 def test_writes_wake_the_reader_without_requesting_another_snapshot(tmp_path):
@@ -28,6 +28,9 @@ def test_writes_wake_the_reader_without_requesting_another_snapshot(tmp_path):
             for path, body in (
                 ("send", {"delivery_id": "d", "text": "继续"}),
                 ("bookmark", {"delivery_id": "b", "message": "m", "saved": True}),
+                ("answer", {"owner": "main", "question": "q", "text": "好"}),
+                ("control/decision", {"owner": "main", "request": "r", "approved": False}),
+                ("retry", {}),
                 ("external/decision", {"owner": "main", "request": "r", "option": "allow"}),
             ):
                 waiting.clear()

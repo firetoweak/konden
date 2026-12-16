@@ -6,15 +6,15 @@ import { formatMessageTime } from "./index";
 import type { Attachment } from "./Attachments";
 import "./rail.css";
 
-type Reply = {text: string; attachments?: Attachment[]};
+export type Reply = {text: string; attachments?: Attachment[]; question?: {owner: string; id: string; answer?: string}};
 
 export function excerpt(reply: Reply) {
   return reply.text || reply.attachments?.[0]?.name || "";
 }
 
-export type Message = {
-  id: string; parent: string | null; user: boolean; text: string; at: string;
-  updates: Reply[]; branch: boolean; attachments?: Attachment[];
+export type Message = Reply & {
+  id: string; parent: string | null; user: boolean; at: string;
+  updates: Reply[]; branch: boolean;
 };
 
 type Props = {

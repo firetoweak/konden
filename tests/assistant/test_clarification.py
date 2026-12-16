@@ -39,7 +39,7 @@ async def recover_registered_timer(root):
         start = datetime.fromisoformat(request["started_at"])
         schedule = clock.register(request["schedule_id"], session_id, request["delay_seconds"], request["purpose"], started_at=start)
         registrations.append((schedule.schedule_id, start, schedule.due_at))
-        return {"due_at": schedule.due_at.isoformat()}
+        return {"planned_at": schedule.due_at.isoformat()}
 
     async def interrupted(*request):
         await register(*request)

@@ -93,9 +93,9 @@ def test_reply_lost_after_commit_reuses_output_id_without_another_decision(tmp_p
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, AsyncMock())
         config.llm.chat.side_effect = [reply("已收到")]
         disconnected = Mock(side_effect=ConnectionError("lost acknowledgement"))
-        async with open_main_session(home, config, disconnected) as original:
-            await original.send("确认一下", delivery_id="request")
-            with pytest.raises(ConnectionError, match="lost acknowledgement"):
+        with pytest.raises(ConnectionError, match="lost acknowledgement"):
+            async with open_main_session(home, config, disconnected) as original:
+                await original.send("确认一下", delivery_id="request")
                 await original.wait_idle()
 
         recovered = Mock()
@@ -171,7 +171,7 @@ def test_new_input_preempts_but_replay_and_late_reply_cannot_change_the_decision
 
 
 def test_input_between_freeze_and_claim_rebuilds_before_calling_model(tmp_path, monkeypatch):
-    from konden.runtime.journal.sqlite import SqliteJournal
+    from konden.runtime import AgentRuntime, ModelDecision, SqliteJournal
 
     async def run():
         frozen = asyncio.Event()
@@ -184,16 +184,19 @@ def test_input_between_freeze_and_claim_rebuilds_before_calling_model(tmp_path, 
             return await acquire(self, *args, **kwargs)
 
         monkeypatch.setattr(SqliteJournal, "acquire_step", paused)
-        config = AssistantConfig("openai/gpt-6.1-sol", 200000, AsyncMock())
-        config.llm.chat.return_value = reply("都收到了")
-        async with open_main_session(KondenHome(tmp_path), config, Mock()) as main:
-            await main.send("原始要求", delivery_id="first")
-            await frozen.wait()
-            await main.send("补充要求", delivery_id="second")
-            resume.set()
-            await main.wait_idle()
-            config.llm.chat.assert_awaited_once()
-            messages = str(config.llm.chat.await_args.args[0])
-            assert "原始要求" in messages and "补充要求" in messages
+        model = AsyncMock()
+        model.decide.return_value = ModelDecision("都收到了")
+        runtime = AgentRuntime(SqliteJournal(tmp_path / "test.db"), model, {}, preempt_on_user_message=True)
+        await runtime.create_session("main")
+        await runtime.receive_user_message("main", "原始要求", delivery_id="first")
+        advancing = asyncio.create_task(runtime.advance("main"))
+        await frozen.wait()
+        await runtime.receive_user_message("main", "补充要求", delivery_id="second")
+        resume.set()
+        assert (await advancing).step is None
+        await runtime.advance("main")
+        model.decide.assert_awaited_once()
+        frame = model.decide.await_args.args[0]
+        assert [e.payload.content for e in frame.trigger_events] == ["原始要求", "补充要求"]
 
     asyncio.run(asyncio.wait_for(run(), timeout=10))

@@ -5,8 +5,11 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from konden.assistant.host.session_host import SessionHost
 from konden.assistant.host.session_store import SessionStore
+from konden.assistant.host.supervisor import Worker
 from konden.assistant.main import open_main_session
+from konden.assistant.proactive_records import latest_observation
 from konden.config import AssistantConfig
 from konden.llm.api import (
     LLMCallResult,
@@ -20,7 +23,6 @@ from konden.runtime import (
     CommandOutcomeReceived,
     CommandPhase,
     DomainFactCommitted,
-    SqliteJournal,
 )
 
 
@@ -30,11 +32,16 @@ def assignment(messages):
                  and m["content"].startswith('{"fact": "session.fork"')), None)
 
 
-def result(name, **arguments):
+def result(name, /, **arguments):
     return LLMCallResult(LLMResponse(calls=(
         ToolCall("act", name, json.dumps(arguments, ensure_ascii=False)),
         ToolCall("pause", "rest", "{}"),
     )), LLMUsage(input_tokens=100, output_tokens=20))
+
+
+def rest():
+    return LLMCallResult(LLMResponse(calls=(ToolCall("rest", "rest", "{}"),)),
+                         LLMUsage(input_tokens=100, output_tokens=20))
 
 
 def test_fork_copies_only_request_while_main_remains_available(tmp_path):
@@ -127,7 +134,7 @@ def test_three_levels_share_tools_but_fourth_is_rejected_and_sleeping_child_reop
                     return result("fork", task="核对")
                 return LLMCallResult(LLMResponse(calls=(
                     ToolCall("limit", "fork", '{"task":"越级委派"}'),
-                    ToolCall("report", "send", '{"target":"main","text":"已核对"}'),
+                    ToolCall("report", "send", json.dumps({"target": origin["parent"], "text": "已核对"})),
                     ToolCall("sleep", "rest", "{}"),
                 )), LLMUsage(input_tokens=100, output_tokens=20))
             return result("send", target=origin["parent"], text="已续上" if phase else "已核对")
@@ -144,6 +151,7 @@ def test_three_levels_share_tools_but_fourth_is_rejected_and_sleeping_child_reop
         assert len(directories) == 2
         assert all(path.is_dir() and not path.is_relative_to(home.root / "workspace") for path in directories)
         assert observed[0] == observed[1] == observed[2]
+        assert "已核对" in str(llm.chat.await_args.args[0])
         _, state = await store.projected(assignments[1]["address"])
         rejected = next(c for c in state.commands if c.command.effect.name == "fork")
         assert rejected.outcome.value["code"] == "FORK_DEPTH_LIMIT"
@@ -183,21 +191,21 @@ def test_recovery_reuses_created_child_and_accepted_message_after_lost_acknowled
         llm.chat.side_effect = chat
         accepted = asyncio.Event()
         pending = {"FORKED", "MESSAGE_ACCEPTED"}
-        record = SqliteJournal.record_attempt_fact
+        route = SessionHost.route
 
-        async def lose_ack(journal, draft):
-            if isinstance(draft.payload, CommandOutcomeReceived):
-                value = draft.payload.outcome.value
-                if value and value.get("code") in pending:
-                    pending.remove(value["code"])
-                    if not pending:
-                        accepted.set()
-                    await asyncio.Future()
-            return await record(journal, draft)
+        async def lose_ack(host, operation, owner, arguments):
+            value = await route(host, operation, owner, arguments)
+            if operation == "deliver" and value.get("code") in pending:
+                pending.remove(value["code"])
+                if not pending:
+                    accepted.set()
+                # The receiver committed, but the sending Worker never got its receipt.
+                await asyncio.Future()
+            return value
 
         sink = Mock()
         with monkeypatch.context() as patch:
-            patch.setattr(SqliteJournal, "record_attempt_fact", lose_ack)
+            patch.setattr(SessionHost, "route", lose_ack)
             async with open_main_session(home, config, sink) as main:
                 await main.send("开始", delivery_id="start")
                 await accepted.wait()
@@ -287,19 +295,15 @@ def test_parent_rest_stops_subtree_and_new_message_reopens_only_its_recipient(tm
         started, cancelled, reported = asyncio.Event(), asyncio.Event(), asyncio.Event()
         addresses, parent_calls, resumed = [], [], []
         partial, first_stopped = asyncio.Event(), asyncio.Event()
-        accept = SqliteJournal.accept_delivery
+        stop = SessionHost._stop
 
-        async def pause_at_grandchild(journal, draft, **kwargs):
-            if (isinstance(draft.payload, DomainFactCommitted)
-                    and draft.payload.fact_type == "runtime.turn_stopped"):
-                if draft.session_id == addresses[-1]:
-                    await first_stopped.wait()
-                    partial.set()
-                    await asyncio.Future()
-                receipt = await accept(journal, draft, **kwargs)
-                first_stopped.set()
-                return receipt
-            return await accept(journal, draft, **kwargs)
+        async def pause_at_grandchild(host, identity, *args):
+            if identity == addresses[-1]:
+                await first_stopped.wait()
+                partial.set()
+                await asyncio.Future()
+            await stop(host, identity, *args)
+            first_stopped.set()
 
         async def chat(messages, model, tools, **kwargs):
             origin = assignment(messages)
@@ -342,15 +346,20 @@ def test_parent_rest_stops_subtree_and_new_message_reopens_only_its_recipient(tm
             await started.wait()
             await main.wait_idle()
             assert len(parent_calls) == 1
+            # The middle Session has left. Its active child has a process of its own.
+            live = main._host.workers.live
+            while addresses[0] in live:
+                await asyncio.sleep(.02)
+            assert live["main"].process.pid != live[addresses[1]].process.pid
             if crash:
-                monkeypatch.setattr(SqliteJournal, "accept_delivery", pause_at_grandchild)
+                monkeypatch.setattr(SessionHost, "_stop", pause_at_grandchild)
             await main.send("停下", delivery_id="stop")
             if crash:
                 await partial.wait()
             else:
                 await main.wait_idle()
                 assert cancelled.is_set()
-        monkeypatch.setattr(SqliteJournal, "accept_delivery", accept)
+        monkeypatch.setattr(SessionHost, "_stop", stop)
         async with open_main_session(home, config, sink) as main:
             await main.wait_idle()
             assert "SUBTREE_STOPPED" in str(parent_calls[3])
@@ -407,6 +416,12 @@ def test_explicit_project_is_pinned_and_fork_never_creates_or_escapes_it(tmp_pat
                 while len(children) <= index:
                     await asyncio.sleep(.02)
         assert children == [project.resolve(), module.resolve()]
+        store = SessionStore(home.runtime_sessions_root)
+        agendas = []
+        for identity in await store.identities():
+            observed = latest_observation(await store.journal(identity).snapshot(identity))
+            agendas.append(Path(observed["agenda"]["path"]))
+        assert len(set(agendas)) == 3 and all(p.is_file() for p in agendas)
         async with open_main_session(home, config, Mock()):
             pass
         with pytest.raises(ValueError, match="已绑定"):
@@ -414,5 +429,101 @@ def test_explicit_project_is_pinned_and_fork_never_creates_or_escapes_it(tmp_pat
                 pytest.fail("rebound")
         assert sorted(p.name for p in project.iterdir()) == ["file", "module"]
         assert not list(module.iterdir())
+
+    asyncio.run(asyncio.wait_for(run(), 40))
+
+
+@pytest.mark.process
+def test_idle_in_transit_cannot_discard_a_new_delivery(tmp_path, monkeypatch):
+    async def run():
+        idle, release, reply = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        signal = Worker.signal
+        calls = []
+
+        async def hold_first_idle(worker, kind, *values):
+            if worker.identity != "main" and kind == "idle" and not idle.is_set():
+                idle.set()
+                await release.wait()
+            await signal(worker, kind, *values)
+
+        async def chat(messages, *args, **kwargs):
+            if origin := assignment(messages):
+                calls.append((origin["address"], str(messages)))
+                if len(calls) == 1:
+                    return rest()
+                return result("send", target="main", text="补充已收到")
+            if not calls:
+                return result("fork", task="记录")
+            if "补充已收到" in str(messages):
+                return result("send_message", recipient="user", text="都已记录")
+            return result("send", target=calls[0][0], text="补记第二条")
+
+        monkeypatch.setattr(Worker, "signal", hold_first_idle)
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, AsyncMock())
+        config.llm.chat.side_effect = chat
+        async with open_main_session(KondenHome(tmp_path), config, lambda *_: reply.set()) as main:
+            await main.send("记录第一条", delivery_id="a")
+            await idle.wait()
+            await main.send("还有一条", delivery_id="b")
+            await main.wait_idle()
+            release.set()
+            await reply.wait()
+            await main.wait_idle()
+        first, second = calls
+        assert first[0] == second[0]
+        assert "补记第二条" not in first[1] and "补记第二条" in second[1]
+
+    asyncio.run(asyncio.wait_for(run(), 35))
+
+
+@pytest.mark.process
+def test_child_process_loss_leaves_main_available_and_resumes_in_delivery_order(tmp_path):
+    async def run():
+        entered, reported, resumed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        attempts = []
+        llm = AsyncMock()
+
+        async def chat(messages, *args, **kwargs):
+            if origin := assignment(messages):
+                attempts.append(origin["address"])
+                if len(attempts) == 1:
+                    entered.set()
+                    await asyncio.Future()
+                # An uncommitted fork decision is still pending. Cross-session
+                # messages follow it in order, unlike a fresh human interruption.
+                if len(attempts) == 2:
+                    assert "请继续" not in str(messages)
+                    return rest()
+                assert "请继续" in str(messages)
+                return result("send", target="main", text="重新接上了")
+            if not attempts:
+                return result("fork", task="核对")
+            if "重新接上了" in str(messages):
+                return result("send_message", recipient="user", text="完成")
+            if "再试一次" in str(messages):
+                return result("send", target=attempts[0], text="请继续")
+            assert "session.failure" in str(messages)
+            return result("send_message", recipient="user", text="核对中断")
+
+        llm.chat.side_effect = chat
+        sink = Mock(side_effect=lambda *args: (reported if args[2] == "核对中断" else resumed).set())
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        async with open_main_session(KondenHome(tmp_path), config, sink) as main:
+            await main.send("开始", delivery_id="start")
+            await entered.wait()
+            live = main._host.workers.live
+            pid = live["main"].process.pid
+            live[attempts[0]].process.kill()
+            await reported.wait()
+            await main.wait_idle()
+            assert len(attempts) == 1 and attempts[0] not in live
+            await main.send("再试一次", delivery_id="resume")
+            await main.wait_idle()
+            await main._host.workers.wait_idle(attempts[0])
+            await resumed.wait()
+            await main.wait_idle()
+            assert live["main"].process.pid == pid
+        assert attempts == [attempts[0]] * 3
+        assert [c.args[2] for c in sink.call_args_list] == ["核对中断", "完成"]
 
     asyncio.run(asyncio.wait_for(run(), 40))

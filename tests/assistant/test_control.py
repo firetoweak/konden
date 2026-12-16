@@ -29,6 +29,7 @@ from konden.assistant.control import (
 )
 from konden.assistant.decision import JournalBackedLlmDecisionMaker
 from konden.assistant.delivery import PreviewEmitter
+from konden.assistant.experience import ExperienceQuery, read_experience
 from konden.assistant.loop_guard import LoopGuard
 from konden.assistant.sessions import AssistantSessions
 from konden.assistant.toolsets import ToolSurface
@@ -56,7 +57,7 @@ from tests.fixtures.output import output_bindings
 from tests.fixtures.projection import project_chat_messages
 from tests.session_scheduler import SettlingScheduler, settle_session
 
-SESSION_ID = "control-session"
+SESSION_ID = "main"
 PROPOSAL_NAME = "propose_test_control"
 
 
@@ -444,6 +445,17 @@ class ConversationalControlTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("payload", fact)
         self.assertEqual(fact["summary"], request.summary)
         self.assertIn("尚未执行", fact["status"])
+        # A later decision must neither reveal a frozen instruction nor rewrite what was known.
+        await _sessions(runtime, _control).resolve_control(SESSION_ID, request.id, approved=False)
+        history = await read_experience(
+            SimpleNamespace(journal=lambda _: journal, path=lambda _: Path(__file__)), None,
+            ExperienceQuery(session="main", query=request.summary),
+        )
+        records = history["data"]["records"]
+        shown = next(json.loads(r["text"]) for r in records if r["kind"] == CONTROL_PROPOSED)
+        self.assertEqual(shown, fact)
+        self.assertNotIn("payload", str(records))
+        self.assertNotIn(request.id, str(records))
 
     async def test_preparation_runs_after_command_commit_and_known_results_need_no_proposal(self):
         # A rejected preparation must still close its own tool call and continue the batch.
@@ -592,6 +604,23 @@ class ConversationalControlTest(unittest.IsolatedAsyncioTestCase):
             project_control(await journal.snapshot(SESSION_ID)).states[-1].phase,
             "succeeded",
         )
+
+    async def test_parent_stop_expires_pending_and_approved_but_unstarted_requests(self):
+        for approved in (False, True):
+            handler = ApprovalHandler()
+            journal, runtime, control, request = await _build_pending(handler=handler)
+            if approved:
+                await runtime.receive_domain_fact(
+                    SESSION_ID, CONTROL_APPROVED, {"request_id": request.id, "action": request.action},
+                    delivery_id=f"{request.id}:approved", source=CONTROL_SOURCE,
+                )
+            await runtime.stop_turn(SESSION_ID, {}, source="parent", delivery_id="stop")
+            sessions = _sessions(runtime, control)
+            await sessions.recover_control(SESSION_ID)
+            with self.assertRaises(ControlDecisionConflict):
+                await sessions.resolve_control(SESSION_ID, request.id, approved=True)
+            self.assertEqual(project_pending_approvals(await journal.snapshot(SESSION_ID)), ())
+            self.assertEqual(handler.payloads, [])
 
     async def test_conflicting_decision_is_rejected(self):
         _journal, runtime, control, request = await _build_pending()

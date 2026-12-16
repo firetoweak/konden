@@ -1,6 +1,6 @@
 """Session addresses, model tools and recovery of their idempotent deliveries."""
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from konden.assistant.rest import REST, SESSION_REST_SCHEMA
@@ -76,9 +76,9 @@ NOTE_SCHEMA = {"type": "function", "function": {
 class SessionTools:
     session_id: str
     deliver: Callable[[str, str, str, Mapping[str, object]], Awaitable[dict]]
-    prefix: list[dict]
-    toolsets: tuple[ToolsetActivation, ...]
-    domains: frozenset[str]
+    prefix: list[dict] = field(default_factory=list)
+    toolsets: tuple[ToolsetActivation, ...] = ()
+    domains: frozenset[str] = frozenset()
 
     @property
     def schemas(self):

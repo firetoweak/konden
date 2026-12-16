@@ -8,7 +8,10 @@ import signal
 import sys
 import threading
 
-from konden.assistant.host.process_env import install_host_environment
+from konden.assistant.host.process_env import (
+    host_process_environment,
+    install_host_environment,
+)
 
 _worker_tree_lock = threading.Lock()
 
@@ -17,6 +20,7 @@ def enter_worker_process_group() -> None:
     """Make POSIX Worker descendants addressable as one Host-owned group."""
     if os.name != "nt":
         os.setsid()
+        install_host_environment()
     if sys.platform == "linux":
         from konden.execution.process_posix import enable_subreaper
 
@@ -65,10 +69,9 @@ def start_worker(process, extra_handles=()) -> None:
 
     A Worker must be able to boot when the Host has no console. Its own
     stdin/stdout/stderr are attached to the platform null device so Channel
-    output stays on the Host. The child inherits the product
-    environment; its workspace command environment is passed separately.
+    output stays on the Host. Only the child gets the product tool paths.
+    Its workspace command environment is passed separately.
     """
-    install_host_environment()
     _disinherit_handles((process, *extra_handles))
     if os.name == "nt":
         with _windows_nul_stdio():
@@ -164,7 +167,7 @@ def _windows_nul_stdio():
                 thread_attrs,
                 True,
                 creation_flags,
-                env,
+                host_process_environment(env),
                 cwd,
                 info,
             )
