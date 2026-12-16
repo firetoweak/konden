@@ -14,7 +14,7 @@ from konden.assistant.artifacts import (
     is_valid_artifact_id,
 )
 from konden.assistant.attachments import AttachmentGateway, AttachmentStore
-from konden.assistant.attention import BOOKMARK, continuation_text
+from konden.assistant.attention import BOOKMARK, continuation_texts
 from konden.assistant.clarification import (
     ANSWER_SOURCE,
     DEADLINE_REACHED,
@@ -275,12 +275,17 @@ def _translate_visible_events(
         for earlier, later in pairwise(state.steps)
     }
     late: dict[str, list[_Projected]] = {}
+    quotes = None
     for event in ordered:
         if event.event_id not in visible:
             continue
         payload = event.payload
         if isinstance(payload, UserMessageReceived):
-            text = continuation_text(events, event) if event.causation_id else payload.content
+            text = payload.content
+            if event.causation_id:
+                if quotes is None:
+                    quotes = continuation_texts(events, visible)
+                text = quotes[event.event_id]
             if event.delivery is not None and event.delivery.source == ANSWER_SOURCE:
                 question_id = event.delivery.delivery_id
                 if not is_retired_question_id(question_id):
