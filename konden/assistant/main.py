@@ -2,7 +2,8 @@
 
 import asyncio
 from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from datetime import datetime
 import os
 from pathlib import Path
 from uuid import uuid4
@@ -47,6 +48,10 @@ from konden.assistant.workspaces import (
     bound_directory,
     delegation_directory,
 )
+from konden.automation.once import SOURCE as REMINDER_SOURCE
+from konden.automation.once import TIME_REACHED, OneShotClock, OneShotSchedules
+from konden.automation.recovery import recover_schedule_attempts
+from konden.automation.tool import CANCEL_SCHEDULE, SCHEDULE_ONCE
 from konden.config import AssistantConfig
 from konden.filesystem.workspace import FileWorkspace
 from konden.llm.api import (
@@ -152,6 +157,7 @@ class _SessionHost:
         self.external = ExternalExecution(self)
         self._external_locks = {}
         resources.push_async_callback(self.external.close)
+        self.clock = OneShotClock(OneShotSchedules(home.state_root / "automation.sqlite"))
         self.commands = CommandHost(self)
         resources.push_async_callback(self.commands.close)
         self.ready = False
@@ -186,6 +192,8 @@ class _SessionHost:
             for identity, assembly in self.active.items():
                 await self.commands.restore(identity, await assembly.runtime.snapshot(identity))
             self.ready = True
+        timer = asyncio.create_task(self.clock.run(self._remind))
+        self.resources.push_async_callback(self._close_clock, timer)
         for identity, scheduler in pending:
             await scheduler.wake(identity)
         return MainSession(self.active[MAIN_SESSION_ID], self.external, self.attachments.for_session(MAIN_SESSION_ID))
@@ -234,6 +242,7 @@ class _SessionHost:
         await recover_command_attempts(journal, identity, self.commands.route)
         await recover_control_attempts(journal, identity)
         await recover_rest_attempts(journal, identity)
+        await recover_schedule_attempts(journal, identity, self._schedule)
         sink = self.sink if identity == MAIN_SESSION_ID else self._forward
         await recover_clarification_attempts(journal, identity, None, sink)
         await recover_message_attempts(journal, identity, sink)
@@ -245,7 +254,7 @@ class _SessionHost:
         personal.mkdir(parents=True, exist_ok=True)
         assembly = await build_assistant_assembly(
             self.config, sink, journal, session_id=identity, home=self.home, session_tools=tools,
-            external_transport=self._operate_external,
+            external_transport=self._operate_external, reminder_transport=self._schedule,
             command_environment=self.command_environment, command_transport=self.commands.route,
             workspace=FileWorkspace(directory), personal_directory=personal,
             session_failed_sink=self._report_failure if identity != MAIN_SESSION_ID else None,
@@ -306,6 +315,39 @@ class _SessionHost:
             if await self._stopped(identity, arguments["command_id"]):
                 return {"ok": False, "code": "STOPPED", "error": "此前的委派已被叫停。"}
             return await self.external.operate(operation, identity, arguments)
+
+    async def _close_clock(self, timer):
+        timer.cancel()
+        with suppress(asyncio.CancelledError):
+            await timer
+
+    async def _schedule(self, operation, identity, arguments):
+        if operation == CANCEL_SCHEDULE:
+            return self.clock.cancel(arguments["command_id"], identity, arguments["schedule_id"])
+        if operation != SCHEDULE_ONCE:
+            raise ValueError(operation)
+        started = arguments.get("started_at")
+        schedule = self.clock.register(
+            arguments["schedule_id"], identity, arguments["delay_seconds"], arguments["purpose"],
+            started_at=datetime.fromisoformat(started) if started else None,
+        )
+        return {"schedule_id": schedule.schedule_id, "planned_at": schedule.due_at.astimezone().isoformat()}
+
+    async def _remind(self, schedule, fired_at):
+        identity = schedule.session_id
+        async with self._delivery_lock:
+            if await self._stopped(identity, schedule.schedule_id):
+                return
+            receiver = self.active[identity]
+            await receiver.runtime.receive_domain_fact(
+                identity, TIME_REACHED, {
+                    "schedule_id": schedule.schedule_id, "purpose": schedule.purpose,
+                    "planned_at": schedule.due_at.isoformat(), "fired_at": fired_at.isoformat(),
+                }, source=REMINDER_SOURCE, delivery_id=schedule.schedule_id,
+                causation_id=schedule.schedule_id, requests_decision=True,
+            )
+            if self.ready:
+                await receiver.scheduler.wake(identity)
 
     async def command_finished(self, identity, initiating_id, delivery_id, data):
         async with self._delivery_lock:

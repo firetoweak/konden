@@ -134,7 +134,7 @@ class AssistantAssembly:
 
 
 def _builtin_toolsets(
-    builtin_tools, records, *, connected_line: bool,
+    builtin_tools, records, *, connected_line: bool, reminders: bool,
 ) -> list[BoundToolset]:
     files = {schema["function"]["name"]: schema for schema in builtin_tools.schemas}
     groups = [
@@ -152,11 +152,12 @@ def _builtin_toolsets(
             ToolsetDescriptor("builtin:commands", "执行命令或 CLI，查看输出、列出或停止后台命令。"),
             [files[name] for name in ("execute_command", "list_commands", "read_command", "stop_command")],
         ))
-    if connected_line:
+    if reminders:
         groups.append(BoundToolset(
-            ToolsetDescriptor("builtin:reminders", "安排或取消一次性提醒。"),
+            ToolsetDescriptor("builtin:reminders", "给自己安排或取消一次性唤醒，到时重新判断。"),
             [SCHEDULE_ONCE_SCHEMA, CANCEL_SCHEDULE_SCHEMA],
         ))
+    if connected_line:
         groups.append(BoundToolset(
             ToolsetDescriptor("builtin:routines", "查看、安排、暂停或删除例行任务。"), ROUTINE_SCHEMAS,
         ))
@@ -178,6 +179,7 @@ async def build_assistant_assembly(
     session_failed_sink: Callable[[str, str], Awaitable[None] | None] | None = None,
     scheduler_factory=SessionScheduler,
     session_transport=None,
+    reminder_transport=None,
     command_transport=None,
     external_transport=None,
     session_tools: SessionTools | None = None,
@@ -192,6 +194,7 @@ async def build_assistant_assembly(
     attachment_gateway = AttachmentGateway(sessions_root)
     attachments = attachment_gateway.for_session(session_id)
     external_transport = external_transport or session_transport
+    reminder_transport = reminder_transport or session_transport
     command_transport = command_transport or session_transport
     commands = (WorkerCommandPort(command_transport, session_id)
                 if sys.platform in {"win32", "linux", "darwin"} and command_transport is not None else None)
@@ -282,7 +285,7 @@ async def build_assistant_assembly(
     records = proactive_tools.tools(proactive)
     groups = _builtin_toolsets(
         builtin_tools, records,
-        connected_line=connected_line,
+        connected_line=connected_line, reminders=reminder_transport is not None,
     )
     surface = ToolSurface(
         bound_toolsets=groups,
@@ -352,9 +355,9 @@ async def build_assistant_assembly(
         **(event_bindings(session_transport) if connected_line else {}),
         **(
             {
-                SCHEDULE_ONCE: schedule_once_binding(session_transport),
-                CANCEL_SCHEDULE: cancel_schedule_binding(session_transport),
-            } if session_transport is not None else {}
+                SCHEDULE_ONCE: schedule_once_binding(reminder_transport),
+                CANCEL_SCHEDULE: cancel_schedule_binding(reminder_transport),
+            } if reminder_transport is not None else {}
         ),
         **read_image_binding(journal, attachments),
         **load_toolset_binding(surface),
