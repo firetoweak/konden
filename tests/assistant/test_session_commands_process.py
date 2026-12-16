@@ -37,7 +37,9 @@ def test_late_command_returns_to_original_message_once_across_restart(tmp_path):
             action("rest"),
             action("send_message", recipient="user", text="new topic"),
             action("rest"),
+            action("rest"),
             action("send_file", path="release", text="old result"),
+            action("rest"),
             action("rest"),
         ]
         async with open_main_session(home, config, sink) as main:
@@ -46,6 +48,9 @@ def test_late_command_returns_to_original_message_once_across_restart(tmp_path):
             assert "COMMAND_BACKGROUND" in str(llm.chat.await_args.args[0])
             await main.send("change topic", delivery_id="new")
             await main.wait_idle()
+            anchor = next(iter((await main.conversation())["messages"]))
+            await main.send("before completion", delivery_id="early", reply_to=anchor)
+            await main.wait_idle()
             (tmp_path / "workspace" / "release").touch()
             while sink.call_count < 2:
                 await asyncio.sleep(.05)
@@ -53,14 +58,22 @@ def test_late_command_returns_to_original_message_once_across_restart(tmp_path):
             assert COMMAND_FINISHED in str(llm.chat.await_args.args[0])
         async with open_main_session(home, config, sink) as main:
             await main.wait_idle()
-            original, newer, reply = (await main.conversation())["messages"].values()
+            original, newer, reply, early = (await main.conversation())["messages"].values()
+            assert early["parent"] == anchor
             update, = original["updates"]
             assert update["text"] == "old result"
             assert update["attachments"][0]["name"] == "release"
             assert not reply["attachments"]
             assert newer["text"] == "change topic"
             assert reply["text"] == "new topic"
-            assert llm.chat.await_count == 7
+            assert llm.chat.await_count == 8
+            # Replaying the first quote must not backdate the later file delivery.
+            await main.send("after completion", delivery_id="late", reply_to=anchor)
+            await main.wait_idle()
+            before, after = [m["content"] for m in llm.chat.await_args.args[0]
+                             if m["role"] == "user" and "【历史引用】" in m["content"]]
+            assert "before completion" in before and "old result" not in before
+            assert "after completion" in after and "old result release" in after
 
     asyncio.run(asyncio.wait_for(run(), 40))
 

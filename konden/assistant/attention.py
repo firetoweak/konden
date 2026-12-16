@@ -45,6 +45,18 @@ def originating_command(events, command_id):
 
 
 def conversation(events):
+    view, _ = _project(events, ())
+    return view
+
+
+def continuation_texts(events, visible):
+    """Read through hidden history too, but only quote visible continuations."""
+    _, quotes = _project(events, visible)
+    return quotes
+
+
+def _project(events, visible):
+    quotes = {}
     messages = {}
     marks = {}
     owners = {}
@@ -69,6 +81,9 @@ def conversation(events):
             continue
         attachments = []
         if isinstance(payload, UserMessageReceived):
+            if event.causation_id and key in visible:
+                # Freeze the text now. A later reply can still update the same message.
+                quotes[key] = _continuation_text(messages, event)
             parent = event.causation_id or head
             branch = parent != head
             if branch and head:
@@ -124,16 +139,14 @@ def conversation(events):
             "id": key, "parent": parent, "text": text, "user": user, "branch": branch,
             "at": event.occurred_at.isoformat(), "updates": [], "attachments": attachments,
         }
-    return {"messages": messages, "head": head, "marks": list(reversed(marks)), "note": note}
+    return {"messages": messages, "head": head, "marks": list(reversed(marks)), "note": note}, quotes
 
 
 def _excerpt(entry):
     return " ".join(filter(None, [entry["text"], *(a["name"] for a in entry["attachments"])]))
 
 
-def continuation_text(events, message):
-    """Quote only the selected historical context, never later additions."""
-    history = conversation(tuple(e for e in events if e.sequence < message.sequence))["messages"]
+def _continuation_text(history, message):
     cursor = message.causation_id
     lines = []
     while cursor and len(lines) < 3:
