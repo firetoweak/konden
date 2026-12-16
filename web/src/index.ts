@@ -6,5 +6,4 @@ export * from "./features/conversation/composerContent";
 export * from "./features/conversation/composerDraft";
 export * from "./features/conversation/formatSchedule";
 export * from "./features/conversation/messageTime";
-export * from "./features/conversation/useFollowOutput";
 export * from "./features/conversation/useMessageReading";

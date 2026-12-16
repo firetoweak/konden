@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Virtuoso, type StateSnapshot, type VirtuosoHandle } from "react-virtuoso";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Nodes } from "mdast";
 import type { ReactNode } from "react";
 import { Material, restoreFiles, saveFiles, upload, type Attachment } from "./Attachments";
 import { IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX } from "@tabler/icons-react";
-import { createClientId, formatMessageTime, restoreComposerText, saveComposerText, useFollowOutput } from "./index";
+import { createClientId, formatMessageTime, restoreComposerText, saveComposerText } from "./index";
 import { ConversationRail, excerpt, useUnreadUpdates, type Message } from "./ConversationRail";
 import "./main.css";
 import { MemoryPanel } from "./MemoryPanel";
@@ -26,7 +27,9 @@ type Snapshot = {
   marks: string[]; busy: boolean; revision: number; failure?: string;
 };
 
-async function request(path: string, body?: object): Promise<Snapshot> {
+type Status = Pick<Snapshot, "space" | "revision" | "busy" | "failure" | "approvals">;
+
+async function request<T = Snapshot>(path: string, body?: object): Promise<T> {
   const response = await fetch("/api/" + path, {
     method: body ? "POST" : "GET",
     headers: { "X-Konden": "1", "Content-Type": "application/json" },
@@ -67,26 +70,37 @@ function renderText(node: Nodes, key = 0): ReactNode {
   }
 }
 
+function ThreadFooter({context}: {context?: ReactNode}) {
+  return <div className="thread thread-end">{context}</div>;
+}
+
 export function App() {
   const [data, setData] = useState<Snapshot>();
   const [offline, setOffline] = useState(false);
-  function update(next: Snapshot) {
-    setData(old => old && old.space === next.space && (old.revision > next.revision ||
-      (old.revision === next.revision && old.busy === next.busy && old.failure === next.failure &&
-       JSON.stringify(old.approvals) === JSON.stringify(next.approvals))) ? old : next);
+  function update(next: Snapshot | Status) {
+    setData(old => {
+      if (!old || old.space !== next.space) return "messages" in next ? next : old;
+      if (old.revision > next.revision) return old;
+      if (old.revision === next.revision) {
+        if (old.busy === next.busy && old.failure === next.failure &&
+            JSON.stringify(old.approvals) === JSON.stringify(next.approvals)) return old;
+        return {...old, busy: next.busy, failure: next.failure, approvals: next.approvals};
+      }
+      return "messages" in next ? next : old;
+    });
   }
   useEffect(() => {
     let closed = false;
     let timer: number;
-    let revision: number | undefined;
+    let cursor = "";
     async function refresh() {
       let delay = 50;
       try {
-        const next = await request(revision === undefined ? "conversation" : "conversation?after=" + revision);
+        const next = await request<Snapshot | Status>("conversation" + cursor);
         if (closed) return;
         update(next);
         setOffline(false);
-        revision = next.revision;
+        cursor = "?" + new URLSearchParams({space: next.space, after: String(next.revision)});
       } catch {
         delay = 2000;
         if (!closed) setOffline(true);
@@ -161,11 +175,20 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
   const input = useRef<HTMLTextAreaElement>(null);
   const popup = useRef<HTMLDialogElement>(null);
   const retry = useRef<{text: string; artifact_refs?: string[]; reply_to: string | null; delivery_id: string} | null>(null);
-  const {contentRef, viewportRef, following, scrollToBottom} = useFollowOutput(draft, true, true);
-  const path: Message[] = [];
-  for (let id = peek ?? head; id; id = messages[id].parent) path.push(messages[id]);
-  path.reverse();
-  const unread = useUnreadUpdates(space, viewportRef, path);
+  const list = useRef<VirtuosoHandle>(null);
+  const viewport = useRef<HTMLElement | null>(null);
+  const setViewportElement = useCallback((el: HTMLElement | Window | null) => {
+    viewport.current = el instanceof HTMLElement ? el : null;
+  }, []);
+  const savedPosition = useRef<StateSnapshot | undefined>(undefined);
+  const [following, setFollowing] = useState(true);
+  const scrollToBottom = () => list.current?.scrollToIndex({index: "LAST", align: "end"});
+  const path = useMemo(() => {
+    const items: Message[] = [];
+    for (let id = peek ?? head; id; id = messages[id].parent) items.push(messages[id]);
+    return items.reverse();
+  }, [peek, head, messages]);
+  const unread = useUnreadUpdates(space, viewport, path);
   useLayoutEffect(() => {
     const field = input.current!;
     field.style.height = "auto";
@@ -175,6 +198,10 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
     if (sending || uploading) return;
     setNoteOpen(false);
     const next = id === head ? null : id;
+    if (!peek && next) {
+      savedPosition.current = undefined;
+      if (!following) list.current?.getState(state => { savedPosition.current = state; });
+    }
     if (next) localStorage.setItem(locationKey, next);
     else localStorage.removeItem(locationKey);
     setPeek(next);
@@ -219,6 +246,7 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
       saveComposerText(draft, "");
       saveFiles(draft, []);
       update(next);
+      savedPosition.current = undefined;
       navigate(null);
       requestAnimationFrame(() => { scrollToBottom(); input.current?.focus({preventScroll: true}); });
     } catch (e) {
@@ -230,7 +258,9 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
     setPanel(mode);
     popup.current?.showModal();
   }
-  const entries = panel === "marks" ? marks : Object.keys(messages).reverse();
+  const entries = useMemo(() => panel === "marks" ? marks : panel ? Object.keys(messages).reverse() : [],
+    [panel, marks, messages]);
+  const restored = peek ? undefined : savedPosition.current;
   return <div className="shell">
     <header><div className="brand"><Logo/>konden</div>
       <MemoryPanel/>
@@ -244,40 +274,45 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
         <button onClick={() => setNoteOpen(false)}>收起 ↑</button></div>
       <div className="note-body">{note.text}</div>
     </section>}
-    <div className="viewport" ref={viewportRef}>
-      <div className="thread" ref={contentRef}>
+    <Virtuoso key={draft} className="viewport" ref={list} data={path}
+      scrollerRef={setViewportElement}
+      initialItemCount={Math.min(path.length, 10)}
+      {...(restored ? {restoreStateFrom: restored} : {initialTopMostItemIndex: {index: "LAST" as const, align: "end" as const}})}
+      atBottomThreshold={24} atBottomStateChange={setFollowing} followOutput
+      computeItemKey={(_, m) => m.id}
+      components={{Footer: ThreadFooter}}
+      context={<>
         {!head && <div className="empty"><Logo/><h1>今天想聊些什么？</h1></div>}
-        {path.map((m,i) => {
-          const time = formatMessageTime(m.at);
-          return <div key={m.id} id={"msg-" + m.id} data-turn={m.user || !i ? "" : undefined}>
-            {(!i || new Date(path[i-1].at).toDateString() !== new Date(m.at).toDateString()) &&
-              <div className="date">{new Date(m.at).toLocaleDateString("zh-CN",{month:"long",day:"numeric",weekday:"short"})}</div>}
-            {m.branch && <div className="branch"><IconGitBranch/>从这里接着聊</div>}
-            <article className={m.user ? "user" : "agent"}>
-              {!m.user && <Logo/>}
-              <div className="body">
-                {!!m.attachments?.length && <div className="materials">
-                  {m.attachments.map((file, i) => <Material key={file.id+i} file={file}/>)}
-                </div>}
-                {m.text && (!m.user || !m.attachments?.length || m.text !== "［附件］") &&
-                  <div className="message">{m.user ? m.text : renderText(fromMarkdown(m.text))}</div>}
-                {m.updates.map((t,j) => <div className="update" key={j}><strong
-                  data-unread={j === m.updates.length - 1 && unread(m) ? m.id : undefined}
-                  data-count={j+1}>konden · 后续回复</strong>
-                  {t.attachments?.map(file => <Material key={file.id} file={file}/>)}
-                  {t.text && renderText(fromMarkdown(t.text))}</div>)}
-                <div className="meta">{bookmark(m.id)}<time title={time.full}>{time.short}</time></div>
-              </div>
-            </article>
-          </div>;
-        })}
         {peek && <aside><IconBookmark/><div><strong>回到「{title(peek)}」</strong>
           <small>在这里发言后，原来的位置会保存在书签里。</small></div>
           <button onClick={() => navigate(null)}>返回原处</button></aside>}
         {!peek && data.busy && <div className="thinking" role="status"><Logo/>正在思考…</div>}
-      </div>
-    </div>
-    <ConversationRail key={draft} path={path} marks={marks} viewport={viewportRef}
+      </>}
+      itemContent={(i, m) => {
+        const time = formatMessageTime(m.at);
+        return <div className="thread" id={"msg-" + m.id} data-index-in-path={i}>
+          {(!i || new Date(path[i-1].at).toDateString() !== new Date(m.at).toDateString()) &&
+            <div className="date">{new Date(m.at).toLocaleDateString("zh-CN",{month:"long",day:"numeric",weekday:"short"})}</div>}
+          {m.branch && <div className="branch"><IconGitBranch/>从这里接着聊</div>}
+          <article className={m.user ? "user" : "agent"}>
+            {!m.user && <Logo/>}
+            <div className="body">
+              {!!m.attachments?.length && <div className="materials">
+                {m.attachments.map((file, i) => <Material key={file.id+i} file={file}/>)}
+              </div>}
+              {m.text && (!m.user || !m.attachments?.length || m.text !== "［附件］") &&
+                <div className="message">{m.user ? m.text : renderText(fromMarkdown(m.text))}</div>}
+              {m.updates.map((t,j) => <div className="update" key={j}><strong
+                data-unread={j === m.updates.length - 1 && unread(m) ? m.id : undefined}
+                data-count={j+1}>konden · 后续回复</strong>
+                {t.attachments?.map(file => <Material key={file.id} file={file}/>)}
+                {t.text && renderText(fromMarkdown(t.text))}</div>)}
+              <div className="meta">{bookmark(m.id)}<time title={time.full}>{time.short}</time></div>
+            </div>
+          </article>
+        </div>;
+      }}/>
+    <ConversationRail key={"rail:" + draft} path={path} marks={marks} viewport={viewport} list={list}
       unread={unread} navigate={navigate}/>
     <footer>
       {!following && <button className="bottom" onClick={scrollToBottom}><IconArrowDown/>回到底部</button>}
@@ -320,19 +355,22 @@ function Conversation({data, update, offline}: {data: Snapshot; update: (s: Snap
         <button className="send" aria-label="发送" disabled={(!text.trim() && !files.length) || uploading || sending || !!data.failure}><IconArrowUp/></button>
       </form>
     </footer>
-    <dialog ref={popup} aria-label={panel === "marks" ? "书签" : "历史"} onClick={e => {
+    <dialog onClose={() => setPanel(null)} ref={popup} aria-label={panel === "marks" ? "书签" : "历史"} onClick={e => {
       if (e.target === e.currentTarget) popup.current?.close();
     }}>
       <div className="panel"><div className="panelTitle"><h2>{panel === "marks" ? "书签" : "历史"}</h2>
         <button aria-label="关闭" onClick={() => popup.current?.close()}><IconX/></button></div>
         <small>选择一个位置，回到当时的对话</small>
         {!entries.length && <p>{panel === "marks" ? "点击消息旁的书签，保存想回看的位置。" : "还没有消息。"}</p>}
-        {entries.map(id => <div key={id} className="entry">
+        {panel && <Virtuoso key={panel} data={entries} className="entries"
+          style={{height: `min(54dvh, ${entries.length * 86}px)`}}
+          initialItemCount={Math.min(entries.length, 8)} computeItemKey={(_, id) => id}
+          itemContent={(_, id) => <div className="entry">
           <button className={unread(messages[id]) ? "jump has-update" : "jump"} onClick={() => navigate(id)}>
             <strong>{panel === "marks" ? title(id) : messages[id].user ? "你" : "konden"}</strong>
             <small>{excerpt(messages[id].updates.at(-1) ?? messages[id])}</small>
           </button>{bookmark(id)}
-        </div>)}
+        </div>}/>}
       </div>
     </dialog>
   </div>;

@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import type { RefObject } from "react";
 import { IconBookmarkFilled } from "@tabler/icons-react";
 import { formatMessageTime } from "./index";
@@ -19,7 +20,8 @@ export type Message = {
 type Props = {
   path: Message[];
   marks: string[];
-  viewport: RefObject<HTMLDivElement | null>;
+  viewport: RefObject<HTMLElement | null>;
+  list: RefObject<VirtuosoHandle | null>;
   unread: (m: Message) => boolean;
   navigate: (id: string) => void;
 };
@@ -31,9 +33,8 @@ export function useUnreadUpdates(space: string, viewport: Props["viewport"], pat
     return m.updates.length > 0 && Number(localStorage.getItem(key(m.id))) < m.updates.length;
   }
   useEffect(() => {
-    const root = viewport.current!;
-    const targets = root.querySelectorAll<HTMLElement>("[data-unread]");
-    if (!targets.length) return;
+    const root = viewport.current;
+    if (!root || !path.some(unread)) return;
     // A long reply may exceed the whole viewport. Observe its heading.
     const observer = new IntersectionObserver(entries => {
       for (const entry of entries) {
@@ -46,11 +47,14 @@ export function useUnreadUpdates(space: string, viewport: Props["viewport"], pat
     }, {root, threshold: 0.9});
     function observe() {
       observer.disconnect();
-      if (!document.hidden) targets.forEach(el => observer.observe(el));
+      if (!document.hidden) root?.querySelectorAll("[data-unread]").forEach(el => observer.observe(el));
     }
     observe();
+    const changes = new MutationObserver(observe);
+    changes.observe(root, {childList:true, subtree:true});
     document.addEventListener("visibilitychange", observe);
     return () => {
+      changes.disconnect();
       observer.disconnect();
       document.removeEventListener("visibilitychange", observe);
     };
@@ -58,17 +62,22 @@ export function useUnreadUpdates(space: string, viewport: Props["viewport"], pat
   return unread;
 }
 
-export function ConversationRail({path, marks, viewport, unread, navigate}: Props) {
-  const nav = useRef<HTMLElement>(null);
+export function ConversationRail({path, marks, viewport, list, unread, navigate}: Props) {
+  const nav = useRef<VirtuosoHandle>(null);
   const timer = useRef<number | undefined>(undefined);
-  const [active, setActive] = useState(0);
   const [preview, setPreview] = useState<{id: string; y: number}>();
-  const turns: Message[][] = [];
-  for (const m of path) {
-    if (!turns.length || m.user) turns.push([]);
-    turns.at(-1)!.push(m);
-  }
-  const saved = new Set(marks);
+  const {turns, turnAt} = useMemo(() => {
+    const turns: Message[][] = [];
+    const turnAt = path.map(m => {
+      if (!turns.length || m.user) turns.push([]);
+      turns.at(-1)!.push(m);
+      return turns.length - 1;
+    });
+    return {turns, turnAt};
+  }, [path]);
+  const [railHeight, setRailHeight] = useState(0);
+  const [active, setActive] = useState(turns.length - 1);
+  const saved = useMemo(() => new Set(marks), [marks]);
   const selected = turns.find(t => t[0].id === preview?.id);
   const latest = selected?.slice().reverse();
   const mark = latest?.find(m => saved.has(m.id));
@@ -77,37 +86,32 @@ export function ConversationRail({path, marks, viewport, unread, navigate}: Prop
   const hide = () => { window.clearTimeout(timer.current); setPreview(undefined); };
   const leave = () => { window.clearTimeout(timer.current); timer.current = window.setTimeout(hide, 150); };
 
-  useLayoutEffect(() => {
-    const root = viewport.current!;
-    const starts = root.querySelectorAll<HTMLElement>("[data-turn]");
-    function track() {
+  useEffect(() => {
+    const root = viewport.current;
+    if (!root) return;
+    const track = () => {
       const edge = root.getBoundingClientRect().top + root.clientHeight * 0.38;
-      let index = starts.length - 1;
+      let index = turns.length - 1;
       if (root.scrollHeight - root.clientHeight - root.scrollTop > 8) {
-        let low = 0;
-        while (low < index) {
-          const mid = Math.ceil((low + index) / 2);
-          if (starts[mid].getBoundingClientRect().top > edge) index = mid - 1;
-          else low = mid;
+        for (const row of root.querySelectorAll<HTMLElement>("[data-index-in-path]")) {
+          index = turnAt[Number(row.dataset.indexInPath)];
+          if (row.getBoundingClientRect().bottom > edge) break;
         }
       }
       setActive(index);
     }
     track();
     root.addEventListener("scroll", track);
+    const changes = new MutationObserver(track);
+    changes.observe(root, {childList:true, subtree:true});
     const observer = new ResizeObserver(track);
     observer.observe(root);
-    observer.observe(root.firstElementChild!);
-    return () => { observer.disconnect(); root.removeEventListener("scroll", track); };
-  }, [viewport, path.length, path.at(-1)?.id]);
+    return () => { changes.disconnect(); observer.disconnect(); root.removeEventListener("scroll", track); };
+  }, [viewport, turns, turnAt]);
 
   useLayoutEffect(() => {
-    const list = nav.current!;
-    const btn = list.children[active] as HTMLElement | undefined;
-    if (!btn) return;
-    if (btn.offsetTop < list.scrollTop || btn.offsetTop + btn.offsetHeight > list.scrollTop + list.clientHeight)
-      list.scrollTop = btn.offsetTop - list.clientHeight / 2;
-  }, [active, turns.length]);
+    if (active >= 0 && active < turns.length) nav.current?.scrollIntoView({index: active, align:"center"});
+  }, [active, turns.length, railHeight]);
 
   useEffect(() => {
     function dismiss(e: Event) {
@@ -125,9 +129,12 @@ export function ConversationRail({path, marks, viewport, unread, navigate}: Prop
   function locate(turn: Message[]) {
     hide();
     const target = turn.find(unread) ?? turn.slice().reverse().find(m => saved.has(m.id)) ?? turn[0];
-    const row = document.getElementById("msg-" + target.id)!;
-    const el = row.querySelector("[data-unread]") ?? row;
-    el.scrollIntoView({block:"center"});
+    function center() {
+      const row = document.getElementById("msg-" + target.id);
+      (row?.querySelector("[data-unread]") ?? row)?.scrollIntoView({block:"center"});
+    }
+    if (document.getElementById("msg-" + target.id)) center();
+    else list.current?.scrollIntoView({index:path.indexOf(target), align:"center", done:center});
   }
   function show(id: string, el: HTMLElement) {
     window.clearTimeout(timer.current);
@@ -135,8 +142,9 @@ export function ConversationRail({path, marks, viewport, unread, navigate}: Prop
   }
   return <div className="rail" onMouseLeave={leave} onMouseEnter={() => window.clearTimeout(timer.current)}
     onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) hide(); }}>
-    <nav aria-label="对话刻度" ref={nav} onScroll={hide}>
-      {turns.map((turn,i) => {
+    <nav aria-label="对话刻度" onScrollCapture={hide} style={{height: `calc(var(--tick-height) * ${turns.length})`}}>
+      <Virtuoso ref={nav} data={turns} totalListHeightChanged={setRailHeight} initialItemCount={Math.min(32,turns.length)}
+        computeItemKey={(_, turn) => turn[0].id} itemContent={(i, turn) => {
         const first = turn[0], pinned = turn.some(m => saved.has(m.id)), fresh = turn.some(unread);
         return <button type="button" key={first.id}
           className={"tick" + (pinned ? " marked" : "") + (fresh ? " dot" : "")}
@@ -147,10 +155,10 @@ export function ConversationRail({path, marks, viewport, unread, navigate}: Prop
           onKeyDown={e => {
             if (e.key === "ArrowRight") {
               e.preventDefault();
-              nav.current?.parentElement?.querySelector<HTMLButtonElement>(".rail-card button")?.focus();
+              e.currentTarget.closest(".rail")?.querySelector<HTMLButtonElement>(".rail-card button")?.focus();
             }
           }}><i/></button>;
-      })}
+      }}/>
     </nav>
     {selected && anchor && preview && <div className="rail-card" style={{top:`clamp(min(145px, 50dvh), ${preview.y}px, max(50dvh, 100dvh - 145px))`}}>
       <div className="rail-info">{mark && <><IconBookmarkFilled size={13}/>书签 · </>}

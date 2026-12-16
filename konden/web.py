@@ -83,13 +83,13 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, works
         return response
 
     @app.get("/api/conversation")
-    async def read(after: int | None = None):
+    async def read(after: int | None = None, space: str | None = None):
         signal = changed
-        snapshot = await app.state.main.conversation()
-        if after == snapshot["revision"]:
+        snapshot = await app.state.main.conversation(space=space, after=after)
+        if "messages" not in snapshot:
             with suppress(TimeoutError):
                 await asyncio.wait_for(signal.wait(), timeout=0.45 if snapshot["busy"] else 2)
-            snapshot = await app.state.main.conversation()
+            snapshot = await app.state.main.conversation(space=space, after=after)
         return snapshot
 
     @app.get("/api/memory")
