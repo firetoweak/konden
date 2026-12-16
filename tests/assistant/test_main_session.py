@@ -121,3 +121,65 @@ def test_shutdown_during_decision_resumes_committed_input_without_resending(tmp_
         assert sink.call_args.args[2] == "继续处理"
 
     asyncio.run(asyncio.wait_for(run(), timeout=30))
+
+
+def test_new_input_preempts_but_replay_and_late_reply_cannot_change_the_decision(tmp_path):
+    async def run():
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+        sink = Mock()
+
+        async def chat(messages, *args, **kwargs):
+            if not started.is_set():
+                started.set()
+                try:
+                    await asyncio.Future()
+                except asyncio.CancelledError:
+                    cancelled.set()
+                    return reply("失效的回答")
+            assert "先查账" in str(messages) and "先回答新问题" in str(messages)
+            return reply("收到新问题")
+
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, AsyncMock())
+        config.llm.chat.side_effect = chat
+        async with open_main_session(KondenHome(tmp_path), config, sink) as main:
+            await main.send("先查账", delivery_id="audit")
+            await started.wait()
+            await main.send("先查账", delivery_id="audit")
+            assert not cancelled.is_set()
+            await main.send("先回答新问题", delivery_id="new")
+            await main.wait_idle()
+            assert cancelled.is_set()
+            assert config.llm.chat.await_count == 2
+            assert [call.args[2] for call in sink.call_args_list] == ["收到新问题"]
+
+    asyncio.run(asyncio.wait_for(run(), timeout=10))
+
+
+def test_input_between_freeze_and_claim_rebuilds_before_calling_model(tmp_path, monkeypatch):
+    from konden.runtime.journal.sqlite import SqliteJournal
+
+    async def run():
+        frozen = asyncio.Event()
+        resume = asyncio.Event()
+        acquire = SqliteJournal.acquire_step
+
+        async def paused(self, *args, **kwargs):
+            frozen.set()
+            await resume.wait()
+            return await acquire(self, *args, **kwargs)
+
+        monkeypatch.setattr(SqliteJournal, "acquire_step", paused)
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, AsyncMock())
+        config.llm.chat.return_value = reply("都收到了")
+        async with open_main_session(KondenHome(tmp_path), config, Mock()) as main:
+            await main.send("原始要求", delivery_id="first")
+            await frozen.wait()
+            await main.send("补充要求", delivery_id="second")
+            resume.set()
+            await main.wait_idle()
+            config.llm.chat.assert_awaited_once()
+            messages = str(config.llm.chat.await_args.args[0])
+            assert "原始要求" in messages and "补充要求" in messages
+
+    asyncio.run(asyncio.wait_for(run(), timeout=10))

@@ -36,6 +36,7 @@ class AdvanceResult:
 
 @dataclass(slots=True)
 class _ActiveDecision:
+    position: int
     trigger_event_ids: tuple[str, ...]
     cancel_requested: asyncio.Event = field(default_factory=asyncio.Event)
     finished: asyncio.Event = field(default_factory=asyncio.Event)
@@ -68,6 +69,7 @@ class AgentRuntime:
         tool_bindings: Mapping[str, ToolBinding],
         id_factory: IdFactory = random_id,
         *,
+        preempt_on_user_message: bool = False,
         worker_id: str | None = None,
         step_lease_seconds: float = 30.0,
         attempt_lease_seconds: float = 30.0,
@@ -77,6 +79,7 @@ class AgentRuntime:
         self._journal = journal
         self._id_factory = id_factory
         self._worker_id = id_factory("worker") if worker_id is None else worker_id
+        self._preempt_on_user_message = preempt_on_user_message
         self._step_lease_seconds = step_lease_seconds
         self.projector = StateProjector()
         self.step_runner = StepRunner(
@@ -130,6 +133,7 @@ class AgentRuntime:
         causation_id: str | None = None,
         artifact_refs: tuple[str, ...] = (),
     ) -> Event:
+        preempt = self._preempt_on_user_message and isinstance(payload, UserMessageReceived)
         result = await self._journal.accept_delivery(
             EventDraft(
                 event_id=self._id_factory("event"),
@@ -139,8 +143,13 @@ class AgentRuntime:
                 causation_id=causation_id,
                 artifact_refs=artifact_refs,
                 delivery=delivery,
-            )
+            ),
+            preempt=preempt,
         )
+        if preempt and result.inserted:
+            active = self._active_decisions.get(session_id)
+            if active and active.position < result.event.sequence:
+                active.cancel_requested.set()
         return result.event
 
     async def receive_domain_fact(
@@ -316,7 +325,7 @@ class AgentRuntime:
             )
             if lease is None:
                 return AdvanceResult(None, RuntimeStatus.RUNNABLE)
-            active = _ActiveDecision(frame.trigger_event_ids)
+            active = _ActiveDecision(position, frame.trigger_event_ids)
             if session_id in self._active_decisions:
                 raise RuntimeError(f"decision already active: {session_id}")
             self._active_decisions[session_id] = active
@@ -324,8 +333,18 @@ class AgentRuntime:
                 self._step_heartbeat(lease),
                 name=f"agent-step-heartbeat:{lease.token}",
             )
+
+            async def decide() -> Event | None:
+                # 输入可能在最初的快照与登记 active 之间到达，此时还没有可撤销的租约。
+                if self._preempt_on_user_message:
+                    current = await self._journal.snapshot(session_id)
+                    if any(isinstance(e.payload, UserMessageReceived) for e in current[len(events):]):
+                        await self._journal.release_step(lease)
+                        return None
+                return await self.step_runner.commit(frame, lease)
+
             operation = asyncio.create_task(
-                self.step_runner.commit(frame, lease),
+                decide(),
                 name=f"agent-step:{lease.token}",
             )
             cancellation = asyncio.create_task(
@@ -345,6 +364,7 @@ class AgentRuntime:
                     try:
                         step_event = await operation
                     except asyncio.CancelledError:
+                        await self._journal.release_step(lease)
                         return AdvanceResult(
                             None,
                             (await self.state(session_id)).status,
@@ -372,6 +392,8 @@ class AgentRuntime:
                 await _stop_heartbeat(heartbeat)
                 self._active_decisions.pop(session_id)
                 active.finished.set()
+            if step_event is None:
+                return AdvanceResult(None, RuntimeStatus.RUNNABLE)
             step = step_event.payload.step
             dispatch = await self.dispatcher.start_pending(session_id)
             return AdvanceResult(step, dispatch.status)

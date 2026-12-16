@@ -42,6 +42,7 @@ def test_fork_copies_only_request_while_main_remains_available(tmp_path):
         entered, release, reported = asyncio.Event(), asyncio.Event(), asyncio.Event()
         sink = Mock(side_effect=lambda *args: reported.set() if args[2] == "回收" else None)
         parent_requests, children = [], []
+        thinking, interrupted = asyncio.Event(), asyncio.Event()
 
         async def chat(messages, model, tools, **kwargs):
             names = {tool["function"]["name"] for tool in tools}
@@ -53,6 +54,13 @@ def test_fork_copies_only_request_while_main_remains_available(tmp_path):
             parent_requests.append(messages)
             if len(parent_requests) == 1:
                 return result("fork", task="研究青柠")
+            if len(parent_requests) == 2:
+                thinking.set()
+                try:
+                    await asyncio.Future()
+                except asyncio.CancelledError:
+                    interrupted.set()
+                    raise
             return result("send_message", recipient="user",
                           text="回收" if "研究结果" in str(messages) else "先回答人")
 
@@ -62,8 +70,11 @@ def test_fork_copies_only_request_while_main_remains_available(tmp_path):
             await main.send("并行研究", delivery_id="start")
             await main.wait_idle()
             await entered.wait()
+            await main.send("继续思考", delivery_id="think")
+            await thinking.wait()
             await main.send("切到新话题", delivery_id="next")
             await main.wait_idle()
+            assert interrupted.is_set()
             assert sink.call_args.args[2] == "先回答人"
             release.set()
             await reported.wait()
