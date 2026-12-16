@@ -21,6 +21,7 @@ from konden.assistant.context.projection import (
 )
 from konden.assistant.control import project_control
 from konden.assistant.proactive_records import latest_observation, records_message
+from konden.assistant.session_tools import FORK_FACT
 from konden.assistant.workspaces import SESSION_DIRECTORY_FACT, SESSION_WORKSPACE_FACT
 from konden.llm.api import InvalidLLMResponse
 from konden.runtime import (
@@ -63,7 +64,7 @@ PURPOSE = """<self_handoff>
 
 各节保留证据强度：用户要求、计划、执行声明、已验证事实和未确认设想不能互换，根因或中断原因未确认时标明未知。工具执行区分已完成、明确未执行、等待与结果未知，保留部分证据、真实来源引用及消息序号；缺少结果不证明没有副作用，写清继续前需要核对的文件或外部状态，不把部分输出当作最终结果。用户指定的命令环境与已验证执行方式分开，不把一次 Shell 激活当作持续状态；图片保留原始附件 id，摘要文字不等于看过图片。
 
-当前身份、群成员、项目、能力目录、例行任务、当前计划及共同记忆与个人记忆会另外提供，不要在摘要中复制或改写这些当前记录。可保留用户请求和约定变更的背景，但摘要不能替代这些记录或用户要求。
+分身的原始委派、能力目录、职责、议程和当前长期记忆会另外提供，不要在摘要中复制或改写这些记录。保留后续对委派的变更或叫停，以及尚需跟进的分身地址。可保留用户请求和约定变更的背景，但摘要不能替代这些记录或用户要求。
 
 重要：完成交接时不再调用工具。只以 <summary>...</summary> 块作为你的文字输出，</summary> 结束标签之后不要再输出任何内容。
 </self_handoff>"""
@@ -527,12 +528,12 @@ def history_bundle(projector, events, session_id):
     return {"raw": raw, "timestamps": timestamps, "artifacts": sorted(artifacts)}
 
 
-def window_preamble(summary, upto, catalog, identity, memories, controls, proactive=None):
+def window_preamble(summary, upto, catalog, assignment, memories, controls, proactive=None):
     """A new window restates what earlier facts established before the handoff text."""
     before = []
-    if identity is not None:
+    if assignment is not None:
         before.append({"role": "user", "content": json.dumps(
-            {"fact": "bot.identity", "data": identity}, ensure_ascii=False)})
+            {"fact": FORK_FACT, "data": assignment}, ensure_ascii=False)})
     before.append({
         "role": "user",
         "content": HANDOFF_PREFIX + f"这份交接覆盖的历史截至消息序号 {upto}。\n" + summary,
@@ -581,7 +582,7 @@ class CompactBoundary:
             visible,
             sid,
             prompt,
-            prefix=self.context.prefix,
+            prefix=self.decision.context_prefix(),
         )
         bundle = frozen_bundle(
             self.context.projector, events, sid, self.context, prepared
@@ -613,6 +614,8 @@ class CompactBoundary:
                 },
             ),
             "catalog": catalog,
+            "assignment": next((thaw_value(e.payload.data) for e in events
+                                if isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == FORK_FACT), None),
         }
 
     async def publish(self, arguments):

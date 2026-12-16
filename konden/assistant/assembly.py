@@ -181,6 +181,7 @@ async def build_assistant_assembly(
     session_failed_sink: Callable[[str, str], Awaitable[None] | None] | None = None,
     scheduler_factory=SessionScheduler,
     session_transport=None,
+    compact_transport=None,
     automation_transport=None,
     event_transport=None,
     command_transport=None,
@@ -193,6 +194,7 @@ async def build_assistant_assembly(
     home = KondenHome.default() if home is None else home
     proactive = ProactiveRecords(personal_directory)
     await asyncio.to_thread(proactive.initialize)
+    compact_transport = compact_transport or session_transport
     event_transport = event_transport or session_transport
     attachment_gateway = AttachmentGateway(sessions_root)
     attachments = attachment_gateway.for_session(session_id)
@@ -339,7 +341,7 @@ async def build_assistant_assembly(
         session_id,
         await journal.snapshot(session_id),
         projector,
-        session_transport,
+        compact_transport,
     )
     bindings = {
         ASK_USER: clarification_binding(journal, question_model, session_transport, sink),
@@ -385,8 +387,9 @@ async def build_assistant_assembly(
         config.model_name,
         system_prompt=DEFAULT_ASSISTANT_PROMPT + ("\n\n" + SESSION_GUIDANCE if session_tools else ""),
         inherited_messages=session_tools.prefix if session_tools else None,
-        read_attachment=attachments.read if session_tools else None,
-        cache_session_id=home.runtime_sessions_root.as_uri() if session_tools else None,
+        read_attachment=compact_context.read_attachment if compact_context.is_reader else (
+            attachments.read if session_tools else None),
+        cache_session_id=home.runtime_sessions_root.as_uri() if session_tools or compact_context.is_reader else None,
         environment=environment_prompt(
             workspace.task_root, full_access=workspace.full_access,
             personal_directory=personal_directory,
@@ -420,9 +423,9 @@ async def build_assistant_assembly(
     )
     scheduler.command_interrupts = command_interrupts
     compact = None
-    if session_transport is not None:
+    if compact_transport is not None:
         compact = CompactBoundary(
-            runtime, decision, compact_context, config, session_transport,
+            runtime, decision, compact_context, config, compact_transport,
             model_selection_source=model_selection_source,
         )
         compact.scheduler = scheduler
