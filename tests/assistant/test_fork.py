@@ -42,6 +42,7 @@ def test_fork_copies_only_request_while_main_remains_available(tmp_path):
         entered, release, reported = asyncio.Event(), asyncio.Event(), asyncio.Event()
         sink = Mock(side_effect=lambda *args: reported.set() if args[2] == "回收" else None)
         parent_requests, children = [], []
+        thinking, interrupted = asyncio.Event(), asyncio.Event()
 
         async def chat(messages, model, tools, **kwargs):
             names = {tool["function"]["name"] for tool in tools}
@@ -53,6 +54,13 @@ def test_fork_copies_only_request_while_main_remains_available(tmp_path):
             parent_requests.append(messages)
             if len(parent_requests) == 1:
                 return result("fork", task="研究青柠")
+            if len(parent_requests) == 2:
+                thinking.set()
+                try:
+                    await asyncio.Future()
+                except asyncio.CancelledError:
+                    interrupted.set()
+                    raise
             return result("send_message", recipient="user",
                           text="回收" if "研究结果" in str(messages) else "先回答人")
 
@@ -62,8 +70,11 @@ def test_fork_copies_only_request_while_main_remains_available(tmp_path):
             await main.send("并行研究", delivery_id="start")
             await main.wait_idle()
             await entered.wait()
+            await main.send("继续思考", delivery_id="think")
+            await thinking.wait()
             await main.send("切到新话题", delivery_id="next")
             await main.wait_idle()
+            assert interrupted.is_set()
             assert sink.call_args.args[2] == "先回答人"
             release.set()
             await reported.wait()
@@ -116,7 +127,7 @@ def test_three_levels_share_tools_but_fourth_is_rejected_and_sleeping_child_reop
                 )), LLMUsage(input_tokens=100, output_tokens=20))
             return result("send", target=origin["parent"], text="已续上" if phase else "已核对")
 
-        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        config = AssistantConfig("openai-chatgpt/gpt-6.3-astra", 200000, llm)
         llm.chat.side_effect = chat
         async with open_main_session(home, config, sink) as main:
             await main.send("开始", delivery_id="first")
@@ -140,6 +151,8 @@ def test_three_levels_share_tools_but_fourth_is_rejected_and_sleeping_child_reop
             await main.wait_idle()
         assert len(await store.identities()) == 3
         assert "已续上" in str(llm.chat.await_args.args[0])
+        cache_ids = {call.kwargs["session_id"] for call in llm.chat.await_args_list}
+        assert len(cache_ids) == 1 and all(cache_ids)
         assert [c.args[0] for c in sink.call_args_list] == ["main", "main"]
 
     asyncio.run(asyncio.wait_for(run(), timeout=40))

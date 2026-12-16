@@ -71,6 +71,7 @@ from konden.assistant.rest import REST, REST_SCHEMA, rest_binding
 from konden.assistant.runner import SessionScheduler
 from konden.assistant.session_tools import (
     FORK,
+    MAIN_SESSION_ID,
     SEND,
     SESSION_GUIDANCE,
     SessionTools,
@@ -366,6 +367,7 @@ async def build_assistant_assembly(
         config.model_name,
         system_prompt=DEFAULT_ASSISTANT_PROMPT + ("\n\n" + SESSION_GUIDANCE if session_tools else ""),
         inherited_messages=session_tools.prefix if session_tools else None,
+        cache_session_id=home.runtime_sessions_root.as_uri() if session_tools else None,
         environment=environment_prompt(
             workspace.task_root, full_access=workspace.full_access,
             personal_directory=personal_directory,
@@ -384,7 +386,10 @@ async def build_assistant_assembly(
         loop_guard=LoopGuard(),
         preview=preview,
     )
-    runtime = AgentRuntime(journal, decision, bindings)
+    runtime = AgentRuntime(
+        journal, decision, bindings,
+        preempt_on_user_message=session_tools is not None and session_id == MAIN_SESSION_ID,
+    )
     surface.attach(runtime)
     compact_context.runtime = runtime
 

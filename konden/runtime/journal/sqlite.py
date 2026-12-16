@@ -270,11 +270,18 @@ class SqliteJournal:
             await self._write(lambda connection: self._append_tx(connection, draft))
         ).event
 
-    async def accept_delivery(self, draft: EventDraft) -> AppendResult:
+    async def accept_delivery(self, draft: EventDraft, *, preempt: bool = False) -> AppendResult:
         self._validate_external_delivery(draft)
         if draft.delivery is None:
             raise ValueError("external event requires delivery identity")
-        return await self._write(lambda connection: self._append_tx(connection, draft))
+
+        def accept(connection: sqlite3.Connection) -> AppendResult:
+            result = self._append_tx(connection, draft)
+            if preempt and result.inserted:
+                connection.execute("DELETE FROM step_claims WHERE session_id = ?", (draft.session_id,))
+            return result
+
+        return await self._write(accept)
 
     async def snapshot(self, session_id: str) -> tuple[Event, ...]:
         return await self._read(lambda: self._snapshot_sync(session_id))

@@ -123,7 +123,7 @@ class MemoryJournal:
         async with self._lock:
             return self._append_locked(draft).event
 
-    async def accept_delivery(self, draft: EventDraft) -> AppendResult:
+    async def accept_delivery(self, draft: EventDraft, *, preempt: bool = False) -> AppendResult:
         self._validate_external_delivery(draft)
         if draft.delivery is None:
             raise ValueError("external event requires delivery identity")
@@ -137,6 +137,8 @@ class MemoryJournal:
                     )
                 return AppendResult(existing, False)
             result = self._append_locked(draft)
+            if preempt and result.inserted:
+                self._step_claims.pop(draft.session_id, None)
             self._deliveries[draft.delivery] = (
                 result.event,
                 delivery_fingerprint(draft),
