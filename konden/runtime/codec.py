@@ -151,6 +151,8 @@ def encode_payload(payload: EventPayload) -> tuple[str, str]:
     if isinstance(payload, UserMessageReceived):
         kind = _USER_MESSAGE
         data = {"content": payload.content}
+        if payload.new_conversation:
+            data["new_conversation"] = True
     elif isinstance(payload, StepCommitted):
         kind = _STEP_COMMITTED
         data = {"step": _step_to_data(payload.step), "decision_metadata": thaw_value(payload.decision_metadata)}
@@ -203,7 +205,7 @@ def decode_payload(
         raise ValueError(f"invalid event payload: {kind}")
     data: dict[str, object] = raw
     if kind == _USER_MESSAGE:
-        return UserMessageReceived(data["content"])
+        return UserMessageReceived(data["content"], new_conversation=data.get("new_conversation", False))
     if kind == _STEP_COMMITTED:
         return StepCommitted(_step_from_data(data["step"]), data["decision_metadata"])
     if kind == _ATTEMPT_STARTED:

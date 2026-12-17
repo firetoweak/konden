@@ -94,17 +94,19 @@ class MainSession:
             raise InputConflict("书签位置或请求已改变，请刷新。") from error
 
     async def send(self, text: str, *, delivery_id: str, reply_to: str | None = None,
-                   artifact_refs: tuple[str, ...] = ()) -> SessionView:
+                   new_conversation: bool = False, artifact_refs: tuple[str, ...] = ()) -> SessionView:
         """Commit input and wake the main session without waiting for a reply."""
         self._host.workers.require_open(MAIN_SESSION_ID)
         if not all(is_valid_attachment_id(ref) and self.attachments.owns(ref) for ref in artifact_refs):
             raise InputConflict("附件不属于当前主线，请重新添加。")
         if reply_to is not None:
+            if new_conversation:
+                raise InputConflict("新对话不能同时接续指定消息。")
             await self._require_message(reply_to)
         self._host.failures.pop(MAIN_SESSION_ID, None)
         return await self._host.workers.request(
             MAIN_SESSION_ID, "accept_input", content=text, delivery_id=delivery_id,
-            reply_to=reply_to, artifact_refs=artifact_refs,
+            reply_to=reply_to, new_conversation=new_conversation, artifact_refs=artifact_refs,
         )
 
     async def retry(self):

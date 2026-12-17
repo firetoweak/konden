@@ -202,6 +202,7 @@ class AssistantSessions:
         delivery_id: str,
         source: str = "user",
         reply_to: str | None = None,
+        new_conversation: bool = False,
         artifact_refs: tuple[str, ...] = (),
     ) -> None:
         try:
@@ -210,7 +211,7 @@ class AssistantSessions:
                 content,
                 delivery_id=delivery_id,
                 source=source,
-                reply_to=reply_to,
+                reply_to=reply_to, new_conversation=new_conversation,
                 artifact_refs=tuple(artifact_refs),
             )
         except DeliveryConflictError as error:
@@ -227,6 +228,7 @@ class AssistantSessions:
         delivery_id: str,
         source: str = "user",
         reply_to: str | None = None,
+        new_conversation: bool = False,
         artifact_refs: tuple[str, ...] = (),
     ) -> SessionView:
         if source == ANSWER_SOURCE:
@@ -239,7 +241,7 @@ class AssistantSessions:
             content,
             delivery_id=delivery_id,
             source=source,
-            reply_to=reply_to,
+            reply_to=reply_to, new_conversation=new_conversation,
             artifact_refs=tuple(artifact_refs),
         )
         return await self.view(session_id)

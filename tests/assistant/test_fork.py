@@ -81,7 +81,7 @@ def test_fork_copies_only_request_while_main_remains_available(tmp_path):
             await entered.wait()
             await main.send("继续思考", delivery_id="think")
             await thinking.wait()
-            await main.send("切到新话题", delivery_id="next")
+            await main.send("切到新话题", delivery_id="next", new_conversation=True)
             await main.wait_idle()
             assert interrupted.is_set()
             assert sink.call_args.args[2] == "先回答人"

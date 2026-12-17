@@ -323,7 +323,9 @@ def _translate_visible_events(
         payload = event.payload
         if isinstance(payload, UserMessageReceived):
             text = payload.content
-            if event.causation_id:
+            if payload.new_conversation:
+                text = f"用户开启了新对话，主动转移了注意力。\n\n{text}"
+            elif event.causation_id:
                 if quotes is None:
                     quotes = continuation_texts(events, visible)
                 text = quotes[event.event_id]

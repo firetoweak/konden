@@ -200,11 +200,12 @@ class AgentRuntime:
         delivery_id: str,
         source: str = "user",
         reply_to: str | None = None,
+        new_conversation: bool = False,
         artifact_refs: tuple[str, ...] = (),
     ) -> Event:
         return await self._append_external(
             session_id,
-            UserMessageReceived(content),
+            UserMessageReceived(content, new_conversation=new_conversation),
             DeliveryIdentity(source, delivery_id),
             causation_id=reply_to,
             artifact_refs=tuple(artifact_refs),
