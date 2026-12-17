@@ -49,4 +49,4 @@ def test_trace_reads_the_original_exchange_without_replaying_or_exposing_unrelat
         assert client.get(f"/api/trace?trail={seq}").status_code == 404
         assert client.get("/api/trace?trail=../other").status_code == 422
         assert client.get("/api/trace").json() == recent
-        llm.chat.assert_awaited_once()
+        assert sum(call.kwargs["tools"] is not None for call in llm.chat.await_args_list) == 1

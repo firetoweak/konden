@@ -7,6 +7,7 @@ from pathlib import Path
 
 from konden.assistant.attachments import is_valid_attachment_id
 from konden.assistant.attention import BOOKMARK, ConversationProjection
+from konden.assistant.bookmark_titles import generate_titles
 from konden.assistant.control import (
     pending_approval_views,
     project_control_message,
@@ -68,6 +69,9 @@ class MainSession:
                     items.append({"id": ref, "name": "图片" if image else self._file_names[ref], "image": image})
                 view["messages"][event.event_id]["attachments"] = items
         return {**view, **status}
+
+    def bookmark_titles(self, changed, notify):
+        return generate_titles(self._host, self._conversation, changed, notify)
 
     async def decide_external(self, owner: str, request: str, option: str):
         if (owner, request) not in {(a["owner"], a["request"]) for a in await self._external.approvals()}:

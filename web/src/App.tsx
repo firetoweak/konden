@@ -240,12 +240,17 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
       else list.current?.scrollIntoView({index,align:"center",done:highlight});
     });
   }
+  const savedIds = useMemo(() => new Set(marks), [marks]);
   function title(id: string) {
     const m = messages[id];
-    return excerpt(!m.user && m.parent ? messages[m.parent] : m).slice(0, 60);
+    if (m.bookmarkTitle) return m.bookmarkTitle;
+    const original = excerpt(!m.user && m.parent ? messages[m.parent] : m);
+    if (!savedIds.has(id)) return original.slice(0, 60);
+    const chars = Array.from(original.trim().slice(0, 22));
+    return chars.length > 10 ? chars.slice(0, 9).join("") + "…" : chars.join("");
   }
   function bookmark(id: string) {
-    const saved = marks.includes(id);
+    const saved = savedIds.has(id);
     return <button className={"pin" + (saved ? " saved" : "")} title={saved ? "移除书签" : "保存书签"}
       aria-label={saved ? "移除书签" : "保存书签"} aria-pressed={saved} onClick={async () => {
         try {

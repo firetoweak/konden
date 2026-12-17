@@ -242,9 +242,9 @@ test("从书签搜索对应回复，回看旧消息后返回保留当前草稿",
   mockViewport();
   const at = "2026-12-17T08:00:00Z";
   const question = {id:"a", parent:null, text:"周六去哪", user:true, at, updates:[], branch:false};
-  const reply = {...question, id:"b", parent:"a", user:false, text:"西湖"};
+  const reply = {...question, id:"b", parent:"a", user:false, text:"西湖", bookmarkTitle:"杭州周末出游"};
   const later = {...question, id:"c", parent:"b", text:"改到周日"};
-  const snapshot = {space:"main", revision:3, messages:{a:question,b:reply,c:later}, head:"c", marks:["a"]};
+  const snapshot = {space:"main", revision:3, messages:{a:question,b:reply,c:later}, head:"c", marks:["b"]};
   const writes:string[]=[];
   vi.stubGlobal("fetch", async (url:string, init:RequestInit) => {
     if (init.body) writes.push(url);
@@ -258,7 +258,10 @@ test("从书签搜索对应回复，回看旧消息后返回保留当前草稿",
   const search=await screen.findByLabelText("搜索书签");
   fireEvent.change(search,{target:{value:"周日"}});
   expect(screen.getByText("没有匹配的消息。")).toBeVisible();
-  fireEvent.change(search,{target:{value:"西湖"}});
+  for (const value of ["周六去哪", "杭州", "西湖"]) {
+    fireEvent.change(search,{target:{value}});
+    expect(await screen.findByRole("button",{name:"杭州周末出游"})).toBeVisible();
+  }
   fireEvent.click(await screen.findByRole("button",{name:"从这里接着聊"}));
   fireEvent.change(screen.getByLabelText("消息"),{target:{value:"旧话题草稿"}});
   fireEvent.click(screen.getByText("返回原处"));

@@ -14,7 +14,7 @@ export function excerpt(reply: Reply) {
 
 export type Message = Reply & {
   id: string; parent: string | null; user: boolean; at: string;
-  updates: Reply[]; branch: boolean;
+  updates: Reply[]; branch: boolean; bookmarkTitle?: string | null;
 };
 
 type Props = {
@@ -163,7 +163,7 @@ export function ConversationRail({path, marks, viewport, list, unread, navigate}
     {selected && anchor && preview && <div className="rail-card" style={{top:`clamp(min(145px, 50dvh), ${preview.y}px, max(50dvh, 100dvh - 145px))`}}>
       <div className="rail-info">{mark && <><IconBookmarkFilled size={13}/>书签 · </>}
         {formatMessageTime(anchor.at).short}<small>第 {turns.indexOf(selected)+1} 轮</small></div>
-      <b>{excerpt(selected[0]).slice(0,150)}</b>
+      <b>{mark?.bookmarkTitle || excerpt(selected[0]).slice(0,150)}</b>
       {selected.length > 1 && <p>{excerpt(selected.at(-1)!).slice(0,180)}</p>}
       {update && <p className="rail-later">后续回复 · {excerpt(update.updates.at(-1)!).slice(0,150)}</p>}
       <div className="rail-actions"><button onClick={() => locate(selected)}>定位</button>
