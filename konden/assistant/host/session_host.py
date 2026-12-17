@@ -464,7 +464,7 @@ class SessionHost:
         data = {
             "sender": sender, "target": target, "reason": reason, "task": assignment["task"],
             "address": identity, "parent": assignment["parent"], "directory": assignment["directory"],
-            "instruction": "父级已叫停原工作。仅按新消息行动，若只问进度就只汇报。",
+            "instruction": "上一级已叫停原工作。只按新来信行动，若只问进度就只汇报。重新接手前先核实未确认的影响。",
             "unconfirmed": [item.command.effect.name for item in state.commands
                             if item.phase is CommandPhase.UNKNOWN],
             "last_actions": [c.effect.name for c in next((
@@ -519,9 +519,13 @@ class SessionHost:
                 "causation_id": await self._origin(parent, command_id),
                 "data": {
                     "parent": parent, "address": identity, "task": task, "directory": str(directory),
-                    "instruction": "你是并行分身。只执行本次委派，之前的对话是背景。进度、结果、阻碍和待确认问题"
-                                   "都只用 send 发给 main。可用 path 附上成果文件。不要直接联系用户，不使用 send_message 或 ask_user。"
-                                   "汇报后没有其他工作时调用 rest。",
+                    "instruction": (
+                        "你现在是分身，只执行本次委派。之前的对话供你了解来龙去脉，只用这次交给你的材料，"
+                        "在本次指定的目录里工作。进度、结果、阻碍和待确认问题都只用 send 发给 main，"
+                        "由主线联系用户。交付时说清依据和仍未核实的部分，可用 path 附上成果文件。"
+                        "需要长期跟进也给 main 提建议。你能读取长期记忆，更新交给主线。"
+                        "无事再做时调用 rest，休息不会替你汇报。"
+                    ),
                 },
                 "requests_decision": True,
             }, materials=(self.attachments.for_session(parent), refs) if refs else None)

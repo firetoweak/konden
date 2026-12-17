@@ -28,7 +28,7 @@ async def resume_session(
     surface: ToolSurface,
     session_id: str,
     management: ManagementSurface,
-    catalog: CapabilityCatalog,
+    catalog: CapabilityCatalog | None,
 ) -> CanonicalState:
     """Select an existing Session and rebuild Host projections."""
 
@@ -36,10 +36,11 @@ async def resume_session(
         raise SessionNotFoundError(session_id)
     events = await runtime.snapshot(session_id)
     state = await runtime.state(session_id)
-    if state.waiting_command_ids:
-        catalog.rehydrate(session_id, events)
-    else:
-        await catalog.sync(runtime, session_id)
+    if catalog is not None:
+        if state.waiting_command_ids:
+            catalog.rehydrate(session_id, events)
+        else:
+            await catalog.sync(runtime, session_id)
     await surface.rehydrate(session_id, events)
     await management.rehydrate(session_id, events)
     return await runtime.state(session_id)

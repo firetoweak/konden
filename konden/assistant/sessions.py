@@ -74,7 +74,7 @@ class AssistantSessions:
         *,
         control: AssistantControlPlane,
         management: ManagementSurface,
-        catalog: CapabilityCatalog,
+        catalog: CapabilityCatalog | None,
     ) -> None:
         self._runtime = runtime
         self._surface = surface

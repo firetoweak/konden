@@ -431,7 +431,7 @@ async def build_assistant_assembly(
         scheduler,
         control=control,
         management=management,
-        catalog=catalog,
+        catalog=None if is_dream(session_id) else catalog,
     )
 
     async def before_advance():
