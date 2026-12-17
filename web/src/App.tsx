@@ -7,7 +7,7 @@ import { Material, restoreFiles, saveFiles, upload, type Attachment } from "./At
 import { IconActivity, IconPlus, IconMessageCircle, IconCompass, IconBulb, IconCalendarTime, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX, IconSun, IconMoon, IconAdjustments } from "@tabler/icons-react";
 import { createClientId, formatMessageTime, restoreComposerText, saveComposerText } from "./index";
 import { ConversationRail, excerpt, useUnreadUpdates, type Message } from "./ConversationRail";
-import {collectTopics, type Topic} from "./features/conversation/topics";
+import {collectTopics, timeline, type Topic} from "./features/conversation/topics";
 import "./main.css";
 import { useModelSelector } from "./features/models/ModelSelector";
 import { Settings, type Section } from "./Settings";
@@ -218,8 +218,9 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     for (let id: string | null = peek; id; id = messages[id].parent) items.push(messages[id]);
     return items.reverse();
   }, [start, peek, topic, messages]);
+  const rows = useMemo(()=>timeline(path),[path]);
   const unread = useUnreadUpdates(space, viewport, path, messages);
-  const fresh = useMemo(()=>path.findIndex(unread),[path,unread]);
+  const fresh = useMemo(()=>rows.findIndex(({message,count})=>count===message.updates.length && unread(message)),[rows,unread]);
   const hasUpdates = useMemo(()=>Object.values(messages).some(unread),[messages,unread]);
   useLayoutEffect(() => {
     const field = input.current!;
@@ -232,9 +233,9 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     readings.current.delete(draft);
     if (root.scrollHeight - root.clientHeight - root.scrollTop <= 24) return;
     const top = root.getBoundingClientRect().top;
-    for (const row of root.querySelectorAll<HTMLElement>("[data-index-in-path]")) {
+    for (const row of root.querySelectorAll<HTMLElement>("[data-row]")) {
       if (row.getBoundingClientRect().bottom > top) {
-        readings.current.set(draft, {index:Number(row.dataset.indexInPath), offset:top-row.getBoundingClientRect().top});
+        readings.current.set(draft, {index:Number(row.dataset.row), offset:top-row.getBoundingClientRect().top});
         break;
       }
     }
@@ -247,7 +248,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
   function openTopic(next: Topic) {
     if (sending || uploading) return;
     if (!position && next === topic) {
-      if (fresh >= 0) locate(path[fresh].id);
+      if (fresh >= 0) locate(rows[fresh].message.id,rows[fresh].reply.sequence);
       else scrollToBottom();
       if (window.innerWidth <= 1100) setSide(false);
       return;
@@ -272,24 +273,25 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     popup.current?.close();
     setError("");
   }
-  function locate(id:string) {
+  function locate(id:string, sequence=messages[id].sequence) {
     if (window.innerWidth <= 1100) setSide(false);
-    const index = path.findIndex(message=>message.id===id);
+    const index = rows.findIndex(row=>row.reply.sequence===sequence);
     if (index<0) {
       const target = topics.get(messages[id].topic)!;
-      readings.current.set(space+".topic."+target.id, {index:target.messages.indexOf(messages[id]), offset:0});
+      readings.current.set(space+".topic."+target.id, {index:timeline(target.messages).findIndex(row=>row.reply.sequence===sequence), offset:0});
       openTopic(target);
       return;
     }
     setSection(null);
     popup.current?.close();
+    const rowId = rows[index].count ? "update-"+sequence : "msg-"+id;
     requestAnimationFrame(()=>{
       const highlight = () => {
-        const row = document.getElementById("msg-"+id);
+        const row = document.getElementById(rowId);
         (row?.querySelector("[data-unread]") ?? row)?.scrollIntoView({block:"center"});
         row?.animate([{backgroundColor:"var(--pale)"},{backgroundColor:"transparent"}],1500);
       };
-      if (document.getElementById("msg-"+id)) highlight();
+      if (document.getElementById(rowId)) highlight();
       else list.current?.scrollIntoView({index,align:"center",done:highlight});
     });
   }
@@ -394,14 +396,14 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
         <button onClick={() => setNoteOpen(false)}>收起 ↑</button></div>
       <div className="note-body">{note.text}</div>
     </section>}
-    <Virtuoso key={draft} className="viewport" ref={list} data={path}
+    <Virtuoso key={draft} className="viewport" ref={list} data={rows}
       scrollerRef={setViewportElement}
-      initialItemCount={Math.min(path.length, 10)}
+      initialItemCount={Math.min(rows.length, 10)}
       initialTopMostItemIndex={landingIndex === undefined ? {index:"LAST",align:"end"} : {...landingIndex,align:"start"}}
       atBottomThreshold={24} atBottomStateChange={trackBottom}
       // Initial measurement must not pull a restored reading position to the end.
       followOutput={restored === undefined}
-      computeItemKey={(_, m) => m.id}
+      computeItemKey={(_, row) => row.reply.sequence}
       components={{Footer: ThreadFooter}}
       context={<>
         {peek && <aside><IconBookmark/><div><strong>回到「{title(peek)}」</strong>
@@ -409,12 +411,33 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
           <button onClick={() => navigate(null)}>返回原处</button></aside>}
         {live && data.busy && <div className="thinking" role="status"><Logo/>正在思考…<button type="button" disabled={sending} title="向主线发送停止当前工作的消息" onClick={requestStop}>请求停止</button></div>}
       </>}
-      itemContent={(i, m) => {
-        const time = formatMessageTime(m.at);
-        return <div className="thread" id={"msg-" + m.id} data-index-in-path={i}>
-          {(!i || new Date(path[i-1].at).toDateString() !== new Date(m.at).toDateString()) &&
-            <div className="date">{new Date(m.at).toLocaleDateString("zh-CN",{month:"long",day:"numeric",weekday:"short"})}</div>}
-          {m.branch && m.parent && m.parent !== path[i-1]?.id &&
+      itemContent={(i, {message:m, reply, count, pathIndex}) => {
+        const time = formatMessageTime(reply.at);
+        const date = new Date(reply.at);
+        const divider = (!i || new Date(rows[i-1].reply.at).toDateString() !== date.toDateString()) &&
+          <div className="date">{date.toLocaleDateString("zh-CN",{month:"long",day:"numeric",weekday:"short"})}</div>;
+        if (count) return <div className="thread" id={"update-"+reply.sequence} data-row={i} data-index-in-path={pathIndex}>
+          {divider}
+          <article className="agent"><Logo/>
+            <div className="body">
+              <div className="update">
+                <button className="update-source" onClick={()=>locate(m.id)}
+                  data-unread={count === m.updates.length && unread(m) ? m.id : undefined}
+                  data-count={count} title={`回看 ${formatMessageTime(m.at).full} 的消息`}>
+                  <IconArrowBackUp/>后续回复 · 查看原消息
+                </button>
+                {reply.attachments?.map(file => <Material key={file.id} file={file}/>)}
+                <QuestionCard reply={reply} space={space} questions={data.questions}>
+                  {reply.text && renderText(fromMarkdown(reply.text))}
+                </QuestionCard>
+              </div>
+              <div className="meta"><time title={time.full}>{time.short}</time></div>
+            </div>
+          </article>
+        </div>;
+        return <div className="thread" id={"msg-" + m.id} data-row={i} data-index-in-path={pathIndex}>
+          {divider}
+          {m.branch && m.parent && m.parent !== path[pathIndex-1]?.id &&
             <button className="branch" onClick={()=>locate(m.parent!)}><IconGitBranch/>接续「{excerpt(messages[m.parent]).slice(0,24)}」</button>}
           <article className={m.user ? "user" : "agent"}>
             {!m.user && <Logo unreadId={!m.updates.length && unread(m) ? m.id : undefined}/>}
@@ -427,13 +450,6 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
                   <QuestionCard reply={m} space={space} questions={data.questions}>
                     {renderText(fromMarkdown(m.text))}
                   </QuestionCard>}</div>}
-              {m.updates.map((t,j) => <div className="update" key={j}><strong
-                data-unread={j === m.updates.length - 1 && unread(m) ? m.id : undefined}
-                data-count={j+1}>konden · 后续回复</strong>
-                {t.attachments?.map(file => <Material key={file.id} file={file}/>)}
-                <QuestionCard reply={t} space={space} questions={data.questions}>
-                  {t.text && renderText(fromMarkdown(t.text))}
-                </QuestionCard></div>)}
               <div className="meta"><time title={time.full}>{time.short}</time>{bookmark(m.id)}
                 {!m.user && <button className="pin" aria-label="查看执行轨迹" title="查看执行轨迹"
                   onClick={()=>{setTraceAnchor(m.id);setSection("trace")}}><IconActivity/></button>}
@@ -442,7 +458,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
           </article>
         </div>;
       }}/>
-    <ConversationRail key={"rail:" + draft} path={path} marks={marks} viewport={viewport} list={list}
+    <ConversationRail key={"rail:" + draft} path={path} marks={marks} viewport={viewport} locateMessage={locate}
       unread={unread} navigate={navigate}/>
     <footer className={welcome ? "welcome" : undefined}>
       {welcome && <div className="greeting">
@@ -453,7 +469,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
         <h1 className="new-heading">新对话</h1>
         <button className="resume" onClick={()=>navigate(null)}>返回最近对话</button>
       </>}
-      {!position && fresh >= 0 && <button className="return" onClick={()=>locate(path[fresh].id)}>查看新回复</button>}
+      {!position && fresh >= 0 && <button className="return" onClick={()=>locate(rows[fresh].message.id,rows[fresh].reply.sequence)}>查看新回复</button>}
       {!landing && !following && <button className="bottom" onClick={scrollToBottom}><IconArrowDown/>回到底部</button>}
       {peek && <button className="return" onClick={() => navigate(null)}><IconArrowBackUp/>回到原处</button>}
       <Approvals controls={data.controls} approvals={data.approvals}/>

@@ -10,7 +10,7 @@ type Links = {
   messages:Record<string,Message>;
   marks:string[];
   navigate(id:string, compose?:boolean):void;
-  locate(id:string):void;
+  locate(id:string, sequence?:number):void;
   title(id:string):string;
   unread(m:Message):boolean;
 };
@@ -104,7 +104,9 @@ export function MessageIndex({messages,marks,navigate,locate,title,unread,histor
               <div><small>你的提问</small>{excerpt(messages[m.parent])}</div>}
             {(history || title(id)!==excerpt(m)) && <div>{excerpt(m)}</div>}
             {replies.get(id)?.map(reply=><div key={reply.id}><small>Konden 的回复</small>{excerpt(reply)}</div>)}
-            {m.updates.map((u,i)=><div key={i}><small>后续回复　</small>{excerpt(u)}</div>)}
+            {m.updates.map(u=><div key={u.sequence}>
+              <button onClick={()=>locate(id,u.sequence)}>后续回复 · {formatMessageTime(u.at).short}</button>{excerpt(u)}
+            </div>)}
             <button onClick={()=>locate(id)}>定位原文</button>
             <button onClick={()=>navigate(id,true)}>从这里接着聊</button>
           </div>;
