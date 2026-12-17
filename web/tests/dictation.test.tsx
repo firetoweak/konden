@@ -3,6 +3,7 @@ import {afterEach, expect, test, vi} from "vitest";
 import {App} from "../src/App";
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   localStorage.clear();
   vi.unstubAllGlobals();
@@ -89,6 +90,22 @@ test("中间结果整段替换，停止后仅插入一次原文，光标跟随�
   fireEvent.click(screen.getByLabelText("新对话"));
   fireEvent.click(screen.getByText("返回最近对话"));
   expect(input).toHaveValue("前 Konden！ 后");
+});
+
+test("持续收到修订也要在服务端断开前收尾，只插入终稿", async () => {
+  const {input, start, emit, track, writes} = await setup();
+  vi.useFakeTimers();
+  await act(async () => start());
+  emit("ready");
+  for (let seconds = 0; seconds < 280; seconds += 10) {
+    emit("partial", "正在修订");
+    act(() => { vi.advanceTimersByTime(10000); });
+  }
+  expect(track.stop).toHaveBeenCalledOnce();
+  expect(input).toHaveValue("前后");
+  emit("final", "最终文本");
+  expect(input).toHaveValue("前最终文本后");
+  expect(writes).toEqual([]);
 });
 
 test("切换对话时取消收尾，迟到结果不能写入任一草稿", async () => {

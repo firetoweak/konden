@@ -33,6 +33,7 @@ export function startDictation(background: string, update: (phase: Phase, previe
     if (closed) return;
     closed = true;
     clearTimeout(timer);
+    clearTimeout(limit);
     release();
     socket.close();
     finish(text, error);
@@ -82,6 +83,8 @@ export function startDictation(background: string, update: (phase: Phase, previe
     }
   }
 
+  // Reserve the final response window before the server's five-minute deadline.
+  const limit = window.setTimeout(stop, 280000);
   timeout(30000);
   socket.onclose = socket.onerror = () => close("听写连接中断，请检查本地服务。");
   socket.onmessage = event => {
@@ -101,16 +104,14 @@ export function startDictation(background: string, update: (phase: Phase, previe
       close(message.text ? "" : "未识别到语音，请重试。", message.text);
     } else close("听写响应异常，请重试。");
   };
-  return {
-    cancel: () => close(),
-    stop() {
-      if (closed || phase !== "recording") return;
-      phase = "finishing";
-      update(phase, preview);
-      timeout(10000);
-      processor!.port.postMessage("flush");
-      stream?.getTracks().forEach(track => track.stop());
-      stream = undefined;
-    },
-  };
+  function stop() {
+    if (closed || phase !== "recording") return;
+    phase = "finishing";
+    update(phase, preview);
+    timeout(10000);
+    processor!.port.postMessage("flush");
+    stream?.getTracks().forEach(track => track.stop());
+    stream = undefined;
+  }
+  return {cancel: () => close(), stop};
 }
