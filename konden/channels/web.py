@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
@@ -25,6 +26,13 @@ from konden.paths import KondenHome
 class Delivery(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     delivery_id: str = Field(min_length=1, max_length=128)
+
+
+class PlanChange(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    kind: Literal["routine", "reminder", "subscription"]
+    identity: str = Field(min_length=1, max_length=256)
+    action: Literal["pause", "resume", "cancel"]
 
 
 class DreamSchedule(BaseModel):
@@ -108,6 +116,26 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, works
         if managed:
             snapshot["modelSettings"] = True
         return JSONResponse(snapshot)
+
+    @app.get("/api/capabilities")
+    async def capabilities():
+        return await app.state.main.settings.capabilities()
+
+    @app.get("/api/context")
+    async def context():
+        return app.state.main.settings.context()
+
+    @app.get("/api/plans")
+    async def plans():
+        return app.state.main.settings.plans()
+
+    @app.post("/api/plans")
+    async def change_plan(body: PlanChange):
+        settings = app.state.main.settings
+        error = await settings.change(body.kind, body.identity, body.action)
+        if error:
+            raise HTTPException(409, error)
+        return settings.plans()
 
     @app.get("/api/memory")
     async def memory():

@@ -1,5 +1,5 @@
-import { ActionIcon, Button, Collapse, Group, NumberInput, Select, Text, Tooltip } from "@mantine/core";
-import { IconAdjustments, IconAlertCircle, IconCheck, IconPlayerPlay, IconTrash } from "@tabler/icons-react";
+import { ActionIcon, Button, Group, Select, Text, Tooltip } from "@mantine/core";
+import { IconAlertCircle, IconCheck, IconPlayerPlay, IconTrash } from "@tabler/icons-react";
 import { useState } from "react";
 import { providerName, type CatalogModel, type Favorite, type ModelSettingsApi, type ModelTestResult, type Preferences } from "./modelUi";
 
@@ -14,7 +14,6 @@ type ModelRowProps = {
 };
 
 function SelectedModelRow({ model, favorite, isDefault, saving, onChange, onRemove, testModel }: ModelRowProps) {
-  const [expanded, setExpanded] = useState(false);
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<ModelTestResult | null>(null);
   const label = `${providerName(model.provider)} ${model.name}`;
@@ -46,9 +45,6 @@ function SelectedModelRow({ model, favorite, isDefault, saving, onChange, onRemo
       loading={testing} disabled={saving} leftSection={<IconPlayerPlay size={13} />}
       onClick={() => void test()}>{result?.ok === false ? "重试" : "测试"}</Button>
     <Group gap={4} wrap="nowrap" className="selected-model-actions">
-      <Tooltip label="更多设置"><ActionIcon variant="subtle" color="gray"
-        aria-label={`${label} 更多设置`} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        <IconAdjustments size={16} /></ActionIcon></Tooltip>
       <Tooltip label={isDefault ? "请先更换默认模型" : "删除模型"}><span>
         <ActionIcon variant="subtle" color="gray" aria-label={`删除 ${label}`} disabled={isDefault || saving} onClick={onRemove}>
           <IconTrash size={16} /></ActionIcon>
@@ -59,13 +55,6 @@ function SelectedModelRow({ model, favorite, isDefault, saving, onChange, onRemo
         : result?.ok ? <Text size="xs" c="teal"><IconCheck size={13} />测试通过 · {result.latencyMs} ms</Text>
           : result ? <Text size="xs" c="red"><IconAlertCircle size={13} />{result.message}</Text> : null}
     </div> : null}
-    <Collapse expanded={expanded} className="selected-model-advanced">
-      <div className="catalog-advanced-content">
-        <NumberInput label="上下文整理阈值" description="输入达到此 token 数时整理上下文。" value={favorite.compactTokens}
-          min={1} allowNegative={false} allowDecimal={false} disabled={saving}
-          onChange={(value) => onChange({ compactTokens: typeof value === "number" ? value : 0 })} />
-      </div>
-    </Collapse>
   </div>;
 }
 

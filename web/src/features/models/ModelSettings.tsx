@@ -1,4 +1,3 @@
-import {Modal} from "@mantine/core";
 import {useMemo} from "react";
 import {ModelSettingsPanel} from "./ModelSettingsPanel";
 import {configuredModel, configFrom, preferencesFrom, type ModelSettingsApi} from "./modelUi";
@@ -28,8 +27,8 @@ const imageApi: ImageApi = {
   saveSettings: value => settingsRequest("/images", value),
 };
 
-export function ModelSettings({data, refresh, update, close}: {
-  data:Settings; refresh():void; update(value: Settings):void; close():void;
+export function ModelSettings({data, refresh, update, close, context, active}: {
+  context:boolean; active:boolean; data:Settings; refresh():void; update(value: Settings):void; close():void;
 }) {
   const chatGPT = useChatGPTAuthorization(refresh);
   const preferences = useMemo(() => preferencesFrom(data.config), [data.config]);
@@ -47,12 +46,8 @@ export function ModelSettings({data, refresh, update, close}: {
     },
   }), [update]);
   const fresh = !preferences.defaultModel;
-  return <Modal opened onClose={close} size="54rem" radius="lg" centered padding={0}
-    classNames={{header:"settings-heading",title:"settings-title"}}
-    closeButtonProps={{"aria-label":"关闭模型配置"}} title={fresh ? "选择第一个对话模型" : "模型配置"}>
-    <ModelSettingsPanel active connected preferences={preferences} connectionsPath={data.connections_path} refreshConnections={refresh}
+  return <ModelSettingsPanel active={active} context={context} connected preferences={preferences} connectionsPath={data.connections_path} refreshConnections={refresh}
       allModels={data.config.model.candidates.map(configuredModel)} onSaved={close}
       saveLabel={fresh ? "保存并开始" : "保存并返回"} api={api}
-      searchApi={searchApi} imageApi={imageApi} connections={data.providers} chatGPT={chatGPT}/>
-  </Modal>;
+      searchApi={searchApi} imageApi={imageApi} connections={data.providers} chatGPT={chatGPT}/>;
 }
