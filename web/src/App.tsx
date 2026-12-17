@@ -4,7 +4,7 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Nodes } from "mdast";
 import type { ReactNode } from "react";
 import { Material, restoreFiles, saveFiles, upload, type Attachment } from "./Attachments";
-import { IconMessageCircle, IconCompass, IconBulb, IconCalendarTime, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX, IconSun, IconMoon, IconAdjustments } from "@tabler/icons-react";
+import { IconActivity, IconMessageCircle, IconCompass, IconBulb, IconCalendarTime, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX, IconSun, IconMoon, IconAdjustments } from "@tabler/icons-react";
 import { createClientId, formatMessageTime, restoreComposerText, saveComposerText } from "./index";
 import { ConversationRail, excerpt, useUnreadUpdates, type Message } from "./ConversationRail";
 import "./main.css";
@@ -131,6 +131,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     const saved = localStorage.getItem(locationKey);
     return saved && messages[saved] && saved !== head ? saved : null;
   });
+  const [traceAnchor, setTraceAnchor] = useState<string>();
   const [section, setSection] = useState<Section|null>(null);
   const [history, setHistory] = useState(false);
   const [sideOpen, setSide] = useState<boolean>();
@@ -366,6 +367,8 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
                   {t.text && renderText(fromMarkdown(t.text))}
                 </QuestionCard></div>)}
               <div className="meta"><time title={time.full}>{time.short}</time>{bookmark(m.id)}
+                {!m.user && <button className="pin" aria-label="查看执行轨迹" title="查看执行轨迹"
+                  onClick={()=>{setTraceAnchor(m.id);setSection("trace")}}><IconActivity/></button>}
                 <button className="pin" aria-label="从这里接着聊" title="从这里接着聊" onClick={()=>navigate(m.id,true)}><IconArrowBackUp/></button></div>
             </div>
           </article>
@@ -424,7 +427,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
         {history && <MessageIndex {...links} history bookmark={bookmark}/>}
       </div>
     </dialog>
-    {section && <Settings page={section} select={setSection} close={()=>setSection(null)} managed={!!data.modelSettings} models={models}>
+    {section && <Settings page={section} anchor={traceAnchor} select={page=>{setTraceAnchor(undefined);setSection(page)}} close={()=>{setTraceAnchor(undefined);setSection(null)}} managed={!!data.modelSettings} models={models}>
       <MessageIndex {...links} bookmark={bookmark}/>
     </Settings>}
   </div></MantineProvider>;

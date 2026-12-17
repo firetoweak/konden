@@ -30,6 +30,13 @@ def _remember(cache, key, value):
     return value
 
 
+def journal_path(root: Path, session_id: str) -> Path:
+    if type(session_id) is not str or not session_id:
+        raise ValueError("Session identity must be a nonempty string")
+    key = sha256(session_id.encode("utf-8")).hexdigest()
+    return root / key / "journal.sqlite"
+
+
 class SessionStore:
     """Session directories and reusable Journal reads; projections are disposable."""
 
@@ -41,10 +48,7 @@ class SessionStore:
         self._projections: OrderedDict[str, tuple[tuple[Event, ...], CanonicalState, StateProjector]] = OrderedDict()
 
     def path(self, session_id: str) -> Path:
-        if type(session_id) is not str or not session_id:
-            raise ValueError("Session identity must be a nonempty string")
-        key = sha256(session_id.encode("utf-8")).hexdigest()
-        return self.root / key / "journal.sqlite"
+        return journal_path(self.root, session_id)
 
     def require(self, session_id: str) -> Path:
         path = self.path(session_id)

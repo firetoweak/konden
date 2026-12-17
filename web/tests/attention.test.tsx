@@ -294,3 +294,24 @@ test("初见入口只在空主线出现，保护草稿并按可见文案发送�
   fireEvent.click(screen.getByRole("button",{name:"主页"}));
   expect(screen.queryByText(/你好，我是 Konden/)).toBeNull();
 });
+
+test("设置不预读轨迹，离开时取消尚未返回的查询", async () => {
+  mockViewport();
+  const calls:AbortSignal[]=[];
+  vi.stubGlobal("fetch", async (url:string, init:RequestInit) => {
+    if(url.startsWith("/api/trace")){
+      calls.push(init.signal!);
+      return new Promise<Response>((_,reject)=>init.signal!.addEventListener("abort",()=>reject(init.signal!.reason)));
+    }
+    return Response.json({space:"main",revision:1,messages:{},head:null,marks:[]});
+  });
+  render(<App/>);
+  fireEvent.click(await screen.findByRole("button",{name:"设置"}));
+  const trace=await screen.findByRole("button",{name:"执行轨迹"});
+  expect(calls).toHaveLength(0);
+  fireEvent.click(trace);
+  await waitFor(()=>expect(calls).toHaveLength(1));
+  expect(calls[0].aborted).toBe(false);
+  fireEvent.click(screen.getByRole("button",{name:"书签"}));
+  expect(calls[0].aborted).toBe(true);
+});

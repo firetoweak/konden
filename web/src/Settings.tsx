@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { Modal } from "@mantine/core";
-import { IconAdjustments, IconBookmark, IconClock, IconCpu, IconMoon, IconPuzzle, IconX } from "@tabler/icons-react";
+import { IconActivity, IconAdjustments, IconBookmark, IconClock, IconCpu, IconMoon, IconPuzzle, IconX } from "@tabler/icons-react";
 import { MemoryPanel } from "./MemoryPanel";
 import { ModelSettings } from "./features/models/ModelSettings";
 import type { useModelSelector } from "./features/models/ModelSelector";
@@ -8,15 +8,18 @@ import { formatSchedule } from "./index";
 import { request } from "./request";
 import "./settings.css";
 
+const Trace = lazy(()=>import("./Trace"));
+
 const sections = {
   models: ["模型配置", IconCpu], abilities: ["能力与扩展", IconPuzzle],
   context: ["上下文", IconAdjustments], memory: ["记忆与梦游", IconMoon],
   plans: ["任务计划", IconClock], marks: ["书签", IconBookmark],
+  trace: ["执行轨迹", IconActivity],
 } as const;
 export type Section = keyof typeof sections;
 
-export function Settings({page, select, close, models, managed, children}: {
-  page:Section; select(page:Section):void; close():void;
+export function Settings({page, anchor, select, close, models, managed, children}: {
+  page:Section; anchor?:string; select(page:Section):void; close():void;
   models:ReturnType<typeof useModelSelector>; managed:boolean; children:ReactNode;
 }) {
   const [visited, setVisited] = useState(page === "models" || page === "context");
@@ -47,6 +50,7 @@ export function Settings({page, select, close, models, managed, children}: {
         {page==="abilities" && <Capabilities/>}
         {page==="memory" && <MemoryPanel/>}
         {page==="plans" && <Plans/>}
+        {page==="trace" && <Suspense fallback={<p>读取执行轨迹…</p>}><Trace anchor={anchor}/></Suspense>}
         {page==="marks" && children}
       </div>
     </div>
