@@ -239,7 +239,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
   }
   function title(id: string) {
     const m = messages[id];
-    return excerpt(!m.user && m.parent ? messages[m.parent] : m).slice(0, 60);
+    return m.bookmarkTitle || excerpt(!m.user && m.parent ? messages[m.parent] : m).slice(0, 60);
   }
   function bookmark(id: string) {
     const saved = marks.includes(id);

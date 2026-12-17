@@ -75,8 +75,13 @@ class Bookmark(Delivery):
 
 def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, workspace: Path | None = None):
     changed = asyncio.Event()
+    check_bookmarks = asyncio.Event()
 
     def notify(*_):
+        check_bookmarks.set()
+        wake_readers()
+
+    def wake_readers():
         # A wakeup only. Every reader reconstructs the conversation from the Journal.
         nonlocal changed
         changed.set()
@@ -86,10 +91,13 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, works
     async def lifespan(app):
         async with config.llm, open_main_session(home, config, notify, workspace=workspace) as main:
             app.state.main = main
-            try:
-                yield
-            finally:
-                trace.shutdown(wait=False, cancel_futures=True)
+            async with asyncio.TaskGroup() as group:
+                titles = group.create_task(main.bookmark_titles(check_bookmarks, wake_readers))
+                try:
+                    yield
+                finally:
+                    titles.cancel()
+                    trace.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])

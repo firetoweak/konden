@@ -23,6 +23,7 @@ from konden.runtime import (
 )
 
 BOOKMARK = "attention.bookmark"
+BOOKMARK_TITLE = "attention.bookmark_title"
 NOTE = "attention.note"
 
 
@@ -62,6 +63,10 @@ class ConversationProjection:
         self.history = _History()
 
     def read(self, events, answers):
+        self.update(events, answers)
+        return deepcopy(self.history.view())
+
+    def update(self, events, answers):
         history = self.history
         if answers != self.answers or events[:len(self.events)] != self.events:
             history = _History()
@@ -74,7 +79,6 @@ class ConversationProjection:
         self.events = events
         self.answers = dict(answers)
         self.history = history
-        return deepcopy(history.view())
 
 
 def continuation_texts(events, visible):
@@ -139,7 +143,7 @@ class _History:
                 parent = event.causation_id or head
                 branch = parent != head
                 if branch and head:
-                    marks.setdefault(head, None)
+                    marks.setdefault(head, event.sequence)
                 owners[key] = key
                 tails[key] = head = key
                 text = payload.content
@@ -161,9 +165,15 @@ class _History:
                     continue
                 if payload.fact_type == BOOKMARK:
                     if data["saved"]:
-                        marks.setdefault(data["message"], None)
+                        marks.setdefault(data["message"], event.sequence)
                     else:
                         marks.pop(data["message"], None)
+                        messages[data["message"]].pop("bookmarkTitle", None)
+                    continue
+                if payload.fact_type == BOOKMARK_TITLE:
+                    target = data["message"]
+                    if marks.get(target) == data["created"]:
+                        messages[target]["bookmarkTitle"] = data["title"]
                     continue
                 if payload.fact_type in ("session.message", "session.failure"):
                     cause = event.causation_id or data["sender"].split("/")[1]
@@ -193,7 +203,7 @@ class _History:
                 owners[key] = owner
                 user = branch = False
                 if data.get("bookmark"):
-                    marks.setdefault(key, None)
+                    marks.setdefault(key, event.sequence)
             else:
                 continue
             messages[key] = {

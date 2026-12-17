@@ -33,6 +33,7 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 .quick-head button[aria-pressed=true],.settings-grid nav button[aria-current]{background:var(--pale);color:var(--green);font-weight:600}
 .quick-links .quick-link{display:block;text-align:left;width:100%;padding:10px 1px;border-bottom:1px solid var(--line);border-radius:0}
 .quick-link strong{font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;display:block}
+.quick-link .bookmark-title{white-space:normal;overflow-wrap:anywhere;text-wrap:pretty}
 .quick-link small{font-size:12px;margin-top:2px}.quick-links>small{padding:18px 4px}
 .quick-all{justify-content:space-between;color:var(--green);font-size:13px;width:100%;padding:9px 0}
 .side-shade{display:none}
