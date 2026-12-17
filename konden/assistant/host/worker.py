@@ -84,6 +84,9 @@ async def assemble(home, config, identity, peer, command_environment):
             "command_id": command_id, "name": name, "arguments": dict(arguments),
         })
 
+    async def model_selection(apply):
+        return await peer.request("model_settings", identity, {"apply": apply})
+
     async def sink(sender, output_id, text):
         await peer.request("output", sender, {"command_id": output_id, "text": text})
 
@@ -96,6 +99,7 @@ async def assemble(home, config, identity, peer, command_environment):
         config, sink, journal, session_id=identity, home=home, workspace=workspace,
         session_tools=await session_tools(store, identity, deliver), personal_directory=personal,
         compact_transport=None if is_dream(identity) else peer.request,
+        model_selection_source=model_selection if config.use_model_settings else None,
         external_transport=peer.request, automation_transport=peer.request,
         event_transport=peer.request, command_transport=peer.request,
         command_environment=command_environment, session_failed_sink=failed,

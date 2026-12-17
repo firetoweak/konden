@@ -8,12 +8,14 @@ import { IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmar
 import { createClientId, formatMessageTime, restoreComposerText, saveComposerText } from "./index";
 import { ConversationRail, excerpt, useUnreadUpdates, type Message } from "./ConversationRail";
 import "./main.css";
+import { ModelSelector } from "./features/models/ModelSelector";
 import { MemoryPanel } from "./MemoryPanel";
 
 import { Approvals, QuestionCard, Retry, type Interactions } from "./Interactions";
 import { request } from "./request";
 
 type Status = Interactions & {
+  modelSettings?:boolean;
   space: string; revision: number; busy: boolean; failure?: string;
 };
 
@@ -101,6 +103,7 @@ export function App() {
 
 function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
   const {space, head, messages, marks, note} = data;
+  const [switching, setSwitching] = useState(false);
   const [noteOpen, setNoteOpen] = useState(Boolean(note));
   const [seenNote, setSeenNote] = useState(note?.id);
   useEffect(() => {
@@ -198,7 +201,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
       }}>{saved ? <IconBookmarkFilled size={16}/> : <IconBookmark size={16}/>}</button>;
   }
   async function send() {
-    if ((!text.trim() && !files.length) || sending || uploading) return;
+    if ((!text.trim() && !files.length) || switching || sending || uploading) return;
     const old = retry.current;
     const refs = files.map(file => file.id);
     const payload = old?.text === text && old.reply_to === peek && JSON.stringify(old.artifact_refs ?? []) === JSON.stringify(refs) ? old
@@ -302,6 +305,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
           remove={sending || uploading ? undefined : () => changeFiles(files.filter((_,j) => i !== j))}/>)}
         {uploading && <span>正在上传…</span>}
       </div>}
+      {data.modelSettings && <ModelSelector onChanging={setSwitching}/>}
       <form onSubmit={e => {e.preventDefault(); void send();}}>
         <input type="file" hidden multiple ref={picker} onChange={e => {
           void addFiles(Array.from(e.target.files ?? [])); e.target.value = "";
@@ -318,7 +322,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
               e.preventDefault(); void send();
             }
           }}/>
-        <button className="send" aria-label="发送" disabled={(!text.trim() && !files.length) || uploading || sending}><IconArrowUp/></button>
+        <button className="send" aria-label="发送" disabled={(!text.trim() && !files.length) || uploading || sending || switching}><IconArrowUp/></button>
       </form>
     </footer>
     <dialog onClose={() => setPanel(null)} ref={popup} aria-label={panel === "marks" ? "书签" : "历史"} onClick={e => {

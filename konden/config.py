@@ -41,6 +41,7 @@ class AssistantConfig:
     compact_threshold_tokens: int
     llm: LLMApi
     reasoning_effort: str | None = None
+    use_model_settings: bool = False
 
 
 def config_path() -> Path:

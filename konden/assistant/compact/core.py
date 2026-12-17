@@ -651,7 +651,10 @@ class CompactBoundary:
         if state.waiting_command_ids:
             return True
         if self.model_selection_source is not None:
-            profile = await self.model_selection_source(state.status is RuntimeStatus.RUNNABLE)
+            applying = state.status is RuntimeStatus.RUNNABLE
+            profile = await self.model_selection_source(applying)
+            if applying and profile is None:
+                return False
             if profile is not None:
                 self.config = replace(self.config, model_name=profile["model"],
                                       compact_threshold_tokens=profile["compact_threshold_tokens"],

@@ -50,7 +50,7 @@ async def call_tool(service: ImageGeneration, output_root: Path | None, context,
     except ValidationError as error:
         return failure("；".join(item["msg"] for item in error.errors(include_url=False)))
     if output_root is None:
-        return failure("当前连接没有提供工作目录，请在 Bot 对话中生成图片。")
+        return failure("当前连接没有提供工作目录，请在 主线对话中生成图片。")
     try:
         image = await service.generate(arguments, output_root)
     except (ModelConfigurationError, ImageProviderError, EnvironmentInputError) as error:
@@ -62,8 +62,8 @@ async def call_tool(service: ImageGeneration, output_root: Path | None, context,
         structuredContent=result)
 
 
-async def serve(connections_path: Path, output_root: Path | None):
-    service = ImageGeneration(connections_path)
+async def serve(connections_path: Path, output_root: Path | None, settings_path: Path | None = None):
+    service = ImageGeneration(connections_path, settings_path=settings_path)
     server = Server("Image Generation", on_list_tools=list_tools,
                     on_call_tool=partial(call_tool, service, output_root))
     async with stdio_server() as (read_stream, write_stream):
@@ -72,7 +72,8 @@ async def serve(connections_path: Path, output_root: Path | None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--settings", type=Path)
     parser.add_argument("--connections", type=Path, required=True)
     parser.add_argument("--output-root", type=Path)
     arguments = parser.parse_args()
-    asyncio.run(serve(arguments.connections, arguments.output_root))
+    asyncio.run(serve(arguments.connections, arguments.output_root, arguments.settings))

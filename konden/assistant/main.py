@@ -29,6 +29,7 @@ class MainSession:
 
     def __init__(self, host: SessionHost):
         self._host = host
+        self.models = host.models
         self.dreams = DreamSettings(host)
         self.interactions = host.interactions
         self.attachments = host.attachments.for_session(MAIN_SESSION_ID)

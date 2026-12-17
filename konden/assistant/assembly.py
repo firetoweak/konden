@@ -436,6 +436,12 @@ async def build_assistant_assembly(
 
     async def before_advance():
         if is_dream(session_id):
+            if model_selection_source is not None:
+                profile = await model_selection_source(True)
+                if profile is None:
+                    return False
+                decision.set_model(profile["model"], profile["compact_threshold_tokens"],
+                                   profile.get("reasoning_effort"))
             await memory.observe(runtime, session_id)
             return True
         if (not compact_context.is_reader

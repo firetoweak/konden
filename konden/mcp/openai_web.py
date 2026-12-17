@@ -67,8 +67,8 @@ async def call_tool(settings: SearchSettings, context, params):
         return tool_result({"error": str(error), "hint": "检查网络搜索配置后重试，或使用浏览器核实来源。"}, error=True)
 
 
-async def serve(connections_path: Path):
-    settings = SearchSettings(connections_path)
+async def serve(connections_path: Path, settings_path: Path | None = None):
+    settings = SearchSettings(connections_path, settings_path=settings_path)
     server = Server("OpenAI Web Search", on_list_tools=list_tools, on_call_tool=partial(call_tool, settings),
                     instructions="回答来自搜索模型；保留来源链接。searched=false 表示本次没有联网检索，不能当作已核实的最新信息。")
     async with stdio_server() as (read_stream, write_stream):
@@ -77,5 +77,7 @@ async def serve(connections_path: Path):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--settings", type=Path)
     parser.add_argument("--connections", type=Path, default=KondenHome.default().connections_path)
-    asyncio.run(serve(parser.parse_args().connections))
+    args = parser.parse_args()
+    asyncio.run(serve(args.connections, args.settings))

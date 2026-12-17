@@ -9,7 +9,7 @@ description: 在独立数据目录启动并验证 konden 单主线 Web，核对�
 
 ## 启动与检查
 
-在任务 worktree 使用项目 Python 和构建好的 web/dist。缺少依赖时按仓库 README 准备，前端变更后先执行 `python scripts/ci.py web`。以下命令的模型和连接路径换成当前可用配置。
+在任务 worktree 使用项目 Python 和构建好的 web/dist。缺少依赖时按仓库 README 准备，前端变更后先执行 `python scripts/ci.py web`。验证首次安装和网页模型配置时直接用 `run.py start`，不传 `--model` 或 `--require-model`。固定模型验证其他功能时，将以下命令的模型和连接路径换成当前可用配置。
 
 ```sh
 python .claude/skills/verify-konden/run.py start --model openai-chatgpt/gpt-6.3-astra --connections ~/.konden/connections.json --require-model
@@ -18,7 +18,7 @@ python .claude/skills/verify-konden/run.py status --run-dir <dir> --require-mode
 
 每次启动只使用新建的 home、项目、端口和进程。连接文件只作读取，勿把密钥写入日志或证据。Windows 使用短临时根目录，所有命令保持相同的 TEMP 和 TMP。启动报告中的 run_dir 供后续命令使用。
 
-仅在 `ok: true` 后驱动。Doctor 核对进程、页面标题、主线快照与本次 Journal 的首条事件身份。启动失败或操作异常先检查日志并重新运行 status。live_model_ready 只表示能解析连接配置，真实回复另验。未传连接文件时可仅看空页，live_model_ready 为 false 时跳过模型交互并说明原因。模型替身只用于可控的失败和交错，单独标记。
+仅在 `ok: true` 后驱动。Doctor 核对进程、页面标题、主线快照与本次 Journal 的首条事件身份。启动失败或操作异常先检查日志并重新运行 status。live_model_ready 只表示能解析连接配置，真实回复另验。未传连接文件时可验证首次配置，live_model_ready 为 false 时跳过模型交互并说明原因。模型替身只用于可控的失败和交错，单独标记。
 
 ## 操作与证据
 

@@ -86,7 +86,11 @@ def seed_workspace(workspace: Path) -> None:
 def spawn(python: Path, home: Path, port: int, log: Path, error_log: Path, record: dict) -> int:
     environment = {**os.environ, "KONDEN_HOME": str(home), "PYTHONUNBUFFERED": "1"}
     command = [str(python), "-m", "konden.web", "--home", str(home), "--port", str(port),
-               "--workspace", record["workspace"], "--model", record["model"], "--connections", record["connections"]]
+               "--workspace", record["workspace"]]
+    if record["model"]:
+        command += ["--model", record["model"]]
+    if Path(record["connections"]) != Path(record["home"]) / "connections.json":
+        command += ["--connections", record["connections"]]
     options: dict = {"cwd": ROOT, "env": environment, "stdin": subprocess.DEVNULL}
     if os.name == "nt":
         options["creationflags"] = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
@@ -265,7 +269,7 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
 
     start_parser = commands.add_parser("start", help="create a run, start konden.web, wait until Doctor passes")
-    start_parser.add_argument("--model", required=True, help="provider/model")
+    start_parser.add_argument("--model", default="", help="provider/model")
     start_parser.add_argument("--connections", type=Path, help="read existing provider settings without copying them")
     start_parser.add_argument("--timeout", type=float, default=60, help="seconds to wait for readiness")
     start_parser.add_argument("--require-model", action="store_true",
