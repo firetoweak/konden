@@ -5,10 +5,8 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from konden.assistant.model_connection import check_model_connection
-from konden.channels.chatgpt_authorization import (
-    ChatGPTAuthorization,
-    require_local_browser,
-)
+from konden.channels.chatgpt_authorization import ChatGPTAuthorization
+from konden.channels.local_browser import require_local_browser
 from konden.media.images import ImageConfig, ImageGeneration
 from konden.media.openai_images import ImageProviderError
 from konden.model_settings import ModelCatalogUnavailable, ModelConfigurationError

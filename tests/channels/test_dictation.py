@@ -13,7 +13,7 @@ import pytest
 from konden.channels import dictation
 from konden.channels.web import create_app
 from konden.config import write_json
-from konden.llm.config import initial_connections
+from konden.llm.config import initial_connections, load_connections
 from konden.media import doubao
 from konden.paths import KondenHome
 
@@ -60,7 +60,7 @@ def service(tmp_path, monkeypatch):
     write_json(home.connections_path, settings)
     cloud = Cloud()
     monkeypatch.setattr(doubao, "_DirectConnection", cloud.connect)
-    return TestClient(create_app(home, None, tmp_path)), cloud
+    return TestClient(create_app(home, None, tmp_path), base_url=ORIGIN, client=("127.0.0.1", 4567)), cloud
 
 
 def open_socket(client):
@@ -88,13 +88,48 @@ def test_old_connections_require_explicit_key_and_reject_history(service, tmp_pa
     path = KondenHome(tmp_path).connections_path
     write_json(path, settings)
     with open_socket(client) as browser:
-        assert "doubao-asr.api_key" in browser.receive_json()["message"]
+        assert "语音识别" in browser.receive_json()["message"]
     write_json(path, {**settings, "doubao-asr": {"api_key": "mock-key"}})
     with open_socket(client) as browser:
         assert browser.receive_json() == {"type": "configured"}
         browser.send_json({"background": "", "history": ["private"]})
         assert browser.receive_json()["type"] == "error"
     assert not cloud.frames
+
+
+def test_external_connections_allow_status_but_never_write(tmp_path):
+    path = tmp_path / "shared.json"
+    write_json(path, initial_connections())
+    original = path.read_bytes()
+    home = KondenHome(tmp_path, connection_file=path)
+    client = TestClient(create_app(home, None, tmp_path), base_url=ORIGIN, client=("127.0.0.1", 4567))
+    client.headers.update({"X-Konden": "1", "Origin": ORIGIN})
+    url = "/api/dictation/settings"
+    assert client.get(url).json()["readonly"] is True
+    assert client.post(url, json={"api_key": "demo"}).status_code == 403
+    assert path.read_bytes() == original
+
+
+def test_local_settings_preserve_other_providers_and_apply_without_restart(service, tmp_path):
+    client, cloud = service
+    path = KondenHome(tmp_path).connections_path
+    original = initial_connections()
+    del original["doubao-asr"]
+    write_json(path, original)
+    url = "/api/dictation/settings"
+    client.headers.update({"X-Konden": "1", "Origin": ORIGIN})
+    assert client.get(url).json() == {"configured": False, "readonly": False}
+    saved = client.post(url, json={"api_key": " secret-for-test "})
+    assert saved.json() == {"configured": True, "readonly": False}
+    assert client.get(url).json() == saved.json()
+    invalid = client.post(url, json={"api_key": "secret-for-test invalid"})
+    assert invalid.status_code == 400 and "secret-for-test" not in invalid.text
+    assert not cloud.closed.is_set()
+    assert client.post("/api/dictation/test", json={}).json() == {"connected": True}
+    assert cloud.headers["X-Api-Key"] == "secret-for-test" and not cloud.frames
+    assert client.post(url, json={"remove": True}, headers={"origin": "http://other"}).status_code == 403
+    assert client.post(url, json={"remove": True}).json()["configured"] is False
+    assert load_connections(path) == {**original, "doubao-asr": {"api_key": ""}}
 
 
 def test_full_revisions_and_tail_preserve_provider_text(service):
