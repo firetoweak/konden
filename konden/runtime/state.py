@@ -73,14 +73,21 @@ class _StateBuilder:
         self.attempt_event_ids: dict[tuple[str, str], str] = {}
         self.dispatch_command_ids: dict[str, str] = {}
         self.canonical_outcome_event_ids: set[str] = set()
+        self._digest = sha256(b"[")
+        self.max_visible_sequence = 0
+        self.scanned = 0
+
+    def _record(self, event: Event) -> None:
+        if self.visible_event_ids:
+            self._digest.update(b",")
+        self._digest.update(json.dumps(event.event_id, ensure_ascii=False).encode("utf-8"))
+        self.visible_event_ids.append(event.event_id)
+        self.max_visible_sequence = max(self.max_visible_sequence, event.sequence)
 
     def version(self) -> str:
-        content = json.dumps(
-            self.visible_event_ids,
-            ensure_ascii=False,
-            separators=(",", ":"),
-        ).encode("utf-8")
-        return sha256(content).hexdigest()
+        digest = self._digest.copy()
+        digest.update(b"]")
+        return digest.hexdigest()
 
     def step_states(
         self,
@@ -135,7 +142,7 @@ class _StateBuilder:
             pass
         else:
             raise TypeError(f"not a regular event: {type(payload).__name__}")
-        self.visible_event_ids.append(event.event_id)
+        self._record(event)
 
     def _apply_dispatch_started(
         self,
@@ -267,7 +274,7 @@ class _StateBuilder:
             )
         self.step_events.append(event)
         self.step_ids.add(step.step_id)
-        self.visible_event_ids.append(event.event_id)
+        self._record(event)
 
 
 def _is_external_decision_fact(payload: object) -> bool:
@@ -286,7 +293,7 @@ class StateProjector:
     ) -> RuntimeProjection:
         self._validate_session(session_id, events)
         self._validate_consumptions(events)
-        event_sequences = {event.event_id: event.sequence for event in events}
+        by_id = {event.event_id: event for event in events}
         continuation_cancellations = self._index_continuation_cancellations(events)
         issuing_observed = {
             event.event_id: event.payload.step.observed_journal_position
@@ -312,17 +319,12 @@ class StateProjector:
             payload = event.payload
             if isinstance(payload, StepCommitted):
                 step = payload.step
-                minimum_observed = max(
-                    event_sequences[item]
-                    for item in (*step.trigger_event_ids, *decision.visible_event_ids)
-                )
+                minimum_observed = max(decision.max_visible_sequence,
+                                       max(by_id[item].sequence for item in step.trigger_event_ids))
                 if not minimum_observed <= step.observed_journal_position < event.sequence:
                     raise ValueError(f"step observed position mismatch: {step.step_id}")
                 self._include_frame_events(
-                    decision, events, (), step.observed_journal_position,
-                )
-                self._include_frame_events(
-                    decision, events, step.trigger_event_ids, step.observed_journal_position,
+                    decision, events, tuple(by_id[key] for key in step.trigger_event_ids), step.observed_journal_position,
                 )
                 if step.decision_cursor != cursor + 1:
                     raise ValueError(f"step decision cursor mismatch: {step.step_id}")
@@ -330,9 +332,8 @@ class StateProjector:
                 consumed.extend(step.trigger_event_ids)
                 cursor += 1
             elif isinstance(payload, DecisionCancelled):
-                self._include_frame_events(decision, events, (), event.sequence - 1)
                 self._include_frame_events(
-                    decision, events, payload.trigger_event_ids, event.sequence - 1,
+                    decision, events, tuple(by_id[key] for key in payload.trigger_event_ids), event.sequence - 1,
                 )
                 decision.apply_regular(event)
                 consumed.extend(payload.trigger_event_ids)
@@ -366,9 +367,9 @@ class StateProjector:
             pending = ()
         if pending:
             self._include_frame_events(
-                decision, events, tuple(event.event_id for event in pending), journal_position,
+                decision, events, pending, journal_position,
             )
-        decision_state = decision.decision_state(tuple(consumed))
+        decision_state = decision.decision_state(tuple(consumed)) if pending else None
         next_frame = (
             DecisionFrame(
                 trigger_events=pending,
@@ -602,48 +603,21 @@ class StateProjector:
     def _include_frame_events(
         decision: _StateBuilder,
         events: tuple[Event, ...],
-        input_ids: tuple[str, ...],
+        inputs: tuple[Event, ...],
         until_sequence: int,
     ) -> None:
-        selected = set(input_ids)
-        visible = set(decision.visible_event_ids)
-        for event in events:
+        # Observed positions never go backwards. A command always follows its issuing
+        # Step. Only external triggers wait for explicit selection by a later frame.
+        while decision.scanned < len(events):
+            event = events[decision.scanned]
             if event.sequence > until_sequence:
                 break
-            if event.event_id in visible:
-                continue
-            payload = event.payload
-            if isinstance(payload, (StepCommitted, DecisionCancelled)):
-                continue
-            if _is_external_decision_fact(payload) and event.event_id not in selected:
-                continue
-            if (
-                isinstance(payload, (DispatchAttemptStarted, CommandOutcomeReceived, AttemptOrphaned))
-                and not _is_waited_follow_up(event, decision)
-            ):
-                continue
-            decision.apply_regular(event)
-            visible.add(event.event_id)
-
-
-def _is_waited_follow_up(
-    event: Event,
-    decision: _StateBuilder,
-) -> bool:
-    """Whether this fact advances a Command the decision state can already see.
-
-    Membership follows the decision's causal order, not journal position.
-    A Step that consumed an earlier trigger is visible here even when it
-    committed after this trigger arrived; its Commands must close with it.
-    """
-
-    payload = event.payload
-    if isinstance(
-        payload,
-        (DispatchAttemptStarted, CommandOutcomeReceived, AttemptOrphaned),
-    ):
-        return payload.command_id in decision.commands
-    return False
+            decision.scanned += 1
+            if not isinstance(event.payload, (StepCommitted, DecisionCancelled)) and not _is_external_decision_fact(event.payload):
+                decision.apply_regular(event)
+        for event in inputs:
+            if _is_external_decision_fact(event.payload):
+                decision.apply_regular(event)
 
 
 def _parallel_decision_group_closed(

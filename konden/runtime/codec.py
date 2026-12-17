@@ -18,24 +18,15 @@ from konden.runtime.events import (
 )
 from konden.runtime.json_values import thaw_value
 from konden.runtime.model import (
-    AttemptPhase,
-    AttemptState,
-    CanonicalState,
     Command,
     CommandOutcome,
-    CommandPhase,
-    CommandState,
     InvokeTool,
     ModelDecision,
     OutcomeStatus,
-    RuntimeStatus,
     Step,
-    StepState,
 )
 
 DELIVERY_FINGERPRINT_VERSION = 3
-STATE_CODEC_VERSION = 8
-STATE_PROJECTION_VERSION = "canonical-state-v9"
 
 _USER_MESSAGE = "user.message.received"
 _STEP_COMMITTED = "step.committed"
@@ -156,29 +147,6 @@ def _event_ids_from_data(data: object) -> tuple[str, ...]:
         raise TypeError("decision input event ids must be a list")
     return tuple(data)
 
-
-def _step_state_to_data(state: StepState) -> dict[str, object]:
-    return {
-        "step": _step_to_data(state.step),
-        "committed_event_id": state.committed_event_id,
-        "sequence": state.sequence,
-        "decision_metadata": thaw_value(state.decision_metadata),
-        "commands": [_command_state_to_data(command) for command in state.commands],
-    }
-
-
-def _step_state_from_data(data: dict[str, object]) -> StepState:
-    return StepState(
-        step=_step_from_data(data["step"]),
-        committed_event_id=data["committed_event_id"],
-        sequence=data["sequence"],
-        decision_metadata=data["decision_metadata"],
-        commands=tuple(
-            _command_state_from_data(command) for command in data["commands"]
-        ),
-    )
-
-
 def encode_payload(payload: EventPayload) -> tuple[str, str]:
     if isinstance(payload, UserMessageReceived):
         kind = _USER_MESSAGE
@@ -274,101 +242,3 @@ def delivery_fingerprint(draft: EventDraft) -> str:
     }
     digest = sha256(_json_dumps(value).encode("utf-8")).hexdigest()
     return f"v{DELIVERY_FINGERPRINT_VERSION}:{digest}"
-
-
-def _attempt_to_data(attempt: AttemptState) -> dict[str, object]:
-    return {
-        "attempt_id": attempt.attempt_id,
-        "attempt_number": attempt.attempt_number,
-        "started_event_id": attempt.started_event_id,
-        "phase": attempt.phase.value,
-        "outcome": (
-            _outcome_to_data(attempt.outcome) if attempt.outcome is not None else None
-        ),
-    }
-
-
-def _attempt_from_data(data: dict[str, object]) -> AttemptState:
-    return AttemptState(
-        attempt_id=data["attempt_id"],
-        attempt_number=data["attempt_number"],
-        started_event_id=data["started_event_id"],
-        phase=AttemptPhase(data["phase"]),
-        outcome=(
-            _outcome_from_data(data["outcome"]) if data["outcome"] is not None else None
-        ),
-    )
-
-
-def _command_state_to_data(state: CommandState) -> dict[str, object]:
-    return {
-        "command": _command_to_data(state.command),
-        "phase": state.phase.value,
-        "issued_by_event_id": state.issued_by_event_id,
-        "attempts": [_attempt_to_data(attempt) for attempt in state.attempts],
-        "outcome": (
-            _outcome_to_data(state.outcome) if state.outcome is not None else None
-        ),
-        "canonical_outcome_event_id": state.canonical_outcome_event_id,
-    }
-
-
-def _command_state_from_data(data: dict[str, object]) -> CommandState:
-    return CommandState(
-        command=_command_from_data(data["command"]),
-        phase=CommandPhase(data["phase"]),
-        issued_by_event_id=data["issued_by_event_id"],
-        attempts=tuple(_attempt_from_data(attempt) for attempt in data["attempts"]),
-        outcome=(
-            _outcome_from_data(data["outcome"]) if data["outcome"] is not None else None
-        ),
-        canonical_outcome_event_id=data["canonical_outcome_event_id"],
-    )
-
-
-def encode_state(state: CanonicalState) -> str:
-    return _json_dumps(
-        {
-            "codec_version": STATE_CODEC_VERSION,
-            "projection_version": STATE_PROJECTION_VERSION,
-            "state": {
-                "session_id": state.session_id,
-                "journal_position": state.journal_position,
-                "decision_cursor": state.decision_cursor,
-                "status": state.status.value,
-                "commands": [
-                    _command_state_to_data(command) for command in state.commands
-                ],
-                "steps": [_step_state_to_data(step) for step in state.steps],
-                "next_trigger_event_ids": list(state.next_trigger_event_ids),
-                "waiting_command_ids": list(state.waiting_command_ids),
-                "waiting_for": list(state.waiting_for),
-            },
-        }
-    )
-
-
-def decode_state(state_json: str) -> CanonicalState:
-    envelope = json.loads(state_json)
-    if type(envelope) is not dict:
-        raise TypeError("state checkpoint must be object")
-    if envelope["codec_version"] != STATE_CODEC_VERSION:
-        raise ValueError("unsupported state codec version")
-    if envelope["projection_version"] != STATE_PROJECTION_VERSION:
-        raise ValueError("unsupported state projection version")
-    data = envelope["state"]
-    if type(data) is not dict:
-        raise TypeError("canonical state must be object")
-    return CanonicalState(
-        session_id=data["session_id"],
-        journal_position=data["journal_position"],
-        decision_cursor=data["decision_cursor"],
-        status=RuntimeStatus(data["status"]),
-        commands=tuple(
-            _command_state_from_data(command) for command in data["commands"]
-        ),
-        steps=tuple(_step_state_from_data(step) for step in data["steps"]),
-        next_trigger_event_ids=_event_ids_from_data(data["next_trigger_event_ids"]),
-        waiting_command_ids=tuple(data["waiting_command_ids"]),
-        waiting_for=tuple(data["waiting_for"]),
-    )

@@ -4,8 +4,6 @@ import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from hashlib import sha256
-import json
 
 from konden.runtime.dispatcher import Dispatcher, ToolBinding
 from konden.runtime.events import (
@@ -425,18 +423,7 @@ class AgentRuntime:
 
     async def state(self, session_id: str) -> CanonicalState:
         events = await self._journal.snapshot(session_id)
-        fingerprint = self._event_fingerprint(events)
-        journal_position = events[-1].sequence if events else 0
-        checkpoint = await self._journal.load_checkpoint(
-            session_id,
-            journal_position,
-            fingerprint,
-        )
-        if checkpoint is not None:
-            return checkpoint
-        state = self.projector.project(session_id, events).state
-        await self._journal.save_checkpoint(state, fingerprint)
-        return state
+        return self.projector.project(session_id, events).state
 
     async def status(self, session_id: str) -> RuntimeStatus:
         return (await self.state(session_id)).status
@@ -444,15 +431,3 @@ class AgentRuntime:
     async def replay(self, session_id: str) -> ReplayView:
         events = await self._journal.snapshot(session_id)
         return replay(session_id, events)
-
-    @staticmethod
-    def _event_fingerprint(events: tuple[Event, ...]) -> str:
-        content = json.dumps(
-            [
-                [event.sequence, event.event_id, event.schema_version]
-                for event in events
-            ],
-            ensure_ascii=False,
-            separators=(",", ":"),
-        )
-        return sha256(content.encode("utf-8")).hexdigest()

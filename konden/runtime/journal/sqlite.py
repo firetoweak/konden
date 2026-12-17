@@ -12,13 +12,9 @@ from typing import TypeVar
 
 from konden.runtime.codec import (
     EVENT_SCHEMA_VERSION,
-    STATE_CODEC_VERSION,
-    STATE_PROJECTION_VERSION,
     decode_payload,
-    decode_state,
     delivery_fingerprint,
     encode_payload,
-    encode_state,
 )
 from konden.runtime.events import (
     AttemptOrphaned,
@@ -40,9 +36,6 @@ from konden.runtime.journal.api import (
     LeaseLostError,
     StepClaimRequest,
     StepLease,
-)
-from konden.runtime.model import (
-    CanonicalState,
 )
 
 _T = TypeVar("_T")
@@ -136,15 +129,6 @@ CREATE TABLE IF NOT EXISTS attempts (
     worker_id TEXT NOT NULL,
     terminal_event_id TEXT UNIQUE REFERENCES events(event_id),
     UNIQUE (command_id, attempt_number)
-);
-
-CREATE TABLE IF NOT EXISTS checkpoints (
-    session_id TEXT PRIMARY KEY REFERENCES sessions(session_id),
-    journal_position INTEGER NOT NULL,
-    fingerprint TEXT NOT NULL,
-    codec_version INTEGER NOT NULL,
-    projection_version TEXT NOT NULL,
-    state_json TEXT NOT NULL
 );
 
 PRAGMA user_version = 8;
@@ -462,43 +446,6 @@ class SqliteJournal:
             lambda connection: self._record_attempt_fact_tx(
                 connection,
                 draft,
-            )
-        )
-
-    async def load_checkpoint(
-        self,
-        session_id: str,
-        journal_position: int,
-        fingerprint: str,
-    ) -> CanonicalState | None:
-        return await self._read(
-            lambda: self._load_checkpoint_sync(
-                session_id,
-                journal_position,
-                fingerprint,
-            )
-        )
-
-    async def save_checkpoint(
-        self,
-        state: CanonicalState,
-        fingerprint: str,
-    ) -> None:
-        state_json = encode_state(state)
-        await self._write(
-            lambda connection: self._save_checkpoint_tx(
-                connection,
-                state,
-                fingerprint,
-                state_json,
-            )
-        )
-
-    async def delete_checkpoint(self, session_id: str) -> None:
-        await self._write(
-            lambda connection: connection.execute(
-                "DELETE FROM checkpoints WHERE session_id = ?",
-                (session_id,),
             )
         )
 
@@ -1324,76 +1271,6 @@ class SqliteJournal:
             WHERE attempt_id = ?
             """,
             (attempt_id,),
-        )
-
-    def _load_checkpoint_sync(
-        self,
-        session_id: str,
-        journal_position: int,
-        fingerprint: str,
-    ) -> CanonicalState | None:
-        connection = self._connect()
-        try:
-            row = connection.execute(
-                """
-                SELECT state_json FROM checkpoints
-                WHERE session_id = ?
-                    AND journal_position = ?
-                    AND fingerprint = ?
-                    AND codec_version = ?
-                    AND projection_version = ?
-                """,
-                (
-                    session_id,
-                    journal_position,
-                    fingerprint,
-                    STATE_CODEC_VERSION,
-                    STATE_PROJECTION_VERSION,
-                ),
-            ).fetchone()
-            return decode_state(row["state_json"]) if row is not None else None
-        finally:
-            connection.close()
-
-    @staticmethod
-    def _save_checkpoint_tx(
-        connection: sqlite3.Connection,
-        state: CanonicalState,
-        fingerprint: str,
-        state_json: str,
-    ) -> None:
-        connection.execute(
-            """
-            INSERT OR IGNORE INTO sessions(session_id, last_sequence)
-            VALUES (?, 0)
-            """,
-            (state.session_id,),
-        )
-        connection.execute(
-            """
-            INSERT INTO checkpoints(
-                session_id,
-                journal_position,
-                fingerprint,
-                codec_version,
-                projection_version,
-                state_json
-            ) VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(session_id) DO UPDATE SET
-                journal_position = excluded.journal_position,
-                fingerprint = excluded.fingerprint,
-                codec_version = excluded.codec_version,
-                projection_version = excluded.projection_version,
-                state_json = excluded.state_json
-            """,
-            (
-                state.session_id,
-                state.journal_position,
-                fingerprint,
-                STATE_CODEC_VERSION,
-                STATE_PROJECTION_VERSION,
-                state_json,
-            ),
         )
 
     @staticmethod
