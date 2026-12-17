@@ -290,6 +290,11 @@ class CompactContext:
         # 之前的每个 Step 连同它的全部命令事件都已落盘。
         self.refresh(events)
         cutoff = 0 if self.window is None else self.window["cutover"]
+        if not cutoff and not any(
+            isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type in (WINDOW, CREATED)
+            for e in events
+        ):
+            return state
         stopped_at = last_stop(events)
         allowed = {
             e.event_id

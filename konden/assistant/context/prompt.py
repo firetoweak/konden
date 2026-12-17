@@ -1,5 +1,6 @@
 from pathlib import Path
 import platform
+import sys
 
 
 def environment_prompt(
@@ -7,7 +8,7 @@ def environment_prompt(
     personal_directory: Path | None = None,
 ) -> str:
     """The bound environment stays in the stable prefix; omit changing timestamps."""
-    system = platform.system()
+    system = "Windows" if sys.platform == "win32" else platform.system()
     workspace = f"工作目录：{workspace_root}"
     access = (
         "文件工具也能访问这台电脑上的其他位置；请使用系统原生的绝对路径。"

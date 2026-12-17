@@ -12,13 +12,9 @@ from typing import TypeVar
 
 from konden.runtime.codec import (
     EVENT_SCHEMA_VERSION,
-    STATE_CODEC_VERSION,
-    STATE_PROJECTION_VERSION,
     decode_payload,
-    decode_state,
     delivery_fingerprint,
     encode_payload,
-    encode_state,
 )
 from konden.runtime.events import (
     AttemptOrphaned,
@@ -40,9 +36,6 @@ from konden.runtime.journal.api import (
     LeaseLostError,
     StepClaimRequest,
     StepLease,
-)
-from konden.runtime.model import (
-    CanonicalState,
 )
 
 _T = TypeVar("_T")
@@ -138,15 +131,6 @@ CREATE TABLE IF NOT EXISTS attempts (
     UNIQUE (command_id, attempt_number)
 );
 
-CREATE TABLE IF NOT EXISTS checkpoints (
-    session_id TEXT PRIMARY KEY REFERENCES sessions(session_id),
-    journal_position INTEGER NOT NULL,
-    fingerprint TEXT NOT NULL,
-    codec_version INTEGER NOT NULL,
-    projection_version TEXT NOT NULL,
-    state_json TEXT NOT NULL
-);
-
 PRAGMA user_version = 8;
 """
 
@@ -166,8 +150,7 @@ class SqliteJournal:
         self._path = str(Path(path).resolve())
         self._clock = clock
         self._busy_timeout_seconds = busy_timeout_seconds
-        self._initialize()
-        self._identity = self._read_identity()
+        self._identity = self._initialize()
         self._snapshot_lock = threading.Lock()
         self._snapshot_cache: tuple[Event, ...] = ()
 
@@ -175,24 +158,24 @@ class SqliteJournal:
     def path(self) -> str:
         return self._path
 
-    async def prepare_recovery(self, session_id: str) -> None:
+    async def prepare_recovery(self, session_id: str) -> tuple[Event, ...]:
         """新 Worker 独占接管：释放旧 Step claim，记下旧 Worker 留下的未完成 Attempt。
 
         保留全部执行事实，不伪造 Outcome；这些 Attempt 仍是 unknown。
         """
 
-        def recover(connection: sqlite3.Connection) -> None:
-            identities = connection.execute(
-                "SELECT session_id FROM sessions"
-            ).fetchall()
-            if [row["session_id"] for row in identities] != [session_id]:
+        def recover(connection: sqlite3.Connection) -> tuple[Event, ...]:
+            identities = connection.execute("SELECT session_id, last_sequence FROM sessions").fetchall()
+            if len(identities) != 1 or identities[0]["session_id"] != session_id:
                 raise ValueError("Session Journal identity mismatch")
             connection.execute(
-                "UPDATE step_claims SET expires_at = 0 WHERE session_id = ?",
+                "UPDATE step_claims SET expires_at = 0 WHERE session_id = ? AND expires_at != 0",
                 (session_id,),
             )
             started: dict[str, Event] = {}
-            for event in self._events_tx(connection, session_id):
+            rows = self._read_event_rows(connection, session_id, 1, identities[0]["last_sequence"])
+            events = [self._event_from_row(item) for item in rows]
+            for event in events:
                 payload = event.payload
                 if isinstance(payload, DispatchAttemptStarted):
                     started[payload.attempt_id] = event
@@ -200,7 +183,7 @@ class SqliteJournal:
                     started.pop(payload.attempt_id, None)
             occurred_at = datetime.now(UTC)
             for attempt_id, event in started.items():
-                self._append_tx(
+                result = self._append_tx(
                     connection,
                     EventDraft(
                         event_id=f"attempt-orphaned:{attempt_id}",
@@ -212,8 +195,10 @@ class SqliteJournal:
                         causation_id=event.event_id,
                     ),
                 )
+                events.append(result.event)
+            return tuple(events)
 
-        await self._write(recover)
+        return await self._write(recover)
 
     async def create_session(self, session_id: str) -> bool:
         self._validate_session_id(session_id)
@@ -465,55 +450,9 @@ class SqliteJournal:
             )
         )
 
-    async def load_checkpoint(
-        self,
-        session_id: str,
-        journal_position: int,
-        fingerprint: str,
-    ) -> CanonicalState | None:
-        return await self._read(
-            lambda: self._load_checkpoint_sync(
-                session_id,
-                journal_position,
-                fingerprint,
-            )
-        )
-
-    async def save_checkpoint(
-        self,
-        state: CanonicalState,
-        fingerprint: str,
-    ) -> None:
-        state_json = encode_state(state)
-        await self._write(
-            lambda connection: self._save_checkpoint_tx(
-                connection,
-                state,
-                fingerprint,
-                state_json,
-            )
-        )
-
-    async def delete_checkpoint(self, session_id: str) -> None:
-        await self._write(
-            lambda connection: connection.execute(
-                "DELETE FROM checkpoints WHERE session_id = ?",
-                (session_id,),
-            )
-        )
-
-    def _initialize(self) -> None:
-        connection = sqlite3.connect(
-            self._path,
-            timeout=self._busy_timeout_seconds,
-            isolation_level=None,
-        )
+    def _initialize(self) -> str | None:
+        connection = self._connect()
         try:
-            connection.execute(
-                f"PRAGMA busy_timeout = {int(self._busy_timeout_seconds * 1000)}"
-            )
-            connection.execute("PRAGMA synchronous = FULL")
-            connection.execute("PRAGMA foreign_keys = ON")
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version not in (0, SCHEMA_VERSION):
                 event = connection.execute(
@@ -527,6 +466,7 @@ class SqliteJournal:
                 connection.executescript(_SCHEMA)
             elif connection.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
                 raise ValueError("Session Journal must use WAL mode")
+            return self._identity_from(connection)
         finally:
             connection.close()
 
@@ -547,11 +487,13 @@ class SqliteJournal:
     def _read_identity(self) -> str | None:
         connection = self._connect()
         try:
-            identities = connection.execute(
-                "SELECT session_id FROM sessions"
-            ).fetchall()
+            return self._identity_from(connection)
         finally:
             connection.close()
+
+    @staticmethod
+    def _identity_from(connection: sqlite3.Connection) -> str | None:
+        identities = connection.execute("SELECT session_id FROM sessions").fetchall()
         if len(identities) > 1:
             raise ValueError("Session Journal must contain at most one identity")
         return identities[0]["session_id"] if identities else None
@@ -640,21 +582,6 @@ class SqliteJournal:
                 connection.close()
             self._snapshot_cache += additions
             return self._snapshot_cache
-
-    def _events_tx(
-        self,
-        connection: sqlite3.Connection,
-        session_id: str,
-    ) -> tuple[Event, ...]:
-        rows = connection.execute(
-            """
-            SELECT * FROM events
-            WHERE session_id = ?
-            ORDER BY sequence
-            """,
-            (session_id,),
-        ).fetchall()
-        return tuple(self._event_from_row(row) for row in rows)
 
     def _append_tx(
         self,
@@ -1324,76 +1251,6 @@ class SqliteJournal:
             WHERE attempt_id = ?
             """,
             (attempt_id,),
-        )
-
-    def _load_checkpoint_sync(
-        self,
-        session_id: str,
-        journal_position: int,
-        fingerprint: str,
-    ) -> CanonicalState | None:
-        connection = self._connect()
-        try:
-            row = connection.execute(
-                """
-                SELECT state_json FROM checkpoints
-                WHERE session_id = ?
-                    AND journal_position = ?
-                    AND fingerprint = ?
-                    AND codec_version = ?
-                    AND projection_version = ?
-                """,
-                (
-                    session_id,
-                    journal_position,
-                    fingerprint,
-                    STATE_CODEC_VERSION,
-                    STATE_PROJECTION_VERSION,
-                ),
-            ).fetchone()
-            return decode_state(row["state_json"]) if row is not None else None
-        finally:
-            connection.close()
-
-    @staticmethod
-    def _save_checkpoint_tx(
-        connection: sqlite3.Connection,
-        state: CanonicalState,
-        fingerprint: str,
-        state_json: str,
-    ) -> None:
-        connection.execute(
-            """
-            INSERT OR IGNORE INTO sessions(session_id, last_sequence)
-            VALUES (?, 0)
-            """,
-            (state.session_id,),
-        )
-        connection.execute(
-            """
-            INSERT INTO checkpoints(
-                session_id,
-                journal_position,
-                fingerprint,
-                codec_version,
-                projection_version,
-                state_json
-            ) VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(session_id) DO UPDATE SET
-                journal_position = excluded.journal_position,
-                fingerprint = excluded.fingerprint,
-                codec_version = excluded.codec_version,
-                projection_version = excluded.projection_version,
-                state_json = excluded.state_json
-            """,
-            (
-                state.session_id,
-                state.journal_position,
-                fingerprint,
-                STATE_CODEC_VERSION,
-                STATE_PROJECTION_VERSION,
-                state_json,
-            ),
         )
 
     @staticmethod

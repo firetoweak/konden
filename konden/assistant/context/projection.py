@@ -842,6 +842,7 @@ class ModelContextProjector:
         protection_start: int,
     ) -> list[str]:
         changed: list[str] = []
+        pending = []
         read_ids = _content_read_ids(items)
         payloads = [item.message for item in items]
         index = 0
@@ -914,19 +915,18 @@ class ModelContextProjector:
                             thaw_value(original),
                             ensure_ascii=False,
                         )
-                    artifact_id = self._save(
-                        session_id,
-                        item.command_id,
-                        original,
-                        store,
-                    )
-                    item.message["content"] = _stub_content(
-                        original,
-                        len(original),
-                        artifact_id,
-                    )
+                    pending.append((item, original))
                     changed.append(item.command_id)
             index = result_end
+
+        missing = {item.command_id: original for item, original in pending
+                   if (session_id, item.command_id) not in self._index}
+        if missing:
+            refs = store.save_many(list(missing.values()))
+            for command_id, ref in zip(missing, refs, strict=True):
+                self._index[session_id, command_id] = ref.artifact_id
+        for item, original in pending:
+            item.message["content"] = _stub_content(original, len(original), self._index[session_id, item.command_id])
         return changed
 
     def _protection_start(self, items: list[_Projected]) -> int:
