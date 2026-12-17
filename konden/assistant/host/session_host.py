@@ -72,6 +72,7 @@ from konden.automation.routines import ROUTINE_DUE, RoutineClock, RoutineStore
 from konden.automation.tool import CANCEL_SCHEDULE, SCHEDULE_ONCE
 from konden.events.tool import TOOLS as EVENT_TOOLS
 from konden.filesystem.workspace import FileWorkspace
+from konden.model_settings import ModelConfigurationError, ModelSettings
 from konden.runtime import (
     AgentRuntime,
     CommandPhase,
@@ -85,6 +86,11 @@ class SessionHost:
     def __init__(self, home, config, sink, resources):
         self.home = home
         self.config = config
+        self.models = None
+        if config.use_model_settings:
+            self.models = ModelSettings(home, home.runtime_sessions_root, path=home.config_path)
+            self.models.initialize_session(MAIN_SESSION_ID)
+            self.models.select_first_default(MAIN_SESSION_ID)
         self.sink = sink
         self.resources = resources
         self.store = SessionStore(home.runtime_sessions_root)
@@ -226,6 +232,13 @@ class SessionHost:
             await self.wake(identity)
 
     async def route(self, operation, identity, arguments):
+        if operation == "model_settings":
+            self.models.initialize_session(identity)
+            try:
+                return self.models.for_decision(identity, apply=arguments["apply"])
+            except ModelConfigurationError as error:
+                await self.route("model_failure", identity, {"text": str(error)})
+                return None
         if operation == "output":
             if identity != MAIN_SESSION_ID:
                 await self._forward(identity, **arguments)
@@ -462,6 +475,8 @@ class SessionHost:
         if not self.store.path(identity).exists():
             workspace = self._fork_directory(identity)
             workspace.mkdir(parents=True, exist_ok=True)
+            if self.models is not None:
+                self.models.initialize_session(identity, parent=MAIN_SESSION_ID)
             memory = personal_memory_store(self.home).read()
             await self.store.create(identity, directory=workspace, initial_fact={
                 "fact_type": PERSONAL_MEMORY, "source": PERSONAL_MEMORY, "delivery_id": str(memory.version),
@@ -488,6 +503,8 @@ class SessionHost:
                 directory = delegation_directory(bind_files(FileWorkspace(root)), cwd)
                 if isinstance(directory, dict):
                     return directory
+            if self.models is not None:
+                self.models.initialize_session(identity, parent=parent)
             await self.store.create(identity, directory=directory, initial_fact={
                 "fact_type": FORK_FACT, "source": parent, "delivery_id": command_id,
                 "causation_id": await self._origin(parent, command_id),

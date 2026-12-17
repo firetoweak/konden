@@ -81,9 +81,9 @@ def load_image_config(path: Path) -> ImageConfig:
 
 
 class ImageGeneration:
-    def __init__(self, connections_path: Path):
+    def __init__(self, connections_path: Path, *, settings_path: Path | None = None):
         self.connections_path = connections_path
-        self.path = image_config_path(connections_path)
+        self.path = settings_path or image_config_path(connections_path)
 
     def config(self) -> ImageConfig:
         return load_image_config(self.path)

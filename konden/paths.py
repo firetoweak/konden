@@ -12,6 +12,8 @@ class KondenHome:
     """konden 自身的持久数据目录，不是 Agent 任务 Workspace。"""
 
     root: Path
+    connection_file: Path | None = None
+    model_config_file: Path | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "root", self.root.resolve())
@@ -28,11 +30,11 @@ class KondenHome:
 
     @property
     def config_path(self) -> Path:
-        return self.root / "config.json"
+        return self.model_config_file or self.root / "config.json"
 
     @property
     def connections_path(self) -> Path:
-        return self.root / "connections.json"
+        return self.connection_file or self.root / "connections.json"
 
     @property
     def workspaces_path(self) -> Path:

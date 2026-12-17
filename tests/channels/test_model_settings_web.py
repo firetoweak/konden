@@ -1,0 +1,81 @@
+import asyncio
+from threading import Event
+from unittest.mock import AsyncMock
+
+from fastapi.testclient import TestClient
+
+from konden.channels.web import create_app
+from konden.config import INITIAL_CONFIG, AssistantConfig, write_json
+from konden.llm.config import ModelConfig, initial_connections
+from konden.mcp.bundled import IMAGE_SERVER_ID, OPENAI_SERVER_ID, create_bundled_servers
+from konden.paths import KondenHome
+from tests.assistant.test_main_session import reply
+
+API = "/api/model-settings"
+
+
+def browser(home, llm):
+    config = AssistantConfig("", 50000, llm, use_model_settings=True)
+    return TestClient(create_app(home, config, home.root), base_url="http://localhost", headers={"X-Konden": "1"})
+
+
+def test_first_setup_then_switch_during_request_and_restart(tmp_path):
+    home = KondenHome(tmp_path)
+    write_json(home.config_path, INITIAL_CONFIG)
+    started, release = Event(), Event()
+    llm = AsyncMock()
+
+    async def chat(messages, model, **options):
+        if model == "vllm/first":
+            started.set()
+            assert await asyncio.to_thread(release.wait, 10)
+        return reply("收到")
+
+    llm.chat.side_effect = chat
+    first, second = [ModelConfig("vllm/" + name, 50000).to_dict() for name in ("first", "second")]
+    message = {"text": "你好", "delivery_id": "one"}
+    with browser(home, llm) as client:
+        assert client.post("/api/send", json=message).status_code == 400
+        config = {"model": {"default": first["model"], "candidates": [first, second]}}
+        assert client.post(API, json=config).json()["selected"] == first
+        assert client.post("/api/send", json=message).status_code == 204
+        assert started.wait(10)
+        try:
+            state = client.post(API + "/select", json={"model": second["model"]}).json()
+            assert state["effective"] == first and state["selected"] == second
+        finally:
+            release.set()
+        client.portal.call(client.app.state.main.wait_idle)
+    with browser(home, llm) as client:
+        assert client.post("/api/send", json={**message, "delivery_id": "two"}).status_code == 204
+        client.portal.call(client.app.state.main.wait_idle)
+        assert [call.args[1] for call in llm.chat.await_args_list] == ["vllm/first", "vllm/second"]
+        config["model"]["candidates"] = [first]
+        assert client.post(API, json=config).json()["selected"] is None
+        assert client.post("/api/send", json={**message, "delivery_id": "three"}).status_code == 400
+
+
+def test_shared_connection_keeps_capability_preferences_in_local_home(tmp_path):
+    home = KondenHome(tmp_path / "new", tmp_path / "old" / "connections.json")
+    connections = initial_connections()
+    connections["openai"]["api_key"] = "private-key"
+    write_json(home.connections_path, connections)
+    before = home.connections_path.read_bytes()
+    write_json(home.config_path, INITIAL_CONFIG)
+    servers = create_bundled_servers(home)
+    with browser(home, AsyncMock()) as client:
+        assert "private-key" not in client.get(API).text
+        for route, body, server_id, filename in (
+            ("/search", {"provider": "openai", "openai_model": "openai/gpt-5"}, OPENAI_SERVER_ID, "search.json"),
+            ("/images", {"model": "openai/gpt-image-1"}, IMAGE_SERVER_ID, "image-generation.json"),
+        ):
+            for enabled in (True, False):
+                value = {**body, "enabled": enabled}
+                assert client.post(API + route, json=value).json() == value
+                assert client.get(API + route).json() == value
+                server = next(item for item in servers() if item.id == server_id)
+                assert server.enabled is enabled
+                assert str(home.root / filename) in server.transport_config.args
+                assert str(home.connections_path) in server.transport_config.args
+                assert not (home.connections_path.parent / filename).exists()
+    assert home.connections_path.read_bytes() == before

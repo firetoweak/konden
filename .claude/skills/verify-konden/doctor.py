@@ -49,6 +49,10 @@ def main() -> int:
 
     view = http_json(url + "/api/conversation", args.timeout, report, "conversation")
     check_conversation(view, home, report)
+    if not args.model and isinstance(view, dict) and view.get("modelSettings"):
+        settings = http_json(url + "/api/model-settings", args.timeout, report, "model settings")
+        if settings and settings.get("selected"):
+            args.model = settings["selected"]["model"]
     report["model"] = args.model
     report["live_model_ready"] = configured(args.model, args.connections)
     if args.require_model and not report.get("live_model_ready"):

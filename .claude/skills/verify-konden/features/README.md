@@ -2,7 +2,7 @@
 
 ## next 单主线
 
-从 [验证入口](../SKILL.md) 启动独立 home。当前核对范围见 [Web 对话与提问](web-session-chat.md)、[扩展操作](extensions.md)和[异常恢复](crash-recovery.md)各页的「单主线」段。真实请求、脚本模型和自动化测试的结论分别记录。其他旧版场景需重新核对入口和产品语义。
+从 [验证入口](../SKILL.md) 启动独立 home。当前核对范围见 [Web 对话与提问](web-session-chat.md)、[模型配置](model-settings.md)、[扩展操作](extensions.md)和[异常恢复](crash-recovery.md)各页的「单主线」段。真实请求、脚本模型和自动化测试的结论分别记录。其他旧版场景需重新核对入口和产品语义。
 
 ## 旧版功能地图
 

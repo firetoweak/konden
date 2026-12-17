@@ -17,6 +17,7 @@ from konden.assistant.attachments import (
 )
 from konden.assistant.inputs import InputConflict
 from konden.assistant.main import open_main_session
+from konden.channels.model_settings import mount_settings
 from konden.config import AssistantConfig
 from konden.paths import KondenHome
 
@@ -92,6 +93,10 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, works
         response.headers["X-Frame-Options"] = "DENY"
         return response
 
+    managed = config is not None and config.use_model_settings
+    if managed:
+        mount_settings(app, home, config.llm)
+
     @app.get("/api/conversation")
     async def read(after: int | None = None, space: str | None = None):
         signal = changed
@@ -100,6 +105,8 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, works
             with suppress(TimeoutError):
                 await asyncio.wait_for(signal.wait(), timeout=0.45 if snapshot["busy"] else 2)
             snapshot = await app.state.main.conversation(space=space, after=after)
+        if managed:
+            snapshot["modelSettings"] = True
         return JSONResponse(snapshot)
 
     @app.get("/api/memory")
@@ -153,6 +160,8 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, works
 
     @app.post("/api/send", status_code=204)
     async def send(body: Send):
+        if managed:
+            app.state.main.models.require_ready("main")
         if not body.text.strip() and not body.artifact_refs:
             raise HTTPException(422, "消息不能为空。")
         await app.state.main.send(body.text if body.text.strip() else "［附件］", delivery_id=body.delivery_id,

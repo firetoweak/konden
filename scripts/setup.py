@@ -63,7 +63,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.configure:
         initialize.append("--configure")
     subprocess.run(initialize, cwd=ROOT, check=True)
-    print("内核开发环境已准备好。")
+    print("已准备好。运行 scripts/start.ps1 或 sh scripts/start.sh，在本机网页选择模型。")
     return 0
 
 
