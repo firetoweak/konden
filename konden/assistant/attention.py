@@ -94,6 +94,7 @@ class _History:
         self.questions = {}
         self.messages = {}
         self.marks = {}
+        self.title_sources = {}
         self.owners = {}
         self.commands = {}
         self.subscriptions = {}
@@ -142,8 +143,12 @@ class _History:
                     quotes[key] = _continuation_text(messages, event)
                 parent = None if payload.new_conversation else event.causation_id or head
                 branch = parent is not None and parent != head
-                if head and parent != head:
-                    marks.setdefault(head, event.sequence)
+                if head and (not parent or messages[parent]["topic"] != messages[head]["topic"]):
+                    # Name a topic once, from its first departure. Its tail can keep moving.
+                    root = messages[messages[head]["topic"]]
+                    if "topicAnchor" not in root:
+                        root["topicAnchor"] = head
+                        self.title_sources.setdefault(head, event.sequence)
                 owners[key] = key
                 tails[key] = head = key
                 text = payload.content
@@ -164,15 +169,19 @@ class _History:
                             if data["text"] else None)
                     continue
                 if payload.fact_type == BOOKMARK:
+                    target = data["message"]
                     if data["saved"]:
-                        marks.setdefault(data["message"], event.sequence)
+                        marks.setdefault(target, event.sequence)
+                        self.title_sources.setdefault(target, event.sequence)
                     else:
-                        marks.pop(data["message"], None)
-                        messages[data["message"]].pop("bookmarkTitle", None)
+                        marks.pop(target, None)
+                        if messages[messages[target]["topic"]].get("topicAnchor") != target:
+                            self.title_sources.pop(target, None)
+                            messages[target].pop("bookmarkTitle", None)
                     continue
                 if payload.fact_type == BOOKMARK_TITLE:
                     target = data["message"]
-                    if marks.get(target) == data["created"]:
+                    if self.title_sources.get(target) == data["created"]:
                         messages[target]["bookmarkTitle"] = data["title"]
                     continue
                 if payload.fact_type in ("session.message", "session.failure"):
@@ -197,16 +206,21 @@ class _History:
                     attachments.append(dict(data["attachment"]))
                 if parent and parent != head:
                     # A late update belongs in the original exchange, even after a jump.
-                    messages[parent]["updates"].append({"text": text, "attachments": attachments, **question})
+                    messages[parent]["updates"].append({
+                        "text": text, "attachments": attachments, **question,
+                        "at": event.occurred_at.isoformat(), "sequence": event.sequence,
+                    })
                     continue
                 tails[owner] = head = key
                 owners[key] = owner
                 user = branch = False
                 if data.get("bookmark"):
                     marks.setdefault(key, event.sequence)
+                    self.title_sources.setdefault(key, event.sequence)
             else:
                 continue
             messages[key] = {
+                "topic": messages[parent]["topic"] if parent else key, "sequence": event.sequence,
                 "id": key, "parent": parent, "text": text, "user": user, "branch": branch,
                 "at": event.occurred_at.isoformat(), "updates": [], "attachments": attachments, **question,
             }

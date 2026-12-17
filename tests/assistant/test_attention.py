@@ -51,11 +51,11 @@ def test_note_survives_restart_without_becoming_a_reply_or_bookmark(tmp_path):
     asyncio.run(run())
 
 
-def test_revisit_commits_one_bookmark_and_quotes_without_rewinding_history(tmp_path):
+def test_revisit_keeps_one_topic_anchor_and_quotes_without_rewinding_history(tmp_path):
     async def run():
         home = KondenHome(tmp_path)
         llm = AsyncMock()
-        llm.chat.side_effect = [reply(t) for t in ("周六去西湖", "改到周日", "我来复测", "周日出发", "带伞")]
+        llm.chat.side_effect = [reply(t) for t in ("周六去西湖", "改到周日", "我来复测", "周日出发", "带伞", "复测完成", "带水")]
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
         async with open_main_session(home, config, None) as main:
             async def say(text, key, anchor=None):
@@ -75,7 +75,9 @@ def test_revisit_commits_one_bookmark_and_quotes_without_rewinding_history(tmp_p
             first = fresh["messages"][fresh["messages"][f]["parent"]]
             assert first["parent"] is None and not first["branch"]
             assert first["text"] == "复测笔记同步"
-            assert fresh["marks"] == [changed, c]
+            assert fresh["marks"] == [c]
+            trip = fresh["messages"][changed]["topic"]
+            assert fresh["messages"][trip]["topicAnchor"] == changed
             request = llm.chat.await_args.args[0]
             assert "改成周日吧" in str(request[:-1])
             assert "用户开启了新对话" in str(request[-1]) and "复测笔记同步" in str(request[-1])
@@ -91,7 +93,18 @@ def test_revisit_commits_one_bookmark_and_quotes_without_rewinding_history(tmp_p
             assert "改成周日吧" in str(request[:-1]) and "复测笔记同步" in str(request[:-1])
             h = await say("还有什么？", "more")
             data = await main.conversation()
-            assert data["marks"] == [f, changed, c]
+            assert data["marks"] == [c]
+            assert data["messages"][h]["topic"] == trip
+            assert data["messages"][first["id"]]["topicAnchor"] == f
+            # Switching back and forth must not create fresh pins or rename either topic.
+            retest = await say("结果呢", "again", f)
+            latest = await say("还带什么", "back", h)
+            data = await main.conversation()
+            assert data["marks"] == [c]
+            assert data["messages"][latest]["topic"] == trip
+            assert data["messages"][retest]["topic"] == first["id"]
+            assert data["messages"][trip]["topicAnchor"] == changed
+            assert data["messages"][first["id"]]["topicAnchor"] == f
             path = []
             while h:
                 item = data["messages"][h]
@@ -100,9 +113,10 @@ def test_revisit_commits_one_bookmark_and_quotes_without_rewinding_history(tmp_p
             assert path[::-1] == ["杭州半日游", "周六去西湖", "继续", "周日出发", "还有什么？", "带伞"]
         async with open_main_session(home, config, None) as main:
             assert (await main.conversation())["messages"] == data["messages"]
-            await main.bookmark(f, False, delivery_id="remove")
+            await main.bookmark(c, False, delivery_id="remove")
             after = await main.conversation()
-            assert after["marks"] == [changed, c] and f in after["messages"]
-            assert llm.chat.await_count == 5
+            assert not after["marks"] and c in after["messages"]
+            assert after["messages"][trip]["topicAnchor"] == changed
+            assert llm.chat.await_count == 7
 
     asyncio.run(asyncio.wait_for(run(), 35))

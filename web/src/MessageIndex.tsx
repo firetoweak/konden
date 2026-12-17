@@ -1,3 +1,5 @@
+import type {Interactions} from "./Interactions";
+import type {Topic} from "./features/conversation/topics";
 import {useMemo, useState, type ReactNode} from "react";
 import {Virtuoso} from "react-virtuoso";
 import {IconX} from "@tabler/icons-react";
@@ -13,23 +15,44 @@ type Links = {
   unread(m:Message):boolean;
 };
 
-export function QuickLinks({messages,marks,navigate,title,unread,close,all}: Links & {
+export function QuickLinks({messages,marks,navigate,locate,title,unread,close,all,topics,current,open,questions}: Links & {
   close():void; all(turns:boolean):void;
+  questions: Interactions["questions"]; topics: Map<string,Topic>; current?: string; open(topic:Topic):void;
 }){
-  const [turns,select]=useState(false);
+  const [tab,select]=useState("最近话题");
+  const turns=tab==="我的发言";
   const ids=useMemo(()=>turns ? Object.keys(messages).reverse().filter(id=>messages[id].user) : marks,
     [turns,messages,marks]);
+  const recent=useMemo(()=>Array.from(topics.values()).sort((a,b)=>b.latest.sequence-a.latest.sequence),[topics]);
   return <div className="quick-links" role="region" aria-label="对话导航">
     <div className="quick-head">
-      <button aria-pressed={!turns} onClick={()=>select(false)}>最近书签</button>
-      <button aria-pressed={turns} onClick={()=>select(true)}>对话轮次</button>
+      {["最近话题","我的发言","书签"].map(label=>
+        <button key={label} aria-pressed={tab===label} onClick={()=>select(label)}>{label}</button>)}
       <button aria-label="收起侧栏" onClick={close}><IconX/></button>
     </div>
-    {!ids.length && <small>{turns?"还没有对话":"点击消息下方的书签即可收藏。"}</small>}
-    {ids.slice(0,6).map(id=><button className={"quick-link"+(unread(messages[id])?" has-update":"")} key={id}
-      onClick={()=>navigate(id)}><strong>{turns ? excerpt(messages[id]) : title(id)}</strong>
-      <small>{formatMessageTime(messages[id].at).full} · {messages[id].user?"你":"Konden"}</small></button>)}
-    <button className="quick-all" onClick={()=>all(turns)}>{turns?"浏览历史":"查看全部书签"}<span>{ids.length}　→</span></button>
+    {tab==="最近话题" ? <>
+      {!recent.length && <small>发言后，话题会出现在这里。</small>}
+      {recent.map(topic=>{
+        const fresh=topic.messages.some(unread);
+        const time=formatMessageTime(topic.latest.at);
+        const ref=topic.latest.question;
+        const pending=ref && !ref.answer && questions?.some(q=>q.owner===ref.owner && q.id===ref.id);
+        return <button className="quick-link topic" key={topic.id} aria-current={current===topic.id}
+          onClick={()=>open(topic)}>
+          <span><strong>{topic.title}</strong><time title={time.full}>{time.short}</time></span>
+          <span className="preview">{excerpt(topic.latest)}</span>
+          {(fresh || pending) && <small className={fresh?"has-update":""}>
+            {pending?"待你回答":"新回复"}
+          </small>}
+        </button>;
+      })}
+    </> : <>
+      {!ids.length && <small>{turns?"还没有发言":"点击消息下方的书签即可收藏。"}</small>}
+      {ids.slice(0,6).map(id=><button className={"quick-link"+(unread(messages[id])?" has-update":"")} key={id}
+        onClick={()=>turns?locate(id):navigate(id)}><strong>{turns ? excerpt(messages[id]) : title(id)}</strong>
+        <small>{formatMessageTime(messages[id].at).full} · {messages[id].user?"你":"Konden"}</small></button>)}
+      <button className="quick-all" onClick={()=>all(turns)}>{turns?"浏览历史":"查看全部书签"}<span>{ids.length}　→</span></button>
+    </>}
   </div>;
 }
 

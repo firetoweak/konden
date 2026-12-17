@@ -35,13 +35,13 @@ test("浏览和草稿不分叉，发言后原草稿留在原来的位置", async
   HTMLDialogElement.prototype.close = function () { this.open = false; };
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   const message = (id: string, text: string, parent: string | null) => ({
-    id, text, parent, at: "2026-12-16T06:00:00Z", user: true, updates: [], branch: false,
+    id, text, parent, topic:parent ?? id, sequence:id.charCodeAt(0), at: "2026-12-16T06:00:00Z", user: true, updates: [], branch: false,
   });
   const c = message("c", "杭州", null);
-  const f = message("f", "复测", "c");
+  const f = message("f", "复测", null);
   const g = message("g", "继续", "c");
-  const before = { space: "main", revision: 2, messages: {c, f}, head: "f", marks: ["c"] };
-  const after = { ...before, revision: 3, messages: {c, f, g}, head: "g", marks: ["f", "c"] };
+  const before = { space: "main", revision: 2, messages: {c, f}, head: "f", marks: [] };
+  const after = { ...before, revision: 3, messages: {c, f, g}, head: "g", marks: [] };
   const posts: unknown[] = [];
   vi.stubGlobal("fetch", async (_url: string, options: RequestInit) => {
     if (options.body) {
@@ -51,7 +51,7 @@ test("浏览和草稿不分叉，发言后原草稿留在原来的位置", async
     return Response.json(posts.length ? after : before);
   });
   const open = (name: string) => {
-    fireEvent.click(screen.getByText(/^书签 \d/));
+    fireEvent.click(screen.getByText(/^话题 \d/));
     fireEvent.click(screen.getByText(name, {selector: "strong"}));
   };
   render(<App/>);
@@ -66,17 +66,50 @@ test("浏览和草稿不分叉，发言后原草稿留在原来的位置", async
   fireEvent.click(screen.getByLabelText("发送"));
   await waitFor(() => expect(screen.getByLabelText("消息")).toHaveValue(""));
   expect(posts).toEqual([{text: "继续", reply_to: "c", delivery_id: expect.any(String)}]);
-  await screen.findByText("书签 2");
+  await waitFor(()=>expect(screen.getByPlaceholderText("继续聊「杭州」…")).toBeVisible());
   open("复测");
   expect(screen.getByLabelText("消息")).toHaveValue("留给复测");
-  fireEvent.click(screen.getByText("返回原处"));
+  open("杭州");
   expect(screen.getByLabelText("消息")).toHaveValue("");
+});
+
+test("旧话题迟到回复置顶但不抢窗口，接续仍指向最后一轮", async () => {
+  mockViewport();
+  vi.stubGlobal("IntersectionObserver", class {observe() {} disconnect() {}});
+  const base = {at:"2026-12-17T15:16:00Z", user:true, branch:false, updates:[]};
+  const a = {...base,id:"a",parent:null,topic:"a",sequence:1,text:"测试识别",topicAnchor:"b"};
+  const b = {...base,id:"b",parent:"a",topic:"a",sequence:2,text:"第一版",user:false,bookmarkTitle:"听写"};
+  const c = {...base,id:"c",parent:"b",topic:"a",sequence:3,text:"怎么样了？"};
+  const d = {...base,id:"d",parent:"b",topic:"a",sequence:4,text:"再问进度",branch:true};
+  const f = {...base,id:"f",parent:null,topic:"f",sequence:5,text:"飞书"};
+  const posts: unknown[]=[];
+  let view = {space:"topics",revision:5,messages:{a,b,c,d,f},head:"f",marks:[]};
+  vi.stubGlobal("fetch", async (_url:string, init:RequestInit)=>{
+    if (init.body) posts.push(JSON.parse(String(init.body)));
+    return Response.json(view);
+  });
+  render(<VirtuosoMockContext.Provider value={{viewportHeight:600,itemHeight:100}}><App/></VirtuosoMockContext.Provider>);
+  fireEvent.click(await screen.findByText("话题 2"));
+  const cards=()=>screen.getByRole("region",{name:"对话导航"}).querySelectorAll(".topic");
+  expect(cards()[0]).toHaveTextContent("飞书");
+  const late = {text:"验证已通过",sequence:6,at:"2026-12-17T15:17:00Z"};
+  view = {...view,revision:6,messages:{...view.messages,b:{...b,updates:[late]}}};
+  await waitFor(()=>expect(cards()[0]).toHaveTextContent(/听写.*验证已通过.*新回复/));
+  expect(cards()).toHaveLength(2);
+  expect(cards()[1]).toHaveAttribute("aria-current","true");
+  fireEvent.click(cards()[0]);
+  await waitFor(()=>expect(screen.getByText("怎么样了？",{selector:".message"})).toBeVisible());
+  expect(screen.getByText("再问进度",{selector:".message"})).toBeVisible();
+  expect(posts).toHaveLength(0);
+  fireEvent.change(screen.getByLabelText("消息"),{target:{value:"继续"}});
+  fireEvent.click(screen.getByLabelText("发送"));
+  await waitFor(()=>expect(posts).toEqual([{text:"继续",reply_to:"d",delivery_id:expect.any(String)}]));
 });
 
 test("刻度按问答分组，预览和定位不改变现场，从书签接续才切换", async () => {
   mockViewport();
   const scroll = vi.fn();
-  const base = {at:"2026-12-16T06:00:00Z", branch:false, updates:[]};
+  const base = {topic:"a", sequence:1, at:"2026-12-16T06:00:00Z", branch:false, updates:[]};
   const messages = {
     a: {...base, id:"a", user:true, text:"去哪散步", parent:null},
     b: {...base, id:"b", user:false, text:"西湖", parent:"a"},
@@ -157,7 +190,7 @@ test("同名附件按身份移除，失败重试沿用投递编号，单独发�
 test("长对话只挂载末尾附近的消息，同一版本的状态更新保留正文", async () => {
   mockViewport(500 * 100);
   const messages = Object.fromEntries(Array.from({length: 500}, (_, i) => [String(i), {
-    id: String(i), parent: i ? String(i-1) : null, user: true, text: "对话 " + i,
+    topic:"0", sequence:i, id: String(i), parent: i ? String(i-1) : null, user: true, text: "对话 " + i,
     at: "2026-12-16T06:00:00Z", updates: [], branch: false,
   }]));
   const cursor = {space:"long", revision:500};
@@ -178,7 +211,7 @@ test("长对话只挂载末尾附近的消息，同一版本的状态更新保�
 test("提问原地补答保留聊天草稿，重试不重复提交聊天", async () => {
   mockViewport();
   const ref = {owner: "main/worker", id: "q"};
-  const asked = {id: "m", parent: null, user: false, text: "图表放哪？", at: "2026-12-16T06:00:00Z",
+  const asked = {topic:"m", sequence:1, id: "m", parent: null, user: false, text: "图表放哪？", at: "2026-12-16T06:00:00Z",
     updates: [], branch: false, question: ref};
   const question = {...ref, question: asked.text, options: ["摘要", "附录"],
     deadline: {at: asked.at, reached: true, plan: "先放附录"}};
@@ -241,7 +274,7 @@ test("主线对话没变化时分身审批也能刷新，扩展和外部操作�
 test("从书签搜索对应回复，回看旧消息后返回保留当前草稿", async () => {
   mockViewport();
   const at = "2026-12-17T08:00:00Z";
-  const question = {id:"a", parent:null, text:"周六去哪", user:true, at, updates:[], branch:false};
+  const question = {topic:"a", sequence:1, id:"a", parent:null, text:"周六去哪", user:true, at, updates:[], branch:false};
   const reply = {...question, id:"b", parent:"a", user:false, text:"西湖", bookmarkTitle:"杭州周末出游"};
   const later = {...question, id:"c", parent:"b", text:"改到周日"};
   const snapshot = {space:"main", revision:3, messages:{a:question,b:reply,c:later}, head:"c", marks:["b"]};
@@ -279,7 +312,7 @@ test("初见入口只在空主线出现，保护草稿并按可见文案发送�
       return new Response(null, {status:204});
     }
     if (!writes.length) return Response.json(empty);
-    const first = {id:"a", parent:null, user:true, text:writes[0].text,
+    const first = {topic:"a", sequence:1, id:"a", parent:null, user:true, text:writes[0].text,
       at:"2026-12-17T08:00:00Z", updates:[], branch:false};
     return Response.json({...empty, revision:2, head:"a", messages:{a:first}});
   });
