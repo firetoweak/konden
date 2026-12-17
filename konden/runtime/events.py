@@ -112,9 +112,12 @@ def _validate_event_metadata(
 @dataclass(frozen=True, slots=True)
 class UserMessageReceived:
     content: str
+    new_conversation: bool = False
 
     def __post_init__(self) -> None:
         _require_str(self.content, "user message")
+        if type(self.new_conversation) is not bool:
+            raise TypeError("new_conversation must be bool")
 
 
 @dataclass(frozen=True, slots=True)

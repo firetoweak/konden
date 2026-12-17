@@ -45,6 +45,7 @@ class Send(Delivery):
     text: str
     artifact_refs: list[str] = Field(default_factory=list)
     reply_to: str | None = None
+    new_conversation: bool = False
 
 
 class Decision(BaseModel):
@@ -198,7 +199,8 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, works
         if not body.text.strip() and not body.artifact_refs:
             raise HTTPException(422, "消息不能为空。")
         await app.state.main.send(body.text if body.text.strip() else "［附件］", delivery_id=body.delivery_id,
-                                  reply_to=body.reply_to, artifact_refs=tuple(body.artifact_refs))
+                                  reply_to=body.reply_to, new_conversation=body.new_conversation,
+                                  artifact_refs=tuple(body.artifact_refs))
         notify()
 
     @app.exception_handler(InputConflict)

@@ -65,9 +65,22 @@ def test_revisit_commits_one_bookmark_and_quotes_without_rewinding_history(tmp_p
 
             c = await say("杭州半日游", "trip")
             await main.bookmark(c, True, delivery_id="pin")
-            await say("改成周日吧", "change")
-            f = await say("复测笔记同步", "test")
-            assert (await main.conversation())["marks"] == [c]
+            changed = await say("改成周日吧", "change")
+            with pytest.raises(InputConflict):
+                await main.send("复测笔记同步", delivery_id="test", reply_to=c, new_conversation=True)
+            await main.send("复测笔记同步", delivery_id="test", new_conversation=True)
+            await main.wait_idle()
+            fresh = await main.conversation()
+            f = fresh["head"]
+            first = fresh["messages"][fresh["messages"][f]["parent"]]
+            assert first["parent"] is None and not first["branch"]
+            assert first["text"] == "复测笔记同步"
+            assert fresh["marks"] == [changed, c]
+            request = llm.chat.await_args.args[0]
+            assert "改成周日吧" in str(request[:-1])
+            assert "用户开启了新对话" in str(request[-1]) and "复测笔记同步" in str(request[-1])
+            with pytest.raises(InputConflict):
+                await main.send("复测笔记同步", delivery_id="test")
             with pytest.raises(InputConflict):
                 await say("继续", "bad", "missing")
             g = await say("继续", "continue", c)
@@ -78,7 +91,7 @@ def test_revisit_commits_one_bookmark_and_quotes_without_rewinding_history(tmp_p
             assert "改成周日吧" in str(request[:-1]) and "复测笔记同步" in str(request[:-1])
             h = await say("还有什么？", "more")
             data = await main.conversation()
-            assert data["marks"] == [f, c]
+            assert data["marks"] == [f, changed, c]
             path = []
             while h:
                 item = data["messages"][h]
@@ -89,7 +102,7 @@ def test_revisit_commits_one_bookmark_and_quotes_without_rewinding_history(tmp_p
             assert (await main.conversation())["messages"] == data["messages"]
             await main.bookmark(f, False, delivery_id="remove")
             after = await main.conversation()
-            assert after["marks"] == [c] and f in after["messages"]
+            assert after["marks"] == [changed, c] and f in after["messages"]
             assert llm.chat.await_count == 5
 
     asyncio.run(asyncio.wait_for(run(), 35))
