@@ -27,9 +27,7 @@ export function QuickLinks({messages,marks,navigate,title,unread,close,all}: Lin
     </div>
     {!ids.length && <small>{turns?"还没有对话":"点击消息下方的书签即可收藏。"}</small>}
     {ids.slice(0,6).map(id=><button className={"quick-link"+(unread(messages[id])?" has-update":"")} key={id}
-      onClick={()=>navigate(id)}><strong className={!turns && messages[id].bookmarkTitle ? "bookmark-title" : undefined}>
-        {turns ? excerpt(messages[id]) : title(id)}
-      </strong>
+      onClick={()=>navigate(id)}><strong>{turns ? excerpt(messages[id]) : title(id)}</strong>
       <small>{formatMessageTime(messages[id].at).full} · {messages[id].user?"你":"Konden"}</small></button>)}
     <button className="quick-all" onClick={()=>all(turns)}>{turns?"浏览历史":"查看全部书签"}<span>{ids.length}　→</span></button>
   </div>;
@@ -79,7 +77,7 @@ export function MessageIndex({messages,marks,navigate,locate,title,unread,histor
             <div className="index-title"><button className={unread(m)?"has-update":""} onClick={()=>locate(id)}>
               {history?(m.user?"你":"Konden"):title(id)}</button>{bookmark(id)}</div>
             <small>{formatMessageTime(m.at).full} · {m.user?"你":"Konden"}</small>
-            {!history && m.bookmarkTitle && !m.user && m.parent && messages[m.parent].user &&
+            {!history && !m.user && m.parent && messages[m.parent].user && title(id) !== excerpt(messages[m.parent]) &&
               <div><small>你的提问</small>{excerpt(messages[m.parent])}</div>}
             {(history || title(id)!==excerpt(m)) && <div>{excerpt(m)}</div>}
             {replies.get(id)?.map(reply=><div key={reply.id}><small>Konden 的回复</small>{excerpt(reply)}</div>)}

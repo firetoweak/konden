@@ -1,10 +1,11 @@
 """标题请求不能改变主线，或把旧收藏的迟到标题挂在新收藏上。"""
+import asyncio
 from threading import Event
 from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
 
-from konden.assistant.bookmark_titles import title_request
+from konden.assistant.bookmark_titles import _title, title_request
 from konden.channels.web import create_app
 from konden.config import AssistantConfig
 from konden.llm.api import LLMCallResult, LLMResponse, LLMTransientError, LLMUsage
@@ -20,6 +21,18 @@ def test_title_prefix_follows_only_the_selected_path_until_rollover():
     assert title_request(messages, 9)[:-1] == title_request(messages, 2)
     assert title_request(messages, 8)[:-1] == title_request(messages, 7)
     assert title_request(messages, 7)[1:3] == title_request(messages, 6)[-2:]
+
+
+def test_title_removes_wrapping_and_caps_characters_without_splitting_code_points():
+    llm = AsyncMock()
+    messages = {"m": {"text": "怎么防止 OFFSET 分页重复", "parent": None, "user": True}}
+    for content, expected in [
+        ("“分页  去重。”", "分页 去重"),
+        ("PostgreSQL游标分页", "PostgreSQL"),
+        ("标题\n额外解释", None),
+    ]:
+        llm.chat.return_value = LLMCallResult(LLMResponse(content=content), LLMUsage(20, 15))
+        assert asyncio.run(_title(llm, "openai/test", "titles", messages, "m")) == expected
 
 
 def test_restart_only_retries_missing_titles_and_keeps_them_out_of_main(tmp_path):
