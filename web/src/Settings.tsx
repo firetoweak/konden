@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { Modal } from "@mantine/core";
-import { IconActivity, IconAdjustments, IconBookmark, IconClock, IconCpu, IconMoon, IconPuzzle, IconX } from "@tabler/icons-react";
+import { IconActivity, IconAdjustments, IconBookmark, IconClock, IconCpu, IconMicrophone, IconMoon, IconPuzzle, IconX } from "@tabler/icons-react";
 import { MemoryPanel } from "./MemoryPanel";
 import { ModelSettings } from "./features/models/ModelSettings";
 import type { useModelSelector } from "./features/models/ModelSelector";
@@ -11,7 +11,7 @@ import "./settings.css";
 const Trace = lazy(()=>import("./features/trace/ExecutionTrace"));
 
 const sections = {
-  models: ["模型配置", IconCpu], abilities: ["能力与扩展", IconPuzzle],
+  models: ["模型配置", IconCpu], speech: ["语音识别", IconMicrophone], abilities: ["能力与扩展", IconPuzzle],
   context: ["上下文", IconAdjustments], memory: ["记忆与梦游", IconMoon],
   plans: ["任务计划", IconClock], marks: ["书签", IconBookmark],
   trace: ["执行轨迹", IconActivity],
@@ -47,6 +47,7 @@ export function Settings({page, anchor, select, close, models, managed, children
           <ModelSettings data={models.data} active={modelPage} context={page==="context"}
             refresh={models.refresh} update={models.update} close={close}/>
         </div>}
+        {page==="speech" && <SpeechSettings/>}
         {page==="abilities" && <Capabilities/>}
         {page==="memory" && <MemoryPanel/>}
         {page==="plans" && <Plans/>}
@@ -70,6 +71,67 @@ function useView<T>(path:string) {
   return {value,set,refresh:()=>refresh(v=>v+1),status:error
     ? <p role="alert">{error} <button onClick={()=>refresh(v=>v+1)}>重试</button></p>
     : value===undefined ? <p>正在读取…</p> : null};
+}
+
+function SpeechSettings() {
+  const {value, set, status} = useView<{configured:boolean; readonly:boolean}>("dictation/settings");
+  const [key, edit] = useState("");
+  const [busy, start] = useState("");
+  const [notice, report] = useState("");
+  const [error, fail] = useState("");
+  const [removing, confirmRemoval] = useState(false);
+  async function run(action:"save"|"test"|"remove") {
+    start(action);
+    report("");
+    fail("");
+    try {
+      if (action==="test") {
+        await request("dictation/test", {});
+        report("豆包连接成功。实际识别效果请在对话中试用麦克风。");
+      } else {
+        const response = await request("dictation/settings", action==="remove" ? {remove:true} : {api_key:key.trim()});
+        set(await response.json());
+        edit("");
+        confirmRemoval(false);
+        report(action==="remove" ? "已移除密钥。" : "已保存，下次听写生效。");
+      }
+    } catch (e) {
+      fail(String(e));
+    } finally {
+      start("");
+    }
+  }
+  return <div className="speech-settings">
+    <div className="setting-row"><h2>豆包流式语音识别 2.0</h2>
+      {value && <strong>{value.configured ? "已配置" : "未配置"}</strong>}</div>
+    <p>请使用已开通按时长计费服务的 API Key。听写时音频和手填背景会发送到豆包，可能产生费用。</p>
+    {status}
+    {value && <>
+      {value.readonly ? <p>启动时指定了外部连接文件，请在该文件中修改 doubao-asr.api_key。</p> :
+        <label>API Key
+          <input type="password" autoComplete="new-password" spellCheck={false} value={key}
+            placeholder={value.configured ? "已保存，输入新密钥可替换" : "粘贴豆包 API Key"}
+            disabled={!!busy || removing} onChange={e=>{edit(e.target.value);report("");fail("")}}/>
+        </label>}
+      <p>密钥保存在本机连接文件中。测试连接使用已保存的密钥，不录音、不上传音频。</p>
+      <div className="speech-actions">
+        {removing ? <>
+          <span>移除后将无法使用听写。</span>
+          <button disabled={!!busy} onClick={()=>run("remove")}>确认移除</button>
+          <button disabled={!!busy} onClick={()=>confirmRemoval(false)}>取消</button>
+        </> : <>
+          {!value.readonly && <button className="save-key" disabled={!!busy || !key.trim()} onClick={()=>run("save")}>
+            {busy==="save" ? "保存中…" : "保存密钥"}</button>}
+          <button disabled={!!busy || !value.configured || !!key} onClick={()=>run("test")}>
+            {busy==="test" ? "连接中…" : "测试连接"}</button>
+          {value.configured && !value.readonly && <button disabled={!!busy || !!key}
+            onClick={()=>{confirmRemoval(true);report("");fail("")}}>移除密钥</button>}
+        </>}
+      </div>
+      {notice && <p role="status">{notice}</p>}
+      {error && <p role="alert">{error}</p>}
+    </>}
+  </div>;
 }
 
 function ContextInfo(){

@@ -8,6 +8,7 @@ import zlib
 
 from websockets.asyncio.client import connect
 
+from konden.config import write_json
 from konden.llm.config import load_connections
 
 URL = "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel"
@@ -18,13 +19,27 @@ class RecognitionError(Exception):
     pass
 
 
+def valid_key(key: str) -> bool:
+    return bool(key) and key.isascii() and key.isprintable() and " " not in key
+
+
+def save_key(path: Path, key: str) -> None:
+    data = load_connections(path)
+    data["doubao-asr"] = {"api_key": key}
+    write_json(path, data)
+
+
+def saved_key(path: Path) -> str:
+    return load_connections(path).get("doubao-asr", {}).get("api_key", "").strip()
+
+
 def api_key(path: Path) -> str:
     try:
-        key = load_connections(path).get("doubao-asr", {}).get("api_key", "").strip()
+        key = saved_key(path)
     except (FileNotFoundError, ValueError) as error:
         raise RecognitionError("请检查 connections.json 中的豆包语音配置。") from error
-    if not key or not key.isascii() or not key.isprintable():
-        raise RecognitionError("请在 connections.json 中配置 doubao-asr.api_key。")
+    if not valid_key(key):
+        raise RecognitionError("请在「设置 → 语音识别」配置豆包 API Key。")
     return key
 
 

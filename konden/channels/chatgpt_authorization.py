@@ -15,17 +15,7 @@ from thinllm.errors import InvalidLLMResponse, LLMAuthenticationError, LLMTransi
 
 CALLBACK_PATH = "/auth/callback"
 _PRIVATE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
-_LOCAL_ONLY = "请在运行 konden 的电脑上打开模型配置完成 ChatGPT 授权。"
 _EXPIRED = "等待 ChatGPT 授权超时，请重试。"
-
-
-def require_local_browser(request: Request) -> int:
-    if (request.client is None or request.client.host not in {"127.0.0.1", "::1"}
-            or request.url.scheme != "http" or request.url.hostname not in {"127.0.0.1", "localhost"}):
-        raise HTTPException(403, _LOCAL_ONLY)
-    if request.method == "POST" and request.headers.get("origin") != f"http://{request.url.netloc}":
-        raise HTTPException(403, _LOCAL_ONLY)
-    return request.scope["server"][1]
 
 
 @dataclass(slots=True)

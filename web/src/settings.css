@@ -62,7 +62,15 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 .settings-grid{width:min(1190px,96%);padding:28px 2%;margin:auto;display:grid;grid-template-columns:206px minmax(0,1fr);gap:4%;flex:1;min-height:0;grid-template-rows:minmax(0,1fr)}
 .settings-grid nav{border-right:1px solid var(--line);padding-right:20px;overflow:auto}
 .settings-grid nav button{width:100%;justify-content:flex-start;gap:12px;margin:2px 0;font-size:15px;padding:10px 14px}
-.settings-grid nav button:nth-child(4),.settings-grid nav button:last-child{margin-top:18px}
+.settings-grid nav button:nth-child(5),.settings-grid nav button:last-child{margin-top:18px}
+.speech-settings{max-width:620px;overflow:auto;padding:2px}
+.speech-settings .setting-row{justify-content:space-between;flex-wrap:wrap;border:0;padding:0}
+.speech-settings strong{color:var(--green);font-size:14px}
+.speech-settings input{width:100%;display:block;margin:8px 0;padding:12px;border-radius:10px;background:var(--surface);color:var(--ink);font:inherit;border:1px solid var(--line)}
+.speech-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+.speech-actions button{padding:9px 14px;border:1px solid var(--line);border-radius:12px}
+.speech-actions .save-key{background:var(--green);color:var(--paper)}
+.speech-actions button:disabled{opacity:.48;cursor:default}
 .settings-page,.message-index,.model-section:not([hidden]),.history{display:flex;flex-direction:column;min-height:0;min-width:0}
 .settings-page h1{font-weight:650;color:var(--ink);margin:0 0 14px;line-height:1.4}
 .settings-page h2{font-size:17px}
