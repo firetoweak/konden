@@ -6,7 +6,7 @@ from contextlib import AsyncExitStack, aclosing, asynccontextmanager
 from pathlib import Path
 
 from konden.assistant.attachments import is_valid_attachment_id
-from konden.assistant.attention import BOOKMARK, conversation
+from konden.assistant.attention import BOOKMARK, ConversationProjection
 from konden.assistant.control import (
     pending_approval_views,
     project_control_message,
@@ -34,6 +34,7 @@ class MainSession:
         self.interactions = host.interactions
         self.attachments = host.attachments.for_session(MAIN_SESSION_ID)
         self._file_names = {}
+        self._conversation = ConversationProjection()
         self._external = host.external
 
     async def conversation(self, *, space: str | None = None, after: int | None = None):
@@ -53,7 +54,7 @@ class MainSession:
         }
         if space == status["space"] and after == status["revision"]:
             return status
-        view = conversation(events, answers)
+        view = self._conversation.read(events, answers)
         for event in events:
             if isinstance(event.payload, UserMessageReceived) and event.artifact_refs:
                 items = []

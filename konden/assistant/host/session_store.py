@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
 from datetime import UTC, datetime
 from hashlib import sha256
 import os
@@ -17,6 +18,16 @@ from konden.runtime.events import (
     EventDraft,
 )
 
+_CACHE_LIMIT = 16
+
+
+def _remember(cache, key, value):
+    cache[key] = value
+    cache.move_to_end(key)
+    if len(cache) > _CACHE_LIMIT:
+        cache.popitem(last=False)
+    return value
+
 
 class SessionStore:
     """Session directories and reusable Journal reads; projections are disposable."""
@@ -24,8 +35,9 @@ class SessionStore:
     def __init__(self, root: Path) -> None:
         self.root = root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
-        self._readers: dict[Path, SqliteJournal] = {}
-        self._projections: dict[str, tuple[tuple[Event, ...], CanonicalState]] = {}
+        self._readers: OrderedDict[Path, SqliteJournal] = OrderedDict()
+        self._identities: dict[Path, str] = {}
+        self._projections: OrderedDict[str, tuple[tuple[Event, ...], CanonicalState, StateProjector]] = OrderedDict()
 
     def path(self, session_id: str) -> Path:
         if type(session_id) is not str or not session_id:
@@ -48,20 +60,25 @@ class SessionStore:
         journal = self._readers.get(path)
         if journal is None:
             journal = SqliteJournal(path)
-            self._readers[path] = journal
-        return journal
+        return _remember(self._readers, path, journal)
 
     async def identities(self) -> tuple[str, ...]:
-        return tuple([await self._reader(path).session_identity() for path in self.journals()])
+        paths = self.journals()
+        for path in paths:
+            if path not in self._identities:
+                self._identities[path] = await self._reader(path).session_identity()
+        return tuple(self._identities[path] for path in paths)
 
     async def projected(self, session_id: str) -> tuple[tuple[Event, ...], CanonicalState]:
         events = await self.journal(session_id).snapshot(session_id)
         cached = self._projections.get(session_id)
         if cached is not None and cached[0] is events:
-            return cached
-        projected = events, StateProjector().project(session_id, events).state
-        self._projections[session_id] = projected
-        return projected
+            self._projections.move_to_end(session_id)
+            return events, cached[1]
+        projector = cached[2] if cached else StateProjector()
+        state = projector.project(session_id, events).state
+        _remember(self._projections, session_id, (events, state, projector))
+        return events, state
 
     def journals(self) -> tuple[Path, ...]:
         paths: list[Path] = []

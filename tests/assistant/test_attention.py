@@ -28,6 +28,12 @@ def test_note_survives_restart_without_becoming_a_reply_or_bookmark(tmp_path):
                 assert view["note"]["text"] == expected
                 assert view["messages"][view["head"]]["text"] == key
                 assert not view["marks"]
+                # A caller editing a returned snapshot must not change subsequent views.
+                view["messages"][view["head"]]["updates"].append({"text": "forged"})
+                view["note"]["text"] = "forged"
+                view = await main.conversation()
+                assert not view["messages"][view["head"]]["updates"]
+                assert view["note"]["text"] == expected
         async with open_main_session(home, config, None) as main:
             cursor = {"space": view["space"], "after": view["revision"]}
             status = await main.conversation(**cursor)

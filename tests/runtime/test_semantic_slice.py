@@ -10,6 +10,7 @@ from konden.runtime import (
     InvokeTool,
     ModelDecision,
     RuntimeStatus,
+    StateProjector,
     ToolBinding,
     UserMessageReceived,
 )
@@ -130,6 +131,13 @@ class RuntimeSemanticSliceTest(unittest.IsolatedAsyncioTestCase):
         right.set()
         await scheduler.join()
 
+        # Partial groups cannot wake twice. Rebuilding at any boundary, even after
+        # rewinding a previously projected history, must select the same next input.
+        events = await runtime.snapshot("session")
+        incremental = StateProjector()
+        for end in (*range(len(events) + 1), 2, len(events)):
+            prefix = events[:end]
+            self.assertEqual(incremental.project("session", prefix), StateProjector().project("session", prefix))
         self.assertEqual(len(model.frames), 2)
         self.assertEqual((await runtime.state("session")).status, RuntimeStatus.WAITING)
         await scheduler.close()

@@ -77,6 +77,22 @@ class _StateBuilder:
         self.max_visible_sequence = 0
         self.scanned = 0
 
+    def fork(self) -> _StateBuilder:
+        # CommandState, AttemptState and committed events are immutable.
+        other = _StateBuilder(self.session_id)
+        other.user_messages = self.user_messages.copy()
+        other.commands = self.commands.copy()
+        other.step_events = self.step_events.copy()
+        other.step_ids = self.step_ids.copy()
+        other.visible_event_ids = self.visible_event_ids.copy()
+        other.attempt_event_ids = self.attempt_event_ids.copy()
+        other.dispatch_command_ids = self.dispatch_command_ids.copy()
+        other.canonical_outcome_event_ids = self.canonical_outcome_event_ids.copy()
+        other._digest = self._digest.copy()
+        other.max_visible_sequence = self.max_visible_sequence
+        other.scanned = self.scanned
+        return other
+
     def _record(self, event: Event) -> None:
         if self.visible_event_ids:
             self._digest.update(b",")
@@ -285,12 +301,34 @@ def _is_external_decision_fact(payload: object) -> bool:
     return isinstance(payload, DomainFactCommitted) and payload.requests_decision
 
 
+@dataclass(frozen=True, slots=True)
+class _Prefix:
+    events: tuple[Event, ...]
+    operational: _StateBuilder
+    decision: _StateBuilder
+    consumed: tuple[str, ...]
+    result: RuntimeProjection
+
+
 class StateProjector:
+    """Keep only this projector's last successful replay. A divergent history starts over."""
+
+    def __init__(self) -> None:
+        self._prefix: _Prefix | None = None
+
     def project(
         self,
         session_id: str,
         events: tuple[Event, ...],
     ) -> RuntimeProjection:
+        prefix = self._prefix
+        if prefix is not None and prefix.decision.session_id == session_id:
+            if events is prefix.events:
+                return prefix.result
+            if events[:len(prefix.events)] != prefix.events:
+                prefix = None
+        else:
+            prefix = None
         self._validate_session(session_id, events)
         self._validate_consumptions(events)
         by_id = {event.event_id: event for event in events}
@@ -304,18 +342,19 @@ class StateProjector:
             for event in events if isinstance(event.payload, StepCommitted)
             for trigger in event.payload.step.trigger_event_ids
         }
-        operational = _StateBuilder(session_id)
-        for event in events:
+        additions = events[len(prefix.events):] if prefix else events
+        operational = prefix.operational.fork() if prefix else _StateBuilder(session_id)
+        for event in additions:
             if isinstance(event.payload, StepCommitted):
                 operational.apply_step(event)
             else:
                 operational.apply_regular(event)
 
         # 按实际提交顺序回放决策；输入集合是事实，不重跑今天的选取政策。
-        decision = _StateBuilder(session_id)
-        consumed: list[str] = []
-        cursor = 0
-        for event in events:
+        decision = prefix.decision.fork() if prefix else _StateBuilder(session_id)
+        consumed = list(prefix.consumed) if prefix else []
+        cursor = prefix.result.state.decision_cursor if prefix else 0
+        for event in additions:
             payload = event.payload
             if isinstance(payload, StepCommitted):
                 step = payload.step
@@ -339,6 +378,9 @@ class StateProjector:
                 consumed.extend(payload.trigger_event_ids)
                 cursor += 1
 
+        # A prospective frame can be preempted. Cache only committed decision boundaries.
+        committed = decision
+        decision = committed.fork()
         journal_position = events[-1].sequence if events else 0
         self._include_frame_events(decision, events, (), journal_position)
         cutoff = last_stop(events)
@@ -404,7 +446,9 @@ class StateProjector:
             waiting_command_ids=waiting_command_ids,
             waiting_for=waiting_for,
         )
-        return RuntimeProjection(state=state, next_decision=next_frame)
+        result = RuntimeProjection(state=state, next_decision=next_frame)
+        self._prefix = _Prefix(events, operational, committed, tuple(consumed), result)
+        return result
 
     def project_visible(
         self,
