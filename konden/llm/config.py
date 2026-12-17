@@ -46,15 +46,24 @@ class ModelConfig:
 
 def initial_connections() -> dict:
     defaults = {"vllm": "http://127.0.0.1:8000/v1", "ollama": "http://127.0.0.1:11434/v1"}
-    return {name: ({"auth_file": ""} if provider.uses_chatgpt_auth else
-                  {"api_key": ""} if provider.base_url is not None else
-                   {"api_key": "", "base_url": defaults[name]})
-            for name, provider in PROVIDERS.items()}
+    connections = {"doubao-asr": {"api_key": ""}}
+    for name, provider in PROVIDERS.items():
+        if provider.uses_chatgpt_auth:
+            connections[name] = {"auth_file": ""}
+        elif provider.base_url is None:
+            connections[name] = {"api_key": "", "base_url": defaults[name]}
+        else:
+            connections[name] = {"api_key": ""}
+    return connections
 
 
 def parse_connections(data: object) -> dict[str, dict[str, str]]:
-    if type(data) is not dict or set(data) != set(PROVIDERS):
+    if type(data) is not dict or set(data) - {"doubao-asr"} != set(PROVIDERS):
         raise ValueError("connections.json 必须包含全部内置供应商")
+    if "doubao-asr" in data:
+        speech = data["doubao-asr"]
+        if type(speech) is not dict or set(speech) != {"api_key"} or type(speech["api_key"]) is not str:
+            raise ValueError("doubao-asr 连接只接受字符串 api_key")
     for name, provider in PROVIDERS.items():
         connection = data[name]
         fields = ({"auth_file"} if provider.uses_chatgpt_auth else
