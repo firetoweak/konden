@@ -4,7 +4,7 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Nodes } from "mdast";
 import type { ReactNode } from "react";
 import { Material, restoreFiles, saveFiles, upload, type Attachment } from "./Attachments";
-import { IconActivity, IconMessageCircle, IconCompass, IconBulb, IconCalendarTime, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX, IconSun, IconMoon, IconAdjustments } from "@tabler/icons-react";
+import { IconActivity, IconPlus, IconMessageCircle, IconCompass, IconBulb, IconCalendarTime, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX, IconSun, IconMoon, IconAdjustments } from "@tabler/icons-react";
 import { createClientId, formatMessageTime, restoreComposerText, saveComposerText } from "./index";
 import { ConversationRail, excerpt, useUnreadUpdates, type Message } from "./ConversationRail";
 import "./main.css";
@@ -26,6 +26,8 @@ type Snapshot = Status & {
   note?: {id: string; text: string; at: string} | null;
   marks: string[];
 };
+
+const NEW_CONVERSATION = "new";
 
 const starters = [
   [IconMessageCircle, "我们先认识一下，你想问我什么？"],
@@ -127,15 +129,17 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     return () => document.removeEventListener("keydown", escape);
   }, [noteOpen]);
   const locationKey = "konden.location." + space;
-  const [peek, setPeek] = useState<string | null>(() => {
+  const [position, setPosition] = useState<string | null>(() => {
     const saved = localStorage.getItem(locationKey);
-    return saved && messages[saved] && saved !== head ? saved : null;
+    return saved === NEW_CONVERSATION || (saved && messages[saved] && saved !== head) ? saved : null;
   });
   const [traceAnchor, setTraceAnchor] = useState<string>();
+  const start = position === NEW_CONVERSATION;
+  const peek = start ? null : position;
   const [section, setSection] = useState<Section|null>(null);
   const [history, setHistory] = useState(false);
   const [sideOpen, setSide] = useState<boolean>();
-  const side = sideOpen ?? (!!head && window.innerWidth > 1100);
+  const side = sideOpen ?? (!!head && !start && window.innerWidth > 1100);
   useEffect(()=>{
     const screen = window.matchMedia("(max-width:1100px)");
     const collapse = () => { if (screen.matches) setSide(false); };
@@ -143,7 +147,6 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     return () => screen.removeEventListener("change", collapse);
   },[]);
   const [dark, setDark] = useState(() => localStorage.getItem("konden.theme") === "dark");
-  const [start, setStart] = useState(false);
   const configure = useCallback(() => setSection("models"), []);
   const models = useModelSelector(!!data.modelSettings, configure);
   useEffect(() => {
@@ -156,7 +159,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
   },[side, history, section, noteOpen]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
-  const draft = space + "." + (peek ?? "live");
+  const draft = space + "." + (position ?? "live");
   const [text, setText] = useState(() => restoreComposerText(draft));
   const [files, setFiles] = useState(() => restoreFiles(draft));
   const [uploading, setUploading] = useState(false);
@@ -180,7 +183,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
   }
   const input = useRef<HTMLTextAreaElement>(null);
   const popup = useRef<HTMLDialogElement>(null);
-  const retry = useRef<{text: string; artifact_refs?: string[]; reply_to: string | null; delivery_id: string} | null>(null);
+  const retry = useRef<{text: string; artifact_refs?: string[]; reply_to: string | null; new_conversation?: boolean; delivery_id: string} | null>(null);
   const list = useRef<VirtuosoHandle>(null);
   const viewport = useRef<HTMLElement | null>(null);
   const setViewportElement = useCallback((el: HTMLElement | Window | null) => {
@@ -191,9 +194,10 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
   const scrollToBottom = () => list.current?.scrollToIndex({index: "LAST", align: "end"});
   const path = useMemo(() => {
     const items: Message[] = [];
+    if (start) return items;
     for (let id = peek ?? head; id; id = messages[id].parent) items.push(messages[id]);
     return items.reverse();
-  }, [peek, head, messages]);
+  }, [start, peek, head, messages]);
   const unread = useUnreadUpdates(space, viewport, path);
   useLayoutEffect(() => {
     const field = input.current!;
@@ -203,19 +207,19 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
   function navigate(id: string | null, compose = false) {
     if (sending || uploading) return;
     setNoteOpen(false);
-    setStart(false);
     setSection(null);
-    if (window.innerWidth <= 1100) setSide(false);
+    if (id === NEW_CONVERSATION) setSide(undefined);
+    else if (window.innerWidth <= 1100) setSide(false);
     if (compose) requestAnimationFrame(()=>input.current?.focus({preventScroll:true}));
     const next = id === head ? null : id;
     if (id === head) requestAnimationFrame(scrollToBottom);
-    if (!peek && next) {
+    if (!position && next) {
       savedPosition.current = undefined;
       if (!following) list.current?.getState(state => { savedPosition.current = state; });
     }
     if (next) localStorage.setItem(locationKey, next);
     else localStorage.removeItem(locationKey);
-    setPeek(next);
+    setPosition(next);
     setText(restoreComposerText(space + "." + (next ?? "live")));
     setFiles(restoreFiles(space + "." + (next ?? "live")));
     popup.current?.close();
@@ -225,7 +229,6 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     const index = path.findIndex(message=>message.id===id);
     if (index<0) return navigate(id);
     setSection(null);
-    setStart(false);
     popup.current?.close();
     requestAnimationFrame(()=>{
       const highlight = () => {
@@ -268,8 +271,13 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     if ((!message.trim() && !files.length) || models.saving || sending || uploading) return;
     const old = retry.current;
     const refs = files.map(file => file.id);
-    const payload = old?.text === message && old.reply_to === peek && JSON.stringify(old.artifact_refs ?? []) === JSON.stringify(refs) ? old
-      : {text:message, delivery_id: createClientId(), reply_to: peek, ...(refs.length ? {artifact_refs: refs} : {})};
+    const sameInput = old?.text === message && old.reply_to === peek && !!old.new_conversation === start
+      && JSON.stringify(old.artifact_refs ?? []) === JSON.stringify(refs);
+    const payload = sameInput ? old : {
+      text: message, delivery_id: createClientId(), reply_to: peek,
+      ...(start ? {new_conversation: true} : {}),
+      ...(refs.length ? {artifact_refs: refs} : {}),
+    };
     if (message !== text) {
       setText(message);
       saveComposerText(draft, message);
@@ -279,7 +287,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     try {
       await request("send", payload);
       retry.current = null;
-      if (peek && head) {
+      if (position && head) {
         const original = restoreComposerText(space + ".live");
         if (original) saveComposerText(space + "." + head, original);
         saveComposerText(space + ".live", "");
@@ -302,15 +310,17 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     popup.current?.showModal();
   }
   const links = {messages,marks,navigate,locate,title,unread};
-  const restored = peek ? undefined : savedPosition.current;
-  const landing = (!head || start) && !peek && !data.busy && !data.failure && !data.approvals?.length && !data.controls?.length;
+  const restored = position ? undefined : savedPosition.current;
+  const landing = start || (!head && !data.busy && !data.failure && !data.approvals?.length && !data.controls?.length);
   const welcome = landing && !head;
   return <MantineProvider forceColorScheme={dark?"dark":"light"} theme={{primaryColor:"teal",defaultRadius:"md"}}>
   <div className={"shell"+(landing?" landing":"")}>
     <header><button type="button" className="brand" aria-label={start?"返回对话":"主页"} onClick={()=>{
-      if(peek) navigate(null);
-      else if (head) setStart(!start);
+      if (position) navigate(null);
+      else if (head) navigate(NEW_CONVERSATION, true);
     }}><Logo/>konden</button>
+      {head && !start && <button type="button" className="new-chat" title="新对话" aria-label="新对话"
+        disabled={sending || uploading} onClick={()=>navigate(NEW_CONVERSATION,true)}><IconPlus/><span>新对话</span></button>}
       <div className="toolbar">
       {note && <button className={"note-tab" + (!noteOpen && seenNote !== note.id ? " has-update" : "")}
         aria-expanded={noteOpen} aria-controls="note" onClick={() => setNoteOpen(!noteOpen)}>便签</button>}
@@ -386,7 +396,10 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
         <h1>你好，我是 Konden<span>。</span></h1>
         <p>我会在聊天中慢慢了解你，记住重要的事，也能帮你持续跟进。<br/>我们从哪儿开始？</p>
       </div>}
-      {start && landing && <button className="resume" onClick={()=>setStart(false)}>返回最近对话</button>}
+      {start && <>
+        <h1 className="new-heading">新对话</h1>
+        <button className="resume" onClick={()=>navigate(null)}>返回最近对话</button>
+      </>}
       {!landing && !following && <button className="bottom" onClick={scrollToBottom}><IconArrowDown/>回到底部</button>}
       {peek && <button className="return" onClick={() => navigate(null)}><IconArrowBackUp/>回到原处</button>}
       <Approvals controls={data.controls} approvals={data.approvals}/>
@@ -406,7 +419,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
         <textarea onPaste={e => {
           if (e.clipboardData.files.length) {e.preventDefault(); void addFiles(Array.from(e.clipboardData.files));}
         }} ref={input} onFocus={() => setNoteOpen(false)} rows={1} aria-label="消息" readOnly={sending} value={text}
-          placeholder={peek ? "从这条消息接着聊…" : "跟 konden 说点什么…"}
+          placeholder={start ? "想聊点什么？" : peek ? "从这条消息接着聊…" : "跟 konden 说点什么…"}
           onChange={e => {setText(e.target.value);saveComposerText(draft,e.target.value);}}
           onKeyDown={e => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {

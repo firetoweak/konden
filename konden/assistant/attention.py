@@ -140,9 +140,9 @@ class _History:
                 if event.causation_id and key in visible:
                     # Freeze the text now. A later reply can still update the same message.
                     quotes[key] = _continuation_text(messages, event)
-                parent = event.causation_id or head
-                branch = parent != head
-                if branch and head:
+                parent = None if payload.new_conversation else event.causation_id or head
+                branch = parent is not None and parent != head
+                if head and parent != head:
                     marks.setdefault(head, event.sequence)
                 owners[key] = key
                 tails[key] = head = key

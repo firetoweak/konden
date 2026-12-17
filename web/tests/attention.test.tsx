@@ -296,6 +296,18 @@ test("初见入口只在空主线出现，保护草稿并按可见文案发送�
   expect(writes).toEqual([{text:prompt, reply_to:null, delivery_id:expect.any(String)}]);
   fireEvent.click(screen.getByRole("button",{name:"主页"}));
   expect(screen.queryByText(/你好，我是 Konden/)).toBeNull();
+  fireEvent.click(screen.getByText("返回最近对话"));
+  fireEvent.change(input,{target:{value:"原草稿"}});
+  fireEvent.click(screen.getByRole("button",{name:"新对话"}));
+  expect(input).toHaveValue("");
+  fireEvent.change(input,{target:{value:"另一个话题"}});
+  fireEvent.click(screen.getByText("返回最近对话"));
+  expect(input).toHaveValue("原草稿");
+  expect(writes).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button",{name:"新对话"}));
+  expect(input).toHaveValue("另一个话题");
+  fireEvent.click(screen.getByLabelText("发送"));
+  await waitFor(()=>expect(writes[1]).toEqual({text:"另一个话题",reply_to:null,new_conversation:true,delivery_id:expect.any(String)}));
 });
 
 test("设置不预读轨迹，离开时取消尚未返回的查询", async () => {
