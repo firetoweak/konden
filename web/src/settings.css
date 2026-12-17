@@ -111,3 +111,26 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 [data-mantine-color-scheme=dark] .tick[aria-current] i{background:var(--green)}
 .settings-page .model-settings-content{--mantine-color-dimmed:var(--muted)}
 @media(max-height:580px){.settings-body{overflow-y:auto}.settings-grid{min-height:485px}.settings-grid nav button:nth-child(n){margin-block:0}}
+
+.landing:has(.welcome) .viewport{display:none}
+.landing footer.welcome{position:static;transform:none;margin:auto;padding:22px 5px 56px;overflow-y:auto;min-height:0}
+.greeting{text-align:center;margin:0 0 26px;text-wrap:balance}
+.greeting h1{margin:0 0 10px;color:var(--ink);font-size:clamp(26px,3vw,36px);font-weight:600;line-height:1.35}
+.greeting h1 span{color:#bf7638}
+.greeting p{margin:0;color:var(--muted);line-height:1.8}
+.starters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:18px auto 0;max-width:670px}
+.starters button{border:1px solid var(--line);border-radius:13px;background:var(--surface);padding:13px 16px;justify-content:flex-start;text-align:left;gap:11px}
+.starters svg{color:var(--green);width:19px;height:19px}
+.starters button:disabled{opacity:.55;cursor:default}
+@media(max-width:680px){
+ .starters{grid-template-columns:1fr;gap:7px;margin-top:14px}
+ .starters button{padding:10px 12px}
+ .greeting{margin-bottom:19px}
+ .greeting p{font-size:14px}
+ .landing footer.welcome{padding:14px 3px 28px}
+}
+@media(max-height:530px){
+ .greeting p{display:none}
+ .greeting{margin-bottom:12px}
+ .landing footer.welcome{padding-block:6px 16px}
+}

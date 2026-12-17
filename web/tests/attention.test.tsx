@@ -265,3 +265,32 @@ test("从书签搜索对应回复，回看旧消息后返回保留当前草稿",
   expect(screen.getByLabelText("消息")).toHaveValue("当前草稿");
   expect(writes).toEqual([]);
 });
+
+test("初见入口只在空主线出现，保护草稿并按可见文案发送一次", async () => {
+  mockViewport();
+  const empty = {space:"welcome", revision:1, head:null, messages:{}, marks:[]};
+  const writes: {text:string; reply_to:string|null}[] = [];
+  vi.stubGlobal("fetch", async (url:string, init:RequestInit) => {
+    if (init.body) {
+      writes.push(JSON.parse(String(init.body)));
+      return new Response(null, {status:204});
+    }
+    if (!writes.length) return Response.json(empty);
+    const first = {id:"a", parent:null, user:true, text:writes[0].text,
+      at:"2026-12-17T08:00:00Z", updates:[], branch:false};
+    return Response.json({...empty, revision:2, head:"a", messages:{a:first}});
+  });
+  render(<App/>);
+  const input = await screen.findByLabelText("消息");
+  const prompt = "你能帮我做些什么？";
+  const start = screen.getByRole("button", {name:prompt});
+  fireEvent.change(input,{target:{value:"我自己写的开场"}});
+  expect(start).toBeDisabled();
+  expect(writes).toHaveLength(0);
+  fireEvent.change(input,{target:{value:""}});
+  fireEvent.click(start);
+  await waitFor(()=>expect(screen.queryByRole("group",{name:"选择一句话开始对话"})).toBeNull());
+  expect(writes).toEqual([{text:prompt, reply_to:null, delivery_id:expect.any(String)}]);
+  fireEvent.click(screen.getByRole("button",{name:"主页"}));
+  expect(screen.queryByText(/你好，我是 Konden/)).toBeNull();
+});
