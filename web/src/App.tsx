@@ -9,6 +9,7 @@ import { createClientId, formatMessageTime, restoreComposerText, saveComposerTex
 import { ConversationRail, excerpt, useUnreadUpdates, type Message } from "./ConversationRail";
 import {collectTopics, type Topic} from "./features/conversation/topics";
 import "./main.css";
+import { useDictation } from "./features/conversation/DictationControls";
 import { useModelSelector } from "./features/models/ModelSelector";
 import { Settings, type Section } from "./Settings";
 import { MessageIndex, QuickLinks } from "./MessageIndex";
@@ -194,6 +195,11 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     finally { setUploading(false); }
   }
   const input = useRef<HTMLTextAreaElement>(null);
+  function changeText(value: string) {
+    setText(value);
+    saveComposerText(draft, value);
+  }
+  const voice = useDictation(draft, input, changeText, sending || offline);
   const popup = useRef<HTMLDialogElement>(null);
   const retry = useRef<{text: string; artifact_refs?: string[]; reply_to: string | null; new_conversation?: boolean; delivery_id: string} | null>(null);
   const list = useRef<VirtuosoHandle>(null);
@@ -321,7 +327,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     finally { setSending(false); }
   }
   async function send(message = text) {
-    if ((!message.trim() && !files.length) || models.saving || sending || uploading) return;
+    if (voice.active || (!message.trim() && !files.length) || models.saving || sending || uploading) return;
     const old = retry.current;
     const refs = files.map(file => file.id);
     const sameInput = old?.text === message && old.reply_to === replyTo && !!old.new_conversation === start
@@ -464,6 +470,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
           remove={sending || uploading ? undefined : () => changeFiles(files.filter((_,j) => i !== j))}/>)}
         {uploading && <span>正在上传…</span>}
       </div>}
+      {voice.panel}
       <form onSubmit={e => {e.preventDefault(); void send();}}>
         <input type="file" hidden multiple ref={picker} onChange={e => {
           void addFiles(Array.from(e.target.files ?? [])); e.target.value = "";
@@ -472,20 +479,21 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
           onClick={() => picker.current?.click()}><IconPaperclip/></button>
         <textarea onPaste={e => {
           if (e.clipboardData.files.length) {e.preventDefault(); void addFiles(Array.from(e.clipboardData.files));}
-        }} ref={input} onFocus={() => setNoteOpen(false)} rows={1} aria-label="消息" readOnly={sending} value={text}
+        }} ref={input} onFocus={() => setNoteOpen(false)} rows={1} aria-label="消息" readOnly={sending || voice.active} value={text}
           placeholder={start ? "想聊点什么？" : peek ? "从这条消息接着聊…" : topic ? "继续聊「"+topic.title.slice(0,24)+"」…" : "跟 konden 说点什么…"}
-          onChange={e => {setText(e.target.value);saveComposerText(draft,e.target.value);}}
+          onChange={e => changeText(e.target.value)}
           onKeyDown={e => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault(); void send();
             }
           }}/>
         {data.modelSettings && models.picker}
-        <button className="send" aria-label="发送" disabled={(!text.trim() && !files.length) || uploading || sending || models.saving}><IconArrowUp/></button>
+        {voice.controls}
+        <button className="send" aria-label="发送" disabled={voice.active || (!text.trim() && !files.length) || uploading || sending || models.saving}><IconArrowUp/></button>
       </form>
       {welcome && <div className="starters" role="group" aria-label="选择一句话开始对话">
         {starters.map(([Icon, message]) => <button key={message} type="button"
-          disabled={!!text || !!files.length || uploading || sending || models.saving || offline}
+          disabled={voice.active || !!text || !!files.length || uploading || sending || models.saving || offline}
           onClick={() => void send(message)}>
           <Icon aria-hidden="true"/>{message}
         </button>)}
