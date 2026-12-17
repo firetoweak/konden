@@ -24,7 +24,7 @@ async def generate_titles(host, projection, changed, notify):
         events = await journal.snapshot(MAIN_SESSION_ID)
         projection.update(events, host.interactions.child_answers)
         history = projection.history
-        for key, created in list(history.marks.items()):
+        for key, created in list(history.title_sources.items()):
             if created <= after or "bookmarkTitle" in history.messages[key]:
                 continue
             if changed.is_set():

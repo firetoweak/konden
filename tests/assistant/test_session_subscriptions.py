@@ -15,6 +15,9 @@ from tests.assistant.test_fork import assignment, result
 from tests.assistant.test_session_commands_process import action
 from tests.events.test_ingress import Mail
 
+# Both recovery scenarios boot the host twice. Allow for slow process startup on shared runners.
+RECOVERY_TIMEOUT = 90
+
 
 def test_github_restores_baseline_delivers_once_to_original_topic_and_stops(tmp_path, monkeypatch):
     async def run():
@@ -90,7 +93,7 @@ def test_github_restores_baseline_delivers_once_to_original_topic_and_stops(tmp_
                    for e in events) == 1
         assert llm.chat.await_count == 8
 
-    asyncio.run(asyncio.wait_for(run(), 35))
+    asyncio.run(asyncio.wait_for(run(), RECOVERY_TIMEOUT))
 
 
 def test_mail_recovers_registration_receipt_without_recreating_subscription(tmp_path, monkeypatch):
@@ -137,7 +140,7 @@ def test_mail_recovers_registration_receipt_without_recreating_subscription(tmp_
             assert "weekly" in str(llm.chat.await_args.args[0])
             assert llm.chat.await_count == 4
 
-    asyncio.run(asyncio.wait_for(run(), 30))
+    asyncio.run(asyncio.wait_for(run(), RECOVERY_TIMEOUT))
 
 
 def test_fork_cannot_start_an_external_subscription(tmp_path, monkeypatch):

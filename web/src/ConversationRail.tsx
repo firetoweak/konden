@@ -12,9 +12,10 @@ export function excerpt(reply: Reply) {
   return reply.text || reply.attachments?.[0]?.name || "";
 }
 
-export type Message = Reply & {
-  id: string; parent: string | null; user: boolean; at: string;
-  updates: Reply[]; branch: boolean; bookmarkTitle?: string | null;
+export type TimedReply = Reply & {at: string; sequence: number};
+export type Message = TimedReply & {
+  id: string; parent: string | null; user: boolean; topic: string; topicAnchor?: string;
+  updates: TimedReply[]; branch: boolean; bookmarkTitle?: string | null;
 };
 
 type Props = {
@@ -26,12 +27,22 @@ type Props = {
   navigate: (id: string) => void;
 };
 
-export function useUnreadUpdates(space: string, viewport: Props["viewport"], path: Message[]) {
+export function useUnreadUpdates(space: string, viewport: Props["viewport"], path: Message[], messages: Record<string,Message>) {
   const key = (id: string) => "konden.read." + space + "." + id;
-  const [, refresh] = useState(0);
-  function unread(m: Message) {
-    return m.updates.length > 0 && Number(localStorage.getItem(key(m.id))) < m.updates.length;
-  }
+  // Existing conversations predate read receipts. Only flag new standalone replies.
+  const baselineKey = "konden.firstVisit." + space;
+  const [baseline] = useState(()=>Number(localStorage.getItem(baselineKey) ?? Object.values(messages).at(-1)?.sequence ?? 0));
+  useEffect(()=>localStorage.setItem(baselineKey,String(baseline)),[baselineKey,baseline]);
+  const [version, refresh] = useState(0);
+  const unread = useMemo(()=>{
+    const pending = new Set<string>();
+    for (const m of Object.values(messages)) {
+      if (m.updates.length
+        ? Number(localStorage.getItem(key(m.id))) < m.updates.length
+        : !m.user && m.sequence > baseline && localStorage.getItem(key(m.id)) === null) pending.add(m.id);
+    }
+    return (m: Message)=>pending.has(m.id);
+  },[space,baseline,version,messages]);
   useEffect(() => {
     const root = viewport.current;
     if (!root || !path.some(unread)) return;
@@ -40,7 +51,7 @@ export function useUnreadUpdates(space: string, viewport: Props["viewport"], pat
       for (const entry of entries) {
         if (!entry.isIntersecting || entry.intersectionRatio < 0.9 || document.hidden) continue;
         const {unread: id, count} = (entry.target as HTMLElement).dataset;
-        localStorage.setItem(key(id!), count!);
+        localStorage.setItem(key(id!), count ?? "0");
         observer.unobserve(entry.target);
         refresh(n => n + 1);
       }
@@ -58,7 +69,7 @@ export function useUnreadUpdates(space: string, viewport: Props["viewport"], pat
       observer.disconnect();
       document.removeEventListener("visibilitychange", observe);
     };
-  }, [path, viewport, space]);
+  }, [path, viewport, space, unread]);
   return unread;
 }
 

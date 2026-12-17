@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Virtuoso, type StateSnapshot, type VirtuosoHandle } from "react-virtuoso";
+import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Nodes } from "mdast";
 import type { ReactNode } from "react";
@@ -7,6 +7,7 @@ import { Material, restoreFiles, saveFiles, upload, type Attachment } from "./At
 import { IconActivity, IconPlus, IconMessageCircle, IconCompass, IconBulb, IconCalendarTime, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX, IconSun, IconMoon, IconAdjustments } from "@tabler/icons-react";
 import { createClientId, formatMessageTime, restoreComposerText, saveComposerText } from "./index";
 import { ConversationRail, excerpt, useUnreadUpdates, type Message } from "./ConversationRail";
+import {collectTopics, type Topic} from "./features/conversation/topics";
 import "./main.css";
 import { useModelSelector } from "./features/models/ModelSelector";
 import { Settings, type Section } from "./Settings";
@@ -36,8 +37,8 @@ const starters = [
   [IconCalendarTime, "我想让你长期跟进一件事。"],
 ] as const;
 
-function Logo() {
-  return <svg className="logo" viewBox="0 0 32 32" aria-hidden="true">
+function Logo({unreadId}: {unreadId?: string}) {
+  return <svg data-unread={unreadId} className="logo" viewBox="0 0 32 32" aria-hidden="true">
     <path d="M5 3v26m1-12C19 17 15 5 27 5M7 17c10 0 9 10 20 10" stroke="currentColor" strokeWidth="4" strokeLinecap="round" fill="none"/>
     <circle cx="25" cy="16" r="3.4" fill="#bf7638"/>
   </svg>;
@@ -128,14 +129,21 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);
   }, [noteOpen]);
+  const topics = useMemo(()=>collectTopics(messages),[messages]);
+  const topicKey = "konden.topic." + space;
+  const [selected, selectTopic] = useState(()=>localStorage.getItem(topicKey));
+  const topic = topics.get(selected ?? "") ?? (head ? topics.get(messages[head].topic) : undefined);
+  const tail = topic?.messages.at(-1)?.id;
   const locationKey = "konden.location." + space;
   const [position, setPosition] = useState<string | null>(() => {
     const saved = localStorage.getItem(locationKey);
-    return saved === NEW_CONVERSATION || (saved && messages[saved] && saved !== head) ? saved : null;
+    return saved === NEW_CONVERSATION || (saved && messages[saved] && saved !== tail) ? saved : null;
   });
   const [traceAnchor, setTraceAnchor] = useState<string>();
   const start = position === NEW_CONVERSATION;
   const peek = start ? null : position;
+  const live = !position && (tail ?? null) === head;
+  const replyTo = peek ?? (start || tail === head ? null : tail ?? null);
   const [section, setSection] = useState<Section|null>(null);
   const [history, setHistory] = useState(false);
   const [sideOpen, setSide] = useState<boolean>();
@@ -159,9 +167,13 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
   },[side, history, section, noteOpen]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
-  const draft = space + "." + (position ?? "live");
-  const [text, setText] = useState(() => restoreComposerText(draft));
-  const [files, setFiles] = useState(() => restoreFiles(draft));
+  const draft = space + "." + (position ?? (topic ? "topic." + topic.id : "live"));
+  const [text, setText] = useState("");
+  const [files, setFiles] = useState<Attachment[]>([]);
+  useLayoutEffect(()=>{
+    setText(restoreComposerText(draft));
+    setFiles(restoreFiles(draft));
+  },[draft]);
   const [uploading, setUploading] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   function changeFiles(next: Attachment[]) {
@@ -189,21 +201,61 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
   const setViewportElement = useCallback((el: HTMLElement | Window | null) => {
     viewport.current = el instanceof HTMLElement ? el : null;
   }, []);
-  const savedPosition = useRef<StateSnapshot | undefined>(undefined);
+  const readings = useRef(new Map<string,{index:number; offset:number}>());
   const [following, setFollowing] = useState(true);
-  const scrollToBottom = () => list.current?.scrollToIndex({index: "LAST", align: "end"});
+  function scrollToBottom() {
+    readings.current.delete(draft);
+    list.current?.scrollToIndex({index: "LAST", align: "end"});
+  }
+  function trackBottom(bottom: boolean) {
+    if (bottom && viewport.current?.scrollTop) readings.current.delete(draft);
+    setFollowing(bottom);
+  }
   const path = useMemo(() => {
     const items: Message[] = [];
     if (start) return items;
-    for (let id = peek ?? head; id; id = messages[id].parent) items.push(messages[id]);
+    if (!peek) return topic?.messages ?? items;
+    for (let id: string | null = peek; id; id = messages[id].parent) items.push(messages[id]);
     return items.reverse();
-  }, [start, peek, head, messages]);
-  const unread = useUnreadUpdates(space, viewport, path);
+  }, [start, peek, topic, messages]);
+  const unread = useUnreadUpdates(space, viewport, path, messages);
+  const fresh = useMemo(()=>path.findIndex(unread),[path,unread]);
+  const hasUpdates = useMemo(()=>Object.values(messages).some(unread),[messages,unread]);
   useLayoutEffect(() => {
     const field = input.current!;
     field.style.height = "auto";
     field.style.height = field.scrollHeight + "px";
   }, [text, start, head]);
+  function rememberReading() {
+    const root = viewport.current;
+    if (!root || position) return;
+    readings.current.delete(draft);
+    if (root.scrollHeight - root.clientHeight - root.scrollTop <= 24) return;
+    const top = root.getBoundingClientRect().top;
+    for (const row of root.querySelectorAll<HTMLElement>("[data-index-in-path]")) {
+      if (row.getBoundingClientRect().bottom > top) {
+        readings.current.set(draft, {index:Number(row.dataset.indexInPath), offset:top-row.getBoundingClientRect().top});
+        break;
+      }
+    }
+  }
+  function choose(id: string | null) {
+    selectTopic(id);
+    if (id) localStorage.setItem(topicKey,id);
+    else localStorage.removeItem(topicKey);
+  }
+  function openTopic(next: Topic) {
+    if (sending || uploading) return;
+    if (!position && next === topic) {
+      if (fresh >= 0) locate(path[fresh].id);
+      else scrollToBottom();
+      if (window.innerWidth <= 1100) setSide(false);
+      return;
+    }
+    rememberReading();
+    choose(next.id);
+    navigate(null);
+  }
   function navigate(id: string | null, compose = false) {
     if (sending || uploading) return;
     setNoteOpen(false);
@@ -211,29 +263,30 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     if (id === NEW_CONVERSATION) setSide(undefined);
     else if (window.innerWidth <= 1100) setSide(false);
     if (compose) requestAnimationFrame(()=>input.current?.focus({preventScroll:true}));
-    const next = id === head ? null : id;
-    if (id === head) requestAnimationFrame(scrollToBottom);
-    if (!position && next) {
-      savedPosition.current = undefined;
-      if (!following) list.current?.getState(state => { savedPosition.current = state; });
-    }
+    const next = id === tail ? null : id;
+    if (id === tail && !position) requestAnimationFrame(scrollToBottom);
+    if (next) rememberReading();
     if (next) localStorage.setItem(locationKey, next);
     else localStorage.removeItem(locationKey);
     setPosition(next);
-    setText(restoreComposerText(space + "." + (next ?? "live")));
-    setFiles(restoreFiles(space + "." + (next ?? "live")));
     popup.current?.close();
     setError("");
   }
   function locate(id:string) {
+    if (window.innerWidth <= 1100) setSide(false);
     const index = path.findIndex(message=>message.id===id);
-    if (index<0) return navigate(id);
+    if (index<0) {
+      const target = topics.get(messages[id].topic)!;
+      readings.current.set(space+".topic."+target.id, {index:target.messages.indexOf(messages[id]), offset:0});
+      openTopic(target);
+      return;
+    }
     setSection(null);
     popup.current?.close();
     requestAnimationFrame(()=>{
       const highlight = () => {
         const row = document.getElementById("msg-"+id);
-        row?.scrollIntoView({block:"center"});
+        (row?.querySelector("[data-unread]") ?? row)?.scrollIntoView({block:"center"});
         row?.animate([{backgroundColor:"var(--pale)"},{backgroundColor:"transparent"}],1500);
       };
       if (document.getElementById("msg-"+id)) highlight();
@@ -271,10 +324,10 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     if ((!message.trim() && !files.length) || models.saving || sending || uploading) return;
     const old = retry.current;
     const refs = files.map(file => file.id);
-    const sameInput = old?.text === message && old.reply_to === peek && !!old.new_conversation === start
+    const sameInput = old?.text === message && old.reply_to === replyTo && !!old.new_conversation === start
       && JSON.stringify(old.artifact_refs ?? []) === JSON.stringify(refs);
     const payload = sameInput ? old : {
-      text: message, delivery_id: createClientId(), reply_to: peek,
+      text: message, delivery_id: createClientId(), reply_to: replyTo,
       ...(start ? {new_conversation: true} : {}),
       ...(refs.length ? {artifact_refs: refs} : {}),
     };
@@ -287,17 +340,13 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     try {
       await request("send", payload);
       retry.current = null;
-      if (position && head) {
-        const original = restoreComposerText(space + ".live");
-        if (original) saveComposerText(space + "." + head, original);
-        saveComposerText(space + ".live", "");
-        const prior = restoreFiles(space + ".live");
-        if (prior.length) saveFiles(space + "." + head, prior);
-        saveFiles(space + ".live", []);
-      }
       saveComposerText(draft, "");
       saveFiles(draft, []);
-      savedPosition.current = undefined;
+      setText("");
+      setFiles([]);
+      if (start) choose(null);
+      else if (peek) choose(messages[peek].topic);
+      readings.current.delete(draft);
       navigate(null);
       requestAnimationFrame(() => { scrollToBottom(); input.current?.focus({preventScroll: true}); });
     } catch (e) {
@@ -310,7 +359,8 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     popup.current?.showModal();
   }
   const links = {messages,marks,navigate,locate,title,unread};
-  const restored = position ? undefined : savedPosition.current;
+  const restored = readings.current.get(draft);
+  const landingIndex = restored ?? (fresh >= 0 ? {index:fresh,offset:0} : undefined);
   const landing = start || (!head && !data.busy && !data.failure && !data.approvals?.length && !data.controls?.length);
   const welcome = landing && !head;
   return <MantineProvider forceColorScheme={dark?"dark":"light"} theme={{primaryColor:"teal",defaultRadius:"md"}}>
@@ -324,8 +374,8 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
       <div className="toolbar">
       {note && <button className={"note-tab" + (!noteOpen && seenNote !== note.id ? " has-update" : "")}
         aria-expanded={noteOpen} aria-controls="note" onClick={() => setNoteOpen(!noteOpen)}>便签</button>}
-      <button className={Object.values(messages).some(unread) ? "has-update" : ""} title="历史" aria-label="历史" onClick={openHistory}><IconHistory/></button>
-      <button title="书签与轮次" aria-expanded={side} onClick={()=>setSide(!side)}><IconBookmark/><span className="visually-hidden">书签 {marks.length}</span></button>
+      <button className={hasUpdates ? "has-update" : ""} title="历史" aria-label="历史" onClick={openHistory}><IconHistory/></button>
+      <button className={hasUpdates ? "has-update" : ""} title="话题、发言与书签" aria-expanded={side} onClick={()=>setSide(!side)}><IconBookmark/><span className="visually-hidden">话题 {topics.size}</span></button>
       <button aria-label="切换主题" title="切换主题" onClick={()=>{
         localStorage.setItem("konden.theme", dark?"light":"dark");setDark(!dark);
       }}>{dark?<IconSun/>:<IconMoon/>}</button>
@@ -334,7 +384,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     </header>
     {side && <>
       <button className="side-shade" aria-label="关闭导航" onClick={()=>setSide(false)}/>
-      <QuickLinks {...links} close={()=>setSide(false)} all={turns=>{
+      <QuickLinks {...links} questions={data.questions} topics={topics} current={position ? undefined : topic?.id} open={openTopic} close={()=>setSide(false)} all={turns=>{
         if (window.innerWidth<=1100) setSide(false);
         if(turns) openHistory();else setSection("marks");
       }}/>
@@ -347,24 +397,27 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     <Virtuoso key={draft} className="viewport" ref={list} data={path}
       scrollerRef={setViewportElement}
       initialItemCount={Math.min(path.length, 10)}
-      {...(restored ? {restoreStateFrom: restored} : {initialTopMostItemIndex: {index: "LAST" as const, align: "end" as const}})}
-      atBottomThreshold={24} atBottomStateChange={setFollowing} followOutput
+      initialTopMostItemIndex={landingIndex === undefined ? {index:"LAST",align:"end"} : {...landingIndex,align:"start"}}
+      atBottomThreshold={24} atBottomStateChange={trackBottom}
+      // Initial measurement must not pull a restored reading position to the end.
+      followOutput={restored === undefined}
       computeItemKey={(_, m) => m.id}
       components={{Footer: ThreadFooter}}
       context={<>
         {peek && <aside><IconBookmark/><div><strong>回到「{title(peek)}」</strong>
-          <small>在这里发言后，原来的位置会保存在书签里。</small></div>
+          <small>从这里接续，原有交流仍可在话题里查看。</small></div>
           <button onClick={() => navigate(null)}>返回原处</button></aside>}
-        {!peek && data.busy && <div className="thinking" role="status"><Logo/>正在思考…<button type="button" disabled={sending} title="向主线发送停止当前工作的消息" onClick={requestStop}>请求停止</button></div>}
+        {live && data.busy && <div className="thinking" role="status"><Logo/>正在思考…<button type="button" disabled={sending} title="向主线发送停止当前工作的消息" onClick={requestStop}>请求停止</button></div>}
       </>}
       itemContent={(i, m) => {
         const time = formatMessageTime(m.at);
         return <div className="thread" id={"msg-" + m.id} data-index-in-path={i}>
           {(!i || new Date(path[i-1].at).toDateString() !== new Date(m.at).toDateString()) &&
             <div className="date">{new Date(m.at).toLocaleDateString("zh-CN",{month:"long",day:"numeric",weekday:"short"})}</div>}
-          {m.branch && <div className="branch"><IconGitBranch/>从这里接着聊</div>}
+          {m.branch && m.parent && m.parent !== path[i-1]?.id &&
+            <button className="branch" onClick={()=>locate(m.parent!)}><IconGitBranch/>接续「{excerpt(messages[m.parent]).slice(0,24)}」</button>}
           <article className={m.user ? "user" : "agent"}>
-            {!m.user && <Logo/>}
+            {!m.user && <Logo unreadId={!m.updates.length && unread(m) ? m.id : undefined}/>}
             <div className="body">
               {!!m.attachments?.length && <div className="materials">
                 {m.attachments.map((file, i) => <Material key={file.id+i} file={file}/>)}
@@ -400,6 +453,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
         <h1 className="new-heading">新对话</h1>
         <button className="resume" onClick={()=>navigate(null)}>返回最近对话</button>
       </>}
+      {!position && fresh >= 0 && <button className="return" onClick={()=>locate(path[fresh].id)}>查看新回复</button>}
       {!landing && !following && <button className="bottom" onClick={scrollToBottom}><IconArrowDown/>回到底部</button>}
       {peek && <button className="return" onClick={() => navigate(null)}><IconArrowBackUp/>回到原处</button>}
       <Approvals controls={data.controls} approvals={data.approvals}/>
@@ -419,7 +473,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
         <textarea onPaste={e => {
           if (e.clipboardData.files.length) {e.preventDefault(); void addFiles(Array.from(e.clipboardData.files));}
         }} ref={input} onFocus={() => setNoteOpen(false)} rows={1} aria-label="消息" readOnly={sending} value={text}
-          placeholder={start ? "想聊点什么？" : peek ? "从这条消息接着聊…" : "跟 konden 说点什么…"}
+          placeholder={start ? "想聊点什么？" : peek ? "从这条消息接着聊…" : topic ? "继续聊「"+topic.title.slice(0,24)+"」…" : "跟 konden 说点什么…"}
           onChange={e => {setText(e.target.value);saveComposerText(draft,e.target.value);}}
           onKeyDown={e => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
