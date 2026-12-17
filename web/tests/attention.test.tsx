@@ -23,7 +23,7 @@ function mockViewport(scrollHeight = 600) {
   Object.defineProperty(HTMLElement.prototype, "scrollTo", {
     configurable: true,
     value(this: HTMLElement, options: ScrollToOptions) {
-      this.scrollTop = options.top ?? 0;
+      this.scrollTop = Math.max(0, Math.min(options.top ?? 0, this.scrollHeight - this.offsetHeight));
       this.dispatchEvent(new Event("scroll"));
     },
   });
@@ -99,7 +99,14 @@ test("旧话题迟到回复置顶但不抢窗口，接续仍指向最后一轮",
   expect(cards()[1]).toHaveAttribute("aria-current","true");
   fireEvent.click(cards()[0]);
   await waitFor(()=>expect(screen.getByText("怎么样了？",{selector:".message"})).toBeVisible());
-  expect(screen.getByText("再问进度",{selector:".message"})).toBeVisible();
+  const later = screen.getByText("再问进度",{selector:".message"});
+  const update = screen.getByText("验证已通过",{selector:".update p"});
+  expect(later.compareDocumentPosition(update) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const original = screen.getByText("第一版",{selector:".message p"}).closest(".thread")!;
+  original.scrollIntoView = vi.fn();
+  original.animate = vi.fn();
+  fireEvent.click(screen.getByRole("button",{name:/查看原消息/}));
+  await waitFor(()=>expect(original.scrollIntoView).toHaveBeenCalledOnce());
   expect(posts).toHaveLength(0);
   fireEvent.change(screen.getByLabelText("消息"),{target:{value:"继续"}});
   fireEvent.click(screen.getByLabelText("发送"));
@@ -112,8 +119,8 @@ test("刻度按问答分组，预览和定位不改变现场，从书签接续�
   const base = {topic:"a", sequence:1, at:"2026-12-16T06:00:00Z", branch:false, updates:[]};
   const messages = {
     a: {...base, id:"a", user:true, text:"去哪散步", parent:null},
-    b: {...base, id:"b", user:false, text:"西湖", parent:"a"},
-    c: {...base, id:"c", user:true, text:"聊相册", parent:"b"},
+    b: {...base, id:"b", sequence:2, user:false, text:"西湖", parent:"a"},
+    c: {...base, id:"c", sequence:3, user:true, text:"聊相册", parent:"b"},
   };
   vi.stubGlobal("fetch", async () => Response.json({
     space:"rail", revision:3, messages, head:"c", marks:["b"],
@@ -123,10 +130,11 @@ test("刻度按问答分组，预览和定位不改变现场，从书签接续�
   expect(screen.getAllByRole("button", {name:/^第 .*轮/})).toHaveLength(2);
   const answer = (await screen.findByText("西湖")).closest("#msg-b")!;
   answer.scrollIntoView = scroll;
+  answer.animate = vi.fn();
   fireEvent.mouseEnter(tick);
   expect(screen.getByText("西湖", {selector:".rail-card p"})).toBeVisible();
   fireEvent.click(screen.getByText("定位"));
-  expect(scroll).toHaveBeenCalledOnce();
+  await waitFor(()=>expect(scroll).toHaveBeenCalledOnce());
   expect(screen.queryByText("返回原处")).toBeNull();
   fireEvent.mouseEnter(tick);
   fireEvent.click(screen.getByText(/从这里接着聊/));
@@ -275,8 +283,8 @@ test("从书签搜索对应回复，回看旧消息后返回保留当前草稿",
   mockViewport();
   const at = "2026-12-17T08:00:00Z";
   const question = {topic:"a", sequence:1, id:"a", parent:null, text:"周六去哪", user:true, at, updates:[], branch:false};
-  const reply = {...question, id:"b", parent:"a", user:false, text:"西湖", bookmarkTitle:"杭州周末出游"};
-  const later = {...question, id:"c", parent:"b", text:"改到周日"};
+  const reply = {...question, id:"b", sequence:2, parent:"a", user:false, text:"西湖", bookmarkTitle:"杭州周末出游"};
+  const later = {...question, id:"c", sequence:3, parent:"b", text:"改到周日"};
   const snapshot = {space:"main", revision:3, messages:{a:question,b:reply,c:later}, head:"c", marks:["b"]};
   const writes:string[]=[];
   vi.stubGlobal("fetch", async (url:string, init:RequestInit) => {

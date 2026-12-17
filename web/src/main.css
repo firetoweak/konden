@@ -73,7 +73,8 @@ h2{margin:0;font-size:19px}
 .message a{color:var(--green)}
 .message code,.message pre{background:#edf0ea;border-radius:5px;padding:2px 5px}
 .message pre{max-width:100%;overflow:auto;padding:12px;white-space:pre}
-.update strong{font-size:14px}
+.update-source{display:flex;padding:0 0 6px;color:var(--green);font-size:13px;font-weight:600}
+.update-source:hover{text-decoration:underline}
 
 .note-tab{background:#fff2cb;color:#765c21}
 .note-tab[aria-expanded=true]{background:#f3e3af}

@@ -22,7 +22,7 @@ type Props = {
   path: Message[];
   marks: string[];
   viewport: RefObject<HTMLElement | null>;
-  list: RefObject<VirtuosoHandle | null>;
+  locateMessage(id: string, sequence?: number): void;
   unread: (m: Message) => boolean;
   navigate: (id: string) => void;
 };
@@ -73,7 +73,7 @@ export function useUnreadUpdates(space: string, viewport: Props["viewport"], pat
   return unread;
 }
 
-export function ConversationRail({path, marks, viewport, list, unread, navigate}: Props) {
+export function ConversationRail({path, marks, viewport, locateMessage, unread, navigate}: Props) {
   const nav = useRef<VirtuosoHandle>(null);
   const timer = useRef<number | undefined>(undefined);
   const [preview, setPreview] = useState<{id: string; y: number}>();
@@ -140,12 +140,7 @@ export function ConversationRail({path, marks, viewport, list, unread, navigate}
   function locate(turn: Message[]) {
     hide();
     const target = turn.find(unread) ?? turn.slice().reverse().find(m => saved.has(m.id)) ?? turn[0];
-    function center() {
-      const row = document.getElementById("msg-" + target.id);
-      (row?.querySelector("[data-unread]") ?? row)?.scrollIntoView({block:"center"});
-    }
-    if (document.getElementById("msg-" + target.id)) center();
-    else list.current?.scrollIntoView({index:path.indexOf(target), align:"center", done:center});
+    locateMessage(target.id, unread(target) ? target.updates.at(-1)?.sequence : undefined);
   }
   function show(id: string, el: HTMLElement) {
     window.clearTimeout(timer.current);
