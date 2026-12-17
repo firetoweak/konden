@@ -10,6 +10,7 @@ from konden.runtime import (
     InvokeTool,
     ModelDecision,
     RuntimeStatus,
+    StateProjector,
     ToolBinding,
     UserMessageReceived,
 )
@@ -46,6 +47,52 @@ def _outcome_ids(events, command_id: str) -> set[str]:
 
 
 class RuntimeSemanticSliceTest(unittest.IsolatedAsyncioTestCase):
+    async def test_stopped_work_cannot_wake_when_its_only_tool_returns(self):
+        ready = asyncio.Event()
+
+        async def work(context, arguments):
+            await ready.wait()
+            return "late"
+
+        runtime = AgentRuntime(MemoryJournal(), _work_then(), {"work": ToolBinding(work)}, SequentialIds())
+        await runtime.create_session("child")
+        await runtime.receive_user_message("child", "begin", delivery_id="first")
+        await runtime.advance("child")
+        await runtime.stop_turn("child", {}, source="parent", delivery_id="stop")
+        ready.set()
+        await _drain(runtime)
+        state = await runtime.state("child")
+        self.assertEqual(state.commands[0].outcome.value, "late")
+        self.assertEqual(state.status, RuntimeStatus.WAITING)
+
+    async def test_stopped_work_records_late_outcome_without_reviving_or_blocking_new_input(self):
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def work(context, arguments):
+            entered.set()
+            await release.wait()
+            return "late"
+
+        model = _work_then("status")
+        runtime = AgentRuntime(MemoryJournal(), model, {"work": ToolBinding(work)}, SequentialIds())
+        await runtime.create_session("child")
+        await runtime.receive_user_message("child", "begin", delivery_id="first")
+        await runtime.advance("child")
+        await entered.wait()
+        await runtime.receive_domain_fact("child", "queued", {}, source="old", delivery_id="q",
+                                          requests_decision=True)
+        await runtime.stop_turn("child", {"reason": "stop"}, source="parent", delivery_id="s")
+        self.assertEqual((await runtime.state("child")).status, RuntimeStatus.WAITING)
+        message = await runtime.receive_domain_fact("child", "message", {}, source="parent",
+                                                    delivery_id="new", requests_decision=True)
+        await runtime.advance("child")
+        self.assertEqual(model.frames[-1].trigger_event_ids, (message.event_id,))
+        release.set()
+        await _drain(runtime)
+        state = await runtime.state("child")
+        self.assertEqual(state.commands[0].outcome.value, "late")
+        self.assertEqual(state.status, RuntimeStatus.WAITING)
+
     async def test_parallel_command_group_waits_for_all_outcomes(self):
         left = asyncio.Event()
         right = asyncio.Event()
@@ -84,6 +131,13 @@ class RuntimeSemanticSliceTest(unittest.IsolatedAsyncioTestCase):
         right.set()
         await scheduler.join()
 
+        # Partial groups cannot wake twice. Rebuilding at any boundary, even after
+        # rewinding a previously projected history, must select the same next input.
+        events = await runtime.snapshot("session")
+        incremental = StateProjector()
+        for end in (*range(len(events) + 1), 2, len(events)):
+            prefix = events[:end]
+            self.assertEqual(incremental.project("session", prefix), StateProjector().project("session", prefix))
         self.assertEqual(len(model.frames), 2)
         self.assertEqual((await runtime.state("session")).status, RuntimeStatus.WAITING)
         await scheduler.close()

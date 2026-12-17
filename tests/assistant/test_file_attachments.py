@@ -13,9 +13,7 @@ from konden.assistant.attachments import (
     AttachmentRejected,
 )
 from konden.assistant.builtin_tools import build_builtin_tools
-from konden.assistant.conversations import project_conversation
 from konden.assistant.host.session_store import SessionStore
-from konden.assistant.sessions import SessionView
 from konden.filesystem.registry import WorkspaceRecord
 from konden.runtime import AgentRuntime, StateProjector
 from tests.assistant.test_runner import ScriptedDecisionMaker, SequentialIds
@@ -46,9 +44,6 @@ class FileAttachmentsTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(staged.attachment_id, json.dumps(messages))
             self.assertEqual(len(tuple(store.files.materials.iterdir())), 1)
             self.assertEqual(store.files.materialize(sent.attachment_id).read_bytes(), b"original")
-            view = project_conversation("session", events, (), session=SessionView("waiting", (), False), attachments=store)
-            self.assertEqual(view.items[0].images, ())
-            self.assertEqual(view.items[0].files, (sent,))
 
     async def test_file_tools_read_materials_but_write_only_workspace_copy(self):
         with TemporaryDirectory() as directory:

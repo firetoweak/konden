@@ -28,7 +28,7 @@ async def resume_session(
     surface: ToolSurface,
     session_id: str,
     management: ManagementSurface,
-    catalog: CapabilityCatalog,
+    catalog: CapabilityCatalog | None,
 ) -> CanonicalState:
     """Select an existing Session and rebuild Host projections."""
 
@@ -36,10 +36,11 @@ async def resume_session(
         raise SessionNotFoundError(session_id)
     events = await runtime.snapshot(session_id)
     state = await runtime.state(session_id)
-    if state.waiting_command_ids:
-        catalog.rehydrate(session_id, events)
-    else:
-        await catalog.sync(runtime, session_id)
+    if catalog is not None:
+        if state.waiting_command_ids:
+            catalog.rehydrate(session_id, events)
+        else:
+            await catalog.sync(runtime, session_id)
     await surface.rehydrate(session_id, events)
     await management.rehydrate(session_id, events)
     return await runtime.state(session_id)
@@ -224,15 +225,32 @@ class SessionScheduler:
         return (self._task is None and self._background_task is None
                 and self._runtime.dispatcher.active_count == 0)
 
+    def require_open(self) -> None:
+        if self._closed:
+            raise RuntimeError("Session scheduler is closed")
+        if self._failure is not None:
+            raise self._failure
+
+    async def wait_idle(self) -> None:
+        while True:
+            self.require_open()
+            if self.idle:
+                return
+            self.changed.clear()
+            await self.changed.wait()
+
     async def cancel_turn(self, session_id: str) -> None:
         assert session_id == self._session_id
+        await self.interrupt(lambda: self._runtime.cancel_turn(session_id))
+
+    async def interrupt(self, close_turn: Callable[[], Awaitable[object]]) -> None:
         await self._cancel_background()
         interrupts = self.command_interrupts
         if interrupts is None:
-            await self._runtime.cancel_turn(session_id)
+            await close_turn()
         else:
             async with interrupts.block_launches():
-                await self._runtime.cancel_turn(session_id)
+                await close_turn()
                 lives = interrupts.signal()
             interrupted, errors = await interrupts.wait(lives)
             for live, result in interrupted:
@@ -265,6 +283,7 @@ class SessionScheduler:
 
     async def close(self) -> None:
         self._closed = True
+        self.changed.set()
         await self._cancel_background()
         await self._runtime.dispatcher.close()
         task = self._task

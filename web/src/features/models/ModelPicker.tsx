@@ -18,12 +18,12 @@ function ModelLabel({ model, nameClass, providerClass, labelClass }: {
   </span>;
 }
 
-export function ModelPicker({ models, preferences, selection, onSelect, pending, disabled = false, disabledProviders = [] }: {
+export function ModelPicker({ onOpen, models, preferences, selection, onSelect, disabled = false, disabledProviders = [] }: {
+  onOpen():void;
   models: CatalogModel[];
   preferences: Preferences;
   selection: Selection | null;
   onSelect(value: Selection): void;
-  pending: boolean;
   disabled?: boolean;
   disabledProviders?: string[];
 }) {
@@ -35,7 +35,7 @@ export function ModelPicker({ models, preferences, selection, onSelect, pending,
   const effort = selected && selection ? effortName(selected, selection.effort) : null;
 
   return <div className="composer-model-controls">
-    <Menu position="top-end" width={280} withinPortal shadow="md" onClose={() => { setModelOpened(false); setEffortOpened(false); }}>
+    <Menu onOpen={onOpen} position="top-end" width={280} withinPortal shadow="md" onClose={() => { setModelOpened(false); setEffortOpened(false); }}>
       <Menu.Target><Button variant="subtle" color="gray" size="compact-sm" radius="sm"
         disabled={disabled}
         className="model-picker-trigger" aria-label={selected ? `模型设置：${providerName(selected.provider)} ${selected.name}${selected.efforts.length ? `，推理强度：${effort}` : ""}` : "选择模型"}
@@ -77,7 +77,7 @@ export function ModelPicker({ models, preferences, selection, onSelect, pending,
             </Menu.Item>)}
           </Menu.Sub.Dropdown>
         </Menu.Sub>
-        {pending ? <><Menu.Divider /><Group gap={5} className="selection-pending"><span className="pending-dot" /><Text size="xs" c="dimmed">下次回复生效</Text></Group></> : null}
+        <Menu.Divider /><Group gap={5} className="selection-pending"><span className="pending-dot" /><Text size="xs" c="dimmed">下一次请求使用新模型</Text></Group>
       </Menu.Dropdown>
     </Menu>
   </div>;

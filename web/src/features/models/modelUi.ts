@@ -1,5 +1,7 @@
-import { modelCatalogErrorSchema, type ModelCatalog, type ModelConfig, type ModelProfile } from "../../api/contracts";
-
+export type ModelProfile = {model:string; reasoning_effort?:string; compact_threshold_tokens:number};
+export type ModelConfig = {model:{default:string|null; candidates:ModelProfile[]}};
+export type ModelCatalog = {model:string; name:string; reasoning_levels:string[];
+  default_reasoning_effort:string|null; context_window:number|null; web_search?:boolean}[];
 export type Effort = { value: string; label: string };
 export type CatalogModel = { id: string; provider: string; name: string; description: string;
   efforts: Effort[]; defaultEffort: string | null; contextTokens: number | null; webSearch?: boolean };
@@ -25,8 +27,8 @@ export const PROVIDERS = [
 const EFFORTS: Record<string, string> = {none:"关闭思考", minimal:"最少", low:"低", medium:"中", high:"高", xhigh:"极高", max:"最高", ultra:"超高"};
 export function providerName(id: string) { return PROVIDERS.find((item) => item.value === id)!.label; }
 export function catalogFailure(cause: unknown) {
-  const parsed = modelCatalogErrorSchema.safeParse(cause);
-  return parsed.success ? parsed.data : { detail: cause instanceof Error ? cause.message : String(cause), code: undefined };
+  return {detail:cause instanceof Error ? cause.message : String(cause),
+    code:cause instanceof Error && cause.name === "reauthorize"};
 }
 export function effortName(model: CatalogModel, value: string | null) {
   return model.efforts.find((choice) => choice.value === (value ?? model.defaultEffort))?.label ?? "供应商默认";

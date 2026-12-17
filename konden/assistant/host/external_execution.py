@@ -10,6 +10,7 @@ from inspect import isawaitable
 import json
 from pathlib import Path
 
+from konden.assistant.attachments import can_share
 from konden.assistant.external_execution import (
     DECIDE,
     DELEGATE,
@@ -17,13 +18,6 @@ from konden.assistant.external_execution import (
     SOURCE,
     STOP,
     project_tasks,
-)
-from konden.assistant.host.agent_roster import AgentDeletedError
-from konden.assistant.host.ipc import WorkerFailed
-from konden.assistant.subtasks import (
-    project_finish,
-    project_returned,
-    project_task,
 )
 from konden.external_execution.connection import AcpConnection, parse
 from konden.external_execution.protocol import (
@@ -38,6 +32,7 @@ from konden.external_execution.registry import (
     ExternalAgentRegistry,
 )
 from konden.runtime import DeliveryIdentity, DomainFactCommitted, EventDraft
+from konden.runtime.state import last_stop
 
 SETUP_SECONDS = 30
 CANCEL_SECONDS = 5
@@ -73,6 +68,11 @@ class ExternalExecution:
         self.locks: dict[tuple[str, str], asyncio.Lock] = {}
         self.closing = False
         self.progress_sink = None
+        self.errors = []
+        self._fact_locks = {}
+
+    def fact_lock(self, owner):
+        return self._fact_locks.setdefault(owner, asyncio.Lock())
 
     async def check(self, agent):
         async def update(_event):
@@ -111,29 +111,33 @@ class ExternalExecution:
             data = {"agent_name": work.agent_name, "directory": work.directory, **data}
         fact_type = f"{SOURCE}.{action}"
         identity = f"{task}:{action}:{key}"
-        arguments = {"fact_type": fact_type, "data": {"task": task, **data}, "source": SOURCE,
-                     "delivery_id": identity, "causation_id": task, "requests_decision": wake}
-        await self.host.store.journal(owner).accept_delivery(EventDraft(
-            event_id=identity, session_id=owner, payload=DomainFactCommitted(fact_type, arguments["data"], requests_decision=wake),
-            occurred_at=datetime.now(UTC), causation_id=task, delivery=DeliveryIdentity(SOURCE, identity)))
+        async with self.fact_lock(owner):
+            if wake:
+                events = await self.host.store.journal(owner).snapshot(owner)
+                cutoff = last_stop(events)
+                if cutoff:
+                    wake = any(e.sequence > cutoff and e.causation_id == task
+                               and isinstance(e.payload, DomainFactCommitted)
+                               and e.payload.fact_type == f"{SOURCE}.input" for e in events)
+            await self.host.store.journal(owner).accept_delivery(EventDraft(
+                event_id=identity, session_id=owner, payload=DomainFactCommitted(fact_type, {"task": task, **data}, requests_decision=wake),
+                occurred_at=datetime.now(UTC), causation_id=task, delivery=DeliveryIdentity(SOURCE, identity)))
         if wake and notify and not self.closing:
-            notification = asyncio.create_task(self._notify(owner, arguments))
-            self.host._track(owner, notification)
+            await self.host.external_changed(owner, fact_type)
 
-    async def _notify(self, owner, arguments):
-        while not self.closing and owner not in self.host.intentionally_stopped:
-            try:
-                await self.host.request("fact", owner, arguments)
-                return
-            except AgentDeletedError:
-                return
-            except WorkerFailed:
-                await asyncio.sleep(5)
+    async def approvals(self):
+        pending = []
+        for owner in sorted({owner for owner, _ in self.live}):
+            for task in (await self._tasks(owner)).values():
+                pending.extend(
+                    {"owner": owner, "request": request.id, "agent": task.agent_name,
+                     "directory": task.directory, "operation": request.operation,
+                     "reason": request.reason, "options": request.options}
+                    for request in task.requests.values() if request.status == "user"
+                )
+        return pending
 
     async def operate(self, operation, owner, arguments, *, actor="bot"):
-        events = await self.host.store.journal(owner).snapshot(owner)
-        if project_finish(events) is not None or project_returned(events):
-            return failure("CHILD_FINISHED", "这条工作线正在结束或已经结束，不能继续外部任务。")
         if operation == DELEGATE:
             return await self.delegate(owner, arguments)
         if operation == DECIDE:
@@ -143,7 +147,7 @@ class ExternalExecution:
             tasks = await self._tasks(owner)
             task = tasks.get(identity[1])
             if task is None:
-                return failure("EXTERNAL_TASK_NOT_FOUND", "这位 Bot 没有这项外部任务。")
+                return failure("EXTERNAL_TASK_NOT_FOUND", "当前会话没有这项外部任务。")
             live = self.live.get(identity)
             if live is not None:
                 await self._stop(live, actor, arguments["command_id"])
@@ -176,10 +180,6 @@ class ExternalExecution:
                 agent = self.registry.require(selected)
             except ExternalAgentNotFound as error:
                 return failure("EXTERNAL_AGENT_NOT_FOUND", str(error))
-            parent = project_task(await self.host.store.journal(owner).snapshot(owner))
-            bot = await self.host.agents.by_session(owner if parent is None else parent.parent_session_id)
-            if bot is None:
-                return failure("EXTERNAL_REQUIRES_BOT", "外部任务需要由 Bot 派单。")
             directory = Path(arguments["cwd"])
             if not directory.is_absolute():
                 raise ValueError("external cwd must be an absolute path resolved by the Worker")
@@ -187,16 +187,20 @@ class ExternalExecution:
                 return failure("CWD_NOT_FOUND", f"工作目录不存在: {directory}")
             if not directory.is_dir():
                 return failure("CWD_NOT_A_DIRECTORY", f"工作目录不是目录: {directory}")
+            brief = arguments["brief"]
+            if refs := arguments.get("attachments"):
+                if not can_share(await self.host.store.journal(owner).snapshot(owner), refs):
+                    return failure("INVALID_ATTACHMENT", "只能转交当前会话收到的附件。")
+                store = self.host.attachments.for_session(owner)
+                paths = await asyncio.to_thread(store.export_files, directory, refs)
+                brief += "\n本次提供的材料副本（相对启动目录）" + json.dumps(paths, ensure_ascii=False)
             await self._fact(owner, identity[1], "delegated", {
                 "agent": agent.id, "agent_name": agent.name,
-                "directory": str(directory), "brief": arguments["brief"]}, key="initial")
+                "directory": str(directory), "brief": brief}, key="initial")
             task = (await self._tasks(owner))[identity[1]]
-            return await self._launch(owner, task, f"{bot.name} · {arguments['brief']}", "bot")
+            return await self._launch(owner, task, brief, "bot")
 
     async def _launch(self, owner, task, text, actor):
-        events = await self.host.store.journal(owner).snapshot(owner)
-        if project_finish(events) is not None or project_returned(events):
-            return failure("CHILD_FINISHED", "这条工作线正在结束或已经结束，不能启动外部执行。")
         try:
             agent = self.registry.require(task.agent)
         except ExternalAgentNotFound as error:
@@ -209,8 +213,12 @@ class ExternalExecution:
             raise ValueError("external task already has a live round")
         self.live[identity] = live
         live.runner = asyncio.create_task(self._run(live, task, agent, text), name=f"external:{task.task}:{number}")
-        live.runner.add_done_callback(lambda _runner: self.live.pop(identity))
-        self.host._track(owner, live.runner)
+        def finished(runner):
+            self.live.pop(identity)
+            if not runner.cancelled() and runner.exception() is not None:
+                self.errors.append(runner.exception())
+
+        live.runner.add_done_callback(finished)
         done, _ = await asyncio.wait((live.ready, live.runner), return_when=asyncio.FIRST_COMPLETED)
         if live.ready in done:
             return live.ready.result()
@@ -270,12 +278,13 @@ class ExternalExecution:
                 return failure("EXTERNAL_USER_DECISION_REQUIRED", "该请求已交给用户，请等待用户在卡片上决定。")
             decision = arguments["decision"]
             if actor == "bot" and decision not in {"allow_once", "reject_once", "user"}:
-                return failure("EXTERNAL_ONCE_ONLY", "Bot 只能允许一次、拒绝一次，或交给用户。")
+                return failure("EXTERNAL_ONCE_ONLY", "只能允许一次、拒绝一次，或交给用户。")
             if actor == "user" and request.status != "user":
                 return failure("EXTERNAL_NOT_ESCALATED", "这项请求尚未交给用户。")
-            option = None if decision == "user" else next((o for o in request.options
+            escalate = actor == "bot" and decision == "user"
+            option = None if escalate else next((o for o in request.options
                 if (o["kind"] == decision if actor == "bot" else o["optionId"] == decision)), None)
-            if decision != "user" and option is None:
+            if not escalate and option is None:
                 return failure("EXTERNAL_OPTION_UNAVAILABLE", "外部 Agent 没有提供这个选项。")
             await self._fact(owner, task.task, "decision", {"round": live.number, "request": request.id,
                 "decision": "user" if option is None else option["kind"], "actor": actor, "reason": arguments["reason"]},
@@ -283,7 +292,7 @@ class ExternalExecution:
             if option is not None:
                 future.set_result({"outcome": {"outcome": "selected", "optionId": option["optionId"]}})
             return {"ok": True, "code": "EXTERNAL_REQUEST_DECIDED", "data": {
-                "request": request.id, "message": "已交给用户决定。" if decision == "user" else "已决定。"}}
+                "request": request.id, "message": "已交给用户决定。" if escalate else "已决定。"}}
 
     async def _expire(self, live):
         for request, future in live.permissions.items():
@@ -391,6 +400,9 @@ class ExternalExecution:
             live.runner.cancel()
         for live in rounds:
             await live.runner
+
+        if self.errors:
+            raise self.errors[0]
 
     async def stop_owner(self, owner):
         for identity, live in tuple(self.live.items()):

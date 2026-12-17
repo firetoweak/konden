@@ -1,5 +1,7 @@
 # 实时事件与连接
 
+> 指向旧版本的链接仅供追溯。旧 Host、团队通信和 Web 应用已移除，相关验证结果只适用于旧版本。
+
 页面通过 `GET /api/events`（SSE）接收所有实时更新，`connected` 事件里的 `connection_id` 用于后续写操作。来源：`konden/channels/web/app.py` 的 `stream_events` 与 `SSE_KEEPALIVE_SECONDS`、`konden/channels/web/hub.py`（`subscribe` 快照）、`konden/channels/web/channel.py`（`_require_connection`）、`konden/assistant/host/supervisor.py`（`release`）、`web/src/realtime/eventBridge.ts`、`runtimeSlice.ts`、`textDeltaBuffer.ts`、`AgentSidebar.tsx`、`Composer.tsx`。
 
 需求依据：[Web：展示状态的来源](../../../../docs/架构/入口/Web.md#展示状态的来源)、[输出与展示](../../../../docs/架构/入口/入口与授权.md#输出与展示)。旧响应不覆盖新事实，预览不冒充正式回复，工具活动必须精确关联调用。
@@ -31,11 +33,11 @@
 
 | 场景 | 可控触发 | 验收不变量 | 自动化入口 |
 |---|---|---|---|
-| 快照响应逆序 | 同时发起 GET 与发送请求，分别让旧 GET、旧操作响应最后返回 | 最终缓存保留较新版本及其回复，不随返回顺序回退 | [conversationTiming](../../../../web/tests/conversationTiming.test.tsx) 的「较新快照不被旧响应覆盖」 |
+| 快照响应逆序 | 同时发起 GET 与发送请求，分别让旧 GET、旧操作响应最后返回 | 最终缓存保留较新版本及其回复，不随返回顺序回退 | [conversationTiming](https://github.com/firetoweak/konden/blob/23338c848f0673c6abb456223153bb7fe2500731/web/tests/conversationTiming.test.tsx) 的「较新快照不被旧响应覆盖」 |
 | 旧选择确认 | 选择请求尚未确认就断线重连，或切到另一位 Bot 后再完成原确认 | 旧确认不能重新绑定当前选择；不能因此重复选择当前 Bot | 同文件的「旧连接的选择确认晚到」及 Bot 切换用例 |
 | Bot 请求跨导航返回 | Ada 的读取尚未结束就切到 Lin，分别让旧读取成功、失败，再完成旧选择确认 | 当前页面保留 Lin 的内容；不显示 Ada 的正文或旧错误；进入群后不再标记查看私聊 | 同文件的「切换 Bot 和群之后」 |
 | 群请求跨导航返回 | 旧群仍在读取时切到新群并输入草稿，再让旧读取成功或失败 | 新群消息与草稿不变，旧群正文和错误不串入 | 同文件的「切换群后」 |
-| 最终快照与流式交错 | 先让旧连接有未刷出的增量再断线；重连后把最终 HTTP 快照分别插在新流的开始、两段增量、最终结果之间及末尾 | 旧残片被清除；快照到达后，每个后续步骤都只呈现一份完整回复；最终没有悬挂预览 | [realtimeReconnect](../../../../web/tests/realtimeReconnect.test.ts) 的「重连后最终快照插在」 |
+| 最终快照与流式交错 | 先让旧连接有未刷出的增量再断线；重连后把最终 HTTP 快照分别插在新流的开始、两段增量、最终结果之间及末尾 | 旧残片被清除；快照到达后，每个后续步骤都只呈现一份完整回复；最终没有悬挂预览 | [realtimeReconnect](https://github.com/firetoweak/konden/blob/23338c848f0673c6abb456223153bb7fe2500731/web/tests/realtimeReconnect.test.ts) 的「重连后最终快照插在」 |
 
 定位时可在仓库根运行：
 

@@ -8,7 +8,6 @@ from konden.runtime.events import (
     EventDraft,
 )
 from konden.runtime.model import (
-    CanonicalState,
     _require_event_ids,
 )
 
@@ -99,7 +98,7 @@ class Journal(Protocol):
 
     async def append(self, draft: EventDraft) -> Event: ...
 
-    async def accept_delivery(self, draft: EventDraft) -> AppendResult: ...
+    async def accept_delivery(self, draft: EventDraft, *, preempt: bool = False) -> AppendResult: ...
 
     async def snapshot(self, session_id: str) -> tuple[Event, ...]: ...
 
@@ -164,18 +163,3 @@ class Journal(Protocol):
         self,
         draft: EventDraft,
     ) -> Event | None: ...
-
-    async def load_checkpoint(
-        self,
-        session_id: str,
-        journal_position: int,
-        fingerprint: str,
-    ) -> CanonicalState | None: ...
-
-    async def save_checkpoint(
-        self,
-        state: CanonicalState,
-        fingerprint: str,
-    ) -> None: ...
-
-    async def delete_checkpoint(self, session_id: str) -> None: ...

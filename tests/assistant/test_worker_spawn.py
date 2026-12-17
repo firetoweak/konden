@@ -48,7 +48,9 @@ import sys
 
 from konden.assistant.host.spawn import start_worker
 from tests.fixtures.spawn_target import write_path
+import os
 
+original = dict(os.environ)
 marker = Path(sys.argv[1])
 process = get_context("spawn").Process(
     target=write_path,
@@ -56,6 +58,7 @@ process = get_context("spawn").Process(
     name="spawn-env-probe",
 )
 start_worker(process)
+assert dict(os.environ) == original, "Worker changed the parent environment"
 process.join(20)
 print(
     f"alive={process.is_alive()} exit={process.exitcode} marker={marker.is_file()}",

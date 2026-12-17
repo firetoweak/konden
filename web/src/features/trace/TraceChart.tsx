@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { IconMessageFilled } from "@tabler/icons-react";
-import type { TraceEntry } from "../../api/traceContracts";
+import type { TraceEntry } from "./data";
 import { cacheLabel, cacheMiss, clamp, dated, fitWindow, interval, lane, lanes, overlaps, point, span,
   type Mark, type Range, type TraceAxis } from "./traceAxis";
 

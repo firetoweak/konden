@@ -12,6 +12,8 @@ from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 import re
+import shutil
+import tempfile
 from uuid import uuid4
 
 from PIL import Image
@@ -23,7 +25,11 @@ from konden.assistant.file_attachments import (
     is_file_attachment_id,
 )
 from konden.runtime import SqliteJournal, ToolBinding
-from konden.runtime.events import CommandOutcomeReceived
+from konden.runtime.events import (
+    CommandOutcomeReceived,
+    DomainFactCommitted,
+    UserMessageReceived,
+)
 from konden.runtime.json_values import thaw_value
 
 MAX_SOURCE_BYTES = 20 * 1024 * 1024
@@ -47,6 +53,15 @@ class AttachmentRejected(ValueError):
 
 class AttachmentNotInSession(LookupError):
     """附件既未挂入本会话，也未由本会话历史引用。"""
+
+
+def can_share(events, refs):
+    available = {ref for event in events
+                 if isinstance(event.payload, UserMessageReceived)
+                 or (isinstance(event.payload, DomainFactCommitted) and
+                     event.payload.fact_type in ("session.fork", "session.message"))
+                 for ref in event.artifact_refs}
+    return all(is_valid_attachment_id(ref) and ref in available for ref in refs)
 
 
 def is_valid_attachment_id(value: object) -> bool:
@@ -161,6 +176,28 @@ class AttachmentStore:
             self._root / "files", self._root.parent / ".materials",
         )
 
+    def snapshot_output(self, root: Path, relative: str) -> dict:
+        path = Path(relative)
+        if not relative.strip() or "\x00" in relative or path.anchor or ".." in path.parts:
+            raise AttachmentRejected("请使用工作目录内的相对文件路径。")
+        target = (root / path).resolve()
+        if not target.is_relative_to(root.resolve()) or not target.is_file():
+            raise AttachmentRejected("工作目录中没有这个文件。")
+        with target.open("rb") as stream:
+            saved = self.save_file_stream(stream, path.name)
+        # Preview only a verified raster. Downloads always use the unmodified snapshot.
+        mime = None
+        if saved.size <= MAX_SOURCE_BYTES:
+            try:
+                with Image.open(self.path(saved.attachment_id), formats=list(_MIME_BY_FORMAT)) as image:
+                    if image.width * image.height <= MAX_PIXELS:
+                        image.load()
+                        mime = _MIME_BY_FORMAT[image.format]
+            except (OSError, SyntaxError, Image.DecompressionBombError):
+                pass
+        return {"id": saved.attachment_id, "name": saved.name, "size": saved.size,
+                "image": mime is not None, "mime": mime}
+
     def save_file_stream(self, stream, name: str, *, snapshot: AttachmentSnapshot | None = None) -> FileAttachment:
         try:
             return self.files.save_stream(stream, name, rollback=snapshot._rollback if snapshot is not None else None)
@@ -228,6 +265,29 @@ class AttachmentStore:
         if not is_image_attachment_id(attachment_id):
             raise ValueError("attachment id 格式无效")
         return (self._root / attachment_id.removeprefix(_ATTACHMENT_ID_PREFIX)).is_file()
+
+    def export_files(self, directory: Path, refs: list[str]) -> list[str]:
+        root = Path(tempfile.mkdtemp(prefix="konden-materials-", dir=directory))
+        paths = []
+        for index, ref in enumerate(refs):
+            source = self.path(ref)
+            name = source.name if is_file_attachment_id(ref) else "image." + self.inspect(ref).mime.split("/")[1]
+            target = root / str(index + 1) / name
+            target.parent.mkdir()
+            shutil.copyfile(source, target)
+            paths.append(str(target.relative_to(directory)))
+        return paths
+
+    def import_refs(self, source: AttachmentStore, refs: tuple[str, ...]) -> tuple[str, ...]:
+        imported = []
+        for ref in refs:
+            if is_file_attachment_id(ref):
+                path = source.path(ref)
+                with path.open("rb") as stream:
+                    imported.append(self.save_file_stream(stream, path.name).attachment_id)
+            else:
+                imported.append(self.save_image(source.read(ref), source.inspect(ref).mime).attachment_id)
+        return tuple(imported)
 
     def read(self, attachment_id: str) -> bytes:
         # 附件缺失是持久化损坏，原样抛出，不降级成「没图」。

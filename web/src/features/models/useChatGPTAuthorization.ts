@@ -1,9 +1,6 @@
-import { skipToken } from "@reduxjs/toolkit/query";
-import { useEffect, useState } from "react";
-import {
-  apiErrorDetail, kondenApi, useGetChatGPTAuthorizationQuery, useStartChatGPTAuthorizationMutation,
-} from "../../api/kondenApi";
-import { useAppDispatch } from "../../app/hooks";
+import {useEffect, useState} from "react";
+import {settingsRequest} from "./api";
+const path = "/chatgpt/authorization";
 
 export type ChatGPTAuthorization = {
   local: boolean;
@@ -14,36 +11,35 @@ export type ChatGPTAuthorization = {
   start(): void;
 };
 
-export function useChatGPTAuthorization(connectionId: string | null): ChatGPTAuthorization {
-  const dispatch = useAppDispatch();
+export function useChatGPTAuthorization(refresh: () => void): ChatGPTAuthorization {
   const [attempt, setAttempt] = useState<string | null>(null);
   const [completed, setCompleted] = useState<string | null>(null);
+  const [isLoading, setLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const [begin, { isLoading }] = useStartChatGPTAuthorizationMutation();
-  const { currentData, error } = useGetChatGPTAuthorizationQuery(attempt ?? skipToken, {
-    pollingInterval: 1000,
-  });
-  const local = window.location.protocol === "http:" &&
-    ["127.0.0.1", "localhost"].includes(window.location.hostname);
+  const local = location.protocol === "http:" && ["127.0.0.1","localhost"].includes(location.hostname);
   const waiting = attempt !== null;
-
   useEffect(() => {
-    if (attempt === null) return;
-    if (error && "status" in error && error.status === 404) {
-      setMessage(apiErrorDetail(error.data) ?? "无法确认本次授权，请查看连接状态。");
-    } else if (currentData?.state === "connected") {
-      setCompleted(attempt);
-    } else if (currentData?.state === "failed") {
-      setMessage(currentData.message);
-    } else {
-      return;
+    if (!attempt) return;
+    let closed = false;
+    let timer: number;
+    async function poll() {
+      try {
+        const result = await settingsRequest<{state:string; message:string}>(path + "/" + attempt);
+        if (closed) return;
+        if (result.state === "waiting") { timer = window.setTimeout(poll, 1000); return; }
+        if (result.state === "connected") setCompleted(attempt);
+        else setMessage(result.message);
+        setAttempt(null);
+        refresh();
+      } catch (error) {
+        if (!closed) { setMessage(String(error)); setAttempt(null); }
+      }
     }
-    setAttempt(null);
-    dispatch(kondenApi.util.invalidateTags(["ModelSettings"]));
-  }, [attempt, currentData, dispatch, error]);
-
+    void poll();
+    return () => {closed = true; clearTimeout(timer);};
+  }, [attempt, refresh]);
   async function start() {
-    if (!connectionId || !local || isLoading) return;
+    if (!local || isLoading) return;
     setMessage(null);
     const tab = window.open("about:blank", "_blank");
     if (!tab) {
@@ -51,14 +47,15 @@ export function useChatGPTAuthorization(connectionId: string | null): ChatGPTAut
       return;
     }
     tab.opener = null;
+    setLoading(true);
     try {
-      const { authorization_id: id } = await begin(connectionId).unwrap();
+      const { authorization_id: id } = await settingsRequest<{authorization_id:string}>(path, {});
       setAttempt(id);
-      tab.location.replace(`${window.location.origin}/api/model-settings/chatgpt/authorization/${encodeURIComponent(id)}/open`);
+      tab.location.replace(`${window.location.origin}/auth/open/${encodeURIComponent(id)}`);
     } catch (cause) {
       tab.close();
       setMessage(typeof cause === "string" ? cause : "无法打开 ChatGPT 授权，请重试。");
-    }
+    } finally { setLoading(false); }
   }
 
   return { local, waiting, opening: isLoading, message, completed, start };

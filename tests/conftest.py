@@ -8,8 +8,6 @@ import time
 import pytest
 
 PROCESS_GROUP_PATHS = {
-    "compact": ("assistant/test_compact.py",),
-    "supervisor": ("assistant/test_supervisor.py",),
     "execution": (
         "execution/",
         "tools/test_command_execution.py",

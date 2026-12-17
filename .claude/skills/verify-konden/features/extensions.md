@@ -1,5 +1,13 @@
 # 扩展能力：MCP、Skill、CLI
 
+## 单主线
+
+入口在 `web/src/Interactions.tsx` 的「待确认操作」。依据[工具与能力](../../../../docs/架构/能力/工具与能力.md)。请助手提交登记本机已有 CLI 的申请。展开「扩展操作」核对摘要、来源和风险。发普通消息不能批准。点「拒绝」后原卡消失且隔离 home 的 clis/registry.json 无新登记。批准分支只在受控验证项目中点「批准并执行」，核对目标只登记一次。
+
+GET /api/conversation 的 controls 为扩展请求，决定指向 /api/control/decision。外部执行器的 approvals 使用 /api/external/decision，选项由具体请求提供。两者均按原会话和请求身份确认。
+
+## 旧版记录
+
 助手可按需加载和管理外部能力；安装、更新、删除等都以 `propose_*` 形式请用户确认。来源：`konden/mcp/`（`approval.py`、`application.py`）、`konden/skills/`（`approval.py`）、`konden/cli/`（`approval.py`、`management_tools.py`、`models.py`、`runtime.py`）、`konden/assistant/management.py`、`konden/assistant/toolsets.py`、`web/src/features/conversation/ControlConfirmation.tsx`（输入框上方待处理条）。
 
 需求依据：[工具与能力：MCP 的加载与恢复、Skill](../../../../docs/架构/能力/工具与能力.md#mcp-的加载与恢复)、[普通文件与工作副本](../../../../docs/架构/上下文/多模态附件.md#普通文件与工作副本)。能力按需加载，旧契约不可静默换新，上传材料不自动解析，读取方法不授予执行许可。

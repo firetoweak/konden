@@ -6,9 +6,9 @@ const positions = new Map<string, ReadingPosition>();
 const EMPTY_MESSAGES: readonly ReadingMessage[] = [];
 
 /** 阅读位置属于对话；短暂查看资料、私聊或引用不改变原来的补读位置。 */
-export function useMessageReading(groupId: string, messages: readonly ReadingMessage[] = EMPTY_MESSAGES) {
+export function useMessageReading(conversationId: string, messages: readonly ReadingMessage[] = EMPTY_MESSAGES) {
   const viewport = useRef<HTMLDivElement>(null);
-  const initial = useRef(positions.get(groupId));
+  const initial = useRef(positions.get(conversationId));
   const initialized = useRef(false);
   const restoring = useRef<ReadingPosition | null>(null);
   const programmatic = useRef(false);
@@ -27,10 +27,10 @@ export function useMessageReading(groupId: string, messages: readonly ReadingMes
     const top = element.getBoundingClientRect().top;
     const anchor = Array.from(element.querySelectorAll<HTMLElement>("[data-message-id]"))
       .find((item) => item.getBoundingClientRect().bottom > top + 1);
-    positions.set(groupId, { anchor: anchor?.dataset.messageId ?? null,
+    positions.set(conversationId, { anchor: anchor?.dataset.messageId ?? null,
       offset: anchor === undefined ? 0 : anchor.getBoundingClientRect().top - top,
       bottom: following.current, lastRead: lastRead.current });
-  }, [groupId]);
+  }, [conversationId]);
 
   const move = useCallback((top: number) => {
     const element = viewport.current;

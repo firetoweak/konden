@@ -1,5 +1,7 @@
 # 命令执行与接管
 
+> 指向旧版本的链接仅供追溯。旧 Host、团队通信和 Web 应用已移除，相关验证结果只适用于旧版本。
+
 ## 维护基线
 
 源码同步提交：`60fd0ceab1085f4f6d849db0469a910dee5941cd`。2026-12-13 复核为 `in sync`。从 `d64d2849` 核对至本次基线，已读相关提交 `d1b323c3`、`28acb485`、`e3e7a3d1`、`6161751a`、`f7663c3b`、`b26ddb98`、`d3a04178`、`a89a1ac2`、`61566d4c`、`6d29f6e2`、`60306c9a`、`c0e416ca`。
@@ -10,11 +12,11 @@ Worker 进程树清理与领域恢复入口有变化，仍由 Dispatcher 唯一�
 
 ## 实现与范围
 
-一个会话提交一组命令。`Dispatch` 追加尝试，`Observe` 表示执行者取得可核对的成功或失败证据，`Complete` 尝试把证据写入 Journal。接管与旧结果竞争，`MarkOrphan` 为旧执行者留下的尝试登记未知。事件种类与写入入口见 [Dispatcher](../../konden/runtime/dispatcher.py)、[SQLite Journal](../../konden/runtime/journal/sqlite.py) 和 [Worker 恢复入口](../../konden/assistant/host/worker.py)。
+一个会话提交一组命令。`Dispatch` 追加尝试，`Observe` 表示执行者取得可核对的成功或失败证据，`Complete` 尝试把证据写入 Journal。接管与旧结果竞争，`MarkOrphan` 为旧执行者留下的尝试登记未知。事件种类与写入入口见 [Dispatcher](../../konden/runtime/dispatcher.py)、[SQLite Journal](../../konden/runtime/journal/sqlite.py) 和 [Worker 恢复入口](https://github.com/firetoweak/konden/blob/23338c848f0673c6abb456223153bb7fe2500731/konden/assistant/host/worker.py)。
 
 范围为两个命令、两个 Worker、一次接管。租约过期后旧执行者仍有提交机会，成功接管才换代。源码中的代次检查用于 Step claim，Attempt 终局按命令、尝试和派发事实核对；Host 先取得独占权并确认旧执行者离场。模型用代次围住两者，并逐条登记 orphan，实际 `prepare_recovery` 在一个事务中登记整批。这里没有验证操作系统的进程隔离，也没有覆盖领域以后补交确定结果的协议。
 
-独占前提对应 [HostSupervisor.request 与生命周期回收](../../konden/assistant/host/supervisor.py)：每会话锁内只创建一个 Worker，旧进程 join、连接关闭和 workers 移除后才释放代次；`SingleWriter` 不能解释成 Attempt 表本身校验 Worker 代次。新加入的 [recover_control_attempts](../../konden/assistant/control.py) 从已提交提案重建同尝试的确定回执，不重新执行；它属于上述领域证据补交范围，未纳入本模型。所有 `start_attempt`、`record_attempt_fact`、`prepare_recovery` 写入入口均按这个区别复核。
+独占前提对应 [HostSupervisor.request 与生命周期回收](https://github.com/firetoweak/konden/blob/23338c848f0673c6abb456223153bb7fe2500731/konden/assistant/host/supervisor.py)：每会话锁内只创建一个 Worker，旧进程 join、连接关闭和 workers 移除后才释放代次；`SingleWriter` 不能解释成 Attempt 表本身校验 Worker 代次。新加入的 [recover_control_attempts](../../konden/assistant/control.py) 从已提交提案重建同尝试的确定回执，不重新执行；它属于上述领域证据补交范围，未纳入本模型。所有 `start_attempt`、`record_attempt_fact`、`prepare_recovery` 写入入口均按这个区别复核。
 
 ## 检查的性质
 

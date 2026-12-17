@@ -71,9 +71,9 @@ def load_search_config(path: Path) -> SearchConfig:
 
 
 class SearchSettings:
-    def __init__(self, connections_path: Path):
+    def __init__(self, connections_path: Path, *, settings_path: Path | None = None):
         self.connections_path = connections_path
-        self.path = search_path(connections_path)
+        self.path = settings_path or search_path(connections_path)
 
     def config(self) -> SearchConfig:
         return load_search_config(self.path)

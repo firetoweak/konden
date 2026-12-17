@@ -1,4 +1,4 @@
-import type { SearchConfig } from "../../api/contracts";
+export type SearchConfig = {enabled:boolean;provider:"deepseek"|"openai"|"openai-chatgpt";openai_model:string|null};
 
 export type SearchProvider = SearchConfig["provider"];
 export type SearchSettings = {enabled: boolean; provider: SearchProvider; openaiModel: string | null};

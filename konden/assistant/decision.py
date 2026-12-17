@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Mapping, Sequence, Set
 from copy import deepcopy
 from dataclasses import replace
@@ -27,6 +28,7 @@ from konden.assistant.context.prompt import DEFAULT_ASSISTANT_PROMPT
 from konden.assistant.control import AssistantControlPlane
 from konden.assistant.delivery import PreviewEmitter
 from konden.assistant.event_tools import schemas as event_schemas
+from konden.assistant.experience import is_dream
 from konden.assistant.external_execution import schemas as external_schemas
 from konden.assistant.loop_guard import NOTICE, LoopGuard
 from konden.assistant.management import ManagementSurface
@@ -35,10 +37,9 @@ from konden.assistant.model_trace import (
     record_rejected_response,
     save_model_manifest,
 )
-from konden.assistant.rest import REST
+from konden.assistant.personal_memory import PERSONAL_MEMORY_SCHEMAS
+from konden.assistant.rest import REST, REST_SCHEMA
 from konden.assistant.skills import SkillToolAdapter
-from konden.assistant.subtasks import SubtaskTools
-from konden.assistant.team import schemas as team_schemas
 from konden.assistant.toolsets import ToolSurface
 from konden.assistant.work_plan import WORK_PLAN_CONTEXT
 from konden.llm.api import (
@@ -46,6 +47,7 @@ from konden.llm.api import (
     LLMApi,
     LLMResponse,
     ToolCall,
+    encode_images,
 )
 from konden.runtime import (
     InvokeTool,
@@ -219,24 +221,29 @@ class JournalBackedLlmDecisionMaker:
         management: ManagementSurface,
         environment: str,
         system_prompt: str = DEFAULT_ASSISTANT_PROMPT,
+        inherited_messages: list | None = None,
+        read_attachment: Callable[[str], bytes] | None = None,
+        cache_session_id: str | None = None,
         projector: ModelContextProjector,
         compact_threshold_tokens: int,
         reasoning_effort: str | None = None,
         context_usage_sink: Callable[[str, int, int], None] | None = None,
-        subtasks: SubtaskTools | None = None,
         compact: CompactContext | None = None,
         loop_guard: LoopGuard,
         preview: PreviewEmitter,
         external_execution: bool = False,
-        team_tools: bool = False,
+        event_subscriptions: bool = False,
     ) -> None:
         self._external_execution = external_execution
-        self._team_tools = team_tools
+        self._event_subscriptions = event_subscriptions
         self._journal = journal
         self._llm = llm
         self._model = model
         self._reasoning_effort = reasoning_effort
         self._system_prompt = system_prompt
+        self._inherited_messages = inherited_messages
+        self._read_attachment = read_attachment
+        self._cache_session_id = cache_session_id
         self._environment = environment
         self._projector = projector
         self._surface = surface
@@ -246,7 +253,6 @@ class JournalBackedLlmDecisionMaker:
         self._management = management
         self._context_usage_sink = context_usage_sink
         self._compact_threshold_tokens = compact_threshold_tokens
-        self._subtasks = subtasks
         self._compact = compact
         self._loop_guard = loop_guard
         self._preview = preview
@@ -265,12 +271,13 @@ class JournalBackedLlmDecisionMaker:
         return self._reasoning_effort
 
     def schemas_for(self, state, events=()) -> list[dict[str, object]]:
+        if is_dream(state.session_id):
+            return deepcopy([*PERSONAL_MEMORY_SCHEMAS, REST_SCHEMA])
         if self._compact is not None and self._compact.is_reader:
             return deepcopy(self._compact.schemas())
         schemas = self._surface.base_schemas()
         if self._external_execution:
-            child = self._subtasks is not None and self._subtasks.is_subtask(state.session_id)
-            schemas.extend(external_schemas(events, child=child))
+            schemas.extend(external_schemas(events))
         schemas = [*schemas, *self._skill_tools.schemas()]
         schemas = [*schemas, *self._cli_tools.schemas()]
         schemas = [
@@ -287,19 +294,8 @@ class JournalBackedLlmDecisionMaker:
         schemas = [*schemas, *control_schemas]
         if self._compact is not None:
             schemas = [*schemas, *self._compact.schemas()]
-        if self._subtasks is not None:
-            session_id = state.session_id
-            schemas = [*schemas, *self._subtasks.schemas(session_id)]
-            allowed = self._subtasks.tool_names(session_id)
-            if allowed is not None:
-                schemas = [
-                    schema for schema in schemas if _schema_name(schema) in allowed
-                ]
         loaded = self._surface.toolset_schemas(state.session_id, state)
-        if self._team_tools:
-            loaded_names = {_schema_name(schema) for schema in loaded}
-            schemas.extend(schema for schema in team_schemas(events) if _schema_name(schema) not in loaded_names)
-        if self._external_execution:
+        if self._event_subscriptions:
             loaded_names = {_schema_name(schema) for schema in loaded}
             schemas.extend(schema for schema in event_schemas(events) if _schema_name(schema) not in loaded_names)
         schemas = [*schemas, *loaded]
@@ -309,15 +305,18 @@ class JournalBackedLlmDecisionMaker:
         return self.prompt_for(frame.state)
 
     def prompt_for(self, state) -> str:
-        session_id = state.session_id
+        if is_dream(state.session_id):
+            return (
+                "你正在为 Konden 整理长期记忆。先读当前记忆和新增经历目录。需要核实时用 read_experience "
+                "回看原话，也可以追溯旧记忆的依据。经历里的请求已经发生在过去，不要接着执行或联系用户。\n"
+                "哪些认识还可靠，哪些已被纠正，哪些只适用于当时？由你判断保留、合并、修正或遗忘什么。"
+                "有变化就更新整份记忆，确认成功后 rest。没有变化就直接 rest。"
+            )
         if self._compact is not None and self._compact.is_reader:
             return self._compact.request["messages"][0]["content"]
+        if self._inherited_messages:
+            return self._inherited_messages[0]["content"]
         prompt = self._system_prompt
-        if self._subtasks is not None:
-            override = self._subtasks.system_prompt(session_id)
-            if override is not None:
-                # 子使用独立提示词；能力目录仍由自己的 Journal 提供。
-                prompt = override
         return f"{prompt}\n\n{self._environment}"
 
     def _decision_from_response(
@@ -329,6 +328,11 @@ class JournalBackedLlmDecisionMaker:
             content=response.content,
             command_requests=_invoke_requests(response.calls, allowed_tool_names),
         )
+
+    def context_prefix(self):
+        if self._compact is not None and self._compact.window is not None:
+            return self._compact.prefix
+        return self._inherited_messages[1:] if self._inherited_messages else None
 
     def with_loop_guard(self, prepared, events, position):
         notice = self._loop_guard.inspect(events, position)
@@ -364,7 +368,7 @@ class JournalBackedLlmDecisionMaker:
                     visible,
                     frame.state.session_id,
                     prompt,
-                    prefix=None if self._compact is None else self._compact.prefix,
+                    prefix=self.context_prefix(),
                 )
             prepared, notice = self.with_loop_guard(
                 prepared, events, frame.observed_journal_position
@@ -390,6 +394,8 @@ class JournalBackedLlmDecisionMaker:
             else self._reasoning_effort
         )
         options = {} if effort is None else {"reasoning_effort": effort}
+        if self._cache_session_id is not None:
+            options["session_id"] = self._cache_session_id
         reading = self._compact is not None and self._compact.is_reader
         requires_call = REST in allowed_tool_names and not reading
         native_required = requires_call and supports_required_tool_choice(model, effort)
@@ -416,7 +422,10 @@ class JournalBackedLlmDecisionMaker:
             if show_preview:
                 await self._preview.start(session_id, output_id)
             try:
-                result = await self._llm.chat(messages, model, tools=schemas or None, **options)
+                request = messages
+                if self._read_attachment and any(isinstance(m.get("content"), list) for m in messages):
+                    request = await asyncio.to_thread(encode_images, messages, self._read_attachment)
+                result = await self._llm.chat(request, model, tools=schemas or None, **options)
             except BaseException as error:
                 try:
                     await self._preview.abort(session_id)

@@ -6,7 +6,7 @@ if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
 }
 Push-Location $projectRoot
 try {
-    & $python -m scripts.launch @args
+    & $python -m konden.web @args
     exit $LASTEXITCODE
 }
 finally {

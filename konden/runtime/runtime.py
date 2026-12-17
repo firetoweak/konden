@@ -4,8 +4,6 @@ import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from hashlib import sha256
-import json
 
 from konden.runtime.dispatcher import Dispatcher, ToolBinding
 from konden.runtime.events import (
@@ -24,7 +22,7 @@ from konden.runtime.projections import (
     ReplayView,
     replay,
 )
-from konden.runtime.state import StateProjector
+from konden.runtime.state import TURN_STOPPED, StateProjector, stops_turn
 from konden.runtime.step import DecisionMaker, IdFactory, StepRunner, random_id
 
 
@@ -36,6 +34,7 @@ class AdvanceResult:
 
 @dataclass(slots=True)
 class _ActiveDecision:
+    position: int
     trigger_event_ids: tuple[str, ...]
     cancel_requested: asyncio.Event = field(default_factory=asyncio.Event)
     finished: asyncio.Event = field(default_factory=asyncio.Event)
@@ -68,6 +67,7 @@ class AgentRuntime:
         tool_bindings: Mapping[str, ToolBinding],
         id_factory: IdFactory = random_id,
         *,
+        preempt_on_user_message: bool = False,
         worker_id: str | None = None,
         step_lease_seconds: float = 30.0,
         attempt_lease_seconds: float = 30.0,
@@ -77,6 +77,7 @@ class AgentRuntime:
         self._journal = journal
         self._id_factory = id_factory
         self._worker_id = id_factory("worker") if worker_id is None else worker_id
+        self._preempt_on_user_message = preempt_on_user_message
         self._step_lease_seconds = step_lease_seconds
         self.projector = StateProjector()
         self.step_runner = StepRunner(
@@ -88,7 +89,7 @@ class AgentRuntime:
                 name: binding.decision_on_outcome
                 for name, binding in tool_bindings.items()
             },
-            ends_step={name for name, binding in tool_bindings.items() if binding.ends_step},
+            ends_step={name: binding.ends_step for name, binding in tool_bindings.items()},
         )
         self.dispatcher = Dispatcher(
             journal,
@@ -121,6 +122,11 @@ class AgentRuntime:
     async def session_exists(self, session_id: str) -> bool:
         return await self._journal.session_exists(session_id)
 
+    def _preempts(self, payload) -> bool:
+        return stops_turn(payload) or (
+            self._preempt_on_user_message and isinstance(payload, UserMessageReceived)
+        )
+
     async def _append_external(
         self,
         session_id: str,
@@ -130,6 +136,7 @@ class AgentRuntime:
         causation_id: str | None = None,
         artifact_refs: tuple[str, ...] = (),
     ) -> Event:
+        preempt = self._preempts(payload)
         result = await self._journal.accept_delivery(
             EventDraft(
                 event_id=self._id_factory("event"),
@@ -139,9 +146,22 @@ class AgentRuntime:
                 causation_id=causation_id,
                 artifact_refs=artifact_refs,
                 delivery=delivery,
-            )
+            ),
+            preempt=preempt,
         )
+        if preempt and result.inserted:
+            active = self._active_decisions.get(session_id)
+            if active and active.position < result.event.sequence:
+                active.cancel_requested.set()
         return result.event
+
+    async def stop_turn(self, session_id: str, data: object, *, source: str, delivery_id: str) -> None:
+        """Fence old decisions and wait for previously issued commands to register."""
+        await self.receive_domain_fact(
+            session_id, TURN_STOPPED, data, source=source, delivery_id=delivery_id,
+        )
+        async with self._step_locks.setdefault(session_id, asyncio.Lock()):
+            pass
 
     async def receive_domain_fact(
         self,
@@ -179,12 +199,15 @@ class AgentRuntime:
         *,
         delivery_id: str,
         source: str = "user",
+        reply_to: str | None = None,
+        new_conversation: bool = False,
         artifact_refs: tuple[str, ...] = (),
     ) -> Event:
         return await self._append_external(
             session_id,
-            UserMessageReceived(content),
+            UserMessageReceived(content, new_conversation=new_conversation),
             DeliveryIdentity(source, delivery_id),
+            causation_id=reply_to,
             artifact_refs=tuple(artifact_refs),
         )
 
@@ -316,7 +339,7 @@ class AgentRuntime:
             )
             if lease is None:
                 return AdvanceResult(None, RuntimeStatus.RUNNABLE)
-            active = _ActiveDecision(frame.trigger_event_ids)
+            active = _ActiveDecision(position, frame.trigger_event_ids)
             if session_id in self._active_decisions:
                 raise RuntimeError(f"decision already active: {session_id}")
             self._active_decisions[session_id] = active
@@ -324,8 +347,17 @@ class AgentRuntime:
                 self._step_heartbeat(lease),
                 name=f"agent-step-heartbeat:{lease.token}",
             )
+
+            async def decide() -> Event | None:
+                # 输入可能在最初的快照与登记 active 之间到达，此时还没有可撤销的租约。
+                current = await self._journal.snapshot(session_id)
+                if any(self._preempts(e.payload) for e in current[len(events):]):
+                    await self._journal.release_step(lease)
+                    return None
+                return await self.step_runner.commit(frame, lease)
+
             operation = asyncio.create_task(
-                self.step_runner.commit(frame, lease),
+                decide(),
                 name=f"agent-step:{lease.token}",
             )
             cancellation = asyncio.create_task(
@@ -345,6 +377,7 @@ class AgentRuntime:
                     try:
                         step_event = await operation
                     except asyncio.CancelledError:
+                        await self._journal.release_step(lease)
                         return AdvanceResult(
                             None,
                             (await self.state(session_id)).status,
@@ -372,6 +405,8 @@ class AgentRuntime:
                 await _stop_heartbeat(heartbeat)
                 self._active_decisions.pop(session_id)
                 active.finished.set()
+            if step_event is None:
+                return AdvanceResult(None, RuntimeStatus.RUNNABLE)
             step = step_event.payload.step
             dispatch = await self.dispatcher.start_pending(session_id)
             return AdvanceResult(step, dispatch.status)
@@ -389,18 +424,7 @@ class AgentRuntime:
 
     async def state(self, session_id: str) -> CanonicalState:
         events = await self._journal.snapshot(session_id)
-        fingerprint = self._event_fingerprint(events)
-        journal_position = events[-1].sequence if events else 0
-        checkpoint = await self._journal.load_checkpoint(
-            session_id,
-            journal_position,
-            fingerprint,
-        )
-        if checkpoint is not None:
-            return checkpoint
-        state = self.projector.project(session_id, events).state
-        await self._journal.save_checkpoint(state, fingerprint)
-        return state
+        return self.projector.project(session_id, events).state
 
     async def status(self, session_id: str) -> RuntimeStatus:
         return (await self.state(session_id)).status
@@ -408,15 +432,3 @@ class AgentRuntime:
     async def replay(self, session_id: str) -> ReplayView:
         events = await self._journal.snapshot(session_id)
         return replay(session_id, events)
-
-    @staticmethod
-    def _event_fingerprint(events: tuple[Event, ...]) -> str:
-        content = json.dumps(
-            [
-                [event.sequence, event.event_id, event.schema_version]
-                for event in events
-            ],
-            ensure_ascii=False,
-            separators=(",", ":"),
-        )
-        return sha256(content.encode("utf-8")).hexdigest()

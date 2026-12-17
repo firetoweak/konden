@@ -1,0 +1,332 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { VirtuosoMockContext } from "react-virtuoso";
+import { App } from "../src/App";
+
+// jsdom has no media queries. Render with the ordinary desktop input and motion defaults.
+window.matchMedia = media => Object.assign(new EventTarget(), {
+  media, matches:false, onchange:null, addListener() {}, removeListener() {},
+});
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
+});
+
+function mockViewport(scrollHeight = 600) {
+  vi.stubGlobal("ResizeObserver", class {observe() {} unobserve() {} disconnect() {}});
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(scrollHeight);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
+  Object.defineProperty(HTMLElement.prototype, "scrollTo", {
+    configurable: true,
+    value(this: HTMLElement, options: ScrollToOptions) {
+      this.scrollTop = options.top ?? 0;
+      this.dispatchEvent(new Event("scroll"));
+    },
+  });
+}
+
+test("浏览和草稿不分叉，发言后原草稿留在原来的位置", async () => {
+  // jsdom does not implement the native dialog methods.
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const message = (id: string, text: string, parent: string | null) => ({
+    id, text, parent, at: "2026-12-16T06:00:00Z", user: true, updates: [], branch: false,
+  });
+  const c = message("c", "杭州", null);
+  const f = message("f", "复测", "c");
+  const g = message("g", "继续", "c");
+  const before = { space: "main", revision: 2, messages: {c, f}, head: "f", marks: ["c"] };
+  const after = { ...before, revision: 3, messages: {c, f, g}, head: "g", marks: ["f", "c"] };
+  const posts: unknown[] = [];
+  vi.stubGlobal("fetch", async (_url: string, options: RequestInit) => {
+    if (options.body) {
+      posts.push(JSON.parse(String(options.body)));
+      return new Response(null, {status: 204});
+    }
+    return Response.json(posts.length ? after : before);
+  });
+  const open = (name: string) => {
+    fireEvent.click(screen.getByText(/^书签 \d/));
+    fireEvent.click(screen.getByText(name, {selector: "strong"}));
+  };
+  render(<App/>);
+  const input = await screen.findByLabelText("消息");
+  fireEvent.change(input, {target: {value: "留给复测"}});
+  open("杭州");
+  fireEvent.change(input, {target: {value: "继续"}});
+  cleanup();
+  render(<App/>);
+  expect(await screen.findByLabelText("消息")).toHaveValue("继续");
+  expect(posts).toHaveLength(0);
+  fireEvent.click(screen.getByLabelText("发送"));
+  await waitFor(() => expect(screen.getByLabelText("消息")).toHaveValue(""));
+  expect(posts).toEqual([{text: "继续", reply_to: "c", delivery_id: expect.any(String)}]);
+  await screen.findByText("书签 2");
+  open("复测");
+  expect(screen.getByLabelText("消息")).toHaveValue("留给复测");
+  fireEvent.click(screen.getByText("返回原处"));
+  expect(screen.getByLabelText("消息")).toHaveValue("");
+});
+
+test("刻度按问答分组，预览和定位不改变现场，从书签接续才切换", async () => {
+  mockViewport();
+  const scroll = vi.fn();
+  const base = {at:"2026-12-16T06:00:00Z", branch:false, updates:[]};
+  const messages = {
+    a: {...base, id:"a", user:true, text:"去哪散步", parent:null},
+    b: {...base, id:"b", user:false, text:"西湖", parent:"a"},
+    c: {...base, id:"c", user:true, text:"聊相册", parent:"b"},
+  };
+  vi.stubGlobal("fetch", async () => Response.json({
+    space:"rail", revision:3, messages, head:"c", marks:["b"],
+  }));
+  render(<VirtuosoMockContext.Provider value={{viewportHeight:600, itemHeight:100}}><App/></VirtuosoMockContext.Provider>);
+  const tick = await screen.findByRole("button", {name:/第 1 轮，书签/});
+  expect(screen.getAllByRole("button", {name:/^第 .*轮/})).toHaveLength(2);
+  const answer = (await screen.findByText("西湖")).closest("#msg-b")!;
+  answer.scrollIntoView = scroll;
+  fireEvent.mouseEnter(tick);
+  expect(screen.getByText("西湖", {selector:".rail-card p"})).toBeVisible();
+  fireEvent.click(screen.getByText("定位"));
+  expect(scroll).toHaveBeenCalledOnce();
+  expect(screen.queryByText("返回原处")).toBeNull();
+  fireEvent.mouseEnter(tick);
+  fireEvent.click(screen.getByText(/从这里接着聊/));
+  expect(screen.getByText("返回原处")).toBeVisible();
+  expect(screen.queryByText("聊相册", {selector:".message"})).toBeNull();
+  expect(localStorage.getItem("konden.location.rail")).toBe("b");
+});
+
+test("便签收起和重看保留原草稿，不发送任何授权或消息", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const fetch = vi.fn(async () => Response.json({
+    space:"note", head:null, messages:{}, marks:[], revision:1,
+    note:{id:"n", at:"2026-12-16T06:00:00Z", text:"要走短线吗？"},
+  }));
+  vi.stubGlobal("fetch", fetch);
+  render(<App/>);
+  expect(await screen.findByText("要走短线吗？")).toBeVisible();
+  const input = screen.getByLabelText("消息");
+  fireEvent.focus(input);
+  fireEvent.change(input, {target:{value:"还在想"}});
+  expect(screen.queryByText("要走短线吗？")).toBeNull();
+  fireEvent.click(screen.getByRole("button", {name:"便签"}));
+  fireEvent.click(screen.getByText("收起 ↑"));
+  expect(input).toHaveValue("还在想");
+  expect(fetch.mock.calls.every((args: unknown[]) => (args[1] as RequestInit).method === "GET")).toBe(true);
+});
+
+test("同名附件按身份移除，失败重试沿用投递编号，单独发送后清空草稿", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const snapshot = {space: "materials", head: null, messages: {}, marks: [], revision: 1};
+  const sent: {artifact_refs: string[]; text: string; delivery_id: string}[] = [];
+  let uploads = 0;
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (url === "/api/attachments") {
+      return Response.json({id: "file:" + ++uploads, name: "same.txt", image: false});
+    }
+    if (url === "/api/send") {
+      sent.push(JSON.parse(String(options.body)));
+      if (sent.length === 1) return new Response("", {status: 503});
+      return new Response(null, {status: 204});
+    }
+    return Response.json(snapshot);
+  });
+  const {container} = render(<App/>);
+  await screen.findByLabelText("消息");
+  fireEvent.change(container.querySelector("input[type=file]")!, {target: {
+    files: [new File(["a"], "same.txt"), new File(["b"], "same.txt")],
+  }});
+  await waitFor(() => expect(screen.getAllByLabelText("移除 same.txt")).toHaveLength(2));
+  fireEvent.click(screen.getAllByLabelText("移除 same.txt")[0]);
+  fireEvent.click(screen.getByLabelText("发送"));
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByLabelText("发送"));
+  await waitFor(() => expect(screen.queryByText("same.txt")).toBeNull());
+  expect(sent).toHaveLength(2);
+  expect(sent[0]).toMatchObject({text: "", artifact_refs: ["file:2"]});
+  expect(sent[1]).toEqual(sent[0]);
+  expect(uploads).toBe(2);
+});
+
+test("长对话只挂载末尾附近的消息，同一版本的状态更新保留正文", async () => {
+  mockViewport(500 * 100);
+  const messages = Object.fromEntries(Array.from({length: 500}, (_, i) => [String(i), {
+    id: String(i), parent: i ? String(i-1) : null, user: true, text: "对话 " + i,
+    at: "2026-12-16T06:00:00Z", updates: [], branch: false,
+  }]));
+  const cursor = {space:"long", revision:500};
+  const fetch = vi.fn(async (url:string) => Response.json(url.includes("?")
+    ? {...cursor, busy:true}
+    : {...cursor, messages, head:"499", marks:[], busy:false}));
+  vi.stubGlobal("fetch", fetch);
+  const {container} = render(
+    <VirtuosoMockContext.Provider value={{viewportHeight:600, itemHeight:100}}><App/></VirtuosoMockContext.Provider>
+  );
+  await screen.findByText("正在思考…");
+  expect(await screen.findByText("对话 499")).toBeInTheDocument();
+  expect(screen.queryByText("对话 0")).toBeNull();
+  expect(container.querySelectorAll(".tick").length).toBeLessThan(500);
+  expect(fetch.mock.calls[1][0]).toBe("/api/conversation?space=long&after=500");
+});
+
+test("提问原地补答保留聊天草稿，重试不重复提交聊天", async () => {
+  mockViewport();
+  const ref = {owner: "main/worker", id: "q"};
+  const asked = {id: "m", parent: null, user: false, text: "图表放哪？", at: "2026-12-16T06:00:00Z",
+    updates: [], branch: false, question: ref};
+  const question = {...ref, question: asked.text, options: ["摘要", "附录"],
+    deadline: {at: asked.at, reached: true, plan: "先放附录"}};
+  let view: object = {space: "one", revision: 4, head: "m", marks: [], messages: {m: asked},
+    busy: false, failure: "连接中断", questions: [question]};
+  const posts: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (!options.body) return Response.json(view);
+    posts.push([url, JSON.parse(String(options.body))]);
+    return new Response(null, {status: 204});
+  });
+  render(<VirtuosoMockContext.Provider value={{viewportHeight:600, itemHeight:100}}><App/></VirtuosoMockContext.Provider>);
+  const composer = await screen.findByLabelText("消息");
+  fireEvent.change(composer, {target: {value: "新话题草稿"}});
+  expect(screen.getByLabelText("发送")).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", {name: "重试"}));
+  expect(await screen.findByText(/仍可补答/)).toHaveTextContent("先放附录");
+  fireEvent.click(await screen.findByRole("button", {name: "摘要"}));
+  expect(posts).toEqual([["/api/retry", {}], ["/api/answer", {owner: ref.owner, question: "q", text: "摘要"}]]);
+  view = {space: "one", revision: 5, head: "m", marks: [], busy: false, questions: [],
+    messages: {m: {...asked, question: {...ref, answer: "摘要"}}}};
+  expect(await screen.findByText("你的回答")).toBeVisible();
+  expect(composer).toHaveValue("新话题草稿");
+  expect(screen.queryByLabelText("自定义回答")).toBeNull();
+});
+
+test("主线对话没变化时分身审批也能刷新，扩展和外部操作按各自身份独立处理", async () => {
+  mockViewport();
+  const base = {space:"one", revision:8, busy:false};
+  const approval = {owner:"main", request:"same", agent:"执行器", directory:"/project",
+    operation:{title:"查看内容"}, options:[{optionId:"once", kind:"allow_once", name:"一次"}]};
+  const proposal = {owner:"main/worker", request:"same", summary:"登记 CLI", risk:"可运行本机命令"};
+  const writes: unknown[] = [];
+  let read = false;
+  let release: () => void = () => {};
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (!options.body) {
+      if (read) return Response.json({...base, approvals:[approval], controls:[proposal]});
+      read = true;
+      return Response.json({...base, head:null, messages:{}, marks:[], approvals:[], controls:[]});
+    }
+    writes.push([url, JSON.parse(String(options.body))]);
+    if (url === "/api/control/decision") await new Promise<void>(resolve => {release = resolve;});
+    return new Response(null, {status:204});
+  });
+  render(<App/>);
+  fireEvent.click(await screen.findByText("扩展操作 · 登记 CLI"));
+  expect(screen.getByText(proposal.risk)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", {name:"拒绝"}));
+  fireEvent.click(screen.getByText(/执行器 请求确认/));
+  fireEvent.click(screen.getByRole("button", {name:"允许一次"}));
+  release();
+  expect(writes).toEqual([
+    ["/api/control/decision", {owner:"main/worker", request:"same", approved:false}],
+    ["/api/external/decision", {owner:"main", request:"same", option:"once"}],
+  ]);
+  await waitFor(() => expect(screen.getByRole("button", {name:"拒绝"})).toBeEnabled());
+});
+
+test("从书签搜索对应回复，回看旧消息后返回保留当前草稿", async () => {
+  mockViewport();
+  const at = "2026-12-17T08:00:00Z";
+  const question = {id:"a", parent:null, text:"周六去哪", user:true, at, updates:[], branch:false};
+  const reply = {...question, id:"b", parent:"a", user:false, text:"西湖", bookmarkTitle:"杭州周末出游"};
+  const later = {...question, id:"c", parent:"b", text:"改到周日"};
+  const snapshot = {space:"main", revision:3, messages:{a:question,b:reply,c:later}, head:"c", marks:["b"]};
+  const writes:string[]=[];
+  vi.stubGlobal("fetch", async (url:string, init:RequestInit) => {
+    if (init.body) writes.push(url);
+    return Response.json(snapshot);
+  });
+  render(<VirtuosoMockContext.Provider value={{viewportHeight:600,itemHeight:80}}><App/></VirtuosoMockContext.Provider>);
+  const input=await screen.findByLabelText("消息");
+  fireEvent.change(input,{target:{value:"当前草稿"}});
+  fireEvent.click(screen.getByRole("button",{name:"设置"}));
+  fireEvent.click(await screen.findByRole("button",{name:"书签"}));
+  const search=await screen.findByLabelText("搜索书签");
+  fireEvent.change(search,{target:{value:"周日"}});
+  expect(screen.getByText("没有匹配的消息。")).toBeVisible();
+  for (const value of ["周六去哪", "杭州", "西湖"]) {
+    fireEvent.change(search,{target:{value}});
+    expect(await screen.findByRole("button",{name:"杭州周末出游"})).toBeVisible();
+  }
+  fireEvent.click(await screen.findByRole("button",{name:"从这里接着聊"}));
+  fireEvent.change(screen.getByLabelText("消息"),{target:{value:"旧话题草稿"}});
+  fireEvent.click(screen.getByText("返回原处"));
+  expect(screen.getByLabelText("消息")).toHaveValue("当前草稿");
+  expect(writes).toEqual([]);
+});
+
+test("初见入口只在空主线出现，保护草稿并按可见文案发送一次", async () => {
+  mockViewport();
+  const empty = {space:"welcome", revision:1, head:null, messages:{}, marks:[]};
+  const writes: {text:string; reply_to:string|null}[] = [];
+  vi.stubGlobal("fetch", async (url:string, init:RequestInit) => {
+    if (init.body) {
+      writes.push(JSON.parse(String(init.body)));
+      return new Response(null, {status:204});
+    }
+    if (!writes.length) return Response.json(empty);
+    const first = {id:"a", parent:null, user:true, text:writes[0].text,
+      at:"2026-12-17T08:00:00Z", updates:[], branch:false};
+    return Response.json({...empty, revision:2, head:"a", messages:{a:first}});
+  });
+  render(<App/>);
+  const input = await screen.findByLabelText("消息");
+  const prompt = "你能帮我做些什么？";
+  const start = screen.getByRole("button", {name:prompt});
+  fireEvent.change(input,{target:{value:"我自己写的开场"}});
+  expect(start).toBeDisabled();
+  expect(writes).toHaveLength(0);
+  fireEvent.change(input,{target:{value:""}});
+  fireEvent.click(start);
+  await waitFor(()=>expect(screen.queryByRole("group",{name:"选择一句话开始对话"})).toBeNull());
+  expect(writes).toEqual([{text:prompt, reply_to:null, delivery_id:expect.any(String)}]);
+  fireEvent.click(screen.getByRole("button",{name:"主页"}));
+  expect(screen.queryByText(/你好，我是 Konden/)).toBeNull();
+  fireEvent.click(screen.getByText("返回最近对话"));
+  fireEvent.change(input,{target:{value:"原草稿"}});
+  fireEvent.click(screen.getByRole("button",{name:"新对话"}));
+  expect(input).toHaveValue("");
+  fireEvent.change(input,{target:{value:"另一个话题"}});
+  fireEvent.click(screen.getByText("返回最近对话"));
+  expect(input).toHaveValue("原草稿");
+  expect(writes).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button",{name:"新对话"}));
+  expect(input).toHaveValue("另一个话题");
+  fireEvent.click(screen.getByLabelText("发送"));
+  await waitFor(()=>expect(writes[1]).toEqual({text:"另一个话题",reply_to:null,new_conversation:true,delivery_id:expect.any(String)}));
+});
+
+test("设置不预读轨迹，离开时取消尚未返回的查询", async () => {
+  mockViewport();
+  const calls:AbortSignal[]=[];
+  vi.stubGlobal("fetch", async (url:string, init:RequestInit) => {
+    if(url.startsWith("/api/trace")){
+      calls.push(init.signal!);
+      return new Promise<Response>((_,reject)=>init.signal!.addEventListener("abort",()=>reject(init.signal!.reason)));
+    }
+    return Response.json({space:"main",revision:1,messages:{},head:null,marks:[]});
+  });
+  render(<App/>);
+  fireEvent.click(await screen.findByRole("button",{name:"设置"}));
+  const trace=await screen.findByRole("button",{name:"执行轨迹"});
+  expect(calls).toHaveLength(0);
+  fireEvent.click(trace);
+  await waitFor(()=>expect(calls).toHaveLength(1));
+  expect(calls[0].aborted).toBe(false);
+  fireEvent.click(screen.getByRole("button",{name:"书签"}));
+  expect(calls[0].aborted).toBe(true);
+});

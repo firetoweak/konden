@@ -52,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
     subprocess.run([str(uv), "pip", "install", "--python", sys.executable, "pip"], cwd=ROOT, check=True)
     subprocess.run([str(uv), "pip", "install", "--python", sys.executable, "-r", "requirements.lock", "--require-hashes"],
                    cwd=ROOT, check=True)
-    print("[3/4] 安装浏览器能力与前端依赖并构建网页", flush=True)
+    print("[3/4] 准备浏览器工具和界面组件", flush=True)
     npm = shutil.which("npm.cmd" if WINDOWS else "npm")
     subprocess.run([npm, "--prefix", "scripts/browser", "ci"], cwd=ROOT, check=True)
     subprocess.run([npm, "--prefix", "scripts/external_agents", "ci"], cwd=ROOT, check=True)
@@ -63,7 +63,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.configure:
         initialize.append("--configure")
     subprocess.run(initialize, cwd=ROOT, check=True)
-    print("运行环境准备完成。使用 scripts/start.ps1 或 scripts/start.sh 启动，在网页侧栏配置模型。")
+    print("已准备好。运行 scripts/start.ps1 或 sh scripts/start.sh，在本机网页选择模型。")
     return 0
 
 

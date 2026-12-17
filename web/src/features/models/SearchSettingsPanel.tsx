@@ -1,7 +1,7 @@
 import { Alert, Anchor, Badge, Button, Group, Select, Skeleton, Stack, Switch, Text, TextInput } from "@mantine/core";
 import { IconArrowUpRight, IconCheck, IconLink, IconSearch } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
-import MantineAIMarkdown from "@ai-markdown/react-mantine";
+
 import { providerName, type CatalogModel } from "./modelUi";
 import type { SearchApi, SearchProvider, SearchSettings, SearchTestResult } from "./searchTypes";
 
@@ -116,9 +116,9 @@ export function SearchSettingsPanel({ api, loadModels, connections, connected }:
             : result ? <section className="search-result" aria-label="搜索测试结果">
               <Group gap={8} className="search-result-meta"><IconCheck size={14} /><Text size="xs">{providerName(result.provider)}
                 {result.model ? ` · ${(available.find((model) => model.id === result.model)?.name ?? result.model.slice(result.model.indexOf("/")+1))}` : ""} · {result.latencyMs} ms · {result.searched ? `${result.sources.length} 个来源` : "模型直接回答，未联网"}</Text></Group>
-              {result.summary ? <div className="search-result-summary markdown-message"><MantineAIMarkdown content={result.summary} streaming={false} fontSize="inherit" /></div> : null}
+              {result.summary ? <div className="search-result-summary markdown-message">{result.summary}</div> : null}
               <div role="list" aria-label="搜索来源">{result.sources.map((source) => <article key={source.url} role="listitem" className="search-source">
-                <Anchor href={source.url} target="_blank" rel="noreferrer" size="sm">{source.title}<IconArrowUpRight size={13} /></Anchor>
+                <Anchor href={/^https?:\/\//i.test(source.url) ? source.url : undefined} target="_blank" rel="noreferrer" size="sm">{source.title}<IconArrowUpRight size={13} /></Anchor>
                 <Text size="xs" c="dimmed" className="search-source-url">{source.url}</Text><Text size="xs" c="dimmed" mt={6}>{source.snippet}</Text>
               </article>)}</div>
             </section> : <div className="search-result-empty"><IconSearch size={22} stroke={1.4} /><Text size="sm" c="dimmed">测试后在这里查看结果与来源。</Text></div>}

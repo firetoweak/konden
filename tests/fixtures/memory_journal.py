@@ -29,7 +29,6 @@ from konden.runtime.journal.api import (
     StepLease,
 )
 from konden.runtime.model import (
-    CanonicalState,
     Command,
 )
 
@@ -60,7 +59,6 @@ class MemoryJournal:
         self._attempt_leases: dict[str, tuple[str, float]] = {}
         self._attempt_terminal_events: dict[str, Event] = {}
         self._terminal_commands: set[str] = set()
-        self._checkpoints: dict[str, tuple[int, str, CanonicalState]] = {}
         self._clock = clock
         self._lock = asyncio.Lock()
         for event in events:
@@ -123,7 +121,7 @@ class MemoryJournal:
         async with self._lock:
             return self._append_locked(draft).event
 
-    async def accept_delivery(self, draft: EventDraft) -> AppendResult:
+    async def accept_delivery(self, draft: EventDraft, *, preempt: bool = False) -> AppendResult:
         self._validate_external_delivery(draft)
         if draft.delivery is None:
             raise ValueError("external event requires delivery identity")
@@ -137,6 +135,8 @@ class MemoryJournal:
                     )
                 return AppendResult(existing, False)
             result = self._append_locked(draft)
+            if preempt and result.inserted:
+                self._step_claims.pop(draft.session_id, None)
             self._deliveries[draft.delivery] = (
                 result.event,
                 delivery_fingerprint(draft),
@@ -392,37 +392,6 @@ class MemoryJournal:
             if draft.causation_id != attempt_event.event_id:
                 return None
             return self._append_locked(draft).event
-
-    async def load_checkpoint(
-        self,
-        session_id: str,
-        journal_position: int,
-        fingerprint: str,
-    ) -> CanonicalState | None:
-        async with self._lock:
-            checkpoint = self._checkpoints.get(session_id)
-            if checkpoint is None:
-                return None
-            position, stored_fingerprint, state = checkpoint
-            if position != journal_position or stored_fingerprint != fingerprint:
-                return None
-            return state
-
-    async def save_checkpoint(
-        self,
-        state: CanonicalState,
-        fingerprint: str,
-    ) -> None:
-        async with self._lock:
-            self._checkpoints[state.session_id] = (
-                state.journal_position,
-                fingerprint,
-                state,
-            )
-
-    async def delete_checkpoint(self, session_id: str) -> None:
-        async with self._lock:
-            self._checkpoints.pop(session_id, None)
 
     def _append_locked(
         self,

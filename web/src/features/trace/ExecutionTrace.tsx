@@ -1,21 +1,20 @@
-import { useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { IconChevronLeft } from "@tabler/icons-react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
-import { useGetExecutionTraceQuery } from "../../api/kondenApi";
-import type { TraceEntry, TraceIndex, TraceScope } from "../../api/traceContracts";
+import { project, readPage, type Page, type TraceEntry, type TraceScope } from "./data";
 import { TraceChart, toolMatches, type TraceStatusFilter } from "./TraceChart";
 import { CallStatus, TraceDetail } from "./TraceDetail";
 import { buildAxis, clamp, dated, elapsed, interval, overlaps, type Range } from "./traceAxis";
 import "./trace.css";
 
 const roles: Record<TraceEntry["kind"], string> = {
-  user: "用户", input: "输入", model: "助手", tool: "工具", catalog: "目录", compact: "Compact", subtask: "子任务",
+  fact:"事件", user: "用户", input: "输入", model: "助手", tool: "工具", catalog: "目录", compact: "Compact", subtask: "子任务",
 };
 const filters = [["all", "调用"], ["failed", "失败"], ["unknown", "结果未知"]] as const;
 
 function RecordRow({ entry, selected, open }: { entry: TraceEntry; selected: boolean; open: () => void }) {
   const tool = entry.kind === "tool";
-  const text = tool ? entry.preview : entry.kind === "catalog" || entry.kind === "compact"
+  const text = tool ? entry.preview : entry.kind === "fact" || entry.kind === "catalog" || entry.kind === "compact"
     ? [entry.title, entry.preview].filter(Boolean).join(" · ") : entry.preview || "无文本内容";
   return <button type="button" className={`trace-record ${entry.kind}`} aria-pressed={selected} onClick={open}
     aria-label={`${roles[entry.kind]} · ${entry.kind === "model" || tool ? entry.title : text} · ${dated(entry.at)}`}>
@@ -62,20 +61,19 @@ function DateFilter({ apply }: { apply: (range: Range | null) => void }) {
   </form>;
 }
 
-function TraceWorkspace({ index, scope, openBranch, back }: {
-  index: TraceIndex; scope: TraceScope; openBranch: (command: string) => void; back: () => void;
+function TraceWorkspace({ entries, scope, openBranch, selection, select, locate }: {
+  entries: TraceEntry[]; scope: TraceScope; openBranch: (command: string) => void;
+  selection?:string;select:(id?:string)=>void;locate:(id:string)=>void;
 }) {
   const [dates, setDates] = useState<Range | null>(null);
   const [viewport, setViewport] = useState<Range | null>(null);
   const [range, setRange] = useState<Range | null>(null);
   const [status, setStatus] = useState<TraceStatusFilter>("all");
   const [tool, setTool] = useState("");
-  const [selection, select] = useState<string>();
   const [share, setShare] = useState(50);
   const records = useRef<VirtuosoHandle>(null);
   const pane = useRef<HTMLDivElement>(null);
   const resizing = useRef<number | null>(null);
-  const { entries } = index;
   const inDates = useMemo(() => dates ? entries.filter((entry) => overlaps(interval(entry), dates)) : entries, [dates, entries]);
   const axis = useMemo(() => buildAxis(inDates, dates), [inDates, dates]);
   const rangeEntries = useMemo(() => range ? inDates.filter((entry) => overlaps(interval(entry), range)) : inDates, [inDates, range]);
@@ -124,21 +122,28 @@ function TraceWorkspace({ index, scope, openBranch, back }: {
     records.current?.scrollToIndex({ index: 0 });
   }
 
-  function choose(entry: TraceEntry, fromChart: boolean) {
+  function choose(entry: TraceEntry) {
     if (entry.branch !== undefined) { openBranch(entry.branch); return; }
     select(entry.id);
-    if (fromChart) {
-      const id = entry.kind === "input" ? `model:${entry.sequence}` : entry.id;
-      const index = rows.findIndex((row) => row.id === id);
-      if (index >= 0) records.current?.scrollIntoView({ index });
-    }
   }
 
-  return <div className="trace-workspace">
+  useEffect(()=>{
+    if(!detail)return;
+    const id=detail.kind==="input"?"model:"+detail.sequence:detail.id;
+    const index=rows.findIndex(row=>row.id===id);
+    if(index>=0)records.current?.scrollIntoView({index});
+  },[detail,rows]);
+
+  function jump(id:string){
+    if(!entries.some(entry=>entry.id===id)){locate(id);return}
+    setRange(null);setTool("");setStatus("all");setDates(null);select(id);
+  }
+
+  return <>
     <div className="trace-top">
       <div className="trace-summary-bar">
         <div className="trace-summary">
-          {scope.branch.length > 0 && <button type="button" className="trace-link trace-back" onClick={back}><IconChevronLeft size={14} />返回上级轨迹</button>}
+
           {summary && <><span>{dated(summary.first, true)} – {dated(summary.last, true)}</span>
             <span>{summary.users} 条用户消息 · {summary.models} 次模型调用</span></>}
         </div>
@@ -149,10 +154,10 @@ function TraceWorkspace({ index, scope, openBranch, back }: {
             {value === status && <span aria-hidden="true">✓</span>} {label} <strong>{counts[value]}</strong></button>)}
         </div>
       </div>
-      {index.task && <p className="trace-task" title={index.task}>{index.task}</p>}
+
       <TraceChart key={JSON.stringify(dates)} axis={axis} window={viewport} setWindow={setViewport} range={range} setRange={(next) => {
         setRange(next); records.current?.scrollToIndex({ index: 0 });
-      }} selected={detail?.id} onSelect={(entry) => choose(entry, true)} status={status} tool={tool} />
+      }} selected={detail?.id} onSelect={choose} status={status} tool={tool} />
     </div>
     <div className={`trace-panes${detail ? " has-detail" : ""}`} ref={pane} style={{ "--trace-share": `${share}%` } as CSSProperties}>
       <section className="trace-records-pane" aria-label="执行记录">
@@ -165,7 +170,7 @@ function TraceWorkspace({ index, scope, openBranch, back }: {
         </header>
         {rows.length > 0 ? <Virtuoso className="trace-record-list" ref={records} role="region" aria-label="执行记录列表"
           data={rows} fixedItemHeight={34} computeItemKey={(_, entry) => entry.id}
-          itemContent={(_, entry) => <RecordRow entry={entry} selected={entry.id === detail?.id} open={() => choose(entry, false)} />} />
+          itemContent={(_, entry) => <RecordRow entry={entry} selected={entry.id === detail?.id} open={() => choose(entry)} />} />
           : <p className="trace-empty" role="status">{entries.length === 0 ? "暂无执行轨迹" : "当前筛选范围内没有执行记录"}</p>}
       </section>
       {detail && <><div className="trace-divider" role="separator" aria-label="调整执行记录和详情宽度" aria-orientation="vertical"
@@ -183,22 +188,77 @@ function TraceWorkspace({ index, scope, openBranch, back }: {
             event.preventDefault(); setShare((current) => clamp(current + (event.key === "ArrowLeft" ? -5 : 5), [25, 75]));
           }
         }} />
-        <TraceDetail key={detail.id} entry={detail} scope={scope} observedSession={index.session_id} close={() => select(undefined)} />
+        <TraceDetail key={detail.id} entry={detail} scope={scope} jump={jump} close={() => select(undefined)} />
       </>}
     </div>
-  </div>;
+  </>;
 }
 
-export function ExecutionTrace({ sessionId }: { sessionId: string }) {
-  const [branch, setBranch] = useState<string[]>([]);
-  const scope = { sessionId, branch };
-  const { currentData, error, refetch } = useGetExecutionTraceQuery(scope, { refetchOnMountOrArgChange: true });
-  const back = () => setBranch((current) => current.slice(0, -1));
-  if (currentData === undefined) return <div className="trace-workspace trace-state">
-    {branch.length > 0 && <button type="button" className="trace-link trace-back" onClick={back}><IconChevronLeft size={14} />返回上级轨迹</button>}
-    {error ? <p role="alert">读取执行轨迹失败 <button type="button" className="trace-link" onClick={refetch}>重试</button></p>
-      : <p role="status">读取执行轨迹…</p>}
+export default function ExecutionTrace({anchor}:{anchor?:string}){
+  const [path,setPath]=useState<{trail:string;pages:Page[];selected?:string}[]>([{trail:"",pages:[]}]);
+  const current=path[path.length-1];
+  const {trail,pages}=current;
+  const [loading,setLoading]=useState(false);
+  const [failed,fail]=useState(false);
+  const pending=useRef<AbortController|null>(null);
+  const entries=useMemo(()=>project(pages),[pages]);
+
+  async function fetchPages(mode:"initial"|"older"|"all"|"latest"|"locate",id?:string){
+    pending.current?.abort();
+    const controller=new AbortController();
+    pending.current=controller;
+    const {signal}=controller;
+    setLoading(true);
+    fail(false);
+    try{
+      const previous=mode==="older"||mode==="all";
+      const next=previous?[...pages]:[];
+      const seq=id?Number(id.split(":")[1]):undefined;
+      let cursor=previous?pages[0].first:seq?seq+1:undefined;
+      do{
+        const page=await readPage(trail,signal,mode==="initial"&&!trail?anchor:undefined,cursor);
+        if(signal.aborted)return;
+        next.unshift(page);
+        cursor=page.first;
+        if(mode!=="all"||cursor<=1)break;
+        await new Promise(resolve=>setTimeout(resolve,100));
+      }while(!signal.aborted);
+      if(signal.aborted)return;
+      const selected=id??next[0].entries.find(e=>e.sequence===next[0].focus)?.id;
+      setPath(stack=>[...stack.slice(0,-1),{trail,pages:next,selected:previous?stack[stack.length-1].selected:selected}]);
+    }catch{
+      if(!signal.aborted)fail(true);
+    }finally{
+      if(!signal.aborted)setLoading(false);
+    }
+  }
+  useEffect(()=>{
+    if(!pages.length)void fetchPages("initial");
+    return ()=>pending.current?.abort();
+  },[trail]);
+
+  function back(){
+    setPath(path.slice(0,-1));
+    setLoading(false);
+    fail(false);
+  }
+  const first=pages[0]?.first;
+  const last=pages[pages.length-1];
+  return <div className="trace-workspace">
+    <div className="trace-navigation">
+      {trail&&<button className="trace-link" onClick={back}><IconChevronLeft size={14}/>返回上级轨迹</button>}
+      {last&&<span>{trail?"子轨迹":"主线"} · {first===1&&last.end===last.last?"全部记录":`已载入 #${first}–${last.end} / ${last.last} · 按载入范围统计`}</span>}
+      {loading?<><span role="status">读取执行轨迹…</span>
+        {last&&<button className="trace-link" onClick={()=>{pending.current?.abort();setLoading(false)}}>取消加载</button>}</>:<>
+        {first>1&&<><button className="trace-link" onClick={()=>fetchPages("older")}>加载更早</button>
+          <button className="trace-link" onClick={()=>fetchPages("all")}>加载至开头</button></>}
+        {failed&&<span role="alert">读取失败</span>}
+        <button className="trace-link" onClick={()=>fetchPages("latest")}>刷新至最新</button>
+      </>}
+    </div>
+    {last&&<TraceWorkspace key={trail+":"+last.end} entries={entries} scope={{trail}}
+      selection={current.selected} select={selected=>setPath([...path.slice(0,-1),{...current,selected}])}
+      locate={id=>fetchPages("locate",id)}
+      openBranch={branch=>setPath([...path,{trail:trail?trail+"."+branch:branch,pages:[]}])}/>}
   </div>;
-  return <TraceWorkspace key={JSON.stringify(branch)} index={currentData} scope={scope}
-    openBranch={(command) => setBranch((current) => [...current, command])} back={back} />;
 }

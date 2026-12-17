@@ -184,7 +184,10 @@ class LayerImportBoundaryTest(unittest.TestCase):
         }
         # Channels consume workspace registration, never execution or file internals.
         allowed_filesystem = {"konden.filesystem.registry"}
-        for path in sorted(CHANNELS_ROOT.rglob("*.py")):
+        channels = sorted(CHANNELS_ROOT.rglob("*.py"))
+        self.assertIn(CHANNELS_ROOT / "web.py", channels)
+        self.assertIn("konden.channels.web", _imported_modules(CHANNELS_ROOT.parent / "web.py"))
+        for path in channels:
             modules = _imported_modules(path)
             leaked = sorted(_imports_any(modules, forbidden))
             leaked += sorted(
@@ -213,7 +216,6 @@ class LayerImportBoundaryTest(unittest.TestCase):
             "clarification.py": {"konden.tools.spec"},
             "personal_memory.py": {"konden.tools.spec"},
             "proactive_tools.py": {"konden.tools.spec"},
-            "shared_memory.py": {"konden.tools.spec"},
             "skills.py": {"konden.tools.spec"},
             "tool_results.py": {"konden.tools.control"},
             "work_plan.py": {

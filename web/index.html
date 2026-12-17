@@ -1,40 +1,14 @@
 <!doctype html>
 <html lang="zh-CN">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#ffffff" />
-    <link rel="icon" type="image/svg+xml" href="../assets/brand/konden-mark.svg" />
-    <title>konden</title>
-    <script>
-      try {
-        var stored = window.localStorage.getItem("mantine-color-scheme-value");
-        var scheme =
-          stored === "light" || stored === "dark" || stored === "auto"
-            ? stored
-            : "light";
-        var computed =
-          scheme !== "auto"
-            ? scheme
-            : window.matchMedia("(prefers-color-scheme: dark)").matches
-              ? "dark"
-              : "light";
-        document.documentElement.setAttribute(
-          "data-mantine-color-scheme",
-          computed,
-        );
-        var themeColor = document.querySelector('meta[name="theme-color"]');
-        if (themeColor) {
-          themeColor.setAttribute(
-            "content",
-            computed === "light" ? "#ffffff" : "#000000",
-          );
-        }
-      } catch (e) {}
-    </script>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#faf9f5">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M5 3v26m1-12C19 17 15 5 27 5M7 17c10 0 9 10 20 10' stroke='%2312665a' stroke-width='4' fill='none'/%3E%3C/svg%3E">
+  <title>konden · 主线</title>
+</head>
+<body style="margin:0">
+  <div id="root"></div>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
 </html>

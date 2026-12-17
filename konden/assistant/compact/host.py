@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from inspect import isawaitable
 import json
 
 from konden.assistant.artifacts import FileArtifactGateway
@@ -16,20 +15,8 @@ from konden.assistant.compact.core import (
     window_preamble,
 )
 from konden.assistant.compact.store import CompactStore
-from konden.assistant.host.spawn import terminate_worker
-from konden.assistant.subtasks import project_parent, project_returned
-from konden.assistant.workspaces import bound_directory, bound_workspace_id
-from konden.runtime import SqliteJournal
-
-
-def seed_fact(kind, data, *, continuing):
-    return {
-        "fact_type": kind,
-        "data": data,
-        "source": "compact",
-        "delivery_id": kind,
-        "requests_decision": continuing,
-    }
+from konden.assistant.host.supervisor import WorkerExited
+from konden.assistant.workspaces import bound_directory
 
 
 class CompactHost:
@@ -38,146 +25,73 @@ class CompactHost:
         self.store = CompactStore(host.store.root)
         self.gateway = FileArtifactGateway(host.store.root)
         self.locks = {}
-        self.activating = {}
-
-    def notify_status(self, session):
-        if self.host.conversation_status_sink is None:
-            return
-        emitted = self.host.conversation_status_sink(self.store.status(session))
-        if isawaitable(emitted):
-            self.host._track(session, asyncio.ensure_future(emitted))
+        self.readers = {}
+        self.tasks = asyncio.TaskGroup()
 
     def lock(self, session):
         return self.locks.setdefault(session, asyncio.Lock())
 
-    async def _source_returned(self, source):
-        events = await SqliteJournal(self.host.store.require(source)).snapshot(source)
-        return project_parent(events) is not None and project_returned(events)
+    def cancel_readers(self):
+        for task in self.readers.values():
+            task.cancel()
 
-    def _retire(self, job, *, stop_reader=True):
-        self.store.retire(job["reader"])
-        self.notify_status(job["source"])
-        if stop_reader:
-            worker = self.host.workers.get(job["reader"])
-            if worker is not None and not worker.exited.is_set():
-                self.host.intentionally_stopped.add(job["reader"])
-                worker.intentionally_stopped = True
-                if worker.process.is_alive():
-                    terminate_worker(worker.process)
+    async def route(self, operation, identity, arguments):
+        if operation == "compact_complete":
+            return await self.complete(identity, arguments)
+        if operation != "compact_boundary":
+            raise ValueError(operation)
+        return await self.boundary(identity, arguments["pressure"])
 
-    async def retire(self, source):
+    async def read(self, job):
+        reader, source = job["reader"], job["source"]
+        try:
+            sessions = self.host.store
+            directory = bound_directory(await sessions.journal(source).snapshot(source))
+            data = dict(source=source, upto=job["upto"], window=job["window"], **json.loads(job["bundle"]))
+            if not sessions.path(reader).parent.exists():
+                await sessions.create(reader, directory=directory, initial_fact={
+                    "fact_type": TASK, "data": data, "source": "compact",
+                    "delivery_id": TASK, "requests_decision": True,
+                })
+            journal = sessions.journal(reader)
+            await journal.prepare_recovery(reader)
+            if compact_seed(await journal.snapshot(reader)) != (TASK, data):
+                raise ValueError("invalid handoff reader seed")
+            await self.host.workers.wake(reader)
+            await self.host.workers.wait_idle(reader)
+        except WorkerExited as error:
+            self.store.fail(reader, str(error))
+        finally:
+            self.readers.pop(reader)
+
+    async def boundary(self, source, pressure):
+        if not self.host.ready:
+            return "continue"
         async with self.lock(source):
             job = self.store.job(source)
             if job is None:
-                return
-            self._retire(job, stop_reader=False)
-            activation = self.activating.get(job["reader"])
-            if activation is not None:
-                activation.cancel()
-                try:
-                    await activation
-                except asyncio.CancelledError:
-                    pass
-            # The watcher closes IPC and awaits its Host-side handlers, including
-            # the local model request, before advertising Worker exit. Keep the
-            # retirement boundary held so concurrent callers also wait for this.
-            worker = self.host.workers.get(job["reader"])
-            if worker is not None:
-                worker.intentionally_stopped = True
-                self.host.intentionally_stopped.add(job["reader"])
-                if not worker.exited.is_set() and worker.process.is_alive():
-                    terminate_worker(worker.process)
-                await worker.exited.wait()
-                if worker.failure is not None:
-                    raise worker.failure
-
-    def activate(self, session):
-        if session in self.activating or self.host.closed:
-            return
-        task = asyncio.create_task(self.host.request("resume", session, {}))
-        self.activating[session] = task
-        task.add_done_callback(lambda _done: self.activating.pop(session))
-        self.host._track(session, task)
-
-    async def ensure_reader(self, job):
-        reader = job["reader"]
-        if job["failure"] is not None:
-            return
-        if await self._source_returned(job["source"]):
-            self._retire(job)
-            return
-        material = json.loads(job["bundle"])
-        data = dict(
-            source=job["source"],
-            upto=job["upto"],
-            window=job["window"],
-            **material,
-        )
-        fact = seed_fact(TASK, data, continuing=True)
-        if not self.host.store.path(reader).parent.exists():
-            source_events = await SqliteJournal(self.host.store.require(job["source"])).snapshot(job["source"])
-            await self.host.store.create(
-                reader,
-                workspace_id=bound_workspace_id(source_events), directory=bound_directory(source_events),
-                initial_fact=fact,
-            )
-        else:
-            events = await SqliteJournal(self.host.store.require(reader)).snapshot(
-                reader
-            )
-            seed = compact_seed(events)
-            if seed is None or seed[1] != data:
-                raise ValueError("invalid handoff worker seed")
-        if reader not in self.host.workers:
-            self.activate(reader)
-
-    async def recover_prepared(self, source):
-        job = self.store.job(source)
-        if job is None or job["prepared"] is None or job["failure"] is not None:
-            return False
-        if await self._source_returned(source):
-            self._retire(job)
-            return None
-        published = await self.host.request("compact_publish", source, json.loads(job["prepared"]))
-        if not published:
-            self._retire(job)
-            return None
-        self.store.publish(job["reader"])
-        self.notify_status(source)
-        return True
-
-    async def boundary(self, source, arguments):
-        async with self.lock(source):
-            if await self._source_returned(source):
-                job = self.store.job(source)
-                if job is not None:
-                    self._retire(job)
-                return "wait"
-            recovery = await self.recover_prepared(source)
-            if recovery is True:
-                return "continue"
-            if recovery is None:
-                return "wait"
-            job = self.store.job(source)
-            if job is None:
-                if not arguments["pressure"]:
+                if not pressure:
                     return "continue"
-                snapshot = await self.host.request("compact_snapshot", source, {})
+                snapshot = await self.host.workers.request(source, "compact_snapshot")
                 if not snapshot["safe"]:
                     return "continue"
                 job = self.store.start(source, snapshot)
-                self.notify_status(source)
             if job["failure"] is not None:
                 return "continue"
             if job["summary"] is None:
-                await self.ensure_reader(job)
+                reader = job["reader"]
+                if reader not in self.readers:
+                    self.readers[reader] = self.tasks.create_task(self.read(job))
                 return "continue"
-            snapshot = await self.host.request("compact_snapshot", source, {})
-            if not snapshot["safe"]:
-                return "continue"
-            self.prepare_window(job, snapshot)
-            recovery = await self.recover_prepared(source)
-            return "wait" if recovery is None else "continue"
+            if job["prepared"] is None:
+                snapshot = await self.host.workers.request(source, "compact_snapshot")
+                if not snapshot["safe"]:
+                    return "continue"
+                self.prepare_window(job, snapshot)
+                job = self.store.reader_job(job["reader"])
+            await self.host.workers.request(source, "compact_publish", **json.loads(job["prepared"]))
+            self.store.publish(job["reader"])
+            return "continue"
 
     def prepare_window(self, job, snapshot):
         if snapshot["window"] != job["window"]:
@@ -195,8 +109,8 @@ class CompactHost:
             "request": material["inherited"],
         }
         before = window_preamble(
-            job["summary"], p, snapshot["catalog"], snapshot["identity"], frozen["memories"], frozen["controls"],
-            frozen.get("proactive"),
+            job["summary"], p, snapshot["catalog"], snapshot["assignment"], frozen["memories"],
+            frozen["controls"], frozen.get("proactive"),
         )
         after = projected_tail(bundle["records"], p, q)
         messages = [*before, *after]
@@ -227,32 +141,5 @@ class CompactHost:
             job = self.store.reader_job(reader)
             if job["published"] == 2:
                 return
-            if await self._source_returned(job["source"]):
-                self._retire(job, stop_reader=False)
-                return
             self.store.finish(reader, arguments["handoff"])
-            self.notify_status(job["source"])
-
-        async def ready():
-            await self.host.request("compact_ready", job["source"], {})
-
-        self.host._track(job["source"], asyncio.create_task(ready()))
-
-    async def application(self, operation, session, arguments):
-        async with self.lock(session):
-            self.host.store.require(session)
-            job = self.store.job(session)
-            if job is not None and await self._source_returned(session):
-                self._retire(job)
-            else:
-                await self.recover_prepared(session)
-            result = await self.host.request(operation, session, arguments)
-            if operation in {"resume", "view"}:
-                job = self.store.job(session)
-                if (
-                    job is not None
-                    and job["summary"] is None
-                    and job["failure"] is None
-                ):
-                    await self.ensure_reader(job)
-            return result
+        await self.host.wake(job["source"])

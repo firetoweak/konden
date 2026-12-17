@@ -19,11 +19,11 @@ from konden.assistant.control import (
 )
 from konden.assistant.inputs import InputConflict
 from konden.assistant.management import ManagementSurface
+from konden.assistant.rest import stopped_commands
 from konden.assistant.runner import (
     SessionScheduler,
     resume_session,
 )
-from konden.assistant.subtasks import SubtaskTools, project_pending
 from konden.assistant.toolsets import ToolSurface
 from konden.runtime import AgentRuntime, DeliveryConflictError, RuntimeStatus
 from konden.runtime.model import CanonicalState, CommandPhase
@@ -34,7 +34,6 @@ class SessionView:
     status: str
     waiting_for: tuple[str, ...]
     should_wake: bool
-    has_open_subtasks: bool = False
     control_approvals: tuple[ControlApprovalView, ...] = ()
     control_message: str | None = None
     last_error: str | None = None
@@ -45,7 +44,6 @@ def session_view(
     *,
     control_approvals: tuple[ControlApprovalView, ...] = (),
     control_message: str | None = None,
-    has_open_subtasks: bool = False,
     last_error: str | None = None,
 ) -> SessionView:
     return SessionView(
@@ -54,10 +52,11 @@ def session_view(
         should_wake=(
             state.status is RuntimeStatus.RUNNABLE
             or any(
-                command.phase is CommandPhase.PENDING for command in state.commands
+                command.phase is CommandPhase.PENDING
+                and command.command.command_id in state.waiting_command_ids
+                for command in state.commands
             )
         ),
-        has_open_subtasks=has_open_subtasks,
         control_approvals=control_approvals,
         control_message=control_message,
         last_error=last_error,
@@ -75,8 +74,7 @@ class AssistantSessions:
         *,
         control: AssistantControlPlane,
         management: ManagementSurface,
-        catalog: CapabilityCatalog,
-        subtasks: SubtaskTools | None = None,
+        catalog: CapabilityCatalog | None,
     ) -> None:
         self._runtime = runtime
         self._surface = surface
@@ -84,24 +82,27 @@ class AssistantSessions:
         self._control = control
         self._management = management
         self._catalog = catalog
-        self._subtasks = subtasks
         self._control_locks: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
 
     def _view(
         self,
         state: CanonicalState,
         events,
-        *,
-        has_open_subtasks: bool = False,
     ) -> SessionView:
         return session_view(
             state,
             control_approvals=pending_approval_views(events),
             control_message=project_control_message(events),
-            has_open_subtasks=has_open_subtasks,
         )
 
     async def resume(self, session_id: str) -> SessionView:
+        view = await self.restore(session_id)
+        if view.should_wake:
+            await self._scheduler.wake(session_id)
+        return view
+
+    async def restore(self, session_id: str) -> SessionView:
+        """Rebuild local capabilities without starting another decision."""
         await resume_session(
             self._runtime,
             self._surface,
@@ -110,32 +111,12 @@ class AssistantSessions:
             self._catalog,
         )
         await self.recover_control(session_id)
-        pending_subtasks: tuple[str, ...] = ()
-        if self._subtasks is not None:
-            pending_subtasks = await self._subtasks.rehydrate(session_id)
-        events = await self._runtime.snapshot(session_id)
-        state = await self._runtime.state(session_id)
-        if self._subtasks is not None and self._subtasks.has_returned(session_id):
-            return self._view(state, events)
-        if self._view(state, events).should_wake:
-            await self._scheduler.wake(session_id)
-        return self._view(
-            state,
-            events,
-            has_open_subtasks=bool(pending_subtasks),
-        )
+        return await self.view(session_id)
 
     async def view(self, session_id: str) -> SessionView:
         events = await self._runtime.snapshot(session_id)
         state = await self._runtime.state(session_id)
-        has_open_subtasks = False
-        if self._subtasks is not None:
-            has_open_subtasks = bool(project_pending(events))
-        return self._view(
-            state,
-            events,
-            has_open_subtasks=has_open_subtasks,
-        )
+        return self._view(state, events)
 
     async def resolve_control(
         self,
@@ -150,6 +131,8 @@ class AssistantSessions:
             state = projection.get(request_id)
             if state is None:
                 raise ControlDecisionConflict(f"未知控制请求: {request_id}")
+            if state.phase == "stopped":
+                raise ControlDecisionConflict("原工作已被叫停，这项操作已失效。")
             if state.phase == "rejected":
                 if approved:
                     raise ControlDecisionConflict("控制请求已经被拒绝")
@@ -218,6 +201,8 @@ class AssistantSessions:
         *,
         delivery_id: str,
         source: str = "user",
+        reply_to: str | None = None,
+        new_conversation: bool = False,
         artifact_refs: tuple[str, ...] = (),
     ) -> None:
         try:
@@ -226,6 +211,7 @@ class AssistantSessions:
                 content,
                 delivery_id=delivery_id,
                 source=source,
+                reply_to=reply_to, new_conversation=new_conversation,
                 artifact_refs=tuple(artifact_refs),
             )
         except DeliveryConflictError as error:
@@ -241,10 +227,13 @@ class AssistantSessions:
         *,
         delivery_id: str,
         source: str = "user",
+        reply_to: str | None = None,
+        new_conversation: bool = False,
         artifact_refs: tuple[str, ...] = (),
     ) -> SessionView:
         if source == ANSWER_SOURCE:
-            if delivery_id not in questions_by_id(await self._runtime.snapshot(session_id)):
+            events = await self._runtime.snapshot(session_id)
+            if delivery_id not in questions_by_id(events) or delivery_id in stopped_commands(events):
                 raise InputConflict("当前会话没有这个澄清问题。")
             artifact_refs = ()
         await self.receive_user_message(
@@ -252,6 +241,7 @@ class AssistantSessions:
             content,
             delivery_id=delivery_id,
             source=source,
+            reply_to=reply_to, new_conversation=new_conversation,
             artifact_refs=tuple(artifact_refs),
         )
         return await self.view(session_id)

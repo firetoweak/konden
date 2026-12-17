@@ -1,6 +1,7 @@
 import { Alert, Badge, Button, Group, Select, Skeleton, Stack, Switch, Text } from "@mantine/core";
 import { useEffect, useState } from "react";
-import type { ImageCatalog, ImageConfig } from "../../api/contracts";
+type ImageCatalog = {model:string;name:string}[];
+type ImageConfig = {enabled:boolean;model:string|null};
 
 export type ImageApi = {
   loadSettings(): Promise<ImageConfig>;
@@ -67,18 +68,18 @@ export function ImageSettingsPanel({active, connected, configured, api}: {
       <Stack gap="xl">
         <div><Switch label="启用图片生成" checked={draft.enabled} disabled={disabled}
           onChange={(event) => change({enabled:event.currentTarget.checked})}/>
-          <Text size="xs" c="dimmed" mt="sm">在 Bot 对话中用文字生成图片，独立于聊天模型，按 OpenAI 用量计费。</Text></div>
+          <Text size="xs" c="dimmed" mt="sm">图片模型独立于聊天模型，使用 OpenAI API 按量计费。</Text></div>
         <Group gap="sm"><Text size="sm">OpenAI API</Text>
           <Badge size="xs" variant="light" color={configured ? "teal" : "gray"}>{configured ? "已配置" : "未配置"}</Badge></Group>
         {!configured ? <Text size="sm" c="dimmed">请先在供应商连接文件中配置 OpenAI API 密钥。</Text> : null}
-        <Select label="图片模型" description="目录来自当前 OpenAI 连接；可用权限以实际生成结果为准。"
+        <Select label="图片模型" description="目录来自当前 OpenAI 连接，实际可用性取决于账号权限。"
           placeholder={catalogLoading ? "正在读取图片模型…" : "选择图片模型"} searchable allowDeselect={false}
           value={draft.model} data={choices} disabled={disabled || !draft.enabled || !configured || catalogLoading || catalogError !== null}
           onChange={(value) => change({model:value})}/>
         {catalogError ? <Alert color="red" title="图片模型目录读取失败"><Text size="sm" style={{ whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{catalogError}</Text>
           <Button variant="subtle" size="xs" onClick={() => setCatalogReload((value) => value + 1)}>重新加载图片模型</Button></Alert>
           : configured && !catalogLoading && models.length === 0 ? <Text size="sm" c="dimmed">当前连接没有返回可选择的图片模型。</Text> : null}
-        <Text size="sm" c="dimmed">保存配置不会生成图片。启用后，在 Bot 对话中描述想要的图片；生成后可查看预览并下载原图。第一版支持文字生图。</Text>
+        <Text size="sm" c="dimmed">保存配置不会生成图片。启用后，在对话中描述想要的图片即可。</Text>
       </Stack>
     </div>
     <div className="catalog-footer">

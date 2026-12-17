@@ -226,8 +226,6 @@ def project_toolset_activations(
             raise ValueError("load_toolset outcome code 无效")
         data = value["data"]
         toolset_id = data["toolset_id"]
-        if toolset_id == "a2a:codex":
-            continue
         revision = data["revision"]
         if (
             type(toolset_id) is not str
@@ -256,6 +254,7 @@ class ToolSurface:
         self,
         *,
         providers: Sequence[ToolsetProvider] = (),
+        inherited: tuple[ToolsetActivation, ...] = (),
         base_schemas: Sequence[dict[str, object]] = (),
         bound_toolsets: Sequence[BoundToolset] = (),
         reserved_names: Sequence[str] = (),
@@ -264,6 +263,7 @@ class ToolSurface:
         settings: ModelContextSettings | None = None,
         decorate_bindings: Callable[[dict[str, ToolBinding]], dict[str, ToolBinding]] | None = None,
     ) -> None:
+        self._inherited = inherited
         self._providers = tuple(providers)
         self._base_schemas = list(base_schemas)
         self._reserved = set(reserved_names) | {LOAD_TOOLSET}
@@ -409,11 +409,13 @@ class ToolSurface:
 
         activations = project_toolset_activations(events)
         restored: dict[str, _LoadedSet] = {}
-        for activation in activations:
-            key = activation.toolset_id
+        inherited = {a.toolset_id: a for a in self._inherited}
+        active = {**inherited, **{a.toolset_id: a for a in activations}}
+        for key, activation in active.items():
+            command_id = None if activation is inherited.get(key) else activation.command_id
             if key in self._bound:
                 if not self._bound[key].resident:
-                    restored[key] = _LoadedSet(activation.revision, (), {activation.command_id})
+                    restored[key] = _LoadedSet(activation.revision, (), {command_id})
                 continue
             tools = self._provider_for(activation.toolset_id).restore(
                 activation.toolset_id,
@@ -434,7 +436,7 @@ class ToolSurface:
             restored[activation.toolset_id] = _LoadedSet(
                 activation.revision,
                 tools,
-                {activation.command_id},
+                {command_id},
             )
         if restored:
             self._loaded[session_id] = restored

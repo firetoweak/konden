@@ -8,12 +8,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from konden.assistant.workspaces import delegation_directory
 from konden.external_execution.registry import ExternalAgentRegistry
 from konden.filesystem import FileAccess
-from konden.filesystem.workspace import EnvironmentInputError
 from konden.runtime import DomainFactCommitted, ToolBinding
 from konden.runtime.json_values import thaw_value
-from konden.tools.results import environment_error
 from konden.tools.spec import PydanticParameters
 
 SOURCE = "external.execution"
@@ -30,6 +29,7 @@ class Arguments(BaseModel):
 
 
 class Delegate(Arguments):
+    attachments: list[str] = Field(default_factory=list, description="明确需要交给外部执行器的附件 id。文件副本会保留在启动目录下。")
     brief: str = Field(min_length=1, pattern=r"\S", description="任务目标、必要背景、约束和验收要求；需要独立分支或 worktree 时明确要求或先自行建立。")
     cwd: str | None = Field(default=None, description="已存在的启动目录，绝对路径或相对当前工作目录，须在当前可写范围内；省略时为当前工作目录。")
     agent: str | None = Field(default=None, min_length=1, description="外部 Agent 目录中的 agent 标识；仅启用一个时可省略，多个时须明确选择。")
@@ -62,31 +62,26 @@ def bindings(transport, files: FileAccess) -> dict[str, ToolBinding]:
     def bind(name, model):
         async def handle(context, arguments):
             try:
-                parsed = model.model_validate(dict(arguments))
+                parsed = model.model_validate(thaw_value(arguments))
             except ValidationError as error:
                 return {"ok": False, "code": "INVALID_ARGUMENT", "error": str(error)}
             if isinstance(parsed, Delegate):
-                try:
-                    directory = files.resolver.resolve("." if parsed.cwd is None else parsed.cwd, access="write").native_path
-                except EnvironmentInputError as error:
-                    return environment_error(error)
-                if not directory.exists():
-                    return {"ok": False, "code": "CWD_NOT_FOUND", "error": f"工作目录不存在: {parsed.cwd}"}
-                if not directory.is_dir():
-                    return {"ok": False, "code": "CWD_NOT_A_DIRECTORY", "error": f"工作目录不是目录: {parsed.cwd}"}
+                directory = delegation_directory(files, "." if parsed.cwd is None else parsed.cwd)
+                if isinstance(directory, dict):
+                    return directory
                 parsed = parsed.model_copy(update={"cwd": str(directory)})
             return await transport(name, context.session_id, {**parsed.model_dump(), "command_id": context.command_id})
         return ToolBinding(handle)
     return {name: bind(name, contract[0]) for name, contract in _CONTRACTS.items()}
 
 
-def schemas(events, *, child: bool = False) -> list[dict]:
+def schemas(events) -> list[dict]:
     catalog = None
     for event in events:
         if isinstance(event.payload, DomainFactCommitted) and event.payload.fact_type == CATALOG:
             catalog = event.payload.data["agents"]
     names = [DELEGATE] if catalog else []
-    if (child and catalog) or project_tasks(events):
+    if project_tasks(events):
         names.extend((INSTRUCT, STOP, DECIDE))
     return [{"type": "function", "function": {"name": name, "description": _CONTRACTS[name][1],
              "parameters": PydanticParameters(_CONTRACTS[name][0]).schema()}} for name in names]
@@ -97,6 +92,8 @@ async def observe_catalog(runtime, session_id, registry: ExternalAgentRegistry):
     previous = next((event for event in reversed(events)
                      if isinstance(event.payload, DomainFactCommitted) and event.payload.fact_type == CATALOG), None)
     agents = registry.catalog()
+    if previous is None and not agents:
+        return
     if previous is None or thaw_value(previous.payload.data)["agents"] != agents:
         revision = hashlib.sha256(json.dumps(agents, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         await runtime.receive_domain_fact(session_id, CATALOG, {"agents": agents}, source=SOURCE,

@@ -2,7 +2,7 @@
 """Start, inspect and stop one isolated konden Web verification run.
 
 A run owns one data directory, one port and one process. Ready means doctor.py
-exits 0; the uvicorn log line is the same moment, not a substitute.
+exits 0 after matching the page to this run’s main Journal.
 """
 
 from __future__ import annotations
@@ -83,9 +83,14 @@ def seed_workspace(workspace: Path) -> None:
     subprocess.run(["git", "-C", str(workspace), *identity, "commit", "-qm", "init"], check=True)
 
 
-def spawn(python: Path, home: Path, port: int, log: Path, error_log: Path) -> int:
+def spawn(python: Path, home: Path, port: int, log: Path, error_log: Path, record: dict) -> int:
     environment = {**os.environ, "KONDEN_HOME": str(home), "PYTHONUNBUFFERED": "1"}
-    command = [str(python), "web_chat.py", "--host", "127.0.0.1", "--port", str(port)]
+    command = [str(python), "-m", "konden.web", "--home", str(home), "--port", str(port),
+               "--workspace", record["workspace"]]
+    if record["model"]:
+        command += ["--model", record["model"]]
+    if Path(record["connections"]) != Path(record["home"]) / "connections.json":
+        command += ["--connections", record["connections"]]
     options: dict = {"cwd": ROOT, "env": environment, "stdin": subprocess.DEVNULL}
     if os.name == "nt":
         options["creationflags"] = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
@@ -99,7 +104,8 @@ def spawn(python: Path, home: Path, port: int, log: Path, error_log: Path) -> in
 
 def doctor(record: dict, timeout: str = "2", require_model: bool = False) -> tuple[int, dict]:
     command = [
-        sys.executable, str(DOCTOR),
+        str(project_python()), str(DOCTOR),
+        "--model", record["model"], "--connections", record["connections"],
         "--url", record["url"],
         "--home", record["home"],
         "--pid-file", record["pid_file"],
@@ -120,6 +126,16 @@ def stop_process(record: dict) -> int | None:
         pid = int(Path(record["pid_file"]).read_text(encoding="utf-8").strip())
     except (OSError, ValueError):
         return None
+    if not process_alive(pid):
+        return None
+    if os.name == "nt":
+        # The Windows venv launcher may have a second Python process behind it.
+        from doctor import windows_command_line
+        cmd = windows_command_line(pid)
+        if not cmd or "konden.web" not in cmd or record["home"] not in cmd:
+            raise SystemExit("Refusing to stop an unrelated process.")
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], check=True, stdout=subprocess.DEVNULL)
+        return pid
     try:
         os.kill(pid, 15)
     except OSError:
@@ -185,6 +201,8 @@ def start(args) -> int:
     port = free_port()
     record = {
         "run_id": run_id,
+        "model": args.model,
+        "connections": str(args.connections.expanduser().resolve() if args.connections else home / "connections.json"),
         "run_dir": str(run_dir),
         "home": str(home),
         "workspace": str(workspace),
@@ -195,7 +213,7 @@ def start(args) -> int:
         "log": str(run_dir / "web.log"),
         "error_log": str(run_dir / "web.err"),
     }
-    record["pid"] = spawn(python, home, port, run_dir / "web.log", run_dir / "web.err")
+    record["pid"] = spawn(python, home, port, run_dir / "web.log", run_dir / "web.err", record)
     Path(record["pid_file"]).write_text(str(record["pid"]), encoding="utf-8")
     (run_dir / "run.json").write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -250,7 +268,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
 
-    start_parser = commands.add_parser("start", help="create a run, start web_chat.py, wait until Doctor passes")
+    start_parser = commands.add_parser("start", help="create a run, start konden.web, wait until Doctor passes")
+    start_parser.add_argument("--model", default="", help="provider/model")
+    start_parser.add_argument("--connections", type=Path, help="read existing provider settings without copying them")
     start_parser.add_argument("--timeout", type=float, default=60, help="seconds to wait for readiness")
     start_parser.add_argument("--require-model", action="store_true",
                               help="treat a missing default-model provider as a blocker")

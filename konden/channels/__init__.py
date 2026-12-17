@@ -1,1 +1,1 @@
-"""User interaction channels."""
+"""User-facing transports."""

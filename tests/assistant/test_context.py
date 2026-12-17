@@ -8,12 +8,6 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from konden.assistant.agents import (
-    AgentCreated,
-    PrivateMessage,
-    Speaker,
-    fact_arguments,
-)
 from konden.assistant.artifacts import (
     FileArtifactStore,
 )
@@ -80,32 +74,6 @@ def _result(data):
 
 class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
     SESSION = "ctx-session"
-
-    async def test_new_progress_question_keeps_delegated_child_addressable(self):
-        child_id = "ctx-session/sub-task"
-
-        async def start_subtask(_context, _arguments):
-            return {"ok": True, "code": "DELEGATED", "data": {"child_session_id": child_id}}
-
-        runtime = AgentRuntime(
-            MemoryJournal(),
-            ScriptedDecisionMaker((
-                lambda _frame: ModelDecision(command_requests=(InvokeTool("start_subtask"),)),
-                lambda _frame: _reply("已委派"),
-            )),
-            {"start_subtask": ToolBinding(start_subtask), },
-            SequentialIds(),
-        )
-        await runtime.receive_user_message(self.SESSION, "委派任务", delivery_id="task")
-        await settle_session(runtime, self.SESSION)
-        await runtime.receive_user_message(self.SESSION, "做到什么程度了？", delivery_id="progress")
-        events = await runtime.snapshot(self.SESSION)
-        prepared = self._projector().prepare(
-            events, StateProjector().project_visible(self.SESSION, events), self.SESSION, "sys",
-        )
-        result = json.loads(self._tool_messages(prepared.messages)[0]["content"])
-        self.assertEqual(len(prepared.age_dehydrated_command_ids), 1)
-        self.assertEqual(result["data"]["child_session_id"], child_id)
 
     async def test_schedule_trigger_times_reach_the_model_in_local_time(self):
         from konden.automation.once import TIME_REACHED
@@ -480,6 +448,10 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
         for index in (1, 2):
             await runtime.receive_user_message(self.SESSION, f"question {index}", delivery_id=f"q{index}")
             await runtime.advance(self.SESSION)
+        before = await runtime.snapshot(self.SESSION)
+        earlier = self._projector().prepare(
+            before, StateProjector().project_visible(self.SESSION, before), self.SESSION, "sys",
+        )
         release.set()
         while runtime.dispatcher.active_count:
             await asyncio.sleep(0)
@@ -488,7 +460,14 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
             events, StateProjector().project_visible(self.SESSION, events), self.SESSION, "sys",
         )
         self.assertEqual(prepared.age_dehydrated_command_ids, ())
-        self.assertEqual(json.loads(self._tool_messages(prepared.messages)[0]["content"]), _result("LATE_RESULT"))
+        self.assertEqual(prepared.messages[:len(earlier.messages)], earlier.messages)
+        stamp, notice, result = prepared.messages[len(earlier.messages):]
+        received = events[-1].occurred_at.astimezone().isoformat(timespec="seconds")
+        self.assertIn(received, stamp["content"])
+        tool, = self._tool_messages(prepared.messages)
+        self.assertEqual(json.loads(tool["content"])["code"], "NO_RESULT_YET")
+        self.assertIn(tool["tool_call_id"], notice["content"])
+        self.assertEqual(json.loads(result["content"]), _result("LATE_RESULT"))
 
     async def test_latest_user_turn_is_not_age_dehydrated(self):
         async def ping(_context, _arguments):
@@ -514,38 +493,6 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
         tool = self._tool_messages(prepared.messages)[0]
         self.assertIn("fresh-result", tool["content"])
         self.assertEqual(prepared.age_dehydrated_command_ids, ())
-
-    async def test_a_colleague_message_opens_a_new_protection_window(self):
-        async def ping(_context, _arguments):
-            return _result("old-result")
-
-        runtime = AgentRuntime(
-            MemoryJournal(),
-            ScriptedDecisionMaker((
-                lambda _frame: ModelDecision(content="checking", command_requests=(InvokeTool("ping"),)),
-                lambda _frame: _reply("done"),
-                lambda _frame: _reply("seen"),
-            )),
-            {"ping": ToolBinding(ping), },
-            SequentialIds(),
-        )
-        await runtime.receive_user_message(self.SESSION, "go", delivery_id="ask-1")
-        await settle_session(runtime, self.SESSION)
-        message = PrivateMessage(
-            message_id="private-1", sender=Speaker(kind="agent", name="Ada"), recipient="Lin",
-            thread_id="thread-1", hop=0, reply_to=None, text="看一下", origin="origin-1",
-        )
-        await runtime.receive_domain_fact(self.SESSION, **fact_arguments(message, delivery_id="private-1"))
-        await settle_session(runtime, self.SESSION)
-        events = await runtime._journal.snapshot(self.SESSION)
-        prepared = self._projector().prepare(
-            events,
-            StateProjector().project_visible(self.SESSION, events),
-            self.SESSION,
-            "sys",
-        )
-        self.assertNotIn("old-result", self._tool_messages(prepared.messages)[0]["content"])
-        self.assertEqual(len(prepared.age_dehydrated_command_ids), 1)
 
     async def test_failed_result_before_latest_user_stays(self):
         async def boom(_context, _arguments):
@@ -579,10 +526,9 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("failed-on-purpose", tool["content"])
         self.assertEqual(prepared.age_dehydrated_command_ids, ())
 
-    async def test_external_facts_and_agent_creation_open_new_protection_windows(self):
+    async def test_external_facts_open_new_protection_windows(self):
         facts = [{"fact_type": "test.result", "data": {"message": "done"},
                   "source": "test", "delivery_id": "result", "requests_decision": True}]
-        facts.append(fact_arguments(AgentCreated(name="Ada", directory=str(Path.cwd())), delivery_id="created"))
         for fact in facts:
             with self.subTest(fact=fact["fact_type"]):
                 async def ping(_context, _arguments):

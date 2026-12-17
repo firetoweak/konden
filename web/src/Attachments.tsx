@@ -1,0 +1,65 @@
+import { useEffect, useState } from "react";
+import { IconDownload, IconFile, IconX } from "@tabler/icons-react";
+
+export type Attachment = {id: string; name: string; image: boolean; mime?: string | null; size?: number};
+
+export function restoreFiles(draft: string): Attachment[] {
+  return JSON.parse(localStorage.getItem(draft + ".files") ?? "[]");
+}
+
+export function saveFiles(draft: string, files: Attachment[]) {
+  if (files.length) localStorage.setItem(draft + ".files", JSON.stringify(files));
+  else localStorage.removeItem(draft + ".files");
+}
+
+export async function upload(file: File): Promise<Attachment> {
+  const body = new FormData();
+  body.append("file", file);
+  const response = await fetch("/api/attachments", {method: "POST", headers: {"X-Konden": "1"}, body});
+  if (!response.ok) throw new Error(response.status === 422 ? (await response.json()).detail : "上传失败，请重试。");
+  return response.json();
+}
+
+async function load(id: string, mime?: string | null) {
+  const response = await fetch("/api/attachments/" + encodeURIComponent(id), {headers: {"X-Konden": "1"}});
+  if (!response.ok) throw new Error("附件读取失败");
+  const blob = await response.blob();
+  return URL.createObjectURL(mime ? blob.slice(0, blob.size, mime) : blob);
+}
+
+export function Material({file, remove}: {file: Attachment; remove?: () => void}) {
+  const [url, setUrl] = useState("");
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!file.image) return;
+    let closed = false;
+    let objectURL = "";
+    load(file.id, file.mime).then(value => {
+      if (closed) URL.revokeObjectURL(value);
+      else { objectURL = value; setUrl(value); }
+    }).catch(() => setFailed(true));
+    return () => { closed = true; if (objectURL) URL.revokeObjectURL(objectURL); };
+  }, [file.id, file.image, file.mime]);
+
+  async function download() {
+    try {
+      const link = document.createElement("a");
+      link.href = await load(file.id);
+      link.download = file.name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      setFailed(false);
+    } catch { setFailed(true); }
+  }
+
+  return <span className="material">
+    {file.image ? <a href={url || undefined} target="_blank" rel="noreferrer">
+      {url ? <img src={url} alt={file.name}/> : file.name}</a>
+      : <button type="button" onClick={download}><IconFile/><span>{file.name}</span>
+        {file.size !== undefined && <small>{file.size < 1024 ? file.size + " B" : Math.ceil(file.size / 1024) + " KB"}</small>}</button>}
+    {file.image && url && !remove && <a className="download" href={url} download={file.name}
+      aria-label={"下载 " + file.name}><IconDownload size={18}/></a>}
+    {failed && <span role="alert">无法读取</span>}
+    {remove && <button type="button" aria-label={"移除 " + file.name} onClick={remove}><IconX/></button>}
+  </span>;
+}

@@ -126,9 +126,17 @@ class ModelSettings:
         else:
             initial = self.config().default if profile is None else ModelConfig.from_dict(profile)
             choice = self._choice(initial)
+        self._store_choice(session_id, choice)
+
+    def _store_choice(self, session_id: str, choice: dict):
         selected = {**self._selected, session_id: choice}
         write_json(self._selection_path, selected)
         self._selected = selected
+
+    def select_first_default(self, session_id: str):
+        # First setup binds an unconfigured main. Removing a known model never substitutes another.
+        if self.selected(session_id) is None and (default := self.config().default):
+            self._store_choice(session_id, self._choice(default))
 
     def selected(self, session_id: str) -> str | None:
         return self._selected[session_id]["model"]
@@ -196,9 +204,7 @@ class ModelSettings:
         status = next(item for item in self.provider_states() if item["provider"] == provider)
         if not status["configured"]:
             raise ModelConfigurationError(f"{provider} 尚未配置 {status['missing']}")
-        selected = {**self._selected, session_id: {"model": model, "reasoning_effort": reasoning_effort}}
-        write_json(self._selection_path, selected)
-        self._selected = selected
+        self._store_choice(session_id, {"model": model, "reasoning_effort": reasoning_effort})
         return self.selection(session_id)
 
     def release_worker(self, session_id: str):

@@ -4,10 +4,9 @@ from urllib.parse import parse_qs, urlsplit
 from fastapi.testclient import TestClient
 import pytest
 
-from konden.channels.web import chatgpt_authorization as web_authorization
-from konden.channels.web import create_web_app
-from konden.channels.web.channel import WebChannel
-from konden.config import INITIAL_CONFIG, write_json
+from konden.channels import chatgpt_authorization as web_authorization
+from konden.channels.web import create_app
+from konden.config import INITIAL_CONFIG, AssistantConfig, write_json
 from konden.llm.config import initial_connections
 from konden.model_settings import ModelSettings
 from konden.paths import KondenHome
@@ -26,18 +25,19 @@ def browser(tmp_path):
     write_json(home.connections_path, connections)
     write_json(home.config_path, INITIAL_CONFIG)
     models = ModelSettings(home, home.sessions_root, path=home.config_path)
-    channel = WebChannel(SimpleNamespace(note_web_connected=lambda: None), None)
-    body = {"connection_id": channel.connect().connection_id}
-    with TestClient(create_web_app(channel=channel, models=models), client=("127.0.0.1", 50000),
-                    base_url=_ORIGIN) as client:
-        yield client, body, auth_path
+    models.initialize_session("main")
+    app = create_app(home, AssistantConfig("", 50000, None, use_model_settings=True), tmp_path)
+    app.state.main = SimpleNamespace(models=models)
+    client = TestClient(app, client=("127.0.0.1", 50000), base_url=_ORIGIN, headers={"X-Konden": "1"})
+    yield client, {}, auth_path
+    client.close()
 
 
 def _begin(client, body):
     response = client.post(_ENDPOINT, json=body, headers={"Origin": _ORIGIN})
     assert response.status_code == 201
     path = _ENDPOINT + "/" + response.json()["authorization_id"]
-    opened = client.get(path + "/open", follow_redirects=False)
+    opened = client.get("/auth/open/" + response.json()["authorization_id"], follow_redirects=False)
     assert opened.status_code == 303
     redirect = urlsplit(opened.headers["location"])
     assert (redirect.netloc, redirect.path) == ("auth.openai.com", "/api/accounts/authorize")

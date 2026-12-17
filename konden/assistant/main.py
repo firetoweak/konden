@@ -1,0 +1,144 @@
+"""One durable foreground Session per data root, independent of conversation views."""
+
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack, aclosing, asynccontextmanager
+from pathlib import Path
+
+from konden.assistant.attachments import is_valid_attachment_id
+from konden.assistant.attention import BOOKMARK, ConversationProjection
+from konden.assistant.bookmark_titles import generate_titles
+from konden.assistant.control import (
+    pending_approval_views,
+    project_control_message,
+)
+from konden.assistant.delivery import DeliverySink
+from konden.assistant.file_attachments import is_file_attachment_id
+from konden.assistant.host.data_root import hold_data_root
+from konden.assistant.host.dreams import DreamSettings
+from konden.assistant.host.session_host import SessionHost
+from konden.assistant.host.settings import SessionSettings
+from konden.assistant.inputs import InputConflict
+from konden.assistant.session_tools import MAIN_SESSION_ID
+from konden.assistant.sessions import SessionView, session_view
+from konden.config import AssistantConfig
+from konden.paths import KondenHome
+from konden.runtime import DeliveryConflictError, UserMessageReceived
+
+
+class MainSession:
+    """One foreground address. Polling its history never creates an execution process."""
+
+    def __init__(self, host: SessionHost):
+        self._host = host
+        self.models = host.models
+        self.dreams = DreamSettings(host)
+        self.settings = SessionSettings(host)
+        self.interactions = host.interactions
+        self.attachments = host.attachments.for_session(MAIN_SESSION_ID)
+        self._file_names = {}
+        self._conversation = ConversationProjection()
+        self._external = host.external
+
+    async def conversation(self, *, space: str | None = None, after: int | None = None):
+        host = self._host
+        host.workers.require_open(MAIN_SESSION_ID)
+        events = await host.store.journal(MAIN_SESSION_ID).snapshot(MAIN_SESSION_ID)
+        worker = host.workers.live.get(MAIN_SESSION_ID)
+        failure = host.failures.get(MAIN_SESSION_ID)
+        interactions = await self.interactions.view(events)
+        # Child answers change a forwarded card without appending another main input.
+        answers = self.interactions.child_answers
+        status = {
+            "space": events[0].event_id, "revision": len(events) + len(answers),
+            "busy": worker is not None and worker.busy, "failure": failure,
+            "approvals": await self._external.approvals(),
+            **interactions,
+        }
+        if space == status["space"] and after == status["revision"]:
+            return status
+        view = self._conversation.read(events, answers)
+        for event in events:
+            if isinstance(event.payload, UserMessageReceived) and event.artifact_refs:
+                items = []
+                for ref in event.artifact_refs:
+                    image = not is_file_attachment_id(ref)
+                    if not image and ref not in self._file_names:
+                        file = await asyncio.to_thread(self.attachments.files.describe, ref)
+                        self._file_names[ref] = file.name
+                    items.append({"id": ref, "name": "图片" if image else self._file_names[ref], "image": image})
+                view["messages"][event.event_id]["attachments"] = items
+        return {**view, **status}
+
+    def bookmark_titles(self, changed, notify):
+        return generate_titles(self._host, self._conversation, changed, notify)
+
+    async def decide_external(self, owner: str, request: str, option: str):
+        if (owner, request) not in {(a["owner"], a["request"]) for a in await self._external.approvals()}:
+            raise InputConflict("操作请求已处理或失效。")
+        result = await self._external.decide(owner, {
+            "request": request, "decision": option, "reason": "用户在操作卡片上选择。",
+        }, actor="user")
+        if not result["ok"]:
+            raise InputConflict(result["error"])
+
+    async def _require_message(self, key: str):
+        if key not in (await self.conversation())["messages"]:
+            raise InputConflict("找不到这个对话位置，请刷新后重试。")
+
+    async def bookmark(self, key: str, saved: bool, *, delivery_id: str):
+        self._host.workers.require_open(MAIN_SESSION_ID)
+        await self._require_message(key)
+        try:
+            await self._host.fact(
+                MAIN_SESSION_ID, BOOKMARK, {"message": key, "saved": saved},
+                source=BOOKMARK, delivery_id=delivery_id,
+            )
+        except DeliveryConflictError as error:
+            raise InputConflict("书签位置或请求已改变，请刷新。") from error
+
+    async def send(self, text: str, *, delivery_id: str, reply_to: str | None = None,
+                   new_conversation: bool = False, artifact_refs: tuple[str, ...] = ()) -> SessionView:
+        """Commit input and wake the main session without waiting for a reply."""
+        self._host.workers.require_open(MAIN_SESSION_ID)
+        if not all(is_valid_attachment_id(ref) and self.attachments.owns(ref) for ref in artifact_refs):
+            raise InputConflict("附件不属于当前主线，请重新添加。")
+        if reply_to is not None:
+            if new_conversation:
+                raise InputConflict("新对话不能同时接续指定消息。")
+            await self._require_message(reply_to)
+        self._host.failures.pop(MAIN_SESSION_ID, None)
+        return await self._host.workers.request(
+            MAIN_SESSION_ID, "accept_input", content=text, delivery_id=delivery_id,
+            reply_to=reply_to, new_conversation=new_conversation, artifact_refs=artifact_refs,
+        )
+
+    async def retry(self):
+        if self._host.failures.pop(MAIN_SESSION_ID, None) is not None:
+            await self._host.wake(MAIN_SESSION_ID)
+
+    async def wait_idle(self) -> SessionView:
+        """Wait for local activity to settle. Outstanding questions may still exist."""
+        await self._host.workers.wait_idle(MAIN_SESSION_ID)
+        events, state = await self._host.store.projected(MAIN_SESSION_ID)
+        return session_view(
+            state, control_approvals=pending_approval_views(events),
+            control_message=project_control_message(events),
+            last_error=self._host.failures.get(MAIN_SESSION_ID),
+        )
+
+
+@asynccontextmanager
+async def open_main_session(
+    home: KondenHome, config: AssistantConfig, sink: DeliverySink, *, workspace: Path | None = None,
+) -> AsyncIterator[MainSession]:
+    """Open the sole user-facing session and resume its durable descendants."""
+    with hold_data_root(home):
+        # The compact task group owns its readers, not the caller's context body.
+        async with aclosing(AsyncExitStack()) as resources:
+            host = SessionHost(home, config, sink, resources)
+            try:
+                await host.start(workspace)
+                yield MainSession(host)
+            finally:
+                host.ready = False

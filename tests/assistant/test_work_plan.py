@@ -9,8 +9,6 @@ import pytest
 
 from konden.assistant.compact.core import MODEL_USAGE
 from konden.assistant.context.projection import ModelContextProjector
-from konden.assistant.conversations import project_conversation
-from konden.assistant.sessions import SessionView
 from konden.assistant.work_plan import (
     UPDATE_PLAN,
     WORK_PLAN_CONTEXT,
@@ -136,12 +134,6 @@ def test_request_prefix_and_historical_plan_text_survive_replace_and_clear():
     assert third.messages[:len(second.messages)] == second.messages
     assert any(m["content"] == first.work_plan_context for m in third.messages)
     assert len(third.messages) == len(third.source_sequences)
-    view = project_conversation(
-        "s", events, StateProjector().project_visible("s", events).steps,
-        session=SessionView("waiting", ("external_fact",), False),
-    )
-    assert view.work_plan is None
-    assert len([tool for item in view.items if item.kind == "step" for tool in item.tools]) == 3
 
 
 def test_unchanged_plan_is_not_appended_again():
@@ -163,11 +155,6 @@ def test_compact_reading_window_keeps_plan_from_full_journal_not_summary():
     )
     assert len(prepared.messages) == 3
     assert "修复附件上传" in prepared.messages[-1]["content"]
-    view = project_conversation(
-        "s", events, StateProjector().project_visible("s", events).steps,
-        session=SessionView("waiting", ("external_fact",), False),
-    )
-    assert view.work_plan == PLAN
 
 
 def test_cleared_plan_overrides_old_plan_in_compact_handoff():

@@ -7,4 +7,4 @@ if [ ! -x "$python" ]; then
   exit 1
 fi
 cd "$project_root"
-exec "$python" -m scripts.launch "$@"
+exec "$python" -m konden.web "$@"

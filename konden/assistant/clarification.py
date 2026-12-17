@@ -105,7 +105,7 @@ async def _complete_delivery(event: Event, transport, sink):
             "schedule_id": SCHEDULE_PREFIX + question_id, "delay_seconds": deadline["after_seconds"],
             "started_at": event.occurred_at.isoformat(), "purpose": deadline["plan"],
         })
-        result.update(wait_until=registered["due_at"], plan=deadline["plan"])
+        result.update(wait_until=registered["planned_at"], plan=deadline["plan"])
     return {"ok": True, "code": "QUESTION_SENT", "data": result}
 
 

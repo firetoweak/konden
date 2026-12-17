@@ -1,23 +1,19 @@
 from __future__ import annotations
 
-import asyncio
 from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from konden.assistant.host.supervisor import HostSupervisor
 from konden.automation.routines import (
     ACTIVE,
     PAUSED,
     PAUSED_BY_USER,
     RoutineStore,
 )
-from konden.runtime import AgentRuntime, SqliteJournal
 
 
 class RoutineStoreTest(unittest.TestCase):
@@ -44,6 +40,7 @@ class RoutineStoreTest(unittest.TestCase):
 
     def test_schedules_run_at_most_every_five_minutes(self):
         for schedule, code in (("@every 4m", "SCHEDULE_TOO_FREQUENT"), ("* * * * *", "SCHEDULE_TOO_FREQUENT"),
+                               ("0 0 31 2 *", "INVALID_SCHEDULE"), ("@every 99999999d", "INVALID_SCHEDULE"),
                                ("every day", "INVALID_SCHEDULE"), ("@every 5m", "ROUTINE_SAVED"),
                                ("0 9 * * 1-5", "ROUTINE_SAVED")):
             with self.subTest(schedule=schedule):
@@ -78,33 +75,6 @@ class RoutineStoreTest(unittest.TestCase):
         self.assertIsNotNone(resumed.next_due)
         self.assertEqual(self.store.set_state("cmd-4", "agent", routine_id, "deleted")["code"], "ROUTINE_DELETED")
         self.assertEqual(self.store.list("agent"), ())
-
-    def test_a_fired_fact_keeps_its_content_after_edit_and_restart(self):
-        routine_id = self.save()["data"]["routine_id"]
-        original = self.store.fire(self.store.list("agent")[0])
-        runtime = AgentRuntime(SqliteJournal(self.path.parent / "journal.sqlite"), None, {})
-
-        async def receive(operation, session_id, arguments):
-            self.assertEqual(operation, "fact")
-            await runtime.receive_domain_fact(session_id, **arguments)
-
-        async def redeliver():
-            host = SimpleNamespace(request=receive)
-            await HostSupervisor._deliver_routine(host, original)
-            # The fact arrived, but the clock lost its acknowledgement before the edit.
-            self.save("edit", routine_id=routine_id, name="新的名字", intent="新的意图。")
-            restored = RoutineStore(self.path)
-            recovered = restored.undelivered()
-            self.assertEqual(recovered, original)
-            await HostSupervisor._deliver_routine(host, recovered)
-            self.assertEqual(len(await runtime.snapshot("agent")), 1)
-            restored.delivered(original.fire_id)
-            history = restored.fires("agent", routine_id)[0]
-            self.assertEqual((history.name, history.intent), (original.name, original.intent))
-            following = restored.fire(restored.list("agent")[0])
-            self.assertEqual((following.name, following.intent), ("新的名字", "新的意图。"))
-
-        asyncio.run(redeliver())
 
     def test_schema_without_frozen_fire_content_is_rejected(self):
         with closing(sqlite3.connect(self.path)) as connection:

@@ -3,19 +3,13 @@ import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
 
-from konden.assistant.agent_git import identity as git_identity
 from konden.assistant.commands import (
-    COMMAND_FINISHED,
-    SOURCE,
     background_commands,
     completed_commands,
 )
-from konden.assistant.host.agent_roster import AgentDeletedError
-from konden.assistant.host.ipc import WorkerFailed
-from konden.assistant.subtasks import project_returned
 from konden.execution.command import CommandStartError, ShellNotFoundError
 from konden.execution.processes import CommandManager
-from konden.runtime import CommandOutcomeReceived, SqliteJournal
+from konden.runtime import CommandOutcomeReceived
 
 
 class CommandHost:
@@ -29,7 +23,16 @@ class CommandHost:
         if identity not in self.deliveries:
             task = asyncio.create_task(self._deliver(session_id, initiating_id, identity))
             self.deliveries[identity] = task
-            self.host._track(session_id, task)
+            task.add_done_callback(lambda done: self._retire(identity, done))
+
+    def _retire(self, identity, task):
+        if not task.cancelled() and task.exception() is None:
+            self.deliveries.pop(identity)
+
+    async def stop(self, session_id):
+        for entry in await self.manager.list(session_id):
+            if entry["state"] == "running":
+                await self.manager.stop(session_id, entry["command_id"])
 
     async def restore(self, session_id, events):
         delivered = completed_commands(events)
@@ -39,7 +42,6 @@ class CommandHost:
                 self.watch(session_id, initiating_id, reference["command_id"])
 
     async def route(self, operation, session_id, arguments):
-        self.host.store.require(session_id)
         identity = arguments.get("command_id")
         if operation == "command_pause":
             await self.manager.pause_launches(session_id)
@@ -48,11 +50,9 @@ class CommandHost:
             await self.manager.resume_launches(session_id, arguments["command_ids"])
             return None
         if operation == "command_execute":
-            workspace = await self.host._git_workspace(session_id)
             try:
                 result = await self.manager.execute(
                     session_id, identity, arguments["command"], Path(arguments["cwd"]), arguments["wait_seconds"],
-                    environment_overlay=None if workspace is None else git_identity(workspace.author),
                 )
             except ShellNotFoundError as exc:
                 return {"ok": False, "code": "SHELL_NOT_FOUND", "shell": exc.shell_name,
@@ -87,8 +87,8 @@ class CommandHost:
         raise ValueError(operation)
 
     async def _deliver(self, session_id, initiating_id, identity):
-        journal = SqliteJournal(self.host.store.require(session_id))
-        # The process may finish before the Worker commits the handoff Outcome.
+        journal = self.host.store.journal(session_id)
+        # The process may finish before the session commits the handoff Outcome.
         while True:
             events = await journal.snapshot(session_id)
             if identity in completed_commands(events):
@@ -103,24 +103,13 @@ class CommandHost:
         data = {key: value for key, value in result.items() if key != "backgrounded"}
         if result["state"] == "unknown":
             data["notice"] = "应用已重新启动，命令不再运行且不会重启；没有退出记录，可能已部分执行，请先核对现场。"
-        while True:
-            if session_id in self.host.intentionally_stopped or project_returned(await journal.snapshot(session_id)):
-                return
-            try:
-                await self.host.request("fact", session_id, {
-                    "source": SOURCE, "fact_type": COMMAND_FINISHED, "delivery_id": identity,
-                    "requests_decision": True, "causation_id": initiating_id, "data": data,
-                })
-            except AgentDeletedError:
-                return
-            except WorkerFailed:
-                # Journal acceptance is idempotent; retry delivery, never execution.
-                await asyncio.sleep(30)
-            else:
-                return
+        await self.host.command_finished(session_id, initiating_id, identity, data)
 
     async def close(self):
         for task in self.deliveries.values():
             task.cancel()
-        await asyncio.gather(*self.deliveries.values(), return_exceptions=True)
+        results = await asyncio.gather(*self.deliveries.values(), return_exceptions=True)
         await self.manager.close()
+        for result in results:
+            if isinstance(result, Exception):
+                raise result

@@ -26,8 +26,8 @@ from konden.runtime import (
 from konden.runtime.codec import EVENT_SCHEMA_VERSION
 from konden.runtime.json_values import thaw_value
 from konden.runtime.model import Command, Step
-from tests.fixtures.bots import bot_journal
 from tests.fixtures.projection import project_chat_messages
+from tests.fixtures.sessions import session_journal
 from tests.fixtures.workspaces import workspace_record
 from tests.session_scheduler import settle_session
 
@@ -101,14 +101,13 @@ class LoopGuardTest(unittest.TestCase):
         self.assertEqual(len({a["command_id"] for a in notice["evidence"][0]["references"]}), 3)
         self.assertIsNone(LoopGuard().inspect((event(2, ("a", "b", "a", "b", "a", "b")),), 2))
 
-    def test_control_results_and_agent_creation_restart_continuous_action_count(self):
-        from konden.assistant.agents import AGENT_CREATED
+    def test_control_results_restart_continuous_action_count(self):
         from konden.assistant.control import (
             CONTROL_FAILED,
             CONTROL_REJECTED,
             CONTROL_SUCCEEDED,
         )
-        for kind in (CONTROL_FAILED, CONTROL_REJECTED, CONTROL_SUCCEEDED, AGENT_CREATED):
+        for kind in (CONTROL_FAILED, CONTROL_REJECTED, CONTROL_SUCCEEDED):
             with self.subTest(fact=kind):
                 trigger = replace(event(4), payload=DomainFactCommitted(kind, {}, requests_decision=True))
                 before = (event(1), event(2))
@@ -156,8 +155,8 @@ class LoopGuardIntegrationTest(unittest.IsolatedAsyncioTestCase):
             journal = SqliteJournal(root / "journal.sqlite")
             assembly = await build_assistant_assembly(
                 AssistantConfig("test", 200000, llm),
-                lambda *args: None, await bot_journal(journal, "s", root), session_id="s",
-                workspace=workspace_record(root),
+                lambda *args: None, await session_journal(journal, "s", root), session_id="s",
+                personal_directory=root, workspace=workspace_record(root),
                 home=KondenHome(root / "home"),
             )
             try:

@@ -1,7 +1,14 @@
 .trace-workspace {
-  --trace-muted: var(--mantine-color-dimmed);
-  --trace-accent: light-dark(#a7441a, #ffa17a);
-  --trace-selected: light-dark(#f8e8df, #2e211b);
+  --konden-canvas: var(--paper);
+  --konden-surface: var(--surface);
+  --konden-bubble: var(--pale);
+  --konden-hover: var(--pale);
+  --konden-border: var(--line);
+  --mantine-color-text: var(--ink);
+  --trace-muted: var(--muted);
+  color-scheme: light;
+  --trace-accent: var(--green);
+  --trace-selected: var(--pale);
   --trace-line: var(--konden-border);
   --trace-input: light-dark(#587a9b, #94aec8);
   --trace-user: light-dark(#1466ab, #72bbff);
@@ -13,16 +20,18 @@
   --trace-miss: light-dark(#c36c19, #ffb56d);
   --trace-cache-unreported: light-dark(#82858c, #81838b);
   display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; min-height: 0;
-  padding: 8px 20px 12px; gap: 10px; color: var(--mantine-color-text); font-size: 13px;
+  padding: 0; gap: 10px; color: var(--mantine-color-text); font-size: 13px;
   background: var(--konden-canvas); font-variant-numeric: tabular-nums;
 }
 .trace-workspace button, .trace-workspace select, .trace-workspace input { font: inherit; }
-.trace-workspace button { color: inherit; cursor: pointer; }
+.trace-workspace button { color: inherit; cursor: pointer; padding:0; border-radius:0; }
 .trace-workspace :is(button, input, select, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--trace-accent); outline-offset: -1px;
 }
 .trace-state p, .trace-empty { color: var(--trace-muted); margin: 18px 0; }
 .trace-top { min-width: 0; }
+.trace-workspace .trace-date-filter { display:block; border:0; padding:0; background:none; box-shadow:none; }
+.trace-workspace .trace-plot button:not(:disabled):hover { background-color:transparent; }
 .trace-summary-bar, .trace-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
 .trace-summary { min-width: 0; flex: 1 1 auto; color: var(--trace-muted); font-size: 12px; }
 .trace-summary > span { white-space: nowrap; }
@@ -64,7 +73,7 @@
   --mark-color: var(--trace-input); --mark-min: 4px;
   position: absolute; top: calc(var(--trace-lane) * var(--lane)); height: var(--trace-lane);
   left: clamp(0px, calc(var(--mark-x) - max(0px, var(--mark-min) - var(--mark-width)) / 2), calc(100% - var(--mark-min)));
-  width: max(var(--mark-min), var(--mark-width)); display: grid; align-items: center;
+  width: max(var(--mark-min), var(--mark-width)); display: grid; grid-template-columns: 1fr; align-items:center;
   border: 0; border-radius: 0; padding: 0; background: transparent; color: var(--mark-color);
 }
 .trace-mark:is(.tool, .catalog) {
@@ -125,7 +134,7 @@
 .trace-divider::before { content: ""; position: absolute; inset: 0 calc(50% - .5px); background: var(--trace-line); }
 .trace-divider::after { content: ""; position: absolute; width: 3px; height: 22px; left: calc(50% - 1.5px); top: calc(50% - 11px); border-radius: 2px; background: var(--trace-muted); }
 .trace-divider:is(:hover, :focus-visible)::before { background: var(--trace-accent); }
-.trace-pane-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-height: 37px; padding-bottom: 4px; border-bottom: 1px solid var(--trace-line); }
+.trace-pane-heading { padding:0; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-height: 37px; padding-bottom: 4px; border-bottom: 1px solid var(--trace-line); }
 .trace-pane-heading strong { font-weight: 650; white-space: nowrap; }
 .trace-record-count { color: var(--trace-muted); font-size: 12px; }
 .trace-records-heading select { width: min(36%, 290px); margin-left: auto; font-size: 12px; text-overflow: ellipsis; }
@@ -151,7 +160,7 @@
 .trace-record.tool .trace-record-preview > span, .trace-record-result { color: var(--trace-muted); font-size: 12px; }
 .trace-record-meta { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--trace-muted); white-space: nowrap; }
 .trace-record-duration { min-width: 41px; text-align: right; }
-.trace-record-meta time { min-width: 87px; text-align: right; }
+.trace-record-meta time { opacity:1; min-width: 87px; text-align: right; }
 .trace-status-chip {
   --status-color: var(--trace-tool); padding: 0 4px; border-radius: 3px; color: var(--status-color);
   background: color-mix(in srgb, var(--status-color) 16%, transparent); font-size: 11px; white-space: nowrap;
@@ -198,4 +207,31 @@
   .trace-chart { --trace-lane: 16px; grid-template-columns: 53px minmax(0, 1fr); }
   .trace-overview { padding-inline: 7px; }
   .trace-record-meta time { min-width: 78px; }
+}
+
+:root[data-mantine-color-scheme=dark] .trace-workspace { color-scheme: dark; }
+.settings-grid:has(.trace-workspace) { width: min(1600px,98%); gap: 2%; }
+.trace-navigation { display:flex; align-items:center; flex-wrap:wrap; gap:4px 14px; color:var(--muted); font-size:12px; }
+.trace-navigation span:first-of-type { margin-right:auto; }
+.trace-image img { max-width:100%; max-height:360px; object-fit:contain; }
+.trace-workspace .trace-mark svg { width:12px; height:12px; }
+.trace-workspace .trace-detail-content p { font-size:12px; }
+.trace-workspace .trace-detail-content h3 { margin-block:4px; }
+.trace-workspace .trace-detail-content h4 { margin-block:10px 4px; }
+.trace-workspace .trace-mark.fact { --mark-color:var(--trace-muted); }
+.trace-workspace .trace-record[aria-pressed=true] { box-shadow:inset 3px 0 var(--green); }
+@media(max-width: 768px){
+  .settings-grid:has(.trace-workspace) { width:100%; gap:8px; }
+  .trace-workspace { padding:0;gap:5px; }
+  .trace-workspace .trace-panes.has-detail { grid-template-rows:minmax(0,1fr); }
+  .trace-panes.has-detail .trace-records-pane { display:none; }
+  .trace-workspace .trace-record { grid-template-columns:36px minmax(0,1fr) auto; gap:4px; padding-inline:3px; }
+  .trace-workspace .trace-record-content.call:has(.trace-record-result) { grid-template-columns:minmax(0,1fr); }
+  .trace-workspace :is(.trace-record-result,.trace-record-step,.trace-record-meta time) { display:none; }
+  .trace-workspace .trace-record-count { font-size:11px; }
+  .trace-workspace .trace-date-filter input { width:105px; padding-inline:2px; }
+  .trace-workspace .trace-summary-bar { gap:4px; }
+  .trace-workspace .trace-summary { font-size:11px; }
+  .trace-workspace .trace-lanes { font-size:10px; }
+  .trace-workspace .trace-chart { grid-template-columns:46px minmax(0,1fr); }
 }

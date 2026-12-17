@@ -7,7 +7,6 @@ from inspect import isawaitable
 from konden.llm.api import (
     decode_llm_error,
     decode_llm_result,
-    encode_images,
     encode_llm_error,
     encode_llm_result,
 )
@@ -17,16 +16,6 @@ class WorkerLlmPort:
     def __init__(self, peer, session_id: str) -> None:
         self._peer = peer
         self._session_id = session_id
-        self._read_attachment = None
-
-    def bind_attachment_reader(self, read) -> None:
-        self._read_attachment = read
-
-    async def __aenter__(self) -> WorkerLlmPort:
-        return self
-
-    async def __aexit__(self, exc_type, exc, traceback) -> None:
-        return None
 
     async def chat(
         self,
@@ -38,9 +27,8 @@ class WorkerLlmPort:
         on_reasoning_delta=None,
         reasoning_effort=None,
         tool_choice="auto",
+        session_id=None,
     ):
-        request_messages = encode_images(messages, self._read_attachment)
-
         async def on_delta(text: str) -> None:
             if on_content_delta is None:
                 return
@@ -59,7 +47,8 @@ class WorkerLlmPort:
             "llm_chat",
             self._session_id,
             {
-                "messages": request_messages,
+                "messages": messages,
+                "cache_id": session_id,
                 "model": model,
                 "tools": tools,
                 "stream": on_content_delta is not None,
@@ -90,7 +79,7 @@ async def complete_llm_chat(llm, arguments, on_delta, on_reasoning_delta=None, *
             on_reasoning_delta=(
                 on_reasoning_delta if arguments.get("stream_reasoning") else None
             ),
-            session_id=session_id,
+            session_id=arguments["cache_id"] if arguments["cache_id"] is not None else session_id,
             **options,
         )
     except Exception as error:

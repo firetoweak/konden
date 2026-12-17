@@ -1,13 +1,12 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { IconX } from "@tabler/icons-react";
-import { useGetExecutionTraceDetailQuery } from "../../api/kondenApi";
-import { traceParams, type TraceDetail as Detail, type TraceEntry, type TraceMessage, type TraceScope } from "../../api/traceContracts";
-import { AttachmentTile, attachmentUrl } from "../conversation/AttachmentTile";
+import { request } from "../../request";
+import { useDetail, type TraceDetail as Detail, type TraceEntry, type TraceMessage, type TraceScope } from "./data";
 import { statusLabel } from "./TraceChart";
 import { cacheLabel, dated, elapsed, interval } from "./traceAxis";
 
 const headings: Record<TraceEntry["kind"], string> = {
-  input: "输入详情", model: "模型详情", tool: "调用详情", user: "用户消息", catalog: "工具目录详情", compact: "Compact 详情", subtask: "子任务",
+  fact: "事件详情", input: "输入详情", model: "模型详情", tool: "调用详情", user: "用户消息", catalog: "工具目录详情", compact: "Compact 详情", subtask: "子任务",
 };
 
 function Code({ value }: { value: unknown }) {
@@ -24,10 +23,20 @@ function Disclosure({ title, count, initiallyOpen = false, children }: {
   </details>;
 }
 
-function PromptImage({ id, name, sessionId, branch }: TraceScope & { id: string; name: string }) {
-  const params = traceParams(branch);
-  const url = attachmentUrl(sessionId, id) + (params.size ? `?${params}` : "");
-  return <figure className="trace-image"><AttachmentTile src={url} name={name} downloadHref={url} large /><figcaption>{name}</figcaption></figure>;
+function PromptImage({ id, name, trail }: TraceScope & {id:string;name:string}) {
+  const [src,set]=useState<string>();
+  const [failed,fail]=useState(false);
+  useEffect(()=>{
+    const controller=new AbortController();
+    let url:string|undefined;
+    request("trace/image?"+new URLSearchParams({trail,ref:id}),undefined,controller.signal)
+      .then(response=>response.blob()).then(blob=>{
+        if(!controller.signal.aborted){url=URL.createObjectURL(blob);set(url)}
+      },()=>{if(!controller.signal.aborted)fail(true)});
+    return ()=>{controller.abort();if(url)URL.revokeObjectURL(url)};
+  },[trail,id]);
+  return <figure className="trace-image">{src?<a href={src} target="_blank" rel="noreferrer"><img src={src} alt={name}/></a>
+    :failed?"无法读取图片":"读取中…"}<figcaption>{name}</figcaption></figure>;
 }
 
 function PromptBlock({ value, scope }: { value: unknown; scope: TraceScope }) {
@@ -110,14 +119,12 @@ function ToolDetail({ detail, entry }: { detail: Extract<Detail, { kind: "tool" 
   </>;
 }
 
-function toolName(tool: unknown) {
-  if (typeof tool !== "object" || tool === null || !("function" in tool)) return null;
-  const fn = tool.function;
-  return typeof fn === "object" && fn !== null && "name" in fn && typeof fn.name === "string" ? fn.name : null;
-}
-
-function DetailContent({ detail, entry, scope }: { detail: Detail; entry: TraceEntry; scope: TraceScope }) {
+function DetailContent({ detail, entry, scope, jump }: { jump:(id:string)=>void; detail: Detail; entry: TraceEntry; scope: TraceScope }) {
   switch (detail.kind) {
+    case "fact": return <>
+      {detail.model && <button className="trace-link" onClick={()=>jump("model:"+detail.model)}>查看模型决策 →</button>}
+      <Code value={detail.data}/>
+    </>;
     case "input": return <ModelInput detail={detail} scope={scope} />;
     case "tool": return <ToolDetail detail={detail} entry={entry} />;
     case "user": return <><Code value={detail.text} />{detail.images.map((id) => <PromptImage key={id} {...scope} id={id} name="用户附件" />)}</>;
@@ -132,21 +139,13 @@ function DetailContent({ detail, entry, scope }: { detail: Detail; entry: TraceE
       <Code value={detail.output} />
     </>;
     case "catalog": return <>
-      <h4>登记的工具集 · {detail.toolsets.length} 个</h4><Code value={detail.toolsets.map((item) => item.id).join("\n")} />
-      {detail.tools.length > 0 && <><h4>首轮模型收到的工具 · {detail.tools.length} 个</h4>
-        <Code value={detail.tools.map(toolName).filter(Boolean).join("\n")} />
-        <Disclosure title="工具定义"><Code value={detail.tools} /></Disclosure>
-      </>}
+      <h4>登记的工具集 · {detail.catalog.toolsets.length} 个</h4>
+      <Code value={detail.catalog.toolsets.map(item=>item.id).join("\n")}/>
+      <Disclosure title="完整目录"><Code value={detail.catalog}/></Disclosure>
     </>;
     case "compact": return <>
-      <p className="trace-detail-meta">{detail.published ? "已切换窗口" : "摘要已归档"}
-        {detail.started_at !== null && ` · ${elapsed([detail.started_at, detail.at])}`}</p>
-      <dl className="trace-detail-times">
-        {detail.started_at !== null && <div><dt>任务登记</dt><dd>{dated(detail.started_at, false, true)}</dd></div>}
-        <div><dt>{detail.published ? "窗口切换" : "摘要归档"}</dt><dd>{dated(detail.at, false, true)}</dd></div>
-        <div><dt>整理至</dt><dd>Journal #{detail.upto}</dd></div>
-      </dl>
-      {detail.summary === null ? <p>无摘要存档</p> : <><h4>Compact 摘要</h4><Code value={detail.summary} /></>}
+      <p className="trace-detail-meta">{detail.published?"已切换窗口":"摘要已归档"} · 整理至 Journal #{detail.upto}</p>
+      {detail.summary && <><h4>Compact 摘要</h4><Code value={detail.summary}/></>}
     </>;
   }
 }
@@ -157,10 +156,10 @@ export function CallStatus({ entry }: { entry: TraceEntry }) {
   return <span className={`trace-status-chip ${entry.status}`}>{symbol} {statusLabel[entry.status]}</span>;
 }
 
-export function TraceDetail({ entry, scope, observedSession, close }: {
-  entry: TraceEntry; scope: TraceScope; observedSession: string; close: () => void;
+export function TraceDetail({ entry, scope, jump, close }: {
+  entry: TraceEntry; scope: TraceScope; jump:(id:string)=>void; close: () => void;
 }) {
-  const { currentData, error, refetch } = useGetExecutionTraceDetailQuery({ ...scope, observedSession, entry: entry.id });
+  const { currentData, error, refetch } = useDetail(scope, entry);
   return <section className="trace-detail-pane" aria-label={headings[entry.kind]}>
     <header className="trace-pane-heading"><strong>{headings[entry.kind]}</strong>
       <button type="button" className="trace-close" aria-label="关闭详情" onClick={close}><IconX size={15} /></button></header>
@@ -169,7 +168,7 @@ export function TraceDetail({ entry, scope, observedSession, close }: {
       <p className="trace-detail-meta">{entry.kind === "tool" && `第 ${entry.step} 步 · `}
         {dated(entry.start, false, true)} · Journal #{entry.sequence}</p>
       {currentData === undefined ? error ? <p role="alert">读取轨迹详情失败 <button type="button" className="trace-link" onClick={refetch}>重试</button></p>
-        : <p role="status">读取轨迹详情…</p> : <DetailContent detail={currentData} entry={entry} scope={scope} />}
+        : <p role="status">读取轨迹详情…</p> : <DetailContent jump={jump} detail={currentData} entry={entry} scope={scope} />}
     </div>
   </section>;
 }

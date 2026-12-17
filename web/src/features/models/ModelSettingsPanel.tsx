@@ -1,6 +1,6 @@
 import {
   ActionIcon, Alert, Badge, Button, Checkbox, Group,
-  Skeleton, Stack, Tabs, Text, TextInput, Tooltip,
+  NumberInput, Skeleton, Stack, Tabs, Text, TextInput, Tooltip,
 } from "@mantine/core";
 import { IconCheck, IconRefresh, IconSearch, IconX } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
@@ -12,7 +12,10 @@ import { ImageSettingsPanel, type ImageApi } from "./ImageSettingsPanel";
 import { ProviderPicker } from "./ProviderPicker";
 import type { ChatGPTAuthorization } from "./useChatGPTAuthorization";
 
-export function ModelSettingsPanel({ active, connected, preferences, allModels, onSaved, saveLabel = "保存配置", api, searchApi, imageApi, connections, chatGPT }: {
+export function ModelSettingsPanel({ context, connectionsPath, refreshConnections, active, connected, preferences, allModels, onSaved, saveLabel = "保存配置", api, searchApi, imageApi, connections, chatGPT }: {
+  context: boolean;
+  connectionsPath: string;
+  refreshConnections():void;
   active: boolean;
   connected: boolean;
   searchApi: SearchApi;
@@ -26,9 +29,9 @@ export function ModelSettingsPanel({ active, connected, preferences, allModels, 
   api: ModelSettingsApi;
 }) {
   const [draft, setDraft] = useState(() => structuredClone(preferences));
-  const [page, setPage] = useState<string | null>("providers");
+  const [page, setPage] = useState<string | null>(preferences.defaultModel ? "selected" : "providers");
   const [provider, setProvider] = useState(() => preferences.defaultModel?.split("/")[0]
-    ?? connections.find((item) => item.configured)?.provider ?? "openai");
+    ?? "openai");
   const [known, setKnown] = useState<CatalogModel[]>([]);
   const [selectedError, setSelectedError] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<CatalogModel[]>([]);
@@ -44,7 +47,8 @@ export function ModelSettingsPanel({ active, connected, preferences, allModels, 
   const authorization = chatGPT.completed ?? "";
   const chatGPTConnected = connections.some((item) => item.provider === CHATGPT_PROVIDER && item.configured)
     && rejectedAuthorization !== authorization;
-  const catalogBlocked = provider === CHATGPT_PROVIDER && !chatGPTConnected;
+  const selectedProvider = connections.find(item => item.provider === provider);
+  const catalogBlocked = provider === CHATGPT_PROVIDER ? !chatGPTConnected : !selectedProvider?.configured;
   const catalogAuthorization = provider === CHATGPT_PROVIDER ? authorization : null;
   useEffect(() => {
     const previous = baseline.current;
@@ -52,7 +56,7 @@ export function ModelSettingsPanel({ active, connected, preferences, allModels, 
     baseline.current = preferences;
   }, [preferences]);
   useEffect(() => {
-    if (!active) return;
+    if (!active || context || page !== "providers") return;
     setError(null);
     setCatalog([]);
     if (catalogBlocked) {
@@ -70,7 +74,7 @@ export function ModelSettingsPanel({ active, connected, preferences, allModels, 
       setError(failure.detail);
     }).finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [active, provider, refresh, api, catalogBlocked, catalogAuthorization]);
+  }, [active, context, page, provider, refresh, api, catalogBlocked, catalogAuthorization]);
 
   const changed = JSON.stringify(draft) !== JSON.stringify(preferences);
   const hasInvalidThreshold = Object.values(draft.favorites).some((favorite) =>
@@ -83,7 +87,7 @@ export function ModelSettingsPanel({ active, connected, preferences, allModels, 
   const selectedProviders = [...new Set(selectedModels.map((item) => item.provider))]
     .filter((item) => item !== CHATGPT_PROVIDER || chatGPTConnected).sort().join(",");
   useEffect(() => {
-    if (!active || page !== "selected") return;
+    if (!active || (!context && page !== "selected")) return;
     let current = true; setSelectedError(null);
     const requests = selectedProviders.split(",").filter(Boolean).map(async (name) => {
       const loaded = await api.loadModels(name);
@@ -95,11 +99,11 @@ export function ModelSettingsPanel({ active, connected, preferences, allModels, 
       if (failures.length) {
         const reasons = failures.map((item) => catalogFailure(item.reason));
         if (reasons.some((item) => item.code)) setRejectedAuthorization(authorization);
-        setSelectedError(reasons.map((item) => item.detail).join("；"));
+        setSelectedError(reasons.map((item) => item.detail).join("。"));
       }
     });
     return () => { current = false; };
-  }, [active, page, selectedProviders, api, authorization]);
+  }, [active, context, page, selectedProviders, api, authorization]);
 
   function toggle(item: CatalogModel, checked: boolean) {
     setSavedNotice(false);
@@ -124,7 +128,18 @@ export function ModelSettingsPanel({ active, connected, preferences, allModels, 
   }
 
   return <div className="model-settings-content">
-    <Tabs value={page} onChange={setPage} className="model-settings-pages">
+    {context && <div className="context-models">
+      {selectedError && <Alert color="red">{selectedError}</Alert>}
+      {!selectedModels.length && <p>请先在模型配置中选择对话模型。</p>}
+      {selectedModels.map(model => <div className="setting-row" key={model.id}>
+        <div><b>{model.name}</b><small>{providerName(model.provider)} · {model.contextTokens == null ?
+          "上下文容量未知" : "容量 " + model.contextTokens.toLocaleString() + " tokens"}</small></div>
+        <NumberInput label="整理阈值（tokens）" aria-label={model.name+" 上下文整理阈值"}
+          value={draft.favorites[model.id].compactTokens} min={1} allowNegative={false} allowDecimal={false}
+          disabled={disabled} onChange={v => updateFavorite(model.id, {compactTokens:typeof v==="number"?v:0})}/>
+      </div>)}
+    </div>}
+    <Tabs style={context ? {display:"none"} : undefined} value={page} onChange={setPage} className="model-settings-pages">
       <Tabs.List aria-label="模型配置分页" className="model-settings-nav">
         <Tabs.Tab value="providers">供应商与模型</Tabs.Tab>
         <Tabs.Tab value="selected" rightSection={<Badge size="sm" variant="light" color="gray">{selectedCount}</Badge>}>已选模型</Tabs.Tab>
@@ -145,7 +160,13 @@ export function ModelSettingsPanel({ active, connected, preferences, allModels, 
         </div>
         <div className="catalog-scroll" aria-label="供应商模型目录" aria-busy={loading}>
           <div className="catalog-column-head" aria-hidden="true"><span>使用</span><span>模型</span></div>
-          {catalogBlocked ? <div className="catalog-empty">
+          {catalogBlocked && provider !== CHATGPT_PROVIDER ? <div className="catalog-empty">
+            <Text fw={600}>连接 {providerName(provider)}</Text>
+            <Text size="sm">在本机编辑以下文件，填写 {provider} 的连接信息后重新读取。</Text>
+            <code>{connectionsPath}</code>
+            <Text size="xs">密钥只在本机填写。也可以在供应商列表中连接 ChatGPT。</Text>
+            <Button variant="light" onClick={refreshConnections}>重新读取连接</Button>
+          </div> : catalogBlocked ? <div className="catalog-empty">
             <Text size="sm" c="dimmed">{rejectedAuthorization === authorization
               ? "ChatGPT 授权已失效，请在供应商下拉列表重新授权。"
               : "在供应商下拉列表连接 ChatGPT 后，即可查看模型。"}</Text>
@@ -184,10 +205,10 @@ export function ModelSettingsPanel({ active, connected, preferences, allModels, 
           testModel={api.testModel} />
       </Tabs.Panel>
       <Tabs.Panel value="search" className="model-settings-page"><SearchSettingsPanel api={searchApi} connections={connections} connected={connected} loadModels={api.loadModels} /></Tabs.Panel>
-      <Tabs.Panel value="images" className="model-settings-page"><ImageSettingsPanel active={active && page === "images"}
+      <Tabs.Panel value="images" className="model-settings-page"><ImageSettingsPanel active={active && !context && page === "images"}
         api={imageApi} connected={connected} configured={connections.some((item) => item.provider === "openai" && item.configured)}/></Tabs.Panel>
     </Tabs>
-    {page !== "search" && page !== "images" ? <div className="catalog-footer">
+    {context || (page !== "search" && page !== "images") ? <div className="catalog-footer">
       {hasInvalidThreshold ? <Text c="red" size="xs" role="alert">上下文整理阈值需要是正整数。</Text> : null}
       {saveError ? <Text c="red" size="xs" role="alert">{saveError}</Text> : null}
       <div className="catalog-actions">
