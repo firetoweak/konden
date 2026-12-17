@@ -60,6 +60,7 @@ def test_fresh_dreams_trace_sources_and_resume_from_last_completed_review(tmp_pa
                         break
                     await asyncio.sleep(.05)
         assert len(dreams) == 4
+        assert all("<capability_catalog>" not in str(messages) for messages in dreams)
         assert store.origin("M1.1")[0] in ids
         assert "EXPERIENCE" in str(main_calls[4])
         assert reviews[1]["sessions"][0]["start"] == reviews[0]["sessions"][0]["end"] + 1
