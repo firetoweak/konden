@@ -127,14 +127,30 @@ class SessionHost:
 
         self.workers = SessionWorkers(self)
         self.resources.push_async_callback(self.workers.close)
-        # Reconcile every existing Journal before deciding which Sessions need a process.
-        owners = [i for i in sorted(await self.store.identities())
-                  if i == MAIN_SESSION_ID or i.startswith(MAIN_SESSION_ID + "/") or is_dream(i)]
-        interrupted = [identity for identity in owners if await self.recover(identity, restart=True)]
+
+        def owned(identity):
+            return identity == MAIN_SESSION_ID or identity.startswith(MAIN_SESSION_ID + "/") or is_dream(identity)
+
+        async def inspect_sessions(*, takeover):
+            return {sid: (events, self.store.project(sid, events))
+                    async for sid, events in self.store.scan(owned, takeover=takeover)}
+
+        snapshots = await inspect_sessions(takeover=True)
+        interrupted = []
+        changed = False
+        for identity, (events, state) in sorted(snapshots.items()):
+            if await self.external.restore(identity, events):
+                changed = True
+            if await self._recover_unknown(identity, state):
+                interrupted.append(identity)
         # A partially completed subtree stop needs every descendant reconciled first.
         for identity in interrupted:
             await self.recover_deliveries(identity)
-        main_events = await self.store.journal(MAIN_SESSION_ID).snapshot(MAIN_SESSION_ID)
+        # A receipt may append to another session or create a new one. In that
+        # case re-read after reconciliation, before deciding what needs a worker.
+        if changed or interrupted:
+            snapshots = await inspect_sessions(takeover=False)
+        main_events, _ = snapshots[MAIN_SESSION_ID]
         directory = bound_directory(main_events)
         if directory is None:
             raise UnboundSessionError(MAIN_SESSION_ID)
@@ -143,11 +159,7 @@ class SessionHost:
         await self.workers.request(MAIN_SESSION_ID, "open")
         pending = []
         restored = []
-        # Recovery may itself have completed an unacknowledged fork.
-        for identity in sorted(await self.store.identities()):
-            if not self.address(identity) and not is_dream(identity):
-                continue
-            events, state = await self.store.projected(identity)
+        for identity, (events, state) in sorted(snapshots.items()):
             if is_dream(identity) and completed(events):
                 continue
             controls = project_control(events).states
@@ -176,15 +188,11 @@ class SessionHost:
     def _fork_directory(self, identity):
         return self.home.state_root / "forks" / self.store.path(identity).parent.name
 
-    async def recover(self, identity, *, restart):
-        journal = self.store.journal(identity)
-        await journal.prepare_recovery(identity)
-        events, state = await self.store.projected(identity)
-        if restart:
-            await self.external.restore(identity, events)
+    async def _recover_unknown(self, identity, state):
         # Only an unknown attempt can need an operation-specific receipt.
         if not any(item.phase is CommandPhase.UNKNOWN for item in state.commands):
             return False
+        journal = self.store.journal(identity)
         await recover_command_attempts(journal, identity, self.commands.route)
         await recover_control_attempts(journal, identity)
         await recover_rest_attempts(journal, identity)
@@ -212,7 +220,8 @@ class SessionHost:
     async def recover_worker(self, identity):
         # The Host still owns live commands, delegated runs and pending permissions.
         await self.commands.manager.resume_launches(identity)
-        if await self.recover(identity, restart=False):
+        events = await self.store.journal(identity).prepare_recovery(identity)
+        if await self._recover_unknown(identity, self.store.project(identity, events)):
             await self.recover_deliveries(identity)
         await self.commands.restore(identity, await self.store.journal(identity).snapshot(identity))
 

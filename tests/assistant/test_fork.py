@@ -249,6 +249,46 @@ def test_child_model_failure_wakes_parent_without_sending_an_error_to_the_user(t
     asyncio.run(asyncio.wait_for(run(), timeout=30))
 
 
+def test_restart_resumes_child_after_tool_result_before_next_decision(tmp_path):
+    async def run():
+        home = KondenHome(tmp_path)
+        llm = AsyncMock()
+        entered = asyncio.Event()
+        delivered = asyncio.Event()
+        child = None
+
+        async def first(messages, model, tools, **kwargs):
+            nonlocal child
+            if not assignment(messages):
+                return result("fork", task="查文件")
+            if child is None:
+                child = assignment(messages)["address"]
+                return LLMCallResult(LLMResponse(calls=(
+                    ToolCall("load", "load_toolset", '{"toolset_id":"builtin:search"}'),
+                )), LLMUsage(input_tokens=100, output_tokens=20))
+            assert "TOOLSET_LOADED" in str(messages)
+            entered.set()
+            return await asyncio.Future()
+
+        llm.chat.side_effect = first
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        async with open_main_session(home, config, None) as main:
+            await main.send("先加载搜索工具", delivery_id="start")
+            await entered.wait()
+
+        # No new input: the committed outcome itself must wake the child.
+        llm.chat.side_effect = [result("send_message", recipient="user", text="已继续")]
+        sink = Mock(side_effect=lambda *_: delivered.set())
+        async with open_main_session(home, config, sink) as main:
+            await delivered.wait()
+            await main._host.workers.wait_idle(child)
+        sink.assert_called_once()
+        assert sink.call_args.args[0] == child
+        assert "TOOLSET_LOADED" in str(llm.chat.await_args.args[0])
+
+    asyncio.run(asyncio.wait_for(run(), 35))
+
+
 def test_fork_inherits_tool_activation_at_decision_and_can_reach_user(tmp_path):
     async def run():
         home = KondenHome(tmp_path)

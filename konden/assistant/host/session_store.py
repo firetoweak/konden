@@ -4,6 +4,7 @@ import asyncio
 from collections import OrderedDict
 from datetime import UTC, datetime
 from hashlib import sha256
+from itertools import batched
 import os
 from pathlib import Path
 from uuid import uuid4
@@ -62,35 +63,69 @@ class SessionStore:
             journal = SqliteJournal(path)
         return _remember(self._readers, path, journal)
 
+    async def _open(self, path):
+        journal = self._readers.get(path)
+        if journal is None:
+            journal = await asyncio.to_thread(SqliteJournal, path)
+            _remember(self._readers, path, journal)
+        identity = await journal.session_identity()
+        if self.path(identity) != path:
+            raise ValueError("Session Journal identity mismatch")
+        self._identities[path] = identity
+        return identity, journal
+
+    async def scan(self, include, *, takeover=False):
+        """Read independent journals in bounded batches, in directory order."""
+        async def read(path):
+            known = self._identities.get(path)
+            if known is not None and not include(known):
+                return None
+            identity, journal = await self._open(path)
+            if known is None and not include(identity):
+                return None
+            events = await (journal.prepare_recovery(identity) if takeover else journal.snapshot(identity))
+            return identity, events
+
+        for batch in batched(self.journals(), 8, strict=False):
+            async with asyncio.TaskGroup() as group:
+                tasks = [group.create_task(read(path)) for path in batch]
+            for task in tasks:
+                if task.result() is not None:
+                    yield task.result()
+
     async def identities(self) -> tuple[str, ...]:
         paths = self.journals()
         for path in paths:
             if path not in self._identities:
-                self._identities[path] = await self._reader(path).session_identity()
+                await self._open(path)
         return tuple(self._identities[path] for path in paths)
 
     async def projected(self, session_id: str) -> tuple[tuple[Event, ...], CanonicalState]:
         events = await self.journal(session_id).snapshot(session_id)
+        return events, self.project(session_id, events)
+
+    def project(self, session_id, events):
         cached = self._projections.get(session_id)
         if cached is not None and cached[0] is events:
             self._projections.move_to_end(session_id)
-            return events, cached[1]
+            return cached[1]
         projector = cached[2] if cached else StateProjector()
         state = projector.project(session_id, events).state
         _remember(self._projections, session_id, (events, state, projector))
-        return events, state
+        return state
 
     def journals(self) -> tuple[Path, ...]:
         paths: list[Path] = []
-        for entry in self.root.iterdir():
-            if not entry.is_dir() or len(entry.name) != 64 or any(
-                char not in "0123456789abcdef" for char in entry.name
-            ):
-                continue
-            journal = entry / "journal.sqlite"
-            if not journal.is_file():
-                raise ValueError(f"Session Journal missing: {journal}")
-            paths.append(journal)
+        with os.scandir(self.root) as entries:
+            for entry in entries:
+                if len(entry.name) != 64 or not entry.is_dir() or any(
+                    char not in "0123456789abcdef" for char in entry.name
+                ):
+                    continue
+                journal = Path(entry.path) / "journal.sqlite"
+                if not journal.is_file():
+                    raise ValueError(f"Session Journal missing: {journal}")
+                paths.append(journal)
         return tuple(sorted(paths))
 
     async def create(
@@ -147,6 +182,7 @@ class SessionStore:
         for attempt in range(10):
             try:
                 staging.rename(path.parent)
+                self._identities[path] = session_id
                 return
             except PermissionError as error:
                 # Windows denies a directory rename while a reader holds a file

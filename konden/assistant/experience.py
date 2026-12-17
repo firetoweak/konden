@@ -114,21 +114,15 @@ def completed(events):
 
 async def directory(sessions: SessionStore):
     starts = {}
-    identities = await sessions.identities()
-    for identity in identities:
-        if is_dream(identity):
-            events = await sessions.journal(identity).snapshot(identity)
-            if completed(events):
-                review = next(e.payload.data for e in events if isinstance(e.payload, DomainFactCommitted)
-                              and e.payload.fact_type == REVIEW)
-                for item in review["sessions"]:
-                    key = item["session"]
-                    starts[key] = max(starts.get(key, 1), item["end"] + 1)
+    async for _, events in sessions.scan(is_dream):
+        if completed(events):
+            review = next(e.payload.data for e in events if isinstance(e.payload, DomainFactCommitted)
+                          and e.payload.fact_type == REVIEW)
+            for item in review["sessions"]:
+                key = item["session"]
+                starts[key] = max(starts.get(key, 1), item["end"] + 1)
     items = []
-    for identity in sorted(identities):
-        if identity != "main" and not identity.startswith("main/"):
-            continue
-        events = await sessions.journal(identity).snapshot(identity)
+    async for identity, events in sessions.scan(lambda sid: sid == "main" or sid.startswith("main/")):
         start = starts.get(identity, 1)
         if start > events[-1].sequence:
             continue
@@ -142,4 +136,4 @@ async def directory(sessions: SessionStore):
                 hints.append(e.payload.data["task"][:120])
         items.append({"session": identity, "start": start, "end": events[-1].sequence,
                       "through": events[-1].occurred_at.isoformat(), "topics": hints})
-    return items
+    return sorted(items, key=lambda item: item["session"])
