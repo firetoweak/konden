@@ -4,6 +4,8 @@ konden 是一个在本机运行、长期陪你工作的个人 Agent。
 
 你可以在同一条对话里随时换话题，也可以从旧书签接着聊。konden 会保留后来发生的更正，能把工作交给分身并行处理，再把结果带回原来的交流。
 
+当前版本在 `main` 上开发。旧版 Bot 的代码和使用说明保留在 [legacy 标签](https://github.com/firetoweak/konden/tree/legacy)。
+
 ## 快速开始
 
 在仓库根目录运行下面的命令。首次使用先运行 `setup`，以后只需运行 `start`。
