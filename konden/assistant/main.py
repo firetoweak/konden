@@ -16,6 +16,7 @@ from konden.assistant.file_attachments import is_file_attachment_id
 from konden.assistant.host.data_root import hold_data_root
 from konden.assistant.host.dreams import DreamSettings
 from konden.assistant.host.session_host import SessionHost
+from konden.assistant.host.settings import SessionSettings
 from konden.assistant.inputs import InputConflict
 from konden.assistant.session_tools import MAIN_SESSION_ID
 from konden.assistant.sessions import SessionView, session_view
@@ -31,6 +32,7 @@ class MainSession:
         self._host = host
         self.models = host.models
         self.dreams = DreamSettings(host)
+        self.settings = SessionSettings(host)
         self.interactions = host.interactions
         self.attachments = host.attachments.for_session(MAIN_SESSION_ID)
         self._file_names = {}

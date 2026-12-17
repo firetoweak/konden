@@ -1,5 +1,6 @@
-export async function request(path: string, body?: object) {
+export async function request(path: string, body?: object, signal?: AbortSignal) {
   const response = await fetch("/api/" + path, {
+    signal,
     method: body ? "POST" : "GET",
     headers: { "X-Konden": "1", "Content-Type": "application/json" },
     body: body && JSON.stringify(body),

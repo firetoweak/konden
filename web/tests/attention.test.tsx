@@ -3,6 +3,11 @@ import { afterEach, expect, test, vi } from "vitest";
 import { VirtuosoMockContext } from "react-virtuoso";
 import { App } from "../src/App";
 
+// jsdom has no media queries. Render with the ordinary desktop input and motion defaults.
+window.matchMedia = media => Object.assign(new EventTarget(), {
+  media, matches:false, onchange:null, addListener() {}, removeListener() {},
+});
+
 afterEach(() => {
   cleanup();
   localStorage.clear();
@@ -231,4 +236,82 @@ test("主线对话没变化时分身审批也能刷新，扩展和外部操作�
     ["/api/external/decision", {owner:"main", request:"same", option:"once"}],
   ]);
   await waitFor(() => expect(screen.getByRole("button", {name:"拒绝"})).toBeEnabled());
+});
+
+test("从书签搜索对应回复，回看旧消息后返回保留当前草稿", async () => {
+  mockViewport();
+  const at = "2026-12-17T08:00:00Z";
+  const question = {id:"a", parent:null, text:"周六去哪", user:true, at, updates:[], branch:false};
+  const reply = {...question, id:"b", parent:"a", user:false, text:"西湖"};
+  const later = {...question, id:"c", parent:"b", text:"改到周日"};
+  const snapshot = {space:"main", revision:3, messages:{a:question,b:reply,c:later}, head:"c", marks:["a"]};
+  const writes:string[]=[];
+  vi.stubGlobal("fetch", async (url:string, init:RequestInit) => {
+    if (init.body) writes.push(url);
+    return Response.json(snapshot);
+  });
+  render(<VirtuosoMockContext.Provider value={{viewportHeight:600,itemHeight:80}}><App/></VirtuosoMockContext.Provider>);
+  const input=await screen.findByLabelText("消息");
+  fireEvent.change(input,{target:{value:"当前草稿"}});
+  fireEvent.click(screen.getByRole("button",{name:"设置"}));
+  fireEvent.click(await screen.findByRole("button",{name:"书签"}));
+  const search=await screen.findByLabelText("搜索书签");
+  fireEvent.change(search,{target:{value:"周日"}});
+  expect(screen.getByText("没有匹配的消息。")).toBeVisible();
+  fireEvent.change(search,{target:{value:"西湖"}});
+  fireEvent.click(await screen.findByRole("button",{name:"从这里接着聊"}));
+  fireEvent.change(screen.getByLabelText("消息"),{target:{value:"旧话题草稿"}});
+  fireEvent.click(screen.getByText("返回原处"));
+  expect(screen.getByLabelText("消息")).toHaveValue("当前草稿");
+  expect(writes).toEqual([]);
+});
+
+test("初见入口只在空主线出现，保护草稿并按可见文案发送一次", async () => {
+  mockViewport();
+  const empty = {space:"welcome", revision:1, head:null, messages:{}, marks:[]};
+  const writes: {text:string; reply_to:string|null}[] = [];
+  vi.stubGlobal("fetch", async (url:string, init:RequestInit) => {
+    if (init.body) {
+      writes.push(JSON.parse(String(init.body)));
+      return new Response(null, {status:204});
+    }
+    if (!writes.length) return Response.json(empty);
+    const first = {id:"a", parent:null, user:true, text:writes[0].text,
+      at:"2026-12-17T08:00:00Z", updates:[], branch:false};
+    return Response.json({...empty, revision:2, head:"a", messages:{a:first}});
+  });
+  render(<App/>);
+  const input = await screen.findByLabelText("消息");
+  const prompt = "你能帮我做些什么？";
+  const start = screen.getByRole("button", {name:prompt});
+  fireEvent.change(input,{target:{value:"我自己写的开场"}});
+  expect(start).toBeDisabled();
+  expect(writes).toHaveLength(0);
+  fireEvent.change(input,{target:{value:""}});
+  fireEvent.click(start);
+  await waitFor(()=>expect(screen.queryByRole("group",{name:"选择一句话开始对话"})).toBeNull());
+  expect(writes).toEqual([{text:prompt, reply_to:null, delivery_id:expect.any(String)}]);
+  fireEvent.click(screen.getByRole("button",{name:"主页"}));
+  expect(screen.queryByText(/你好，我是 Konden/)).toBeNull();
+});
+
+test("设置不预读轨迹，离开时取消尚未返回的查询", async () => {
+  mockViewport();
+  const calls:AbortSignal[]=[];
+  vi.stubGlobal("fetch", async (url:string, init:RequestInit) => {
+    if(url.startsWith("/api/trace")){
+      calls.push(init.signal!);
+      return new Promise<Response>((_,reject)=>init.signal!.addEventListener("abort",()=>reject(init.signal!.reason)));
+    }
+    return Response.json({space:"main",revision:1,messages:{},head:null,marks:[]});
+  });
+  render(<App/>);
+  fireEvent.click(await screen.findByRole("button",{name:"设置"}));
+  const trace=await screen.findByRole("button",{name:"执行轨迹"});
+  expect(calls).toHaveLength(0);
+  fireEvent.click(trace);
+  await waitFor(()=>expect(calls).toHaveLength(1));
+  expect(calls[0].aborted).toBe(false);
+  fireEvent.click(screen.getByRole("button",{name:"书签"}));
+  expect(calls[0].aborted).toBe(true);
 });

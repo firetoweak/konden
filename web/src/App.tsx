@@ -4,12 +4,14 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Nodes } from "mdast";
 import type { ReactNode } from "react";
 import { Material, restoreFiles, saveFiles, upload, type Attachment } from "./Attachments";
-import { IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX } from "@tabler/icons-react";
+import { IconActivity, IconMessageCircle, IconCompass, IconBulb, IconCalendarTime, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX, IconSun, IconMoon, IconAdjustments } from "@tabler/icons-react";
 import { createClientId, formatMessageTime, restoreComposerText, saveComposerText } from "./index";
 import { ConversationRail, excerpt, useUnreadUpdates, type Message } from "./ConversationRail";
 import "./main.css";
-import { ModelSelector } from "./features/models/ModelSelector";
-import { MemoryPanel } from "./MemoryPanel";
+import { useModelSelector } from "./features/models/ModelSelector";
+import { Settings, type Section } from "./Settings";
+import { MessageIndex, QuickLinks } from "./MessageIndex";
+import { MantineProvider } from "@mantine/core";
 
 import { Approvals, QuestionCard, Retry, type Interactions } from "./Interactions";
 import { request } from "./request";
@@ -24,6 +26,13 @@ type Snapshot = Status & {
   note?: {id: string; text: string; at: string} | null;
   marks: string[];
 };
+
+const starters = [
+  [IconMessageCircle, "我们先认识一下，你想问我什么？"],
+  [IconCompass, "你能帮我做些什么？"],
+  [IconBulb, "我有件事想和你一起理一理。"],
+  [IconCalendarTime, "我想让你长期跟进一件事。"],
+] as const;
 
 function Logo() {
   return <svg className="logo" viewBox="0 0 32 32" aria-hidden="true">
@@ -103,7 +112,6 @@ export function App() {
 
 function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
   const {space, head, messages, marks, note} = data;
-  const [switching, setSwitching] = useState(false);
   const [noteOpen, setNoteOpen] = useState(Boolean(note));
   const [seenNote, setSeenNote] = useState(note?.id);
   useEffect(() => {
@@ -123,7 +131,29 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     const saved = localStorage.getItem(locationKey);
     return saved && messages[saved] && saved !== head ? saved : null;
   });
-  const [panel, setPanel] = useState<"marks" | "history" | null>(null);
+  const [traceAnchor, setTraceAnchor] = useState<string>();
+  const [section, setSection] = useState<Section|null>(null);
+  const [history, setHistory] = useState(false);
+  const [sideOpen, setSide] = useState<boolean>();
+  const side = sideOpen ?? (!!head && window.innerWidth > 1100);
+  useEffect(()=>{
+    const screen = window.matchMedia("(max-width:1100px)");
+    const collapse = () => { if (screen.matches) setSide(false); };
+    screen.addEventListener("change", collapse);
+    return () => screen.removeEventListener("change", collapse);
+  },[]);
+  const [dark, setDark] = useState(() => localStorage.getItem("konden.theme") === "dark");
+  const [start, setStart] = useState(false);
+  const configure = useCallback(() => setSection("models"), []);
+  const models = useModelSelector(!!data.modelSettings, configure);
+  useEffect(() => {
+    if (!side) return;
+    const dismiss = (event:KeyboardEvent) => {
+      if (event.key==="Escape" && !history && !section && !noteOpen) setSide(false);
+    };
+    document.addEventListener("keydown", dismiss);
+    return () => document.removeEventListener("keydown", dismiss);
+  },[side, history, section, noteOpen]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const draft = space + "." + (peek ?? "live");
@@ -169,11 +199,16 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     const field = input.current!;
     field.style.height = "auto";
     field.style.height = field.scrollHeight + "px";
-  }, [text]);
-  function navigate(id: string | null) {
+  }, [text, start, head]);
+  function navigate(id: string | null, compose = false) {
     if (sending || uploading) return;
     setNoteOpen(false);
+    setStart(false);
+    setSection(null);
+    if (window.innerWidth <= 1100) setSide(false);
+    if (compose) requestAnimationFrame(()=>input.current?.focus({preventScroll:true}));
     const next = id === head ? null : id;
+    if (id === head) requestAnimationFrame(scrollToBottom);
     if (!peek && next) {
       savedPosition.current = undefined;
       if (!following) list.current?.getState(state => { savedPosition.current = state; });
@@ -185,6 +220,22 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     setFiles(restoreFiles(space + "." + (next ?? "live")));
     popup.current?.close();
     setError("");
+  }
+  function locate(id:string) {
+    const index = path.findIndex(message=>message.id===id);
+    if (index<0) return navigate(id);
+    setSection(null);
+    setStart(false);
+    popup.current?.close();
+    requestAnimationFrame(()=>{
+      const highlight = () => {
+        const row = document.getElementById("msg-"+id);
+        row?.scrollIntoView({block:"center"});
+        row?.animate([{backgroundColor:"var(--pale)"},{backgroundColor:"transparent"}],1500);
+      };
+      if (document.getElementById("msg-"+id)) highlight();
+      else list.current?.scrollIntoView({index,align:"center",done:highlight});
+    });
   }
   function title(id: string) {
     const m = messages[id];
@@ -200,12 +251,24 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
         } catch { setError("未能更新书签，请重试。"); }
       }}>{saved ? <IconBookmarkFilled size={16}/> : <IconBookmark size={16}/>}</button>;
   }
-  async function send() {
-    if ((!text.trim() && !files.length) || switching || sending || uploading) return;
+  async function requestStop() {
+    setSending(true);
+    try {
+      await request("send", {text:"请停止刚才正在进行的工作，不再继续。", reply_to:null, delivery_id:createClientId()});
+      setError("");
+    } catch { setError("未确认停止请求是否送达，请检查对话。"); }
+    finally { setSending(false); }
+  }
+  async function send(message = text) {
+    if ((!message.trim() && !files.length) || models.saving || sending || uploading) return;
     const old = retry.current;
     const refs = files.map(file => file.id);
-    const payload = old?.text === text && old.reply_to === peek && JSON.stringify(old.artifact_refs ?? []) === JSON.stringify(refs) ? old
-      : {text, delivery_id: createClientId(), reply_to: peek, ...(refs.length ? {artifact_refs: refs} : {})};
+    const payload = old?.text === message && old.reply_to === peek && JSON.stringify(old.artifact_refs ?? []) === JSON.stringify(refs) ? old
+      : {text:message, delivery_id: createClientId(), reply_to: peek, ...(refs.length ? {artifact_refs: refs} : {})};
+    if (message !== text) {
+      setText(message);
+      saveComposerText(draft, message);
+    }
     retry.current = payload;
     setSending(true);
     try {
@@ -228,22 +291,39 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
       setError(e instanceof Error ? e.message : "未确认送达，请重试。");
     } finally { setSending(false); }
   }
-  function open(mode: "marks" | "history") {
+  function openHistory(){
     setNoteOpen(false);
-    setPanel(mode);
+    setHistory(true);
     popup.current?.showModal();
   }
-  const entries = useMemo(() => panel === "marks" ? marks : panel ? Object.keys(messages).reverse() : [],
-    [panel, marks, messages]);
+  const links = {messages,marks,navigate,locate,title,unread};
   const restored = peek ? undefined : savedPosition.current;
-  return <div className="shell">
-    <header><div className="brand"><Logo/>konden</div>
-      <MemoryPanel/>
+  const landing = (!head || start) && !peek && !data.busy && !data.failure && !data.approvals?.length && !data.controls?.length;
+  const welcome = landing && !head;
+  return <MantineProvider forceColorScheme={dark?"dark":"light"} theme={{primaryColor:"teal",defaultRadius:"md"}}>
+  <div className={"shell"+(landing?" landing":"")}>
+    <header><button type="button" className="brand" aria-label={start?"返回对话":"主页"} onClick={()=>{
+      if(peek) navigate(null);
+      else if (head) setStart(!start);
+    }}><Logo/>konden</button>
+      <div className="toolbar">
       {note && <button className={"note-tab" + (!noteOpen && seenNote !== note.id ? " has-update" : "")}
         aria-expanded={noteOpen} aria-controls="note" onClick={() => setNoteOpen(!noteOpen)}>便签</button>}
-      <button className={Object.values(messages).some(unread) ? "has-update" : ""} onClick={() => open("history")}><IconHistory/>历史</button>
-      <button className="marks" onClick={() => open("marks")}><IconBookmark/>书签 {marks.length}</button>
+      <button className={Object.values(messages).some(unread) ? "has-update" : ""} title="历史" aria-label="历史" onClick={openHistory}><IconHistory/></button>
+      <button title="书签与轮次" aria-expanded={side} onClick={()=>setSide(!side)}><IconBookmark/><span className="visually-hidden">书签 {marks.length}</span></button>
+      <button aria-label="切换主题" title="切换主题" onClick={()=>{
+        localStorage.setItem("konden.theme", dark?"light":"dark");setDark(!dark);
+      }}>{dark?<IconSun/>:<IconMoon/>}</button>
+      <button disabled={models.saving} aria-label="设置" onClick={()=>{setNoteOpen(false);configure();}}><IconAdjustments/><span>设置</span></button>
+      </div>
     </header>
+    {side && <>
+      <button className="side-shade" aria-label="关闭导航" onClick={()=>setSide(false)}/>
+      <QuickLinks {...links} close={()=>setSide(false)} all={turns=>{
+        if (window.innerWidth<=1100) setSide(false);
+        if(turns) openHistory();else setSection("marks");
+      }}/>
+    </>}
     {note && noteOpen && <section id="note" aria-label="主线便签">
       <div>便签<time dateTime={note.at} title={formatMessageTime(note.at).full}>{formatMessageTime(note.at).short}</time>
         <button onClick={() => setNoteOpen(false)}>收起 ↑</button></div>
@@ -257,11 +337,10 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
       computeItemKey={(_, m) => m.id}
       components={{Footer: ThreadFooter}}
       context={<>
-        {!head && <div className="empty"><Logo/><h1>今天想聊些什么？</h1></div>}
         {peek && <aside><IconBookmark/><div><strong>回到「{title(peek)}」</strong>
           <small>在这里发言后，原来的位置会保存在书签里。</small></div>
           <button onClick={() => navigate(null)}>返回原处</button></aside>}
-        {!peek && data.busy && <div className="thinking" role="status"><Logo/>正在思考…</div>}
+        {!peek && data.busy && <div className="thinking" role="status"><Logo/>正在思考…<button type="button" disabled={sending} title="向主线发送停止当前工作的消息" onClick={requestStop}>请求停止</button></div>}
       </>}
       itemContent={(i, m) => {
         const time = formatMessageTime(m.at);
@@ -287,15 +366,23 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
                 <QuestionCard reply={t} space={space} questions={data.questions}>
                   {t.text && renderText(fromMarkdown(t.text))}
                 </QuestionCard></div>)}
-              <div className="meta">{bookmark(m.id)}<time title={time.full}>{time.short}</time></div>
+              <div className="meta"><time title={time.full}>{time.short}</time>{bookmark(m.id)}
+                {!m.user && <button className="pin" aria-label="查看执行轨迹" title="查看执行轨迹"
+                  onClick={()=>{setTraceAnchor(m.id);setSection("trace")}}><IconActivity/></button>}
+                <button className="pin" aria-label="从这里接着聊" title="从这里接着聊" onClick={()=>navigate(m.id,true)}><IconArrowBackUp/></button></div>
             </div>
           </article>
         </div>;
       }}/>
     <ConversationRail key={"rail:" + draft} path={path} marks={marks} viewport={viewport} list={list}
       unread={unread} navigate={navigate}/>
-    <footer>
-      {!following && <button className="bottom" onClick={scrollToBottom}><IconArrowDown/>回到底部</button>}
+    <footer className={welcome ? "welcome" : undefined}>
+      {welcome && <div className="greeting">
+        <h1>你好，我是 Konden<span>。</span></h1>
+        <p>我会在聊天中慢慢了解你，记住重要的事，也能帮你持续跟进。<br/>我们从哪儿开始？</p>
+      </div>}
+      {start && landing && <button className="resume" onClick={()=>setStart(false)}>返回最近对话</button>}
+      {!landing && !following && <button className="bottom" onClick={scrollToBottom}><IconArrowDown/>回到底部</button>}
       {peek && <button className="return" onClick={() => navigate(null)}><IconArrowBackUp/>回到原处</button>}
       <Approvals controls={data.controls} approvals={data.approvals}/>
       {data.failure && <Retry message={data.failure} busy={data.busy}/>}
@@ -305,7 +392,6 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
           remove={sending || uploading ? undefined : () => changeFiles(files.filter((_,j) => i !== j))}/>)}
         {uploading && <span>正在上传…</span>}
       </div>}
-      {data.modelSettings && <ModelSelector onChanging={setSwitching}/>}
       <form onSubmit={e => {e.preventDefault(); void send();}}>
         <input type="file" hidden multiple ref={picker} onChange={e => {
           void addFiles(Array.from(e.target.files ?? [])); e.target.value = "";
@@ -322,26 +408,27 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
               e.preventDefault(); void send();
             }
           }}/>
-        <button className="send" aria-label="发送" disabled={(!text.trim() && !files.length) || uploading || sending || switching}><IconArrowUp/></button>
+        {data.modelSettings && models.picker}
+        <button className="send" aria-label="发送" disabled={(!text.trim() && !files.length) || uploading || sending || models.saving}><IconArrowUp/></button>
       </form>
+      {welcome && <div className="starters" role="group" aria-label="选择一句话开始对话">
+        {starters.map(([Icon, message]) => <button key={message} type="button"
+          disabled={!!text || !!files.length || uploading || sending || models.saving || offline}
+          onClick={() => void send(message)}>
+          <Icon aria-hidden="true"/>{message}
+        </button>)}
+      </div>}
     </footer>
-    <dialog onClose={() => setPanel(null)} ref={popup} aria-label={panel === "marks" ? "书签" : "历史"} onClick={e => {
+    <dialog onClose={() => setHistory(false)} ref={popup} aria-label="历史" onClick={e => {
       if (e.target === e.currentTarget) popup.current?.close();
     }}>
-      <div className="panel"><div className="panelTitle"><h2>{panel === "marks" ? "书签" : "历史"}</h2>
+      <div className="panel history"><div className="panelTitle"><h2>历史</h2>
         <button aria-label="关闭" onClick={() => popup.current?.close()}><IconX/></button></div>
-        <small>选择一个位置，回到当时的对话</small>
-        {!entries.length && <p>{panel === "marks" ? "点击消息旁的书签，保存想回看的位置。" : "还没有消息。"}</p>}
-        {panel && <Virtuoso key={panel} data={entries} className="entries"
-          style={{height: `min(54dvh, ${entries.length * 86}px)`}}
-          initialItemCount={Math.min(entries.length, 8)} computeItemKey={(_, id) => id}
-          itemContent={(_, id) => <div className="entry">
-          <button className={unread(messages[id]) ? "jump has-update" : "jump"} onClick={() => navigate(id)}>
-            <strong>{panel === "marks" ? title(id) : messages[id].user ? "你" : "konden"}</strong>
-            <small>{excerpt(messages[id].updates.at(-1) ?? messages[id])}</small>
-          </button>{bookmark(id)}
-        </div>}/>}
+        {history && <MessageIndex {...links} history bookmark={bookmark}/>}
       </div>
     </dialog>
-  </div>;
+    {section && <Settings page={section} anchor={traceAnchor} select={page=>{setTraceAnchor(undefined);setSection(page)}} close={()=>{setTraceAnchor(undefined);setSection(null)}} managed={!!data.modelSettings} models={models}>
+      <MessageIndex {...links} bookmark={bookmark}/>
+    </Settings>}
+  </div></MantineProvider>;
 }

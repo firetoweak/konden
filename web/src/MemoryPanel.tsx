@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { IconMoon, IconX } from "@tabler/icons-react";
+import { useEffect, useState } from "react";
+import { IconMoon } from "@tabler/icons-react";
 import { createClientId } from "./index";
 import "./memory.css";
 
@@ -17,8 +17,6 @@ async function api<T>(path: string, body?: object): Promise<T> {
 }
 
 export function MemoryPanel() {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [open, setOpen] = useState(false);
   const [data, setData] = useState<Memory>();
   const [source, setSource] = useState<{ref: string; value: Source}>();
   const [error, setError] = useState("");
@@ -26,7 +24,7 @@ export function MemoryPanel() {
   const [requested, setRequested] = useState(false);
 
   useEffect(() => {
-    if (!open || pending) return;
+    if (pending) return;
     let active = true;
     let timer: number;
     async function refresh() {
@@ -41,7 +39,7 @@ export function MemoryPanel() {
     }
     void refresh();
     return () => { active = false; window.clearTimeout(timer); };
-  }, [open, pending]);
+  }, [pending]);
 
   async function change(time?: string | null) {
     setPending(true);
@@ -63,16 +61,8 @@ export function MemoryPanel() {
     catch { setError("暂时无法读取出处。"); }
   }
 
-  return <>
-    <button title="记忆与梦游" aria-label="记忆与梦游" onClick={() => {
-      setError(""); setSource(undefined); setRequested(false); setOpen(true); dialog.current?.showModal();
-    }}><IconMoon/></button>
-    <dialog ref={dialog} aria-label="记忆与梦游" onClose={() => setOpen(false)}
-      onClick={e => { if (e.target === dialog.current) dialog.current.close(); }}>
-      <div className="panel memories">
-        <div className="panelTitle"><h2>长期记忆</h2>
-          <button aria-label="关闭记忆" onClick={() => dialog.current?.close()}><IconX/></button>
-        </div>
+  return <div className="memories">
+        <h2>长期记忆</h2>
         {data && <>
           <div className="budget"><meter aria-label="记忆用量" max={data.limit} value={data.tokens}/>
             <small>{data.tokens} / {data.limit} tokens</small></div>
@@ -105,7 +95,5 @@ export function MemoryPanel() {
           {requested && <small role="status">已向主线提出梦游请求。</small>}
         </>}
         {error && <p role="alert">{error}</p>}
-      </div>
-    </dialog>
-  </>;
+      </div>;
 }

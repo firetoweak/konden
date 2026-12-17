@@ -106,6 +106,13 @@ class OneShotSchedules:
         return schedule
 
     def next_pending(self, session_id: str | None = None, *, exclude_prefix: str | None = None) -> ScheduledCheck | None:
+        checks = self._pending(session_id, exclude_prefix, limit=1)
+        return checks[0] if checks else None
+
+    def pending(self, session_id: str, *, exclude_prefix: str) -> tuple[ScheduledCheck, ...]:
+        return self._pending(session_id, exclude_prefix, limit=-1)
+
+    def _pending(self, session_id: str | None, exclude_prefix: str | None, *, limit: int) -> tuple[ScheduledCheck, ...]:
         sql = """SELECT * FROM schedules WHERE delivered_at IS NULL
             AND NOT EXISTS (
                 SELECT 1 FROM schedule_cancellations AS cancellation
@@ -119,11 +126,10 @@ class OneShotSchedules:
         if exclude_prefix is not None:
             sql += " AND instr(schedule_id, ?) != 1"
             values += (exclude_prefix,)
-        sql += " ORDER BY due_at, schedule_id LIMIT 1"
+        sql += " ORDER BY due_at, schedule_id LIMIT ?"
         with closing(sqlite3.connect(self.path)) as connection:
             connection.row_factory = sqlite3.Row
-            row = connection.execute(sql, values).fetchone()
-        return None if row is None else self._from_row(row)
+            return tuple(self._from_row(row) for row in connection.execute(sql, (*values, limit)))
 
     def registered(self, schedule_id: str) -> bool:
         with closing(sqlite3.connect(self.path)) as connection:

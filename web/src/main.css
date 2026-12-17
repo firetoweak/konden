@@ -6,17 +6,16 @@ button:not(:disabled):hover{background:#dce9df;color:var(--green)}
 button:focus-visible{outline:2px solid #b4682f;outline-offset:2px}
 button svg,aside>svg,.branch svg{width:18px;height:18px;flex-shrink:0;stroke-width:1.65}
 .shell{display:flex;flex-direction:column;height:100dvh}
-header,.brand,.panelTitle,.entry,aside,form,.thinking{display:flex;align-items:center}
+header,.brand,.panelTitle,aside,form,.thinking{display:flex;align-items:center}
 header{padding:14px clamp(18px,4.2vw,68px);border-bottom:1px solid var(--line);gap:10px}
 .brand{font:bold 29px Georgia,serif;letter-spacing:-1px;color:#153e37;gap:8px;margin-right:auto}
 .logo{width:32px;height:32px;color:var(--green);flex-shrink:0}
-.marks,aside,.update{background:var(--pale);color:#155c51}
+aside,.update{background:var(--pale);color:#155c51}
 .viewport{flex:1;overflow:auto;scrollbar-gutter:stable both-edges}
 .thread,footer{width:min(calc(100% - 40px),var(--max));margin:0 auto}
 .thread{display:flow-root}
 .thread-end{padding-bottom:32px}
-.loading,.empty{text-align:center;color:var(--muted);margin-top:25vh}
-.empty .logo{width:50px;height:50px}
+.loading{text-align:center;color:var(--muted);margin-top:25vh}
 h1{font-weight:500;font-size:25px;color:#21473f;margin-top:12px}
 .date,.branch{display:flex;align-items:center;gap:16px;margin:12px 0 20px;font-size:13px;color:var(--muted)}
 .date:before,.date:after,.branch:after{content:"";flex:1;border-top:1px solid var(--line)}
@@ -41,7 +40,7 @@ aside>div{min-width:0;flex:1}
 aside button,.return,.bottom{background:#fffefa;border:1px solid #ccdad1;color:var(--green)}
 small,.panel p{font-size:14px;color:var(--muted);display:block}
 strong,small{overflow-wrap:anywhere}
-aside strong,.jump strong,.jump small{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;max-width:100%}
+aside strong{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;max-width:100%}
 .thinking{gap:12px;font-size:14px;color:var(--muted)}
 .thinking .logo{width:22px}
 footer{padding:8px 0 max(24px,env(safe-area-inset-bottom));position:relative}
@@ -59,10 +58,6 @@ dialog::backdrop{background:#15392415}
 .panel{padding:18px 20px}
 .panelTitle{justify-content:space-between}
 h2{margin:0;font-size:19px}
-.panel>small{margin:4px 0 16px}
-.entry{border-top:1px solid var(--line);gap:6px;padding:7px 0}
-.jump{display:block;text-align:left;padding:8px;min-width:0;flex:1;flex-shrink:1}
-.jump strong{font-size:15px}
 [role=alert]{color:#9b3c21;padding:6px 0}
 @media(max-width:600px){
  header{padding:12px 14px;gap:4px}.brand{font-size:24px}.brand .logo{width:26px}

@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
@@ -18,6 +19,7 @@ from konden.assistant.attachments import (
 from konden.assistant.inputs import InputConflict
 from konden.assistant.main import open_main_session
 from konden.channels.model_settings import mount_settings
+from konden.channels.trace import mount_trace
 from konden.config import AssistantConfig
 from konden.paths import KondenHome
 
@@ -25,6 +27,13 @@ from konden.paths import KondenHome
 class Delivery(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     delivery_id: str = Field(min_length=1, max_length=128)
+
+
+class PlanChange(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    kind: Literal["routine", "reminder", "subscription"]
+    identity: str = Field(min_length=1, max_length=256)
+    action: Literal["pause", "resume", "cancel"]
 
 
 class DreamSchedule(BaseModel):
@@ -77,7 +86,10 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, works
     async def lifespan(app):
         async with config.llm, open_main_session(home, config, notify, workspace=workspace) as main:
             app.state.main = main
-            yield
+            try:
+                yield
+            finally:
+                trace.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
@@ -93,6 +105,7 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, works
         response.headers["X-Frame-Options"] = "DENY"
         return response
 
+    trace = mount_trace(app, home)
     managed = config is not None and config.use_model_settings
     if managed:
         mount_settings(app, home, config.llm)
@@ -108,6 +121,26 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, works
         if managed:
             snapshot["modelSettings"] = True
         return JSONResponse(snapshot)
+
+    @app.get("/api/capabilities")
+    async def capabilities():
+        return await app.state.main.settings.capabilities()
+
+    @app.get("/api/context")
+    async def context():
+        return app.state.main.settings.context()
+
+    @app.get("/api/plans")
+    async def plans():
+        return app.state.main.settings.plans()
+
+    @app.post("/api/plans")
+    async def change_plan(body: PlanChange):
+        settings = app.state.main.settings
+        error = await settings.change(body.kind, body.identity, body.action)
+        if error:
+            raise HTTPException(409, error)
+        return settings.plans()
 
     @app.get("/api/memory")
     async def memory():

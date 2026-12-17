@@ -1,6 +1,6 @@
 import {
   ActionIcon, Alert, Badge, Button, Checkbox, Group,
-  Skeleton, Stack, Tabs, Text, TextInput, Tooltip,
+  NumberInput, Skeleton, Stack, Tabs, Text, TextInput, Tooltip,
 } from "@mantine/core";
 import { IconCheck, IconRefresh, IconSearch, IconX } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
@@ -12,7 +12,8 @@ import { ImageSettingsPanel, type ImageApi } from "./ImageSettingsPanel";
 import { ProviderPicker } from "./ProviderPicker";
 import type { ChatGPTAuthorization } from "./useChatGPTAuthorization";
 
-export function ModelSettingsPanel({ connectionsPath, refreshConnections, active, connected, preferences, allModels, onSaved, saveLabel = "保存配置", api, searchApi, imageApi, connections, chatGPT }: {
+export function ModelSettingsPanel({ context, connectionsPath, refreshConnections, active, connected, preferences, allModels, onSaved, saveLabel = "保存配置", api, searchApi, imageApi, connections, chatGPT }: {
+  context: boolean;
   connectionsPath: string;
   refreshConnections():void;
   active: boolean;
@@ -28,7 +29,7 @@ export function ModelSettingsPanel({ connectionsPath, refreshConnections, active
   api: ModelSettingsApi;
 }) {
   const [draft, setDraft] = useState(() => structuredClone(preferences));
-  const [page, setPage] = useState<string | null>("providers");
+  const [page, setPage] = useState<string | null>(preferences.defaultModel ? "selected" : "providers");
   const [provider, setProvider] = useState(() => preferences.defaultModel?.split("/")[0]
     ?? "openai");
   const [known, setKnown] = useState<CatalogModel[]>([]);
@@ -55,7 +56,7 @@ export function ModelSettingsPanel({ connectionsPath, refreshConnections, active
     baseline.current = preferences;
   }, [preferences]);
   useEffect(() => {
-    if (!active) return;
+    if (!active || context || page !== "providers") return;
     setError(null);
     setCatalog([]);
     if (catalogBlocked) {
@@ -73,7 +74,7 @@ export function ModelSettingsPanel({ connectionsPath, refreshConnections, active
       setError(failure.detail);
     }).finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [active, provider, refresh, api, catalogBlocked, catalogAuthorization]);
+  }, [active, context, page, provider, refresh, api, catalogBlocked, catalogAuthorization]);
 
   const changed = JSON.stringify(draft) !== JSON.stringify(preferences);
   const hasInvalidThreshold = Object.values(draft.favorites).some((favorite) =>
@@ -86,7 +87,7 @@ export function ModelSettingsPanel({ connectionsPath, refreshConnections, active
   const selectedProviders = [...new Set(selectedModels.map((item) => item.provider))]
     .filter((item) => item !== CHATGPT_PROVIDER || chatGPTConnected).sort().join(",");
   useEffect(() => {
-    if (!active || page !== "selected") return;
+    if (!active || (!context && page !== "selected")) return;
     let current = true; setSelectedError(null);
     const requests = selectedProviders.split(",").filter(Boolean).map(async (name) => {
       const loaded = await api.loadModels(name);
@@ -102,7 +103,7 @@ export function ModelSettingsPanel({ connectionsPath, refreshConnections, active
       }
     });
     return () => { current = false; };
-  }, [active, page, selectedProviders, api, authorization]);
+  }, [active, context, page, selectedProviders, api, authorization]);
 
   function toggle(item: CatalogModel, checked: boolean) {
     setSavedNotice(false);
@@ -127,7 +128,18 @@ export function ModelSettingsPanel({ connectionsPath, refreshConnections, active
   }
 
   return <div className="model-settings-content">
-    <Tabs value={page} onChange={setPage} className="model-settings-pages">
+    {context && <div className="context-models">
+      {selectedError && <Alert color="red">{selectedError}</Alert>}
+      {!selectedModels.length && <p>请先在模型配置中选择对话模型。</p>}
+      {selectedModels.map(model => <div className="setting-row" key={model.id}>
+        <div><b>{model.name}</b><small>{providerName(model.provider)} · {model.contextTokens == null ?
+          "上下文容量未知" : "容量 " + model.contextTokens.toLocaleString() + " tokens"}</small></div>
+        <NumberInput label="整理阈值（tokens）" aria-label={model.name+" 上下文整理阈值"}
+          value={draft.favorites[model.id].compactTokens} min={1} allowNegative={false} allowDecimal={false}
+          disabled={disabled} onChange={v => updateFavorite(model.id, {compactTokens:typeof v==="number"?v:0})}/>
+      </div>)}
+    </div>}
+    <Tabs style={context ? {display:"none"} : undefined} value={page} onChange={setPage} className="model-settings-pages">
       <Tabs.List aria-label="模型配置分页" className="model-settings-nav">
         <Tabs.Tab value="providers">供应商与模型</Tabs.Tab>
         <Tabs.Tab value="selected" rightSection={<Badge size="sm" variant="light" color="gray">{selectedCount}</Badge>}>已选模型</Tabs.Tab>
@@ -193,10 +205,10 @@ export function ModelSettingsPanel({ connectionsPath, refreshConnections, active
           testModel={api.testModel} />
       </Tabs.Panel>
       <Tabs.Panel value="search" className="model-settings-page"><SearchSettingsPanel api={searchApi} connections={connections} connected={connected} loadModels={api.loadModels} /></Tabs.Panel>
-      <Tabs.Panel value="images" className="model-settings-page"><ImageSettingsPanel active={active && page === "images"}
+      <Tabs.Panel value="images" className="model-settings-page"><ImageSettingsPanel active={active && !context && page === "images"}
         api={imageApi} connected={connected} configured={connections.some((item) => item.provider === "openai" && item.configured)}/></Tabs.Panel>
     </Tabs>
-    {page !== "search" && page !== "images" ? <div className="catalog-footer">
+    {context || (page !== "search" && page !== "images") ? <div className="catalog-footer">
       {hasInvalidThreshold ? <Text c="red" size="xs" role="alert">上下文整理阈值需要是正整数。</Text> : null}
       {saveError ? <Text c="red" size="xs" role="alert">{saveError}</Text> : null}
       <div className="catalog-actions">

@@ -60,13 +60,11 @@
 .selected-model-row { padding: 21px 9px; border-bottom: 1px solid var(--konden-border); }
 .selected-model-effort .mantine-InputWrapper-label { display: none; }
 .selected-model-test .mantine-Button-label { font-weight: 400; }
-.model-test-result, .selected-model-advanced { grid-column: 1 / -1; }
+.model-test-result { grid-column: 1 / -1; }
 .model-test-result { padding-top: 1px; }
 .model-test-result .mantine-Text-root { display: flex; align-items: center; gap: 5px; line-height: 1.6; }
 .model-test-result svg { flex-shrink: 0; }
 .selected-models-default { padding: 20px 28px; border-top: 1px solid var(--konden-border); flex-shrink: 0; }
-.catalog-advanced-content { max-width: 260px; padding: 23px 0 4px; }
-.selected-model-advanced .mantine-InputWrapper-label { font-size: 12px; }
 .catalog-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-height: 220px; color: var(--mantine-color-dimmed); text-align: center; }
 .catalog-footer { display: grid; gap: 19px; padding: 20px 28px 22px; border-top: 1px solid var(--konden-border); background: var(--konden-panel); flex-shrink: 0; }
 .catalog-default { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 280px); gap: 20px; align-items: center; }
@@ -120,7 +118,6 @@
   .selected-model-effort .mantine-InputWrapper-label { display: block; margin-bottom: 5px; font-size: 11px; font-weight: 400; color: var(--mantine-color-dimmed); }
   .selected-model-test { grid-column: 2 / 4; grid-row: 2; align-self: end; }
   .selected-models-default { padding: 17px 18px; }
-  .catalog-advanced-content { max-width: none; padding-top: 17px; }
   .catalog-footer { padding: 17px 18px max(18px, env(safe-area-inset-bottom)); gap: 18px; }
   .catalog-default { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .catalog-default > div:first-child { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
@@ -144,15 +141,11 @@ body {background:inherit;color:inherit;font:inherit}
 .model-bar .composer-model-controls {max-width:calc(100% - 116px)}
 .model-bar button.configure {padding:5px 7px;font-size:13px}
 .model-bar small {overflow-wrap:anywhere}
-.settings-heading {padding:18px 24px 6px}
-.settings-title {font-size:19px;font-weight:600}
-.model-settings-content {height:min(740px,calc(100dvh - 146px));min-height:320px}
 .catalog-empty {overflow-wrap:anywhere;padding:16px}
 .catalog-empty code {font-size:13px;background:#eef5ef;padding:6px 10px;border-radius:6px}
 .search-result-summary {white-space:pre-wrap}
 @media(max-width:600px) {
   .model-settings-nav .mantine-Tabs-tab {padding:12px 5px}
   .model-settings-nav {padding-inline:8px}
-  .model-settings-content {height:calc(100dvh - 125px)}
   .current-model-provider {display:none}
 }
