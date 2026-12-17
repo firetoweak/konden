@@ -1,0 +1,150 @@
+import asyncio
+from contextlib import asynccontextmanager
+import gzip
+import json
+import struct
+from threading import Event
+from uuid import UUID
+
+from fastapi import WebSocketDisconnect
+from fastapi.testclient import TestClient
+import pytest
+
+from konden.channels import dictation
+from konden.channels.web import create_app
+from konden.config import write_json
+from konden.llm.config import initial_connections
+from konden.media import doubao
+from konden.paths import KondenHome
+
+URL = "ws://localhost:8123/api/dictation"
+ORIGIN = "http://localhost:8123"
+
+
+def response(text, *, last=False):
+    body = gzip.compress(json.dumps({"result": {"text": text}}).encode())
+    return struct.pack(">BBBBiI", 0x11, 0x93 if last else 0x91, 0x11, 0, -2 if last else 1, len(body)) + body
+
+
+class Cloud:
+    def __init__(self):
+        self.frames = []
+        self.closed = Event()
+        self.replies = asyncio.Queue()
+
+    @asynccontextmanager
+    async def connect(self, url, *, additional_headers, **options):
+        assert url == "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel"
+        self.headers = additional_headers
+        try:
+            yield self
+        finally:
+            self.closed.set()
+
+    async def send(self, packet):
+        self.frames.append(packet)
+        if packet[1] == 0x20:
+            self.replies.put_nowait(response("康"))
+        if packet[1] == 0x22:
+            self.replies.put_nowait(response(" Konden！", last=True))
+
+    async def recv(self):
+        return await self.replies.get()
+
+
+@pytest.fixture
+def service(tmp_path, monkeypatch):
+    home = KondenHome(tmp_path)
+    settings = initial_connections()
+    settings["doubao-asr"]["api_key"] = "mock-key"
+    write_json(home.connections_path, settings)
+    cloud = Cloud()
+    monkeypatch.setattr(doubao, "_DirectConnection", cloud.connect)
+    return TestClient(create_app(home, None, tmp_path)), cloud
+
+
+def open_socket(client):
+    return client.websocket_connect(URL, headers={"origin": ORIGIN}, subprotocols=["konden.dictation.v1"])
+
+
+@pytest.mark.parametrize(("origin", "protocols"), [
+    (None, [dictation.PROTOCOL]), ("null", [dictation.PROTOCOL]),
+    ("http://localhost:8124", [dictation.PROTOCOL]), ("https://localhost:8123", [dictation.PROTOCOL]),
+    ("http://evil.example", [dictation.PROTOCOL]), (ORIGIN, []),
+])
+def test_disallow_cross_origin_or_unmarked_handshake(service, origin, protocols):
+    client, cloud = service
+    with pytest.raises(WebSocketDisconnect), client.websocket_connect(
+        URL, headers={"origin": origin} if origin else {}, subprotocols=protocols,
+    ):
+        pytest.fail("未经授权不能建立听写连接")
+    assert not cloud.frames
+
+
+def test_old_connections_require_explicit_key_and_reject_history(service, tmp_path):
+    client, cloud = service
+    settings = initial_connections()
+    del settings["doubao-asr"]
+    path = KondenHome(tmp_path).connections_path
+    write_json(path, settings)
+    with open_socket(client) as browser:
+        assert "doubao-asr.api_key" in browser.receive_json()["message"]
+    write_json(path, {**settings, "doubao-asr": {"api_key": "mock-key"}})
+    with open_socket(client) as browser:
+        assert browser.receive_json() == {"type": "configured"}
+        browser.send_json({"background": "", "history": ["private"]})
+        assert browser.receive_json()["type"] == "error"
+    assert not cloud.frames
+
+
+def test_full_revisions_and_tail_preserve_provider_text(service):
+    client, cloud = service
+    with open_socket(client) as browser:
+        assert browser.receive_json() == {"type": "configured"}
+        browser.send_json({"background": "项目 Konden"})
+        assert browser.receive_json() == {"type": "ready"}
+        browser.send_bytes(bytes(6400))
+        assert browser.receive_json() == {"type": "partial", "text": "康"}
+        browser.send_bytes(b"\x10\x00")
+        assert browser.receive_json() == {"type": "final", "text": " Konden！"}
+    assert cloud.closed.wait(1)
+    assert cloud.headers["X-Api-Key"] == "mock-key"
+    assert cloud.headers["X-Api-Resource-Id"] == "volc.seedasr.sauc.duration"
+    for name in ("X-Api-Request-Id", "X-Api-Connect-Id"):
+        assert UUID(cloud.headers[name]).version == 4
+    start, audio, tail = cloud.frames
+    assert [packet[:4].hex() for packet in cloud.frames] == ["11101100", "11200100", "11220100"]
+    for packet in cloud.frames:
+        assert int.from_bytes(packet[4:8]) == len(packet) - 8
+    body = json.loads(gzip.decompress(start[8:]))
+    assert body["audio"] == {"format": "pcm", "codec": "raw", "bits": 16, "rate": 16000, "channel": 1}
+    assert body["request"]["model_name"] == "bigmodel"
+    assert json.loads(body["request"]["corpus"]["context"]) == {
+        "context_type": "dialog_ctx", "context_data": [{"text": "项目 Konden"}],
+    }
+    assert gzip.decompress(audio[8:]) == bytes(6400)
+    assert gzip.decompress(tail[8:]) == b"\x10\x00"
+
+
+@pytest.mark.parametrize("bad", [None, b"x", bytes(6402)])
+def test_cancel_or_bad_pcm_closes_cloud_without_sending_tail(service, bad):
+    client, cloud = service
+    with open_socket(client) as browser:
+        browser.receive_json()
+        browser.send_json({"background": ""})
+        assert browser.receive_json() == {"type": "ready"}
+        if bad is not None:
+            browser.send_bytes(bad)
+            assert browser.receive_json()["type"] == "error"
+        else:
+            browser.close()
+        assert cloud.closed.wait(2)
+    start, = cloud.frames
+    assert "corpus" not in json.loads(gzip.decompress(start[8:]))["request"]
+
+
+def test_malformed_and_error_responses_never_expose_provider_payload():
+    for packet in (response("hello")[:-1], b"\x11\xf0\x10\0mock-key", "mock-key"):
+        with pytest.raises(doubao.RecognitionError) as error:
+            doubao.transcript(packet)
+        assert "mock-key" not in str(error.value)

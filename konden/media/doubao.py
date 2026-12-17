@@ -1,0 +1,97 @@
+"""豆包流式识别 2.0。每个响应携带当前完整转写。"""
+import gzip
+import json
+from pathlib import Path
+import struct
+import uuid
+import zlib
+
+from websockets.asyncio.client import connect
+
+from konden.llm.config import load_connections
+
+URL = "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel"
+FRAME_BYTES = 6400  # 200 ms × 16 kHz × 2 bytes
+
+
+class RecognitionError(Exception):
+    pass
+
+
+def api_key(path: Path) -> str:
+    try:
+        key = load_connections(path).get("doubao-asr", {}).get("api_key", "").strip()
+    except (FileNotFoundError, ValueError) as error:
+        raise RecognitionError("请检查 connections.json 中的豆包语音配置。") from error
+    if not key or not key.isascii() or not key.isprintable():
+        raise RecognitionError("请在 connections.json 中配置 doubao-asr.api_key。")
+    return key
+
+
+class _DirectConnection(connect):
+    # Redirects can forward the custom X-Api-Key header to a different host.
+    def process_redirect(self, exc: Exception) -> Exception:
+        return exc
+
+
+def connection(key: str):
+    headers = {
+        "X-Api-Key": key,
+        "X-Api-Resource-Id": "volc.seedasr.sauc.duration",
+        "X-Api-Request-Id": str(uuid.uuid4()),
+        "X-Api-Connect-Id": str(uuid.uuid4()),
+    }
+    return _DirectConnection(URL, additional_headers=headers, open_timeout=8,
+                             close_timeout=2, compression=None, proxy=None)
+
+
+def _frame(kind: int, encoding: int, data: bytes) -> bytes:
+    payload = gzip.compress(data, compresslevel=1)
+    return bytes((0x11, kind, encoding, 0)) + struct.pack(">I", len(payload)) + payload
+
+
+def start_frame(background: str) -> bytes:
+    request = {"model_name": "bigmodel", "result_type": "full"}
+    if background:
+        request["corpus"] = {"context": json.dumps({
+            "context_type": "dialog_ctx", "context_data": [{"text": background}],
+        }, ensure_ascii=False)}
+    body = {
+        "user": {"uid": "konden"},
+        "audio": {"format": "pcm", "codec": "raw", "rate": 16000, "bits": 16, "channel": 1},
+        "request": request,
+    }
+    return _frame(0x10, 0x11, json.dumps(body, ensure_ascii=False).encode())
+
+
+def audio_frame(data: bytes, *, last: bool) -> bytes:
+    return _frame(0x22 if last else 0x20, 0x01, data)
+
+
+def transcript(packet: bytes | str) -> tuple[str, bool]:
+    invalid = RecognitionError("豆包返回的识别数据格式异常。")
+    if not isinstance(packet, bytes) or len(packet) < 8 or packet[0] != 0x11:
+        raise invalid
+    if packet[1] >> 4 == 0xF:
+        raise RecognitionError("豆包拒绝了识别请求，请检查密钥、服务权限和音频输入。")
+    if packet[1] not in range(0x90, 0x94) or packet[2] not in (0x10, 0x11):
+        raise invalid
+    offset = 8 if packet[1] & 1 else 4
+    payload = packet[offset + 4:]
+    if not payload or int.from_bytes(packet[offset:offset + 4]) != len(payload):
+        raise invalid
+    try:
+        if packet[2] & 1:
+            decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            payload = decoder.decompress(payload, 1024 * 1024)
+            if not decoder.eof or decoder.unused_data:
+                raise invalid
+        body = json.loads(payload)
+    except (zlib.error, ValueError) as error:
+        raise invalid from error
+    if not isinstance(body, dict):
+        raise invalid
+    result = body.get("result", {})
+    if not isinstance(result, dict) or not isinstance(result.get("text", ""), str):
+        raise invalid
+    return result.get("text", ""), bool(packet[1] & 2)
