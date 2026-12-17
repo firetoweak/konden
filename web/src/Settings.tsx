@@ -8,7 +8,7 @@ import { formatSchedule } from "./index";
 import { request } from "./request";
 import "./settings.css";
 
-const Trace = lazy(()=>import("./Trace"));
+const Trace = lazy(()=>import("./features/trace/ExecutionTrace"));
 
 const sections = {
   models: ["模型配置", IconCpu], abilities: ["能力与扩展", IconPuzzle],

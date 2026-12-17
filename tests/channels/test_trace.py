@@ -21,27 +21,32 @@ def test_trace_reads_the_original_exchange_without_replaying_or_exposing_unrelat
         client.portal.call(main.wait_idle)
         state = client.get("/api/conversation").json()
         anchor = state["head"]
-        for i in range(52):
+        for i in range(100):
             client.post("/api/bookmark", json={"message": anchor, "saved": i % 2 == 0,
                                                "delivery_id": str(i)}).raise_for_status()
-        recent = client.get("/api/trace").json()["rows"]
-        start = recent[0]["seq"]
+        recent = client.get("/api/trace").json()
+        start = recent["first"]
         assert start > 1
-        assert client.get(f"/api/trace?before={start}").json()["rows"][-1]["seq"] == start - 1
+        assert client.get(f"/api/trace?before={start}").json()["end"] == start - 1
         page = client.get("/api/trace", params={"anchor": anchor}).json()
         assert len(json.dumps(page)) < 50000
-        rows = page["rows"]
-        sent = next(row for row in rows if row["fact"] == "bot.user_message_sent")
-        assert page["focus"] == sent["seq"]
-        seq = client.get(f"/api/trace/detail?seq={sent['seq']}").json()["model"]
-        result = next(row for row in rows if row["tool"] == "send_message" and row["status"])
-        assert result["model"] == seq and result["started"] and result["status"] == "succeeded"
+        rows = page["entries"]
+        sent = page["focus"]
+        seq = client.get(f"/api/trace/detail?seq={sent}").json()["model"]
+        calls = [r for r in rows if r["kind"] == "tool" and r["title"] == "send_message"]
+        assert len(calls) == 1
+        call = calls[0]
+        assert call["sequence"] == seq and call["end"] >= call["start"] and call["status"] == "passed"
+        assert call["preview"] == "一次回复" and call["result"]
+        tool = client.get(f"/api/trace/detail?seq={seq}&command=0").json()
+        assert tool["arguments"]["text"] == "一次回复" and tool["outcome"]["status"] == "succeeded"
+        assert client.get(f"/api/trace/detail?seq={seq}&command=500").status_code == 404
         archive = client.get(f"/api/trace/archive?seq={seq}").json()
         assert text in json.dumps(archive["request"]["messages"], ensure_ascii=False)
         assert archive["response"]["calls"][0]["name"] == "send_message"
         assert archive["usage"]["input_tokens"] == 100
-        assert client.get(f"/api/trace/archive?seq={sent['seq']}").status_code == 404
+        assert client.get(f"/api/trace/archive?seq={sent}").status_code == 404
         assert client.get(f"/api/trace?trail={seq}").status_code == 404
         assert client.get("/api/trace?trail=../other").status_code == 422
-        assert client.get("/api/trace").json()["rows"] == recent
+        assert client.get("/api/trace").json() == recent
         llm.chat.assert_awaited_once()
