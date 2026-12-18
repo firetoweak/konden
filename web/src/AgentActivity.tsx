@@ -48,6 +48,12 @@ function status(item: AgentActivity, now: number, offline: boolean) {
   return item.state;
 }
 
+function signal(states: (keyof typeof labels)[]) {
+  if (states.some(s => ["failed", "unavailable", "unknown", "offline"].includes(s))) return "error";
+  if (states.some(s => s === "waiting" || s === "review")) return "waiting";
+  return states.includes("quiet") ? "quiet" : "active";
+}
+
 export function AgentIndicators({items, offline}: {items: AgentActivity[]; offline: boolean}) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -67,11 +73,7 @@ export function AgentIndicators({items, offline}: {items: AgentActivity[]; offli
         {[...groups].map(([agent, group]) => {
           const Icon = icon(agent);
           const states = group.map(item => status(item, now, offline));
-          const failed = states.some(s => ["failed", "unavailable", "unknown"].includes(s));
-          const waiting = states.some(s => ["waiting", "review"].includes(s));
-          const active = states.some(s => ["starting", "running", "stopping"].includes(s));
-          return <span key={agent ?? ""} className="agent-icon" data-active={active}
-            data-dot={failed ? "error" : waiting ? "waiting" : states.includes("quiet") || offline ? "idle" : undefined}>
+          return <span key={agent ?? ""} className="agent-icon" data-signal={signal(states)}>
             <Icon/>{group.length > 1 && <small>{group.length}</small>}
           </span>;
         })}

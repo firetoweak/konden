@@ -482,10 +482,17 @@ test("主线空闲且对话版本未变时仍显示后台任务的变化，结�
   }));
   render(<App/>);
   const button = await screen.findByRole("button", {name:"Codex 执行中"});
+  const icon = button.querySelector(".agent-icon");
+  expect(icon).toHaveAttribute("data-signal", "active");
   fireEvent.click(button);
   expect(await screen.findByText("分页加载")).toBeInTheDocument();
   agents = [{...agent, state:"waiting"}];
   expect(await screen.findByRole("button", {name:"Codex 等你确认"})).toBeVisible();
+  expect(icon).toHaveAttribute("data-signal", "waiting");
+  agents = [agent, {...agent, id:"two", state:"failed"}];
+  await waitFor(() => expect(icon).toHaveAttribute("data-signal", "error"));
+  agents = [agent, {...agent, id:"two", updated:new Date(Date.now()-91000).toISOString()}];
+  await waitFor(() => expect(icon).toHaveAttribute("data-signal", "quiet"));
   agents = [];
   await waitFor(() => expect(screen.queryByText("分页加载")).toBeNull());
 });
