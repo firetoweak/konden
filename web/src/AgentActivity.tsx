@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Popover } from "@mantine/core";
 import { IconGitFork, IconRobot } from "@tabler/icons-react";
+import chatgptIcon from "./chatgpt.svg";
 import "./AgentActivity.css";
 
 export type AgentActivity = {
@@ -15,12 +16,8 @@ const labels = {
   quiet: "暂无新进展", offline: "连接中断，状态待确认",
 };
 
-function CodexIcon() {
-  return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-    strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-    <path d="M7 20a6 6 0 0 1-2.4-11.5A7.5 7.5 0 0 1 19 9a5.6 5.6 0 0 1-2 11Z"/>
-    <path d="m8 10 3 3-3 3m5 0h3"/>
-  </svg>;
+function CodexIcon({size = 21}: {size?: number}) {
+  return <img className="codex-icon" src={chatgptIcon} width={size} height={size} alt=""/>;
 }
 
 function ClaudeIcon() {

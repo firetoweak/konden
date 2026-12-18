@@ -1,5 +1,7 @@
 .shell header .agent-indicators{gap:8px;padding:6px;min-height:36px;min-width:36px;color:var(--green);flex-wrap:wrap;max-width:130px}
 .agent-icon{position:relative;display:flex;align-items:center}
+.codex-icon{color-scheme:light}
+:root[data-mantine-color-scheme=dark] .codex-icon{color-scheme:dark}
 .agent-icon svg{width:21px;height:21px}
 .agent-icon::after,.agent-icon small{position:absolute;right:-4px;border-radius:12px;box-shadow:0 0 0 2px var(--paper)}
 .agent-icon::after{content:"";top:-3px;width:9px;height:9px}
