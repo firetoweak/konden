@@ -1,7 +1,9 @@
-"""Loopback-only V3.1 conversation host. Run with python -m konden.web."""
+"""Personal conversation host. Run with python -m konden.web."""
 import argparse
 from dataclasses import replace
+from ipaddress import IPv4Address
 from pathlib import Path
+import secrets
 
 import uvicorn
 
@@ -20,6 +22,8 @@ from konden.paths import KondenHome
 
 def main():
     parser = argparse.ArgumentParser(description="启动 Konden 本地主线")
+    parser.add_argument("--host", type=IPv4Address, default="127.0.0.1",
+                        help="监听 IPv4 地址，0.0.0.0 开启所有网卡的访问")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--home", type=Path)
     parser.add_argument("--workspace", type=Path, help="首次启动时绑定已有项目目录，重启沿用")
@@ -41,8 +45,12 @@ def main():
     assets = Path(__file__).resolve().parents[1] / "web" / "dist"
     if not (assets / "index.html").exists():
         parser.error("请先在 web 目录运行 npm run build。")
-    uvicorn.run(create_app(home, config, assets, workspace=args.workspace),
-                host="127.0.0.1", port=args.port, proxy_headers=False, access_log=False)
+    password = None
+    if args.host != IPv4Address("127.0.0.1"):
+        password = secrets.token_hex(8)
+        print(f"仅在可信网络使用，HTTP 未加密。局域网用户名 konden，本次密码 {password}", flush=True)
+    app = create_app(home, config, assets, workspace=args.workspace, lan_password=password)
+    uvicorn.run(app, host=str(args.host), port=args.port, proxy_headers=False, access_log=False)
 
 
 if __name__ == "__main__":
