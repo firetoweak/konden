@@ -31,13 +31,20 @@ class EventStore:
                     source TEXT NOT NULL, source_key TEXT NOT NULL, filters_json TEXT NOT NULL,
                     note TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN
                         ('active','paused_by_user','paused_for_absence','expired','cancelled')),
-                    effective_after TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+                    effective_after TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                    delivery_target TEXT NOT NULL DEFAULT 'main' CHECK(delivery_target IN ('main','worker')),
+                    urgency TEXT NOT NULL DEFAULT 'normal' CHECK(urgency IN ('normal','urgent')),
+                    worker_cwd TEXT,
+                    group_mode TEXT NOT NULL DEFAULT 'auto' CHECK(group_mode IN ('auto','single','per_event')));
                 CREATE TABLE IF NOT EXISTS source_cursors (
                     source_key TEXT PRIMARY KEY, cursor_json TEXT,
                     last_error TEXT, error_kind TEXT, error_at TEXT, updated_at TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS source_batches (
                     batch_id INTEGER PRIMARY KEY AUTOINCREMENT, source_key TEXT NOT NULL,
                     source_event_id TEXT NOT NULL UNIQUE, next_cursor_json TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS accepted_events (
+                    source_key TEXT NOT NULL, source_event_id TEXT NOT NULL, accepted_at TEXT NOT NULL,
+                    PRIMARY KEY(source_key, source_event_id));
                 CREATE TABLE IF NOT EXISTS pending_deliveries (
                     delivery_id TEXT PRIMARY KEY, batch_id INTEGER NOT NULL REFERENCES source_batches(batch_id),
                     source_key TEXT NOT NULL, bot_session_id TEXT NOT NULL, fact_json TEXT NOT NULL,
@@ -51,7 +58,21 @@ class EventStore:
                     PRIMARY KEY(session_id, command_id));
                 CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             """)
+            self._ensure_subscription_columns(db)
         self._migrate(state_root / "event_ingress.json")
+
+    @staticmethod
+    def _ensure_subscription_columns(db: sqlite3.Connection) -> None:
+        existing = {row["name"] for row in db.execute("PRAGMA table_info(subscriptions)").fetchall()}
+        additions = (
+            ("delivery_target", "TEXT NOT NULL DEFAULT 'main' CHECK(delivery_target IN ('main','worker'))"),
+            ("urgency", "TEXT NOT NULL DEFAULT 'normal' CHECK(urgency IN ('normal','urgent'))"),
+            ("worker_cwd", "TEXT"),
+            ("group_mode", "TEXT NOT NULL DEFAULT 'auto' CHECK(group_mode IN ('auto','single','per_event'))"),
+        )
+        for name, ddl in additions:
+            if name not in existing:
+                db.execute(f"ALTER TABLE subscriptions ADD COLUMN {name} {ddl}")
 
     def _connect(self):
         db = sqlite3.connect(self.path)
@@ -76,10 +97,13 @@ class EventStore:
                         raise ValueError("unknown legacy event source")
                     # Keep retired GitHub subscriptions visible without restarting them.
                     now = now_iso()
-                    db.execute("INSERT INTO subscriptions VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                               (identity, owner, owner, "bot", "github", f"github:{key[1]}",
-                                encode({"repo": key[1], "pr": item["pr"], "kinds": item["kinds"]}),
-                                item["note"], "expired", now, now, now))
+                    db.execute(
+                        "INSERT INTO subscriptions (subscription_id, bot_session_id, owner_session_id, created_by, "
+                        "source, source_key, filters_json, note, status, effective_after, created_at, updated_at) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (identity, owner, owner, "bot", "github", f"github:{key[1]}",
+                         encode({"repo": key[1], "pr": item["pr"], "kinds": item["kinds"]}),
+                         item["note"], "expired", now, now, now))
                 if "pending" in legacy:
                     pending = legacy["pending"]
                     key = json.loads(pending["key"])
@@ -128,12 +152,25 @@ class EventStore:
         return None if row is None else json.loads(row[0])
 
     def create(self, item: dict, *, command: tuple[str, str] | None = None) -> dict:
+        item = {
+            "delivery_target": "main",
+            "urgency": "normal",
+            "worker_cwd": None,
+            "group_mode": "auto",
+            **item,
+        }
         result = {"ok": True, "code": "SUBSCRIBED", "data": item}
         with closing(self._connect()) as db, db:
-            db.execute("INSERT INTO subscriptions VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (
-                item["subscription_id"], item["bot_session_id"], item["owner_session_id"], item["created_by"],
-                item["source"], item["source_key"], encode(item["filters"]), item["note"], item["status"],
-                item["effective_after"], item["created_at"], item["updated_at"]))
+            db.execute(
+                "INSERT INTO subscriptions (subscription_id, bot_session_id, owner_session_id, created_by, "
+                "source, source_key, filters_json, note, status, effective_after, created_at, updated_at, "
+                "delivery_target, urgency, worker_cwd, group_mode) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+                    item["subscription_id"], item["bot_session_id"], item["owner_session_id"], item["created_by"],
+                    item["source"], item["source_key"], encode(item["filters"]), item["note"], item["status"],
+                    item["effective_after"], item["created_at"], item["updated_at"],
+                    item["delivery_target"], item["urgency"], item["worker_cwd"], item["group_mode"],
+                ))
             if command is not None:
                 db.execute("INSERT INTO tool_results VALUES (?,?,?)", (*command, encode(result)))
         return result
@@ -201,6 +238,25 @@ class EventStore:
         with closing(self._connect()) as db, db:
             db.execute("INSERT INTO source_cursors(source_key,last_error,error_kind,error_at,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(source_key) DO UPDATE SET last_error=excluded.last_error,error_kind=excluded.error_kind,error_at=excluded.error_at,updated_at=excluded.updated_at",
                        (key, message, kind, now if message else None, now))
+
+    def stage_external(self, event: ExternalEvent, deliveries: list[tuple[str, dict]]) -> bool:
+        """Deduplicate push/CLI adapter events by exact (source_key, event_id)."""
+        now = now_iso()
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute(
+                "INSERT OR IGNORE INTO accepted_events(source_key, source_event_id, accepted_at) VALUES (?,?,?)",
+                (event.source_key, event.event_id, now),
+            )
+            if cursor.rowcount == 0:
+                return False
+            self._stage_batch(
+                db, event.source_key, f"ext:{event.source_key}:{event.event_id}",
+                encode({"last_event_id": event.event_id, "last_occurred_at": event.occurred_at.isoformat()}),
+                [(event.event_id, bot, fact) for bot, fact in deliveries],
+            )
+            self._advance(db, event.source_key)
+        return True
 
     def stage(self, event: ExternalEvent, deliveries: list[tuple[str, dict]]) -> bool:
         with closing(self._connect()) as db, db:
@@ -286,6 +342,6 @@ class EventStore:
     def recent(self, bot: str) -> list[dict]:
         with closing(self._connect()) as db:
             return [dict(row) for row in db.execute(
-                "SELECT * FROM delivery_log WHERE bot_session_id=? AND source IN ('mail','github')"
+                "SELECT * FROM delivery_log WHERE bot_session_id=?"
                 " ORDER BY delivered_at DESC LIMIT 50", (bot,),
             )]

@@ -24,16 +24,31 @@ class SessionSettings:
         status = self.host.compact.store.status(MAIN)
         return {"count": status.compact_count, "phase": status.compact_phase}
 
-    def plans(self):
+    async def plans(self, *, refresh: bool = False):
         reminders = self.host.clock.schedules.pending(MAIN, exclude_prefix=SCHEDULE_PREFIX)
         routines = self.host.routines.store.list(MAIN)
-        subscriptions = self.host.subscriptions.ingress.store.subscriptions(MAIN)
+        subscriptions = []
+        sources = []
+        if self.host.subscriptions is not None:
+            web = await self.host.subscriptions.ingress.web_state(MAIN, refresh=refresh)
+            subscriptions = [
+                {
+                    key: item.get(key)
+                    for key in (
+                        "subscription_id", "note", "source", "filters", "status",
+                        "delivery_target", "urgency", "last_error", "error_kind",
+                    )
+                }
+                for item in web["subscriptions"]
+                if item["status"] not in ("cancelled", "expired")
+            ]
+            sources = web["sources"]
         return {
             "reminders": [{"id": item.schedule_id, "purpose": item.purpose, "due": item.due_at.isoformat()}
                           for item in reminders],
             "routines": [item.for_model() for item in routines if item.routine_id != DAILY],
-            "subscriptions": [{key: item[key] for key in ("subscription_id", "note", "source", "filters", "status")}
-                              for item in subscriptions if item["status"] not in ("cancelled", "expired")],
+            "subscriptions": subscriptions,
+            "sources": sources,
         }
 
     async def change(self, kind, identity, action):
@@ -54,6 +69,8 @@ class SessionSettings:
                 return "例行任务已被移除。"
             clock.changed.set()
         else:
+            if self.host.subscriptions is None:
+                return "外部事件接入组件未启用。"
             result = await self.host.subscriptions.ingress.set_state_by_user(MAIN, identity, action)
             if not result["ok"]:
                 return result["error"]

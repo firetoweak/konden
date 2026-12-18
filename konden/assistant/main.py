@@ -60,6 +60,7 @@ class MainSession:
             "space": events[0].event_id, "revision": len(events) + len(answers),
             "busy": worker is not None and worker.busy, "failure": failure,
             "approvals": await self._external.approvals(),
+            "inbox": [item.for_web() for item in host.inbox.list_pending(MAIN_SESSION_ID)],
             **interactions,
         }
         if space == status["space"] and after == status["revision"]:
@@ -141,10 +142,37 @@ class MainSession:
             await self._require_message(reply_to)
         async with self._input_lock:
             self._host.failures.pop(MAIN_SESSION_ID, None)
+            self._host.wake_gate.note_user_activity()
             return await self._host.workers.request(
                 MAIN_SESSION_ID, "accept_input", content=text, delivery_id=delivery_id,
                 reply_to=reply_to, new_conversation=new_conversation, artifact_refs=artifact_refs,
             )
+
+    def note_web_poll(self) -> None:
+        self._host.wake_gate.note_web_poll()
+
+    def note_typing(self) -> None:
+        self._host.wake_gate.note_typing()
+
+    async def flush_inbox(self, delivery_id: str | None = None) -> int:
+        ids = (delivery_id,) if delivery_id is not None else None
+        return await self._host.flush_inbox(MAIN_SESSION_ID, delivery_ids=ids)
+
+    def dismiss_inbox(self, delivery_id: str) -> bool:
+        return self._host.dismiss_inbox(delivery_id)
+
+    def set_inbox_listener(self, callback) -> None:
+        self._host.on_inbox_changed = callback
+
+    def verify_push_token(self, token: str | None) -> bool:
+        if self._host.subscriptions is None:
+            return False
+        return self._host.subscriptions.push_tokens.verify(token)
+
+    async def push_external_event(self, payload: dict) -> dict[str, object]:
+        if self._host.subscriptions is None:
+            raise RuntimeError("外部事件接入组件未启用。")
+        return await self._host.subscriptions.ingress.push(payload)
 
     async def retry(self):
         if self._host.failures.pop(MAIN_SESSION_ID, None) is not None:
@@ -163,13 +191,14 @@ class MainSession:
 
 @asynccontextmanager
 async def open_main_session(
-    home: KondenHome, config: AssistantConfig, sink: DeliverySink, *, workspace: Path | None = None,
+    home: KondenHome, config: AssistantConfig, sink: DeliverySink, *,
+    workspace: Path | None = None, enable_external_events: bool = True,
 ) -> AsyncIterator[MainSession]:
     """Open the sole user-facing session and resume its durable descendants."""
     with hold_data_root(home):
         # The compact task group owns its readers, not the caller's context body.
         async with aclosing(AsyncExitStack()) as resources:
-            host = SessionHost(home, config, sink, resources)
+            host = SessionHost(home, config, sink, resources, enable_external_events=enable_external_events)
             try:
                 await host.start(workspace)
                 yield MainSession(host)

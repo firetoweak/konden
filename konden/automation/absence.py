@@ -10,8 +10,9 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from konden.assistant.delivery import USER_MESSAGE_SENT
+from konden.assistant.host.inbox import INBOX_BATCH_FACT
 from konden.automation.routines import ROUTINE_DUE, AbsenceWatch
-from konden.events.ingress import EVENT_FACT
+from konden.events.types import EVENT_FACT
 from konden.runtime import (
     DomainFactCommitted,
 )
@@ -63,6 +64,10 @@ def counts_since(events, since: datetime | None) -> tuple[int, int]:
         payload = event.payload
         if isinstance(payload, DomainFactCommitted) and payload.fact_type in {ROUTINE_DUE, EVENT_FACT}:
             triggers += 1
+        elif isinstance(payload, DomainFactCommitted) and payload.fact_type == INBOX_BATCH_FACT:
+            for group in payload.data.get("groups", ()):
+                if group.get("fact_type") in {ROUTINE_DUE, EVENT_FACT}:
+                    triggers += int(group.get("total", 0))
         elif isinstance(payload, DomainFactCommitted) and payload.fact_type == USER_MESSAGE_SENT:
             reports += 1
     return reports, triggers

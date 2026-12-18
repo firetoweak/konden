@@ -107,6 +107,8 @@ class Worker:
         if kind == "idle":
             self.idle_revision, = values
             self.changed.set()
+            if self.identity == MAIN_SESSION_ID:
+                self.owner.host.wake_gate.changed.set()
             await self.retire()
         elif kind == "failure":
             self.failure = WorkerFailed(self.identity, values[0])

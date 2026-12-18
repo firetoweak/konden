@@ -118,7 +118,11 @@ function Capabilities(){
 type PlansView={
   reminders:{id:string;purpose:string;due:string}[];
   routines:{routine_id:string;name:string;intent:string;state:string;schedule:string;next_run:string|null;last_run:string|null}[];
-  subscriptions:{subscription_id:string;source:string;filters:Record<string,unknown>;note:string;status:string}[];
+  subscriptions:{
+    subscription_id:string;source:string;filters:Record<string,unknown>;note:string;status:string;
+    delivery_target?:"main"|"worker";urgency?:"normal"|"urgent";last_error?:string|null;error_kind?:string|null;
+  }[];
+  sources?:{source:string;label?:string;ready:boolean;status?:string;message?:string|null}[];
 };
 type Kind="subscription"|"reminder"|"routine";
 const date=(s:string)=>new Date(s).toLocaleString("zh-CN");
@@ -127,6 +131,12 @@ function Plans(){
   const [pending,wait]=useState(false);
   const [error,fail]=useState("");
   const [filter,choose]=useState(0);
+  async function recheckSources(){
+    wait(true);fail("");
+    try{set(await (await request("plans?refresh=1")).json())}
+    catch(e){fail(String(e))}
+    finally{wait(false)}
+  }
   async function change(kind:Kind,identity:string,action:string){
     if(action==="cancel" && !confirm("确认取消这项安排？"))return;
     wait(true);fail("");
@@ -140,21 +150,28 @@ function Plans(){
       {kind!=="routine" && <button disabled={pending} onClick={()=>change(kind,id,"cancel")}>取消{kind==="reminder"?"提醒":"订阅"}</button>}
     </div>
   }
+  const sourceAlerts = (value?.sources ?? []).filter(s => !s.ready && s.message);
   const groups=value && [value.reminders.map(r=><div className="setting-row" key={r.id}>
     <div><b>{r.purpose}</b><small>一次性提醒 · {date(r.due)}</small></div>{controls("reminder",r.id,true)}</div>),
     value.routines.map(r=><div className="setting-row" key={r.routine_id}>
       <div><b>{r.name}</b><small>{r.intent}</small><small>{formatSchedule(r.schedule)} · {r.next_run?"下次 "+date(r.next_run):"已暂停"}
       {r.last_run && " · 上次触发 "+date(r.last_run)}</small></div>{controls("routine",r.routine_id,r.state==="active")}</div>),
     value.subscriptions.map(s=><div className="setting-row" key={s.subscription_id}>
-      <div><b>{s.note||s.source}</b><small>{s.source} · {s.status==="active"?"订阅中":"已暂停"}</small>
-      <small>{Object.entries(s.filters).map(([k,v])=>k+" · "+String(v)).join(" / ")}</small></div>
+      <div><b>{s.note||s.source}</b>
+      <small>{s.source} · {s.delivery_target==="worker"?"独立分身":"主线"}{s.urgency==="urgent"?" · 紧急唤醒":""} · {s.status==="active"?"订阅中":"已暂停"}</small>
+      <small>{Object.entries(s.filters).map(([k,v])=>k+" · "+String(v)).join(" / ")}</small>
+      {s.last_error && <small role="alert">{s.last_error}</small>}</div>
       {controls("subscription",s.subscription_id,s.status==="active")}</div>)];
   const rows=filter ? groups?.[filter-1] : groups?.flat();
   return <div className="settings-scroll">
     <div className="subnav">{["全部","一次性提醒","例行任务","事件订阅"].map((n,i)=>
       <button key={n} aria-pressed={filter===i} onClick={()=>choose(i)}>{n}</button>)}
-      <button className="refresh" title="刷新" aria-label="刷新" disabled={pending} onClick={refresh}><IconRefresh/></button>
+      <button className="refresh" title="重新检查来源并刷新" aria-label="刷新" disabled={pending} onClick={() => void recheckSources()}><IconRefresh/></button>
     </div>
-    {status}{error && <p role="alert">{error}</p>}{rows?.length===0 && <p>暂无安排</p>}{rows}
+    {status}{error && <p role="alert">{error}</p>}
+    {(filter===0 || filter===3) && sourceAlerts.map(s=><p key={s.source+(s.message??"")} role="alert">
+      {s.label || s.source}：{s.message}
+    </p>)}
+    {rows?.length===0 && <p>暂无安排</p>}{rows}
   </div>
 }

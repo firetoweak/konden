@@ -28,7 +28,7 @@ def test_fresh_dreams_trace_sources_and_resume_from_last_completed_review(tmp_pa
             if review is not None:
                 dreams.append(messages)
                 assert {t["function"]["name"] for t in tools} == {
-                    "rest", "read_experience", "read_personal_memory", "update_personal_memory"}
+                    "rest", "read_experience", "read_personal_memory", "update_personal_memory", "archive_session"}
                 if len(dreams) == 1:
                     reviews.append(review)
                     return action("read_experience", session="main", query="violet")

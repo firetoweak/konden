@@ -361,3 +361,37 @@ test("设置不预读轨迹，离开时取消尚未返回的查询", async () =>
   fireEvent.click(screen.getByRole("button",{name:"书签"}));
   expect(calls[0].aborted).toBe(true);
 });
+
+test("待看收件箱允许用户直接忽略或放行给主线", async () => {
+  mockViewport();
+  let inbox = [
+    {id:"ev-1", source:"events", fact_type:"event.received", summary:"飞书 · 普通消息", created_at:"2026-12-18T08:00:00Z", deadline_at:null},
+    {id:"ev-2", source:"events", fact_type:"event.received", summary:"GitHub · 新 PR", created_at:"2026-12-18T08:01:00Z", deadline_at:null},
+  ];
+  const actions: [string, unknown][] = [];
+  vi.stubGlobal("fetch", async (url:string, init?:RequestInit) => {
+    if (init?.method === "POST") {
+      const body = JSON.parse(String(init.body));
+      actions.push([url, body]);
+      if (url === "/api/inbox/dismiss") {
+        inbox = inbox.filter(item => item.id !== body.delivery_id);
+        return Response.json({dismissed: true});
+      }
+      if (url === "/api/inbox/flush") {
+        inbox = body.delivery_id ? inbox.filter(item => item.id !== body.delivery_id) : [];
+        return Response.json({released: 1});
+      }
+    }
+    return Response.json({space:"main", revision:1, busy:false, messages:{}, head:null, marks:[], inbox});
+  });
+  render(<App/>);
+  const tab = await screen.findByRole("button", {name:"待看收件箱（2）"});
+  fireEvent.click(tab);
+  expect(screen.getByText("飞书 · 普通消息")).toBeVisible();
+  fireEvent.click(screen.getAllByRole("button", {name:"忽略"})[0]);
+  await waitFor(() => expect(actions[0]).toEqual(["/api/inbox/dismiss", {delivery_id:"ev-1"}]));
+  await screen.findByRole("button", {name:"待看收件箱（1）"});
+  fireEvent.click(screen.getByRole("button", {name:"全部交给主线"}));
+  await waitFor(() => expect(actions[1]).toEqual(["/api/inbox/flush", {}]));
+  await waitFor(() => expect(screen.queryByRole("button", {name:/待看收件箱/})).toBeNull());
+});
