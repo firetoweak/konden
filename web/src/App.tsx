@@ -15,6 +15,7 @@ import { useModelSelector } from "./features/models/ModelSelector";
 import { Settings, type Section } from "./Settings";
 import { MessageIndex, QuickLinks } from "./MessageIndex";
 import { MantineProvider } from "@mantine/core";
+import { useMediaQuery } from "@mantine/hooks";
 
 import { Approvals, QuestionCard, Retry, type Interactions } from "./Interactions";
 import { request } from "./request";
@@ -157,6 +158,8 @@ function Conversation({data, offline, onTyping}: {data: Snapshot; offline: boole
   const [dark, setDark] = useState(() => localStorage.getItem("konden.theme") === "dark");
   const configure = useCallback(() => setSection("models"), []);
   const models = useModelSelector(!!data.modelSettings, configure);
+  const mobile = useMediaQuery("(max-width: 600px)");
+  const headerPicker = mobile && models.ready;
   useEffect(() => {
     if (!side) return;
     const dismiss = (event:KeyboardEvent) => {
@@ -273,7 +276,7 @@ function Conversation({data, offline, onTyping}: {data: Snapshot; offline: boole
     const field = input.current!;
     field.style.height = "auto";
     field.style.height = field.scrollHeight + "px";
-  }, [voice.field.value, start, head]);
+  }, [voice.field.value, start, head, mobile]);
   function rememberReading() {
     const root = viewport.current;
     if (!root || position) return;
@@ -428,8 +431,9 @@ function Conversation({data, offline, onTyping}: {data: Snapshot; offline: boole
     <header>{!start && <button type="button" className="brand" disabled={!head} aria-label="主页" onClick={()=>{
       if (position) navigate(null);
       else if (head) navigate(NEW_CONVERSATION, true);
-    }}><Logo/>konden</button>}
+    }}><Logo/>{!headerPicker && "konden"}</button>}
       {start && <button title="返回最近对话" aria-label="返回最近对话" onClick={()=>navigate(null)}><IconArrowBackUp/></button>}
+      {headerPicker && models.picker}
       {head && !start && <button type="button" className="new-chat" title="新对话" aria-label="新对话"
         disabled={sending || uploading} onClick={()=>navigate(NEW_CONVERSATION,true)}><IconPlus/></button>}
       <div className="toolbar">
@@ -543,8 +547,8 @@ function Conversation({data, offline, onTyping}: {data: Snapshot; offline: boole
           </article>
         </div>;
       }}/>
-    <ConversationRail key={"rail:" + draft} path={path} marks={marks} viewport={viewport} locateMessage={locate}
-      unread={unread} navigate={navigate}/>
+    {!mobile && <ConversationRail key={"rail:" + draft} path={path} marks={marks} viewport={viewport} locateMessage={locate}
+      unread={unread} navigate={navigate}/>}
     <footer>
       {start && <h1 className="greeting"><Logo/>konden</h1>}
       {peek && <aside><IconGitBranch/><strong>{title(peek)}</strong>
@@ -596,9 +600,9 @@ function Conversation({data, offline, onTyping}: {data: Snapshot; offline: boole
           {returnTo !== undefined ? <button type="button" className="bottom" title="返回引用处" aria-label="返回引用处" onClick={()=>jumpToQuote(returnTo)}><IconArrowBackUp/></button>
             : head && !start && !following && <button type="button" className="bottom" title="回到底部" aria-label="回到底部" onClick={scrollToBottom}><IconArrowDown/></button>}
         </div>
-        {data.modelSettings && models.picker}
+        {data.modelSettings && !headerPicker && models.picker}
         {voice.controls}
-        <button className="send" title="发送" aria-label="发送" disabled={voice.active || (!text.trim() && !files.length) || uploading || sending || models.saving}><IconArrowUp/></button>
+        <button className="send" hidden={mobile && !text.trim() && !files.length} title="发送" aria-label="发送" disabled={voice.active || (!text.trim() && !files.length) || uploading || sending || models.saving}><IconArrowUp/></button>
       </form>
     </footer>
     <dialog onClose={() => setHistory(false)} ref={popup} aria-label="历史" onClick={e => {

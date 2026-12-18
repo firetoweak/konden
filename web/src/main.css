@@ -87,7 +87,7 @@ h2{margin:0;font-size:19px}
 @media(max-width:600px){
  header{padding:12px 14px;gap:4px}.brand{font-size:24px}.brand .logo{width:26px}
  header button{padding:8px}.viewport{scrollbar-gutter:auto}.thread,footer{width:calc(100% - 28px)}
- article{gap:9px}.message,.update{font-size:16px}.user .body{max-width:93%}
+ article{gap:9px}article>.logo{display:none}.message,.update{font-size:15px;line-height:1.55}.viewport .body{max-width:90%}
  .body>.message{padding:10px 14px}.pin{padding:9px}
  footer{padding-bottom:max(12px,env(safe-area-inset-bottom))}
  dialog{top:64px}.panel{padding:15px}
