@@ -85,6 +85,10 @@ def test_fork_copies_only_request_while_main_remains_available(tmp_path):
             await main.wait_idle()
             assert interrupted.is_set()
             assert sink.call_args.args[2] == "先回答人"
+            snapshot = await main.conversation()
+            assert not snapshot["busy"]
+            child, = snapshot["agents"]
+            assert child["task"] == "研究青柠" and child["state"] == "running"
             release.set()
             await reported.wait()
             await main.wait_idle()

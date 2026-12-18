@@ -45,6 +45,8 @@ class LiveRound:
     task: str
     number: int
     ready: asyncio.Future
+    updated: datetime = field(default_factory=lambda: datetime.now(UTC))
+    progress: str = ""
     client: AcpConnection | None = None
     runner: asyncio.Task | None = None
     session_id: str | None = None
@@ -229,6 +231,11 @@ class ExternalExecution:
         if update.sessionId != live.session_id:
             raise AcpProtocolError("外部 Agent 的进度不属于这项任务。")
         data = update.update
+        live.updated = datetime.now(UTC)
+        if data["sessionUpdate"] in {"tool_call", "tool_call_update"} and data.get("title"):
+            live.progress = data["title"][:120]
+        elif data["sessionUpdate"] == "agent_message_chunk":
+            live.progress = "正在回复"
         if data.get("sessionUpdate") == "agent_message_chunk":
             content = data["content"]
             if content.get("type") == "text":

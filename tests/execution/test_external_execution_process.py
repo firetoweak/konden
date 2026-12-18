@@ -192,7 +192,10 @@ def test_main_routes_only_escalated_requests_and_wakes_for_reply(tmp_path):
                 return len((await main.conversation())["approvals"]) == 2
 
             await until(both)
-            first, second = (await main.conversation())["approvals"]
+            snapshot = await main.conversation()
+            agent, = snapshot["agents"]
+            assert agent["state"] == "waiting" and agent["name"] == "Fixture"
+            first, second = snapshot["approvals"]
             assert first["request"] != second["request"]
             with pytest.raises(InputConflict):
                 await main.decide_external("other", first["request"], "allow_once")
