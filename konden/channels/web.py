@@ -1,4 +1,4 @@
-"""Loopback conversation interface. The Assistant owns all actions."""
+"""Web conversation interface. The Assistant owns all actions."""
 import asyncio
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
@@ -20,6 +20,7 @@ from konden.assistant.inputs import InputConflict
 from konden.assistant.main import open_main_session
 from konden.channels.connections import mount_connections
 from konden.channels.dictation import mount_dictation
+from konden.channels.lan import LanAccess
 from konden.channels.model_settings import mount_settings
 from konden.channels.trace import mount_trace
 from konden.config import AssistantConfig
@@ -86,7 +87,8 @@ class InboxDismiss(BaseModel):
     delivery_id: str = Field(min_length=1, max_length=256)
 
 
-def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, workspace: Path | None = None):
+def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
+               workspace: Path | None = None, lan_password: str | None = None):
     changed = asyncio.Event()
     check_bookmarks = asyncio.Event()
 
@@ -114,10 +116,9 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, works
                     trace.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
     @app.middleware("http")
-    async def local_only(request: Request, call_next):
+    async def check_request(request: Request, call_next):
         if request.url.path == "/api/internal/events":
             auth = request.headers.get("authorization", "")
             token = auth.removeprefix("Bearer ").strip() if auth.startswith("Bearer ") else None
@@ -126,11 +127,16 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, works
         elif request.url.path.startswith("/api/"):
             origin = request.headers.get("origin")
             if request.headers.get("x-konden") != "1" or (origin and origin != str(request.base_url).rstrip("/")):
-                return JSONResponse({"detail": "仅允许本地页面操作。"}, status_code=403)
+                return JSONResponse({"detail": "仅允许同源页面操作。"}, status_code=403)
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Frame-Options"] = "DENY"
         return response
+
+    if lan_password is None:
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+    else:
+        app.add_middleware(LanAccess, password=lan_password)
 
     mount_dictation(app, home)
     trace = mount_trace(app, home)
