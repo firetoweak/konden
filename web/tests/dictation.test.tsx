@@ -311,6 +311,8 @@ test("听写上下文按时间截取 500 字，保留完整字符，回看不带
       updates:[{text:"新", sequence:3, at:""}]},
     {...base, id:"b", parent:"a", sequence:2, user:false, text:"好"},
   ]);
+  const followup = {...rows[0].reply, text:"> [Konden](#message-2)\n> 好\n\n那就走吧"};
+  expect(recentTranscript([{...rows[0], reply:followup}])).toEqual([{speaker:"user",text:"那就走吧"}]);
   expect(recentTranscript(rows)).toEqual([
     {speaker:"user",text:"🌿".repeat(498)}, {speaker:"bot",text:"好"}, {speaker:"bot",text:"新"},
   ]);
@@ -343,4 +345,21 @@ test("卡片听写仅使用回答草稿，收尾前禁交，结束后点回答�
   fireEvent.click(card.getByText("回答"));
   await waitFor(() => expect(answer).toHaveValue(""));
   expect(writes.map(v => JSON.parse(String(v)))).toEqual([{owner:"main",question:"q",text:"我想选第二个。"}]);
+});
+
+test("录音中加入引用，晚到的终稿只改正文，不能覆盖引用", async () => {
+  const {input, emit, socket, writes} = await setup(true);
+  fireEvent.click(within(input.closest("form")!).getByLabelText("开始听写"));
+  emit("configured");
+  await waitFor(() => expect(socket.send).toHaveBeenCalled());
+  emit("ready");
+  emit("partial", "路");
+  fireEvent.contextMenu(await screen.findByText("原话题", {selector:".message p"}));
+  fireEvent.click(screen.getByLabelText("引用消息"));
+  expect(input).toHaveValue("前路后");
+  fireEvent.click(screen.getByLabelText("停止听写"));
+  emit("final", "路线");
+  expect(input).toHaveValue("前路线后");
+  expect(screen.getByLabelText(/查看 我 的原消息/)).toHaveTextContent("原话题");
+  expect(writes).toEqual([]);
 });

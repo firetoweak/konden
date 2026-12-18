@@ -1,7 +1,7 @@
 import { ActionIcon, Anchor, Loader, Modal, Text } from "@mantine/core";
 import { useElementSize, useMergedRef } from "@mantine/hooks";
 import { IconDownload, IconMinus, IconPlus, IconZoomReset } from "@tabler/icons-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import classes from "./ImagePreview.module.css";
 
 type ImagePreviewProps = {
@@ -62,6 +62,18 @@ function ImagePreviewContent({ name, src, downloadHref }: Pick<ImagePreviewProps
     setZoom(next);
   }
 
+  useEffect(() => {
+    const viewport = viewportRef.current!;
+    function wheel(event: WheelEvent) {
+      if (!fit || event.deltaY === 0) return;
+      event.preventDefault();
+      const next = event.deltaY < 0 ? scale * ZOOM_STEP : scale / ZOOM_STEP;
+      changeZoom(next <= fit ? null : Math.min(MAX_ZOOM, next));
+    }
+    viewport.addEventListener("wheel", wheel, {passive:false});
+    return () => viewport.removeEventListener("wheel", wheel);
+  }, [fit, scale]);
+
   useLayoutEffect(() => {
     const center = zoomCenter.current;
     if (center === null) return;
@@ -115,9 +127,8 @@ function ImagePreviewContent({ name, src, downloadHref }: Pick<ImagePreviewProps
             </ActionIcon>
           </div>
           {downloadHref === undefined ? null : (
-            <Anchor className={classes.download} href={downloadHref} download={name} size="sm">
+            <Anchor className={classes.download} href={downloadHref} download={name} title="下载原图" aria-label="下载原图">
               <IconDownload size={17} aria-hidden="true" />
-              下载原图
             </Anchor>
           )}
           <Modal.CloseButton aria-label="关闭图片预览" size="lg" data-autofocus />
@@ -151,6 +162,7 @@ function ImagePreviewContent({ name, src, downloadHref }: Pick<ImagePreviewProps
                 className={classes.image}
                 alt={name}
                 src={src}
+                referrerPolicy="no-referrer"
                 draggable={false}
                 style={{ width: imageWidth, height: imageHeight }}
                 onError={() => setFailed(true)}

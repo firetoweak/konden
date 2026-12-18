@@ -24,12 +24,17 @@ h1{font-weight:500;font-size:25px;color:#21473f;margin-top:12px}
 .branch:after{border-top-style:dashed}
 article{display:flex;gap:14px;align-items:flex-start;margin:8px 0 14px}
 article .logo{width:26px;height:31px}
-.body{min-width:0;max-width:100%}
+.body{position:relative;min-width:0;max-width:min(100%,43rem)}
+.body>i[data-unread]{position:absolute;top:0;width:1px;height:1.5em;pointer-events:none}
+.agent:has(.body) .logo{align-self:flex-end;margin-bottom:38px}
+.message{width:fit-content;max-width:100%;text-align:left;user-select:text}
+.message:focus-visible{outline:2px solid var(--green);outline-offset:3px}
+.body>.message{padding:12px 19px;background:var(--surface);border-radius:16px 16px 16px 4px}
 .message,.update{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.85;font-size:17px}
 .update{margin-top:10px;padding:12px 16px;border-radius:12px}
 .user{justify-content:flex-end}
-.user .body{max-width:87%}
-.user .message{padding:9px 18px;background:#e4ede6;border-radius:16px 16px 4px 16px}
+.user .body{max-width:min(87%,41rem)}
+.user .message{margin-left:auto;border-radius:16px 16px 4px 16px}
 .meta{display:flex;align-items:center;min-height:28px;gap:6px;color:var(--muted)}
 .user .meta{justify-content:flex-end}
 .pin{padding:6px;color:var(--muted)}
@@ -38,9 +43,19 @@ time{font-size:12px}
 @media(hover:hover) and (pointer:fine){
  article:not(:hover,:focus-within) .meta>:not(.saved){opacity:0}
 }
+.message-actions{position:fixed;z-index:10;display:flex;transform:translateX(-50%);padding:3px;border-radius:13px;background:var(--surface);color:var(--green);border:1px solid var(--line);box-shadow:var(--shadow)}
+.message-actions button{width:36px;height:36px;padding:0}
+.message-actions button:hover{background:var(--pale)}
+.quote-bar{display:flex;align-items:center;min-width:0;max-width:100%;color:var(--muted);gap:6px}
+.quote-bar button:first-child{justify-content:flex-start;min-width:0;flex:1;text-align:left;gap:10px;padding:4px 6px}
+.quote-bar strong{flex-shrink:0;color:var(--green);font-size:13px}
+.quote-bar span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.quote-bar button+button{padding:6px}
+.message .quote-bar{max-width:min(26rem,60vw);border-left:2px solid var(--green);padding-left:5px;margin-bottom:6px}
+.message .quote-bar button:hover span{text-decoration:underline}
+footer form>.quote-bar{grid-column:1/-1;grid-row:1;border-bottom:1px solid var(--line);padding-bottom:8px}
 aside{gap:12px;border-radius:12px;padding:6px 8px 6px 16px;margin-bottom:8px}
 aside strong{flex:1;min-width:0;font-size:14px;font-weight:500}
-.return,.bottom{background:#fffefa;border:1px solid #ccdad1;color:var(--green)}
 small,.panel p{font-size:14px;color:var(--muted);display:block}
 strong,small{overflow-wrap:anywhere}
 aside strong{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;max-width:100%}
@@ -55,8 +70,8 @@ aside strong{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hi
  @keyframes typing{0%,55%,100%{opacity:.4}27%{opacity:1;transform:translateY(-3px)}}
 }
 footer{padding:8px 0 max(24px,env(safe-area-inset-bottom));position:relative}
-.return,.bottom{margin-bottom:10px;padding:5px 12px;border-radius:18px}
-.bottom{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);box-shadow:0 3px 9px #23423410}
+.composer-actions{display:flex;align-items:center;gap:2px}
+.composer-actions :is(.bottom,.return){position:relative;width:34px;height:34px;padding:7px;border-radius:50%;color:var(--green)}
 .shell form{border-radius:21px;border:1px solid #cbd9d0;padding:10px 12px 10px 20px;gap:10px;align-items:flex-end;background:white;box-shadow:0 7px 26px #17372c0b}
 .shell form:focus-within{border-color:var(--green);box-shadow:0 0 0 2px #11665a12}
 textarea{flex:1;resize:none;padding:7px 0;line-height:26px;min-width:0;max-height:27vh;outline:0;border:0;background:none}
@@ -73,15 +88,10 @@ h2{margin:0;font-size:19px}
  header{padding:12px 14px;gap:4px}.brand{font-size:24px}.brand .logo{width:26px}
  header button{padding:8px}.viewport{scrollbar-gutter:auto}.thread,footer{width:calc(100% - 28px)}
  article{gap:9px}.message,.update{font-size:16px}.user .body{max-width:93%}
- .user .message{padding:8px 12px}.pin{padding:9px}
+ .body>.message{padding:10px 14px}.pin{padding:9px}
  footer{padding-bottom:max(12px,env(safe-area-inset-bottom))}
  dialog{top:64px}.panel{padding:15px}
-}.message p,.message ul,.message ol,.message h3,.update p{margin:0 0 .55em}
-.message :last-child,.update :last-child{margin-bottom:0}
-.message ul,.message ol{padding-left:1.4em}
-.message a{color:var(--green)}
-.message code,.message pre{background:#edf0ea;border-radius:5px;padding:2px 5px}
-.message pre{max-width:100%;overflow:auto;padding:12px;white-space:pre}
+}
 .update-source{display:flex;padding:0 0 6px;color:var(--green);font-size:13px;font-weight:600}
 .update-source:hover{text-decoration:underline}
 
@@ -112,12 +122,20 @@ h2{margin:0;font-size:19px}
 .material{display:inline-flex;align-items:center;max-width:100%;background:#f0f4ef;border:1px solid #d5e3d9;border-radius:12px;overflow:hidden;color:var(--green)}
 .material button{min-width:0;flex-shrink:1}.material button+button{flex-shrink:0;padding:7px}
 .material button span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.material img{display:block;max-width:min(230px,65vw);max-height:160px}
-.pending .material img{max-width:90px;max-height:60px}
+.shell footer>form[data-dragging]{outline:2px dashed var(--green);outline-offset:-5px;background:var(--pale)}
+.material.photo{position:relative;border:none;background:transparent;max-width:min(100%,22rem)}
+.image-tile{display:block;max-width:100%;padding:0;cursor:zoom-in}
+.image-tile img{display:block;width:auto;height:auto;max-width:100%;max-height:min(38dvh,20rem);object-fit:contain}
+.external-image{color:var(--green);white-space:normal;overflow-wrap:anywhere;padding:3px 6px}
+.pending .photo{max-width:90px}
+.pending .material img{max-height:60px}
 
 .material small{white-space:nowrap;color:var(--muted);margin-left:3px}
-.material .download{align-self:stretch;padding:10px;display:flex;align-items:center;color:var(--green)}
-.material .download:hover{background:#dce9df}
+.material .download,.photo button+button{position:absolute;right:6px;top:6px;padding:7px;display:flex;align-items:center;color:var(--green);border-radius:50%;background:var(--surface);box-shadow:var(--shadow)}
+.material .download:hover{background:var(--pale)}
+@media(hover:hover) and (pointer:fine){
+ .photo:not(:hover,:focus-within) .download{opacity:0}
+}
 .update .material{margin:5px 0}
 
 .approvals p{white-space:pre-wrap;line-height:1.6;margin:8px 0 12px}

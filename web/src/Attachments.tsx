@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { AttachmentTile } from "./features/conversation/AttachmentTile";
 import { IconDownload, IconFile, IconX } from "@tabler/icons-react";
 
 export type Attachment = {id: string; name: string; image: boolean; mime?: string | null; size?: number};
@@ -52,13 +53,12 @@ export function Material({file, remove}: {file: Attachment; remove?: () => void}
     } catch { setFailed(true); }
   }
 
-  return <span className="material">
-    {file.image ? <a href={url || undefined} target="_blank" rel="noreferrer">
-      {url ? <img src={url} alt={file.name}/> : file.name}</a>
+  return <span className={file.image ? "material photo" : "material"}>
+    {file.image ? (url ? <AttachmentTile src={url} name={file.name}/> : file.name)
       : <button type="button" onClick={download}><IconFile/><span>{file.name}</span>
         {file.size !== undefined && <small>{file.size < 1024 ? file.size + " B" : Math.ceil(file.size / 1024) + " KB"}</small>}</button>}
     {file.image && url && !remove && <a className="download" href={url} download={file.name}
-      aria-label={"下载 " + file.name}><IconDownload size={18}/></a>}
+      title="下载原图" aria-label={"下载 " + file.name}><IconDownload size={18}/></a>}
     {failed && <span role="alert">无法读取</span>}
     {remove && <button type="button" aria-label={"移除 " + file.name} onClick={remove}><IconX/></button>}
   </span>;

@@ -1,4 +1,5 @@
 import {excerpt, type Message, type TimedReply} from "../../ConversationRail";
+import {splitQuote} from "./quote";
 
 export type Topic = {
   id: string;
@@ -50,7 +51,8 @@ export function recentTranscript(rows: ReturnType<typeof timeline>, through?: nu
   for (let i = rows.length - 1; i >= 0 && remaining > 0; i--) {
     const {message, reply, count} = rows[i];
     if ((through !== undefined && reply.sequence > through) || !reply.text) continue;
-    append(message.user && !count ? "user" : "bot", reply.text, remaining);
+    const user = message.user && !count;
+    append(user ? "user" : "bot", user ? splitQuote(reply.text).body : reply.text, remaining);
   }
   return turns.reverse();
 }

@@ -21,7 +21,6 @@
 .rail-card .rail-later{background:#f5f0e7;color:#835222;border-radius:8px;padding:7px}
 .rail-actions{justify-content:space-between;border-top:1px solid #e5ebe6;margin-top:11px;padding-top:6px}
 .rail-actions button{font-size:13px;padding:5px;color:#12675c}
-.update strong{display:block}
 @media(max-width:980px){
  .viewport .thread{width:calc(100% - 62px);margin-left:48px}
  .rail{padding-left:5px}.rail nav,.rail .tick{width:39px}.rail-card{left:43px;width:min(328px,calc(100% - 55px))}

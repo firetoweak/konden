@@ -4,12 +4,13 @@ import type { RefObject } from "react";
 import { IconBookmarkFilled } from "@tabler/icons-react";
 import { formatMessageTime } from "./index";
 import type { Attachment } from "./Attachments";
+import {splitQuote} from "./features/conversation/quote";
 import "./rail.css";
 
 export type Reply = {text: string; attachments?: Attachment[]; question?: {owner: string; id: string; answer?: string}};
 
 export function excerpt(reply: Reply) {
-  return reply.text || reply.attachments?.[0]?.name || "";
+  return splitQuote(reply.text).body || reply.attachments?.[0]?.name || "";
 }
 
 export type TimedReply = Reply & {at: string; sequence: number};
