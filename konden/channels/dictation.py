@@ -17,7 +17,7 @@ PROTOCOL = "konden.dictation.v1"
 
 class Start(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    background: str = Field(max_length=200)
+    background: str = Field(max_length=500)
 
 
 async def _receive(browser: WebSocket):
@@ -69,7 +69,7 @@ async def _dictate(browser: WebSocket, home: KondenHome):
     try:
         start = Start.model_validate_json(message.get("text") or "")
     except ValidationError as error:
-        raise RecognitionError("听写背景最多 200 字。") from error
+        raise RecognitionError("听写上下文格式错误或超过 500 字。") from error
     await _relay(browser, key, start.background)
 
 

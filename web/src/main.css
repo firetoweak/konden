@@ -136,9 +136,8 @@ h2{margin:0;font-size:19px}
 @media(prefers-reduced-motion:no-preference){
  .meta>*,.shell button{transition:opacity 140ms ease-out,background-color 140ms ease-out,color 140ms ease-out}
  .shell footer>form{transition:border-color 160ms ease-out,box-shadow 160ms ease-out}
- .shell .quick-links,.shell dialog[open],.dictation-options,.rail-card{animation:reveal 160ms ease-out}
+ .shell .quick-links,.shell dialog[open],.rail-card{animation:reveal 160ms ease-out}
  .shell .quick-links,.shell dialog[open]{transform-origin:top right}
  .rail-card{transform-origin:left center}
- .dictation-options{transform-origin:bottom right}
  @keyframes reveal{from{opacity:0;scale:.98}}
 }

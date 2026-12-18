@@ -7,7 +7,7 @@ import { Material, restoreFiles, saveFiles, upload, type Attachment } from "./At
 import { IconMessageCircle, IconActivity, IconPlayerStopFilled, IconChevronUp, IconNote, IconPlus, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX, IconSun, IconMoon, IconAdjustments } from "@tabler/icons-react";
 import { createClientId, formatMessageTime, restoreComposerText, saveComposerText } from "./index";
 import { ConversationRail, excerpt, useUnreadUpdates, type Message } from "./ConversationRail";
-import {collectTopics, timeline, type Topic} from "./features/conversation/topics";
+import {collectTopics, recentTranscript, timeline, type Topic} from "./features/conversation/topics";
 import "./main.css";
 import { useDictation } from "./features/conversation/DictationControls";
 import { useModelSelector } from "./features/models/ModelSelector";
@@ -204,7 +204,6 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     setText(value);
     saveComposerText(draft, value);
   }
-  const voice = useDictation(draft, text, input, changeText, sending || offline);
   const popup = useRef<HTMLDialogElement>(null);
   const retry = useRef<{text: string; artifact_refs?: string[]; reply_to: string | null; new_conversation?: boolean; delivery_id: string} | null>(null);
   const list = useRef<VirtuosoHandle>(null);
@@ -230,6 +229,9 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     return items.reverse();
   }, [start, peek, topic, messages]);
   const rows = useMemo(()=>timeline(path),[path]);
+  const speechContextKey = "konden.dictation.context." + space;
+  const voice = useDictation(draft, text, input, changeText, sending || offline, () =>
+    localStorage.getItem(speechContextKey) === "1" ? recentTranscript(rows, peek ? messages[peek].sequence : undefined) : "");
   const unread = useUnreadUpdates(space, viewport, path, messages);
   const fresh = useMemo(()=>rows.findIndex(({message,count})=>count===message.updates.length && unread(message)),[rows,unread]);
   const hasUpdates = useMemo(()=>Object.values(messages).some(unread),[messages,unread]);
@@ -519,7 +521,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
         {history && <MessageIndex {...links} history bookmark={bookmark}/>}
       </div>
     </dialog>
-    {section && <Settings page={section} anchor={traceAnchor} select={page=>{setTraceAnchor(undefined);setSection(page)}} close={()=>{setTraceAnchor(undefined);setSection(null)}} managed={!!data.modelSettings} models={models}>
+    {section && <Settings speechContextKey={speechContextKey} page={section} anchor={traceAnchor} select={page=>{setTraceAnchor(undefined);setSection(page)}} close={()=>{setTraceAnchor(undefined);setSection(null)}} managed={!!data.modelSettings} models={models}>
       <MessageIndex {...links} bookmark={bookmark}/>
     </Settings>}
   </div></MantineProvider>;

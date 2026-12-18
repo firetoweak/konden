@@ -1,4 +1,4 @@
-import {Button, Group, TextInput} from "@mantine/core";
+import {Button, Group, Switch, TextInput} from "@mantine/core";
 import {IconChevronDown, IconRefresh} from "@tabler/icons-react";
 import {useEffect, useRef, useState} from "react";
 import {request} from "../../request";
@@ -9,8 +9,8 @@ type State = {configured:boolean; chatgpt?:boolean; base_url?:string; has_key?:b
 type Directory = {readonly:boolean; providers:Record<string,State>};
 const speech = "doubao-asr";
 
-export function Connections({target, chatGPT, refresh, back}: {
-  target?:string; chatGPT:ChatGPTAuthorization; refresh?:()=>void; back():void;
+export function Connections({speechContextKey, target, chatGPT, refresh, back}: {
+  speechContextKey:string; target?:string; chatGPT:ChatGPTAuthorization; refresh?:()=>void; back():void;
 }) {
   const [data, setData] = useState<Directory>();
   const [error, fail] = useState("");
@@ -51,7 +51,7 @@ export function Connections({target, chatGPT, refresh, back}: {
             </span>
             <IconChevronDown size={16}/>
           </button>
-          {selected && <Editor key={version} name={value} state={state} readonly={data.readonly}
+          {selected && <Editor speechContextKey={speechContextKey} key={version} name={value} state={state} readonly={data.readonly}
             auth={login ? chatGPT : undefined} saved={next=>{setData(next); refresh?.();}}/>}
         </section>;
       })}
@@ -59,8 +59,8 @@ export function Connections({target, chatGPT, refresh, back}: {
   </div>;
 }
 
-function Editor({name, state, readonly, auth, saved}: {
-  name:string; state:State; readonly:boolean; auth?:ChatGPTAuthorization; saved(value:Directory):void;
+function Editor({speechContextKey, name, state, readonly, auth, saved}: {
+  speechContextKey:string; name:string; state:State; readonly:boolean; auth?:ChatGPTAuthorization; saved(value:Directory):void;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const local = state.base_url!==undefined;
@@ -95,7 +95,12 @@ function Editor({name, state, readonly, auth, saved}: {
     finally {setBusy("");}
   }
   return <div className="connection-editor" ref={panel}>
-    {name===speech && <p>请使用已开通按时长计费的豆包流式语音识别 2.0 密钥。听写会将音频和手填背景发送给豆包，可能产生费用。测试连接不录音。</p>}
+    {name===speech && <>
+      <p>音频发往豆包，按时长计费。测试连接不录音。</p>
+      <Switch label="使用近期对话辅助识别" description="开启后，每次听写会向豆包发送当前话题最近 500 字，不含草稿和附件。仅在此浏览器生效。"
+        defaultChecked={localStorage.getItem(speechContextKey)==="1"}
+        onChange={e=>localStorage.setItem(speechContextKey,e.currentTarget.checked ? "1" : "0")}/>
+    </>}
     {local && <TextInput label="服务地址" placeholder="http://127.0.0.1:8000/v1" value={address}
       disabled={!!busy || confirm} readOnly={readonly} onChange={e=>{setAddress(e.currentTarget.value); clear();}}/>}
     {editable && <TextInput label={local ? "API Key（可选）" : "API Key"} type="password" autoComplete="new-password"
