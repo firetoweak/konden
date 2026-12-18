@@ -230,8 +230,10 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
   }, [start, peek, topic, messages]);
   const rows = useMemo(()=>timeline(path),[path]);
   const speechContextKey = "konden.dictation.context." + space;
-  const voice = useDictation(draft, text, input, changeText, sending || offline, () =>
-    localStorage.getItem(speechContextKey) === "1" ? recentTranscript(rows, peek ? messages[peek].sequence : undefined) : "");
+  const voice = useDictation(draft, text, input, changeText, sending || offline, caret =>
+    recentTranscript(localStorage.getItem(speechContextKey) === "1" ? rows : [],
+      peek ? messages[peek].sequence : undefined,
+      localStorage.getItem(speechContextKey + ".draft") === "1" ? text.slice(0, caret) : ""));
   const unread = useUnreadUpdates(space, viewport, path, messages);
   const fresh = useMemo(()=>rows.findIndex(({message,count})=>count===message.updates.length && unread(message)),[rows,unread]);
   const hasUpdates = useMemo(()=>Object.values(messages).some(unread),[messages,unread]);

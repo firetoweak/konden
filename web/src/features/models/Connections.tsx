@@ -97,9 +97,12 @@ function Editor({speechContextKey, name, state, readonly, auth, saved}: {
   return <div className="connection-editor" ref={panel}>
     {name===speech && <>
       <p>音频发往豆包，按时长计费。测试连接不录音。</p>
-      <Switch label="使用近期对话辅助识别" description="开启后，每次听写会向豆包发送当前话题最近 500 字，不含草稿和附件。仅在此浏览器生效。"
+      <Switch label="使用近期对话辅助识别" description="从当前话题最近 500 字中提取双方对话片段和热词，发给豆包。"
         defaultChecked={localStorage.getItem(speechContextKey)==="1"}
         onChange={e=>localStorage.setItem(speechContextKey,e.currentTarget.checked ? "1" : "0")}/>
+      <Switch label="使用光标前的草稿" description="将光标前最多 100 字用于提取片段和热词，发给豆包。"
+        defaultChecked={localStorage.getItem(speechContextKey+".draft")==="1"}
+        onChange={e=>localStorage.setItem(speechContextKey+".draft",e.currentTarget.checked ? "1" : "0")}/>
     </>}
     {local && <TextInput label="服务地址" placeholder="http://127.0.0.1:8000/v1" value={address}
       disabled={!!busy || confirm} readOnly={readonly} onChange={e=>{setAddress(e.currentTarget.value); clear();}}/>}

@@ -69,7 +69,7 @@ def service(tmp_path, monkeypatch):
 
 
 def open_socket(client):
-    return client.websocket_connect(URL, headers={"origin": ORIGIN}, subprotocols=["konden.dictation.v1"])
+    return client.websocket_connect(URL, headers={"origin": ORIGIN}, subprotocols=["konden.dictation.v2"])
 
 
 @pytest.mark.parametrize(("origin", "protocols"), [
@@ -97,11 +97,15 @@ def test_old_connections_require_explicit_key_and_reject_history(service, tmp_pa
     write_json(path, {**settings, "doubao-asr": {"api_key": "mock-key"}})
     with open_socket(client) as browser:
         assert browser.receive_json() == {"type": "configured"}
-        browser.send_json({"background": "", "history": ["private"]})
+        browser.send_json({"dialog": [], "history": ["private"]})
         assert browser.receive_json()["type"] == "error"
     with open_socket(client) as browser:
         assert browser.receive_json() == {"type": "configured"}
-        browser.send_json({"background": "鸟" * 501})
+        browser.send_json({"dialog": [{"speaker": "user", "text": "鸟" * 500}, {"speaker": "bot", "text": "多"}]})
+        assert browser.receive_json()["type"] == "error"
+    with open_socket(client) as browser:
+        browser.receive_json()
+        browser.send_json({"dialog": [{"speaker": "system", "text": "private"}]})
         assert browser.receive_json()["type"] == "error"
     assert not cloud.frames
 
@@ -145,7 +149,8 @@ def test_full_revisions_and_tail_preserve_provider_text(service):
     client, cloud = service
     with open_socket(client) as browser:
         assert browser.receive_json() == {"type": "configured"}
-        browser.send_json({"background": "项目 Konden"})
+        dialog = [{"speaker": "bot", "text": "项目 Konden"}, {"speaker": "user", "text": "thinllm ASR"}]
+        browser.send_json({"dialog": dialog})
         assert browser.receive_json() == {"type": "ready"}
         browser.send_bytes(bytes(6400))
         assert browser.receive_json() == {"type": "partial", "text": "康",
@@ -166,7 +171,8 @@ def test_full_revisions_and_tail_preserve_provider_text(service):
     assert body["request"]["model_name"] == "bigmodel"
     assert body["request"]["show_utterances"] is True
     assert json.loads(body["request"]["corpus"]["context"]) == {
-        "context_type": "dialog_ctx", "context_data": [{"text": "项目 Konden"}],
+        "context_type": "dialog_ctx", "context_data": dialog,
+        "hotwords": [{"word": "konden"}, {"word": "ASR"}, {"word": "thinllm"}],
     }
     assert gzip.decompress(audio[8:]) == bytes(6400)
     assert gzip.decompress(tail[8:]) == b"\x10\x00"
@@ -177,7 +183,7 @@ def test_cancel_or_bad_pcm_closes_cloud_without_sending_tail(service, bad):
     client, cloud = service
     with open_socket(client) as browser:
         browser.receive_json()
-        browser.send_json({"background": ""})
+        browser.send_json({"dialog": []})
         assert browser.receive_json() == {"type": "ready"}
         if bad is not None:
             browser.send_bytes(bad)
@@ -186,7 +192,8 @@ def test_cancel_or_bad_pcm_closes_cloud_without_sending_tail(service, bad):
             browser.close()
         assert cloud.closed.wait(2)
     start, = cloud.frames
-    assert "corpus" not in json.loads(gzip.decompress(start[8:]))["request"]
+    request = json.loads(gzip.decompress(start[8:]))["request"]
+    assert json.loads(request["corpus"]["context"]) == {"hotwords": [{"word": "konden"}]}
 
 
 def test_malformed_and_error_responses_never_expose_provider_payload():
@@ -194,3 +201,15 @@ def test_malformed_and_error_responses_never_expose_provider_payload():
         with pytest.raises(doubao.RecognitionError) as error:
             doubao.transcript(packet)
         assert "mock-key" not in str(error.value)
+
+
+def test_recent_terms_and_draft_survive_long_history():
+    dialog = [{"speaker": "bot", "text": "oldterm " + "字" * 450},
+              {"speaker": "user", "text": "konden ASR asr thinllm 「火山引擎」 ChatGPT"}]
+    request = json.loads(gzip.decompress(doubao.start_frame(dialog)[8:]))["request"]
+    context = json.loads(request["corpus"]["context"])
+    assert [item["word"] for item in context["hotwords"]] == ["konden", "ChatGPT", "火山引擎", "thinllm", "asr"]
+    older, latest = context["context_data"]
+    assert latest == dialog[-1]
+    assert older["speaker"] == "bot" and set(older["text"]) == {"字"}
+    assert sum(len(t["text"]) for t in context["context_data"]) + sum(len(h["word"]) for h in context["hotwords"]) == 80

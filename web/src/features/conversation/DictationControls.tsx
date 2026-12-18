@@ -1,9 +1,10 @@
 import {useLayoutEffect, useRef, useState, type RefObject} from "react";
 import {IconLoader2, IconMicrophone, IconPlayerStopFilled, IconX} from "@tabler/icons-react";
+import type {SpeechTurn} from "./topics";
 import {startDictation, type Phase} from "./dictation";
 
 export function useDictation(draft: string, text: string, input: RefObject<HTMLTextAreaElement | null>,
-                              change: (value: string) => void, disabled: boolean, context: () => string) {
+                              change: (value: string) => void, disabled: boolean, context: (caret: number) => SpeechTurn[]) {
   const session = useRef<ReturnType<typeof startDictation> | null>(null);
   const [phase, setPhase] = useState<Phase>();
   const [preview, setPreview] = useState("");
@@ -89,7 +90,7 @@ export function useDictation(draft: string, text: string, input: RefObject<HTMLT
     input.current.setSelectionRange(at.current, at.current);
     setError("");
     setPhase("connecting");
-    session.current = startDictation(context(), (phase, next) => {
+    session.current = startDictation(context(at.current), (phase, next) => {
       setPhase(phase);
       display(next, false);
     }, (result, problem) => {
