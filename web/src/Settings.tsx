@@ -20,8 +20,8 @@ const sections = {
 } as const;
 export type Section = keyof typeof sections;
 
-export function Settings({page, anchor, select, close, models, managed, children}: {
-  page:Section; anchor?:string; select(page:Section):void; close():void;
+export function Settings({speechContextKey, page, anchor, select, close, models, managed, children}: {
+  speechContextKey:string; page:Section; anchor?:string; select(page:Section):void; close():void;
   models:ReturnType<typeof useModelSelector>; managed:boolean; children:ReactNode;
 }) {
   const [target, setTarget] = useState<string>();
@@ -56,7 +56,7 @@ export function Settings({page, anchor, select, close, models, managed, children
           <ModelSettings data={models.data} active={modelPage} context={page==="context"}
             configure={configure} update={models.update} close={close}/>
         </div>}
-        {page==="connections" && <Connections target={target} chatGPT={chatGPT}
+        {page==="connections" && <Connections speechContextKey={speechContextKey} target={target} chatGPT={chatGPT}
           refresh={managed ? models.refresh : undefined} back={()=>select("models")}/>}
         {page==="abilities" && <Capabilities/>}
         {page==="memory" && <MemoryPanel/>}

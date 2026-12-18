@@ -99,6 +99,10 @@ def test_old_connections_require_explicit_key_and_reject_history(service, tmp_pa
         assert browser.receive_json() == {"type": "configured"}
         browser.send_json({"background": "", "history": ["private"]})
         assert browser.receive_json()["type"] == "error"
+    with open_socket(client) as browser:
+        assert browser.receive_json() == {"type": "configured"}
+        browser.send_json({"background": "鸟" * 501})
+        assert browser.receive_json()["type"] == "error"
     assert not cloud.frames
 
 

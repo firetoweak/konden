@@ -29,11 +29,8 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 .shell footer .send{border-radius:50%;grid-column:4;width:36px;height:36px}
 .dictation{display:flex;align-items:center;gap:4px;grid-column:3}
 .dictation button{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;color:var(--muted)}
-.dictation button[aria-expanded=true],.dictation .mic{color:var(--green)}
+.dictation .mic{color:var(--green)}
 .dictation .mic svg{width:21px;height:21px}
-.dictation-options{margin:0 6px 8px;font-size:14px;color:var(--ink)}
-.dictation-options input{display:block;width:100%;margin:4px 0;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:inherit;font:inherit}
-.dictation-options span{font-size:13px;color:var(--muted)}
 .dictation .mic[data-recording]{background:var(--pale);color:var(--green);box-shadow:inset 0 0 0 1px var(--green)}
 .dictation .mic[data-recording] svg{width:16px;height:16px}
 @media(prefers-reduced-motion:no-preference){

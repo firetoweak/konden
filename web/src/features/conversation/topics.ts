@@ -35,3 +35,17 @@ export function timeline(path: Message[]) {
   });
   return rows.sort((a,b)=>a.reply.sequence-b.reply.sequence);
 }
+
+// Walk only the displayed topic, newest first. Count Unicode code points, including separators.
+export function recentTranscript(rows: ReturnType<typeof timeline>, through?: number) {
+  const parts: string[] = [];
+  let remaining = 500;
+  for (let i = rows.length - 1; i >= 0 && remaining > 0; i--) {
+    const {reply} = rows[i];
+    if ((through !== undefined && reply.sequence > through) || !reply.text) continue;
+    const tail = Array.from(reply.text.slice(-2 * remaining)).slice(-remaining);
+    parts.push(tail.join(""));
+    remaining -= tail.length + 1;
+  }
+  return parts.reverse().join("\n");
+}

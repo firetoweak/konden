@@ -1,5 +1,6 @@
 import {act, cleanup, fireEvent, render, screen, waitFor, within} from "@testing-library/react";
 import {afterEach, expect, test, vi} from "vitest";
+import {recentTranscript, timeline} from "../src/features/conversation/topics";
 import {App} from "../src/App";
 
 afterEach(() => {
@@ -61,14 +62,9 @@ async function setup() {
 
 test("中间结果整段替换，停止后仅插入一次原文，光标跟随且不发送", async () => {
   const {input, start, socket, emit, track, writes, closeAudio} = await setup();
-  const settings = screen.getByRole("button", {name: "听写设置"});
-  expect(settings.textContent).toBe("");
-  expect(screen.queryByText(/豆包云端/)).toBeNull();
-  fireEvent.click(settings);
-  expect(screen.getByText(/豆包云端会处理/)).toBeVisible();
-  fireEvent.change(screen.getByLabelText("听写背景（可选）"), {target: {value: "项目名"}});
+  expect(screen.queryByRole("button", {name: "听写设置"})).toBeNull();
   start();
-  await waitFor(() => expect(socket.send).toHaveBeenCalledWith(JSON.stringify({background: "项目名"})));
+  await waitFor(() => expect(socket.send).toHaveBeenCalledWith(JSON.stringify({background: ""})));
   emit("ready");
   const cancel = screen.getByRole("button",{name:"取消听写"});
   expect(cancel).toHaveAttribute("title","取消听写");
@@ -86,7 +82,6 @@ test("中间结果整段替换，停止后仅插入一次原文，光标跟随�
   emit("final", " Konden！ ");
   emit("final", "重复");
   expect(input).toHaveValue("前 Konden！ 后");
-  expect(screen.getByLabelText("听写设置").textContent).toBe("");
   expect(input.selectionStart).toBe("前 Konden！ ".length);
   expect(closeAudio).toHaveBeenCalledOnce();
   expect(socket.close).toHaveBeenCalledOnce();
@@ -129,10 +124,9 @@ test("切换对话时取消收尾，迟到结果不能写入任一草稿", async
 
 test.each(["其他话题", "旧书签"])("当前末条书签只定位，转到%s才释放设备并隔离草稿和背景", async target => {
   const {input, start, socket, emit, track, closeAudio} = await setup();
-  fireEvent.click(screen.getByLabelText("听写设置"));
-  fireEvent.change(screen.getByLabelText("听写背景（可选）"), {target: {value: "仅原话题"}});
+  localStorage.setItem("konden.dictation.context.main", "1");
   start();
-  await waitFor(() => expect(socket.send).toHaveBeenCalled());
+  await waitFor(() => expect(socket.send).toHaveBeenCalledWith(JSON.stringify({background:"原话题\n最新消息"})));
   emit("ready");
   emit("partial", "预览");
   function sidebar() {
@@ -150,8 +144,11 @@ test.each(["其他话题", "旧书签"])("当前末条书签只定位，转到%s
   expect(socket.close).toHaveBeenCalledOnce();
   emit("final", "迟到");
   expect(input).toHaveValue("");
-  fireEvent.click(screen.getByLabelText("听写设置"));
-  expect(screen.getByLabelText("听写背景（可选）")).toHaveValue("");
+  socket.send.mockClear();
+  start();
+  const expected = target === "旧书签" ? "原话题" : "其他话题";
+  await waitFor(() => expect(socket.send).toHaveBeenCalledWith(JSON.stringify({background:expected})));
+  fireEvent.click(screen.getByRole("button",{name:"取消听写"}));
   fireEvent.click(sidebar().getByText("最近话题"));
   fireEvent.click(sidebar().getByRole("button", {name: /原话题/}));
   expect(input).toHaveValue("前后");
@@ -277,4 +274,16 @@ test("选中识别文字等待替换时，新的整段结果不能抢走选区",
   expect([input.selectionStart,input.selectionEnd]).toEqual([1,3]);
   fireEvent.change(input,{target:{value:"前明天后",selectionStart:3,selectionEnd:3}});
   expect(input).toHaveValue("前明天天气很好后");
+});
+
+
+test("听写上下文按时间截取 500 字，保留完整字符，回看不带后续回复", () => {
+  const base = {topic:"a", branch:false, at:"", updates:[]};
+  const rows = timeline([
+    {...base, id:"a", parent:null, sequence:1, user:true, text:"早期" + "🌿".repeat(498),
+      updates:[{text:"新", sequence:3, at:""}]},
+    {...base, id:"b", parent:"a", sequence:2, user:false, text:"好"},
+  ]);
+  expect(recentTranscript(rows)).toBe("🌿".repeat(496) + "\n好\n新");
+  expect(recentTranscript(rows, 2)).toBe("🌿".repeat(498) + "\n好");
 });

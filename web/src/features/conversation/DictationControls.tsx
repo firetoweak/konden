@@ -1,9 +1,9 @@
 import {useLayoutEffect, useRef, useState, type RefObject} from "react";
-import {IconAdjustmentsHorizontal, IconLoader2, IconMicrophone, IconPlayerStopFilled, IconX} from "@tabler/icons-react";
+import {IconLoader2, IconMicrophone, IconPlayerStopFilled, IconX} from "@tabler/icons-react";
 import {startDictation, type Phase} from "./dictation";
 
 export function useDictation(draft: string, text: string, input: RefObject<HTMLTextAreaElement | null>,
-                              change: (value: string) => void, disabled: boolean) {
+                              change: (value: string) => void, disabled: boolean, context: () => string) {
   const session = useRef<ReturnType<typeof startDictation> | null>(null);
   const [phase, setPhase] = useState<Phase>();
   const [preview, setPreview] = useState("");
@@ -11,8 +11,6 @@ export function useDictation(draft: string, text: string, input: RefObject<HTMLT
   const base = useRef("");
   const composing = useRef(false);
   const deferred = useRef<(() => void) | null>(null);
-  const [background, setBackground] = useState("");
-  const [editing, setEditing] = useState(false);
   const [error, setError] = useState("");
   const caret = useRef<number | null>(null);
 
@@ -24,8 +22,6 @@ export function useDictation(draft: string, text: string, input: RefObject<HTMLT
       setPhase(undefined);
       setPreview("");
     };
-    setBackground("");
-    setEditing(false);
     setError("");
     window.addEventListener("pagehide", cancel);
     return () => {
@@ -91,10 +87,9 @@ export function useDictation(draft: string, text: string, input: RefObject<HTMLT
     at.current = input.current.selectionEnd;
     input.current.focus({preventScroll:true});
     input.current.setSelectionRange(at.current, at.current);
-    setEditing(false);
     setError("");
     setPhase("connecting");
-    session.current = startDictation(background, (phase, next) => {
+    session.current = startDictation(context(), (phase, next) => {
       setPhase(phase);
       display(next, false);
     }, (result, problem) => {
@@ -121,26 +116,14 @@ export function useDictation(draft: string, text: string, input: RefObject<HTMLT
       base.current = field.value;
       deferred.current?.();
     },
-    panel: <>
-      {error && <div role="alert">{error}</div>}
-      {editing && <div className="dictation-options">
-        <label>听写背景（可选）
-          <input maxLength={200} value={background}
-            onChange={e => setBackground(e.target.value)}/>
-        </label>
-        <span>豆包云端会处理音频和背景，可能收费。不会发送草稿或聊天记录。切换话题或对话后清空背景。</span>
-      </div>}
-    </>,
+    panel: error && <div role="alert">{error}</div>,
     controls: <div className="dictation">
-      {phase ? <>
+      {phase && <>
         <span role="status" className="visually-hidden">{hint}</span>
         <button type="button" title="取消听写" aria-label="取消听写" onClick={() => session.current?.cancel()}>
           <IconX aria-hidden="true"/>
         </button>
-      </> : <button type="button" aria-expanded={editing} aria-label="听写设置"
-        title="听写设置" onClick={() => setEditing(!editing)}>
-        <IconAdjustmentsHorizontal size={18} aria-hidden="true"/>
-      </button>}
+      </>}
       <button type="button" className="mic" data-recording={recording || undefined} aria-label={label} title={label}
         disabled={phase ? !recording : disabled} onClick={recording ? () => {input.current?.focus({preventScroll:true}); session.current?.stop();} : begin}>
         {recording ? <IconPlayerStopFilled/> : phase ? <IconLoader2 className="dictation-spinner"/> : <IconMicrophone/>}
