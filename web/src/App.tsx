@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
-import { fromMarkdown } from "mdast-util-from-markdown";
-import type { Nodes } from "mdast";
+import {MarkdownMessage} from "./features/conversation/MarkdownMessage";
 import type { ReactNode } from "react";
 import { Material, restoreFiles, saveFiles, upload, type Attachment } from "./Attachments";
 import { IconMessageCircle, IconActivity, IconPlayerStopFilled, IconChevronUp, IconNote, IconInbox, IconPlus, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX, IconSun, IconMoon, IconAdjustments } from "@tabler/icons-react";
 import { createClientId, formatMessageTime, restoreComposerText, saveComposerText } from "./index";
-import { ConversationRail, excerpt, useUnreadUpdates, type Message } from "./ConversationRail";
+import { ConversationRail, excerpt, useUnreadUpdates, type Message, type TimedReply } from "./ConversationRail";
 import {collectTopics, recentTranscript, timeline, type Topic} from "./features/conversation/topics";
+import {MessageBody, QuoteBar} from "./features/conversation/MessageBody";
+import {splitQuote, withQuote, type Quote} from "./features/conversation/quote";
 import "./main.css";
 import { useDictation } from "./features/conversation/DictationControls";
 import { useModelSelector } from "./features/models/ModelSelector";
@@ -43,32 +44,11 @@ function topicSlot(topic?: Topic) {
   return topic?.messages[0].user ? "topic." + topic.id : "live";
 }
 
-function Logo({unreadId}: {unreadId?: string}) {
-  return <svg data-unread={unreadId} className="logo" viewBox="0 0 32 32" aria-hidden="true">
+function Logo() {
+  return <svg className="logo" viewBox="0 0 32 32" aria-hidden="true">
     <path d="M5 3v26m1-12C19 17 15 5 27 5M7 17c10 0 9 10 20 10" stroke="currentColor" strokeWidth="4" strokeLinecap="round" fill="none"/>
     <circle cx="25" cy="16" r="3.4" fill="#bf7638"/>
   </svg>;
-}
-
-function renderText(node: Nodes, key = 0): ReactNode {
-  const children = "children" in node ? node.children.map(renderText) : null;
-  switch (node.type) {
-    case "text": return node.value;
-    case "strong": return <strong key={key}>{children}</strong>;
-    case "emphasis": return <em key={key}>{children}</em>;
-    case "inlineCode": return <code key={key}>{node.value}</code>;
-    case "code": return <pre key={key}>{node.value}</pre>;
-    case "heading": return <h3 key={key}>{children}</h3>;
-    case "list": return node.ordered ? <ol key={key}>{children}</ol> : <ul key={key}>{children}</ul>;
-    case "listItem": return <li key={key}>{children}</li>;
-    case "paragraph": return <p key={key}>{children}</p>;
-    case "break": return <br key={key}/>;
-    case "link": return /^https?:\/\//i.test(node.url)
-      ? <a key={key} href={node.url} target="_blank" rel="noreferrer">{children}</a> : children;
-    case "image": return node.alt;
-    case "html": return node.value;
-    default: return children;
-  }
 }
 
 function ThreadFooter({context}: {context?: ReactNode}) {
@@ -180,7 +160,7 @@ function Conversation({data, offline, onTyping}: {data: Snapshot; offline: boole
   useEffect(() => {
     if (!side) return;
     const dismiss = (event:KeyboardEvent) => {
-      if (event.key==="Escape" && !history && !section && !noteOpen) setSide(false);
+      if (event.key==="Escape" && !history && !section && !noteOpen && !document.querySelector('[role="dialog"]')) setSide(false);
     };
     document.addEventListener("keydown", dismiss);
     return () => document.removeEventListener("keydown", dismiss);
@@ -193,13 +173,17 @@ function Conversation({data, offline, onTyping}: {data: Snapshot; offline: boole
     void request("greet?" + new URLSearchParams({space}), {}).catch(e => setError(String(e)));
   }, [canGreet, space]);
   const draft = space + "." + (position ?? topicSlot(topic));
-  const [text, setText] = useState("");
+  const [content, setContent] = useState("");
+  const {body:text, quote} = splitQuote(content);
+  const [returnTo, setReturnTo] = useState<number>();
   const [files, setFiles] = useState<Attachment[]>([]);
   useLayoutEffect(()=>{
-    setText(restoreComposerText(draft));
+    setContent(restoreComposerText(draft));
+    setReturnTo(undefined);
     setFiles(restoreFiles(draft));
   },[draft]);
   const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   function changeFiles(next: Attachment[]) {
     setFiles(next);
@@ -219,8 +203,8 @@ function Conversation({data, offline, onTyping}: {data: Snapshot; offline: boole
     finally { setUploading(false); }
   }
   const input = useRef<HTMLTextAreaElement>(null);
-  function changeText(value: string) {
-    setText(value);
+  function changeDraft(value: string) {
+    setContent(value);
     saveComposerText(draft, value);
     if (value.trim()) onTyping();
   }
@@ -239,6 +223,14 @@ function Conversation({data, offline, onTyping}: {data: Snapshot; offline: boole
       setError("");
     } catch { setError("未能忽略这条消息，请重试。"); }
     finally { setInboxBusy(false); }
+  }
+  function changeText(value: string) {
+    changeDraft(withQuote(value, quote));
+  }
+  function changeQuote(next?: Quote) {
+    if (sending) return;
+    changeDraft(withQuote(text, next));
+    input.current?.focus({preventScroll:true});
   }
   const popup = useRef<HTMLDialogElement>(null);
   const retry = useRef<{text: string; artifact_refs?: string[]; reply_to: string | null; new_conversation?: boolean; delivery_id: string} | null>(null);
@@ -350,6 +342,21 @@ function Conversation({data, offline, onTyping}: {data: Snapshot; offline: boole
       else list.current?.scrollIntoView({index,align:"center",done:highlight});
     });
   }
+  function jumpToQuote(sequence: number, from?: number) {
+    const row = rows.find(row => row.reply.sequence === sequence);
+    if (!row) return;
+    setReturnTo(from);
+    locate(row.message.id, sequence);
+  }
+  function messageBody(reply: TimedReply, user = false) {
+    const {body, quote} = user ? splitQuote(reply.text) : {body: reply.text};
+    return <MessageBody source={{sequence:reply.sequence, author:user ? "我" : "Konden", text:body}} onQuote={changeQuote}>
+      {quote && <QuoteBar quote={quote} jump={sequence => jumpToQuote(sequence, reply.sequence)}/>}
+      <QuestionCard mic={mic} reply={reply} space={space} questions={data.questions}>
+        <MarkdownMessage text={body}/>
+      </QuestionCard>
+    </MessageBody>;
+  }
   const savedIds = useMemo(() => new Set(marks), [marks]);
   function title(id: string) {
     const m = messages[id];
@@ -381,10 +388,10 @@ function Conversation({data, offline, onTyping}: {data: Snapshot; offline: boole
     if (voice.active || (!text.trim() && !files.length) || models.saving || sending || uploading) return;
     const old = retry.current;
     const refs = files.map(file => file.id);
-    const sameInput = old?.text === text && old.reply_to === replyTo && !!old.new_conversation === start
+    const sameInput = old?.text === content && old.reply_to === replyTo && !!old.new_conversation === start
       && JSON.stringify(old.artifact_refs ?? []) === JSON.stringify(refs);
     const payload = sameInput ? old : {
-      text, delivery_id: createClientId(), reply_to: replyTo,
+      text:content, delivery_id: createClientId(), reply_to: replyTo,
       ...(start ? {new_conversation: true} : {}),
       ...(refs.length ? {artifact_refs: refs} : {}),
     };
@@ -395,7 +402,8 @@ function Conversation({data, offline, onTyping}: {data: Snapshot; offline: boole
       retry.current = null;
       saveComposerText(draft, "");
       saveFiles(draft, []);
-      setText("");
+      setContent("");
+      setReturnTo(undefined);
       setFiles([]);
       if (start) choose(null);
       else if (peek) choose(messages[peek].topic);
@@ -509,9 +517,7 @@ function Conversation({data, offline, onTyping}: {data: Snapshot; offline: boole
                   <IconArrowBackUp/>后续回复 · 查看原消息
                 </button>
                 {reply.attachments?.map(file => <Material key={file.id} file={file}/>)}
-                <QuestionCard mic={mic} reply={reply} space={space} questions={data.questions}>
-                  {reply.text && renderText(fromMarkdown(reply.text))}
-                </QuestionCard>
+                {reply.text && messageBody(reply)}
               </div>
               <div className="meta"><time title={time.full}>{time.short}</time></div>
             </div>
@@ -522,16 +528,13 @@ function Conversation({data, offline, onTyping}: {data: Snapshot; offline: boole
           {m.branch && m.parent && m.parent !== path[pathIndex-1]?.id &&
             <button className="branch" onClick={()=>locate(m.parent!)}><IconGitBranch/>接续「{excerpt(messages[m.parent]).slice(0,24)}」</button>}
           <article className={m.user ? "user" : "agent"}>
-            {!m.user && <Logo unreadId={!m.updates.length && unread(m) ? m.id : undefined}/>}
+            {!m.user && <Logo/>}
             <div className="body">
+              {!m.user && !m.updates.length && unread(m) && <i data-unread={m.id} aria-hidden="true"/>}
               {!!m.attachments?.length && <div className="materials">
                 {m.attachments.map((file, i) => <Material key={file.id+i} file={file}/>)}
               </div>}
-              {m.text && (!m.user || !m.attachments?.length || m.text !== "［附件］") &&
-                <div className="message">{m.user ? m.text :
-                  <QuestionCard mic={mic} reply={m} space={space} questions={data.questions}>
-                    {renderText(fromMarkdown(m.text))}
-                  </QuestionCard>}</div>}
+              {m.text && (!m.user || !m.attachments?.length || m.text !== "［附件］") && messageBody(m,m.user)}
               <div className="meta"><time title={time.full}>{time.short}</time>{bookmark(m.id)}
                 {!m.user && <button className="pin" aria-label="查看执行轨迹" title="查看执行轨迹"
                   onClick={()=>{setTraceAnchor(m.id);setSection("trace")}}><IconActivity/></button>}
@@ -544,8 +547,6 @@ function Conversation({data, offline, onTyping}: {data: Snapshot; offline: boole
       unread={unread} navigate={navigate}/>
     <footer>
       {start && <h1 className="greeting"><Logo/>konden</h1>}
-      {!position && fresh >= 0 && <button className="return has-update" title="查看新回复" aria-label="查看新回复" onClick={()=>locate(rows[fresh].message.id,rows[fresh].reply.sequence)}><IconMessageCircle/></button>}
-      {head && !start && !following && <button className="bottom" title="回到底部" aria-label="回到底部" onClick={scrollToBottom}><IconArrowDown/></button>}
       {peek && <aside><IconGitBranch/><strong>{title(peek)}</strong>
         <button title="返回原处" aria-label="返回原处" onClick={()=>navigate(null)}><IconArrowBackUp/></button>
       </aside>}
@@ -558,12 +559,27 @@ function Conversation({data, offline, onTyping}: {data: Snapshot; offline: boole
         {uploading && <span>正在上传…</span>}
       </div>}
       {voice.panel}
-      <form onSubmit={e => {e.preventDefault(); void send();}}>
+      <form onSubmit={e => {e.preventDefault(); void send();}}
+        data-dragging={dragging || undefined}
+        onDragOver={e => {
+          if (!e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = sending || uploading ? "none" : "copy";
+          setDragging(!sending && !uploading);
+        }}
+        onDragLeave={e => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+        }}
+        onDrop={e => {
+          setDragging(false);
+          if (!e.dataTransfer.files.length) return;
+          e.preventDefault();
+          void addFiles(Array.from(e.dataTransfer.files));
+        }}>
+        {quote && <QuoteBar quote={quote} jump={sequence => jumpToQuote(sequence)} remove={() => changeQuote()}/>}
         <input type="file" hidden multiple ref={picker} onChange={e => {
           void addFiles(Array.from(e.target.files ?? [])); e.target.value = "";
         }}/>
-        <button type="button" className="attach" title="添加附件" aria-label="添加附件" disabled={sending || uploading}
-          onClick={() => picker.current?.click()}><IconPaperclip/></button>
         <textarea onPaste={e => {
           if (e.clipboardData.files.length) {e.preventDefault(); void addFiles(Array.from(e.clipboardData.files));}
         }} ref={input} onFocus={() => setNoteOpen(false)} rows={1} aria-label="消息" readOnly={sending} {...voice.field}
@@ -573,6 +589,13 @@ function Conversation({data, offline, onTyping}: {data: Snapshot; offline: boole
               e.preventDefault(); void send();
             }
           }}/>
+        <div className="composer-actions">
+          <button type="button" className="attach" title="添加附件" aria-label="添加附件" disabled={sending || uploading}
+            onClick={() => picker.current?.click()}><IconPaperclip/></button>
+          {!position && fresh >= 0 && <button type="button" className="return has-update" title="查看新回复" aria-label="查看新回复" onClick={()=>locate(rows[fresh].message.id,rows[fresh].reply.sequence)}><IconMessageCircle/></button>}
+          {returnTo !== undefined ? <button type="button" className="bottom" title="返回引用处" aria-label="返回引用处" onClick={()=>jumpToQuote(returnTo)}><IconArrowBackUp/></button>
+            : head && !start && !following && <button type="button" className="bottom" title="回到底部" aria-label="回到底部" onClick={scrollToBottom}><IconArrowDown/></button>}
+        </div>
         {data.modelSettings && models.picker}
         {voice.controls}
         <button className="send" title="发送" aria-label="发送" disabled={voice.active || (!text.trim() && !files.length) || uploading || sending || models.saving}><IconArrowUp/></button>

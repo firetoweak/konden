@@ -1,0 +1,34 @@
+.markdown{white-space:normal;overflow-wrap:anywhere;--keyword:#834576;--symbol:#175b8c;--number:#994923}
+[data-mantine-color-scheme=dark] .markdown{--keyword:#edb7df;--symbol:#9fd0fa;--number:#ffbb96}
+.markdown :is(p,ul,ol,blockquote,.code-block,.table-scroll){margin:0 0 .65em}
+.markdown :is(p,li){white-space:pre-wrap}
+.markdown :is(ul,ol){padding-left:1.6em}
+.markdown li>p{margin:0}
+.markdown li:has(>ul,>ol){white-space:normal}
+.markdown :is(h1,h2,h3,h4,h5,h6){font-size:1em;line-height:1.5;font-weight:650;color:inherit;margin:1.2em 0 .45em}
+.markdown h1{font-size:1.2em}
+.markdown h2{font-size:1.1em}
+.markdown :first-child{margin-top:0}
+.markdown :last-child{margin-bottom:0}
+.markdown a{color:var(--green);text-underline-offset:.2em}
+.markdown blockquote{border-left:3px solid var(--muted);padding-left:1em;color:var(--muted)}
+.markdown hr{border:0;border-top:1px solid var(--line);margin:1em 0}
+.markdown .table-scroll{overflow-x:auto}
+.markdown table{border-collapse:collapse;font-size:.92em;width:100%;white-space:nowrap}
+.markdown :is(th,td){text-align:left;border-bottom:1px solid var(--line);padding:.45em .8em}
+.markdown th{font-weight:600}
+.markdown code{font: .88em/1.65 Consolas,"Microsoft YaHei",monospace;text-autospace:no-autospace}
+.markdown :not(pre)>code,.code-block{background:color-mix(in srgb,var(--ink) 6%,transparent);border-radius:5px}
+.markdown :not(pre)>code{padding:2px 5px;white-space:break-spaces}
+.code-block{position:relative;border-radius:10px}
+.code-block pre{max-width:100%;overflow:auto;white-space:pre;margin:0;padding:14px 44px 14px 16px;line-height:1.55}
+.code-block button{position:absolute;right:6px;top:6px;padding:7px;color:var(--muted);background:var(--surface)}
+.code-block button svg{width:16px;height:16px}
+@media(hover:hover) and (pointer:fine){
+ .code-block:not(:hover,:focus-within) button{opacity:0}
+}
+.markdown .hljs-comment{color:var(--muted);font-style:italic}
+.markdown :is(.hljs-keyword,.hljs-selector-tag,.hljs-literal){color:var(--keyword)}
+.markdown :is(.hljs-title,.hljs-built_in,.hljs-name,.hljs-attr){color:var(--symbol)}
+.markdown :is(.hljs-string,.hljs-regexp,.hljs-addition){color:var(--green)}
+.markdown :is(.hljs-number,.hljs-type,.hljs-deletion){color:var(--number)}

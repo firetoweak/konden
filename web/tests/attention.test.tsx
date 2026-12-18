@@ -85,8 +85,8 @@ test("旧话题迟到回复置顶但不抢窗口，接续仍指向最后一轮",
   expect(cards()).toHaveLength(2);
   expect(cards()[1]).toHaveAttribute("aria-current","true");
   fireEvent.click(cards()[0]);
-  await waitFor(()=>expect(screen.getByText("怎么样了？",{selector:".message"})).toBeVisible());
-  const later = screen.getByText("再问进度",{selector:".message"});
+  await waitFor(()=>expect(screen.getByText("怎么样了？",{selector:".message p"})).toBeVisible());
+  const later = screen.getByText("再问进度",{selector:".message p"});
   const update = screen.getByText("验证已通过",{selector:".update p"});
   expect(later.compareDocumentPosition(update) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   const original = screen.getByText("第一版",{selector:".message p"}).closest(".thread")!;
@@ -126,7 +126,7 @@ test("刻度按问答分组，预览和定位不改变现场，从书签接续�
   fireEvent.mouseEnter(tick);
   fireEvent.click(screen.getByText(/从这里接着聊/));
   expect(screen.getByRole("button",{name:"返回原处"})).toBeVisible();
-  expect(screen.queryByText("聊相册", {selector:".message"})).toBeNull();
+  expect(screen.queryByText("聊相册", {selector:".message p"})).toBeNull();
   expect(localStorage.getItem("konden.location.rail")).toBe("b");
 });
 
@@ -394,4 +394,67 @@ test("待看收件箱允许用户直接忽略或放行给主线", async () => {
   fireEvent.click(screen.getByRole("button", {name:"全部交给主线"}));
   await waitFor(() => expect(actions[1]).toEqual(["/api/inbox/flush", {}]));
   await waitFor(() => expect(screen.queryByRole("button", {name:/待看收件箱/})).toBeNull());
+});
+
+test("引用只发送选中的原文，换话题和重试都不把引用变成接续", async () => {
+  mockViewport();
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+  const base = {at:"2026-12-18T05:00:00Z", topic:"a", branch:false, updates:[]};
+  const a = {...base, id:"a", user:false, sequence:1, parent:null, text:"沿北山街向西慢骑"};
+  const b = {...base, id:"b", user:true, sequence:2, parent:"a", text:"几点出发？"};
+  const posts: unknown[] = [];
+  vi.stubGlobal("fetch", async (url:string, init:RequestInit) => {
+    if (url !== "/api/send") return Response.json({space:"ride", head:"b", revision:2, messages:{a,b}, marks:[]});
+    posts.push(JSON.parse(String(init.body)));
+    return new Response(null, {status:posts.length === 1 ? 503 : 204});
+  });
+  const view = <VirtuosoMockContext.Provider value={{viewportHeight:600,itemHeight:100}}><App/></VirtuosoMockContext.Provider>;
+  render(view);
+  const input = await screen.findByLabelText("消息");
+  fireEvent.change(input, {target:{value:"这里呢？"}});
+  const original = await screen.findByText(a.text, {selector:".message p"});
+  const selection = window.getSelection()!;
+  selection.setBaseAndExtent(original.firstChild!, 1, original.firstChild!, 4);
+  fireEvent.mouseUp(original);
+  selection.removeAllRanges();
+  fireEvent.click(screen.getByLabelText("引用选中文字"));
+  expect(input).toHaveValue("这里呢？");
+  fireEvent.click(screen.getByLabelText("新对话"));
+  expect(screen.queryByLabelText("取消引用")).toBeNull();
+  fireEvent.click(screen.getByLabelText("返回最近对话"));
+  cleanup();
+  render(view);
+  expect(await screen.findByLabelText("消息")).toHaveValue("这里呢？");
+  expect(screen.getByLabelText(/查看 Konden 的原消息/)).toHaveTextContent("北山街");
+  fireEvent.click(screen.getByLabelText("发送"));
+  await screen.findByRole("alert");
+  expect(screen.getByLabelText("取消引用")).toBeVisible();
+  fireEvent.click(screen.getByLabelText("发送"));
+  await waitFor(() => expect(screen.queryByLabelText("取消引用")).toBeNull());
+  expect(posts[0]).toMatchObject({text:"> [Konden](#message-1)\n> 北山街\n\n这里呢？",reply_to:null});
+  expect(posts[1]).toEqual(posts[0]);
+});
+
+test("正文按需预览远程图片，代码中的标签保留原样，复制不混入按钮或其他段落", async () => {
+  mockViewport();
+  const clipboard = {writeText:vi.fn().mockResolvedValue(undefined)};
+  vi.stubGlobal("navigator", Object.create(navigator, {clipboard:{value:clipboard}}));
+  const code = 'const html = "<img src=x>";\n  console.log(html);';
+  const text = [
+    "| 路程 | 时速 |", "| --- | --- |", "| 3 km | 12 km/h |", "",
+    "~~~js", code, "~~~", "", "![配图](https://example.org/photo.png)", "", "[不可执行](javascript:alert)"
+  ].join("\n");
+  const m = {id:"a", topic:"a", user:true, text, parent:null, sequence:1,
+    at:"2026-12-18T05:00:00Z", branch:false, updates:[]};
+  vi.stubGlobal("fetch", async () => Response.json({space:"code", head:"a", revision:1, messages:{a:m}, marks:[]}));
+  render(<VirtuosoMockContext.Provider value={{viewportHeight:600,itemHeight:100}}><App/></VirtuosoMockContext.Provider>);
+  expect(await screen.findByRole("table")).toHaveTextContent("12 km/h");
+  expect(screen.getByRole("button", {name:"预览 配图"})).toBeVisible();
+  expect(screen.queryByRole("link", {name:"不可执行"})).toBeNull();
+  const block = await screen.findByRole("code");
+  await waitFor(() => expect(block.querySelector(".hljs-keyword")).toHaveTextContent("const"));
+  expect(document.querySelector("img")).toBeNull();
+  fireEvent.click(screen.getByLabelText("复制代码"));
+  await screen.findByLabelText("已复制");
+  expect(clipboard.writeText).toHaveBeenCalledWith(code);
 });
