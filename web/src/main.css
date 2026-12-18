@@ -125,9 +125,10 @@ h2{margin:0;font-size:19px}
 .retry button,.question>button{background:white;border:1px solid #c7d9d1;color:var(--green)}
 .question{display:grid;gap:8px;max-width:100%;width:min(100%,32rem);margin:4px 0}
 .question>button{text-align:left;justify-content:flex-start;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;padding:11px 14px}
-.question form{border-radius:12px;padding:4px 6px 4px 14px;gap:6px;box-shadow:none}
+.question form{min-width:0;border-radius:12px;padding:4px 6px 4px 14px;gap:6px;box-shadow:none}
+.question .dictation{align-self:center}
 .question textarea{width:100%;font-size:16px}
-.question form button{color:var(--green);font-weight:600}
+.question form>button{color:var(--green);font-weight:600}
 .question small{font-size:13px;line-height:1.5}
 .question button:disabled,.approvals button:disabled,.retry button:disabled{cursor:default;opacity:.55}
 .answered{margin-top:10px;color:#244c41;border-left:3px solid #8cb3a6;padding:4px 12px;white-space:pre-wrap}

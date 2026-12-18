@@ -1,3 +1,4 @@
+import {mockViewport} from "./mockViewport";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { VirtuosoMockContext } from "react-virtuoso";
@@ -15,20 +16,6 @@ afterEach(() => {
   vi.restoreAllMocks();
   Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
 });
-
-function mockViewport(scrollHeight = 600) {
-  vi.stubGlobal("IntersectionObserver", class {observe() {} disconnect() {}});
-  vi.stubGlobal("ResizeObserver", class {observe() {} unobserve() {} disconnect() {}});
-  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(scrollHeight);
-  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
-  Object.defineProperty(HTMLElement.prototype, "scrollTo", {
-    configurable: true,
-    value(this: HTMLElement, options: ScrollToOptions) {
-      this.scrollTop = Math.max(0, Math.min(options.top ?? 0, this.scrollHeight - this.offsetHeight));
-      this.dispatchEvent(new Event("scroll"));
-    },
-  });
-}
 
 test("浏览和草稿不分叉，发言后原草稿留在原来的位置", async () => {
   // jsdom does not implement the native dialog methods.

@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { restoreComposerText, saveComposerText } from "./index";
+import { useDictation, type Dictation } from "./features/conversation/DictationControls";
 import { request } from "./request";
 import type { Reply } from "./ConversationRail";
 
@@ -94,21 +95,32 @@ export function Approvals({approvals, controls}: Interactions) {
   </section>;
 }
 
-export function QuestionCard({reply, space, questions, children}: {
-  reply: Reply; space: string; questions?: Question[]; children: React.ReactNode;
+export function QuestionCard({mic, reply, space, questions, children}: {
+  mic: Dictation; reply: Reply; space: string; questions?: Question[]; children: React.ReactNode;
 }) {
   const ref = reply.question;
   const card = ref && questions?.find(q => q.id === ref.id && q.owner === ref.owner);
   if (ref?.answer) return <>{children}<div className="answered"><span>你的回答</span>{ref.answer}</div></>;
   if (!card) return children;
   const draft = JSON.stringify([space, card.owner, card.id]);
-  return <QuestionForm key={draft} card={card} draft={draft}/>;
+  return <QuestionForm mic={mic} key={draft} card={card} draft={draft}/>;
 }
 
-function QuestionForm({card, draft}: {card: Question; draft: string}) {
+function QuestionForm({mic, card, draft}: {mic: Dictation; card: Question; draft: string}) {
   const {sending, post, error} = useSubmission();
   const [text, setText] = useState(() => restoreComposerText(draft));
   const {question, options, deadline, id, owner} = card;
+  const input = useRef<HTMLTextAreaElement>(null);
+  const voice = useDictation(draft, text, input, value => {
+    setText(value);
+    saveComposerText(draft, value);
+  }, sending, mic);
+  const busy = sending || voice.active;
+  useLayoutEffect(() => {
+    const field = input.current!;
+    field.style.height = "auto";
+    field.style.height = field.scrollHeight + "px";
+  }, [voice.field.value]);
   async function answer(value: string) {
     if (await post("answer", {owner, question: id, text: value})) {
       saveComposerText(draft, "");
@@ -117,13 +129,14 @@ function QuestionForm({card, draft}: {card: Question; draft: string}) {
   }
   return <section className="question" aria-label="回答问题">
     <div>{question}</div>
-    {options.map(option => <button key={option} disabled={sending}
+    {options.map(option => <button key={option} disabled={busy}
       onClick={() => void answer(option)}>{option}</button>)}
-    <form onSubmit={e => {e.preventDefault(); if (text.trim() && !sending) void answer(text.trim());}}>
-      <textarea aria-label="自定义回答" rows={1} value={text} readOnly={sending}
-        onChange={e => {setText(e.target.value); saveComposerText(draft, e.target.value);}}/>
-      <button disabled={sending || !text.trim()}>回答</button>
+    <form onSubmit={e => {e.preventDefault(); if (text.trim() && !busy) void answer(text.trim());}}>
+      <textarea ref={input} aria-label="自定义回答" rows={1} readOnly={sending} {...voice.field}/>
+      {voice.controls}
+      <button disabled={busy || !text.trim()}>回答</button>
     </form>
+    {voice.panel}
     {deadline && <small>{deadline.reached ? "等待时间已到，仍可补答" :
       "若 " + new Date(deadline.at).toLocaleString("zh-CN", {dateStyle: "short", timeStyle: "short"}) + " 前未答"}
       {" · "}{deadline.plan}</small>}

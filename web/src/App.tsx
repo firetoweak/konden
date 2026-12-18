@@ -230,10 +230,14 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
   }, [start, peek, topic, messages]);
   const rows = useMemo(()=>timeline(path),[path]);
   const speechContextKey = "konden.dictation.context." + space;
-  const voice = useDictation(draft, text, input, changeText, sending || offline, caret =>
-    recentTranscript(localStorage.getItem(speechContextKey) === "1" ? rows : [],
+  const [micBusy, setMicBusy] = useState(false);
+  const mic = {
+    busy: micBusy || offline, setBusy: setMicBusy,
+    context: (prefix: string) => recentTranscript(localStorage.getItem(speechContextKey) === "1" ? rows : [],
       peek ? messages[peek].sequence : undefined,
-      localStorage.getItem(speechContextKey + ".draft") === "1" ? text.slice(0, caret) : ""));
+      localStorage.getItem(speechContextKey + ".draft") === "1" ? prefix : ""),
+  };
+  const voice = useDictation(draft, text, input, changeText, sending, mic);
   const unread = useUnreadUpdates(space, viewport, path, messages);
   const fresh = useMemo(()=>rows.findIndex(({message,count})=>count===message.updates.length && unread(message)),[rows,unread]);
   const hasUpdates = useMemo(()=>Object.values(messages).some(unread),[messages,unread]);
@@ -241,7 +245,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     const field = input.current!;
     field.style.height = "auto";
     field.style.height = field.scrollHeight + "px";
-  }, [voice.value, start, head]);
+  }, [voice.field.value, start, head]);
   function rememberReading() {
     const root = viewport.current;
     if (!root || position) return;
@@ -442,7 +446,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
                   <IconArrowBackUp/>后续回复 · 查看原消息
                 </button>
                 {reply.attachments?.map(file => <Material key={file.id} file={file}/>)}
-                <QuestionCard reply={reply} space={space} questions={data.questions}>
+                <QuestionCard mic={mic} reply={reply} space={space} questions={data.questions}>
                   {reply.text && renderText(fromMarkdown(reply.text))}
                 </QuestionCard>
               </div>
@@ -462,7 +466,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
               </div>}
               {m.text && (!m.user || !m.attachments?.length || m.text !== "［附件］") &&
                 <div className="message">{m.user ? m.text :
-                  <QuestionCard reply={m} space={space} questions={data.questions}>
+                  <QuestionCard mic={mic} reply={m} space={space} questions={data.questions}>
                     {renderText(fromMarkdown(m.text))}
                   </QuestionCard>}</div>}
               <div className="meta"><time title={time.full}>{time.short}</time>{bookmark(m.id)}
@@ -499,12 +503,8 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
           onClick={() => picker.current?.click()}><IconPaperclip/></button>
         <textarea onPaste={e => {
           if (e.clipboardData.files.length) {e.preventDefault(); void addFiles(Array.from(e.clipboardData.files));}
-        }} ref={input} onFocus={() => setNoteOpen(false)} rows={1} aria-label="消息" readOnly={sending} value={voice.value}
+        }} ref={input} onFocus={() => setNoteOpen(false)} rows={1} aria-label="消息" readOnly={sending} {...voice.field}
           aria-description={peek ? "接续「"+title(peek)+"」" : start ? undefined : topic?.title}
-          onChange={e => voice.edit(e.currentTarget)}
-          onSelect={e => voice.select(e.currentTarget)}
-          onCompositionStart={e => voice.compositionStart(e.currentTarget)}
-          onCompositionEnd={e => voice.compositionEnd(e.currentTarget)}
           onKeyDown={e => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault(); void send();
