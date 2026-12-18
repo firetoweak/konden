@@ -22,7 +22,7 @@ def project_chat_messages(
     system_prompt: str = DEFAULT_ASSISTANT_PROMPT,
     attachments: AttachmentStore | None = None,
 ) -> list[dict[str, object]]:
-    """把冻结可见 Event 译成模型协议消息，不脱水、不截断。"""
+    """把冻结可见 Event 译成模型协议消息，不做体积外置。"""
     return [
         item.message
         for item in _translate_visible_events(
@@ -32,11 +32,6 @@ def project_chat_messages(
             attachments,
         )
     ]
-
-
-def without_tool_bodies(messages: list[dict[str, object]]) -> list[dict[str, object]]:
-    """Older tool results age into references on their own schedule; compare everything else."""
-    return [{**m, "content": None} if m["role"] == "tool" else m for m in messages]
 
 
 def parse_tool_result_meta(content: object) -> tuple[bool, str | None]:

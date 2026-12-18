@@ -27,7 +27,6 @@ from konden.paths import KondenHome
 from konden.runtime import AgentRuntime, DomainFactCommitted, StateProjector
 from tests.fixtures.artifacts import MemoryArtifactGateway
 from tests.fixtures.memory_journal import MemoryJournal
-from tests.fixtures.projection import without_tool_bodies
 from tests.fixtures.workspaces import workspace_record
 from tests.session_scheduler import SettlingScheduler
 
@@ -175,7 +174,7 @@ class PersonalMemoryTest(unittest.IsolatedAsyncioTestCase):
             return [m for m in messages if str(m["content"]).startswith("<working_memory>")]
 
         def assert_prefix(later, earlier):
-            self.assertEqual(without_tool_bodies(later[:len(earlier)]), without_tool_bodies(earlier))
+            self.assertEqual(later[:len(earlier)], earlier)
 
         try:
             first = await turn("first")

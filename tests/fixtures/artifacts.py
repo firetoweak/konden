@@ -23,9 +23,6 @@ class MemoryArtifactStore:
         self.contents[artifact_id] = content
         return ArtifactRef(artifact_id, len(content))
 
-    def save_many(self, contents: list[str]) -> list[ArtifactRef]:
-        return [self.save(content) for content in contents]
-
     def read(self, artifact_id: str, offset: int, limit: int) -> ArtifactChunk:
         _validate_read_request(artifact_id, offset, limit)
         if artifact_id not in self.contents:
