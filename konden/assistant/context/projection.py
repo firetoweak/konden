@@ -57,11 +57,13 @@ from konden.runtime.model import (
     argument_rejection,
 )
 
-PROJECTOR_VERSION = 33
+PROJECTOR_VERSION = 34
 MESSAGE_EXTENSIONS = "message_extensions"
 DEFAULT_SIZE_EXTERNALIZE_CHARS = 32_000
 DEFAULT_PREVIEW_CHARS = 2_000
 DEFAULT_MAX_TOOL_IMAGES = 5
+DEFAULT_MIN_DEHYDRATE_SAVING_CHARS = 1_000
+_PLACEHOLDER_ARTIFACT_ID = "art_" + "0" * 32
 
 _INTERNAL_FACT_TYPES = frozenset({
     BOOKMARK, BOOKMARK_TITLE,
@@ -80,6 +82,7 @@ class ModelContextSettings:
     size_externalize_chars: int = DEFAULT_SIZE_EXTERNALIZE_CHARS
     preview_chars: int = DEFAULT_PREVIEW_CHARS
     max_tool_images: int = DEFAULT_MAX_TOOL_IMAGES
+    min_dehydrate_saving_chars: int = DEFAULT_MIN_DEHYDRATE_SAVING_CHARS
 
     def __post_init__(self) -> None:
         if (
@@ -94,6 +97,11 @@ class ModelContextSettings:
             raise ValueError("preview_chars 必须大于等于 0 且小于 size 阈值")
         if type(self.max_tool_images) is not int or self.max_tool_images <= 0:
             raise ValueError("max_tool_images 必须大于 0")
+        if (
+            type(self.min_dehydrate_saving_chars) is not int
+            or self.min_dehydrate_saving_chars < 0
+        ):
+            raise ValueError("min_dehydrate_saving_chars 必须大于等于 0")
 
 
 @dataclass(frozen=True, slots=True)
@@ -887,29 +895,36 @@ class ModelContextProjector:
             )
             succeeded = all(_tool_succeeded(result) for result in results)
             if consumed and succeeded:
+                min_saving = self._settings.min_dehydrate_saving_chars
                 for tool_index in range(index + 1, result_end):
                     item = items[tool_index]
                     if item.command_id is None:
                         raise ValueError("projected tool message lacks command id")
                     if item.command_id in read_ids:
-                        result = json.loads(item.message["content"])
+                        original_text = item.message["content"]
+                        result = json.loads(original_text)
                         for fragment in result["data"]["fragments"]:
                             del fragment["content"]
                         result["hint"] = "此处仅保留已读位置；需要原文时用 read_content 读取原 reference 和片段范围。"
-                        item.message["content"] = json.dumps(result, ensure_ascii=False)
-                        changed.append(item.command_id)
+                        reduced = json.dumps(result, ensure_ascii=False)
+                        if len(original_text) - len(reduced) >= min_saving:
+                            item.message["content"] = reduced
+                            changed.append(item.command_id)
                         continue
                     meta = _externalized_meta(item.message["content"])
                     if meta is not None:
                         if meta.get("preview"):
-                            payload = json.loads(item.message["content"])
+                            original_text = item.message["content"]
+                            payload = json.loads(original_text)
                             payload["data"]["preview"] = ""
-                            item.message["content"] = json.dumps(
+                            reduced = json.dumps(
                                 payload,
                                 ensure_ascii=False,
                                 separators=(",", ":"),
                             )
-                            changed.append(item.command_id)
+                            if len(original_text) - len(reduced) >= min_saving:
+                                item.message["content"] = reduced
+                                changed.append(item.command_id)
                         continue
                     original = item.message["content"]
                     if not isinstance(original, str):
@@ -917,6 +932,11 @@ class ModelContextProjector:
                             thaw_value(original),
                             ensure_ascii=False,
                         )
+                    stub_len = len(
+                        _stub_content(original, len(original), _PLACEHOLDER_ARTIFACT_ID)
+                    )
+                    if len(original) - stub_len < min_saving:
+                        continue
                     pending.append((item, original))
                     changed.append(item.command_id)
             index = result_end

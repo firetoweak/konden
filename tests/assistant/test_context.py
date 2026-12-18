@@ -253,10 +253,15 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
 
     def _projector(self, **overrides) -> ModelContextProjector:
         gateway = overrides.pop("gateway", MemoryArtifactGateway())
-        settings = ModelContextSettings(
-            size_externalize_chars=overrides.pop("size_externalize_chars", 10_000),
-            preview_chars=overrides.pop("preview_chars", 10),
-        )
+        settings_kwargs = {
+            "size_externalize_chars": overrides.pop("size_externalize_chars", 10_000),
+            "preview_chars": overrides.pop("preview_chars", 10),
+        }
+        if "min_dehydrate_saving_chars" in overrides:
+            settings_kwargs["min_dehydrate_saving_chars"] = overrides.pop(
+                "min_dehydrate_saving_chars"
+            )
+        settings = ModelContextSettings(**settings_kwargs)
         return ModelContextProjector(
             gateway=gateway,
             settings=settings,
@@ -531,8 +536,10 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
                   "source": "test", "delivery_id": "result", "requests_decision": True}]
         for fact in facts:
             with self.subTest(fact=fact["fact_type"]):
+                large_body = "long-result-" + "X" * 1_500
+
                 async def ping(_context, _arguments):
-                    return _result("7 bytes")
+                    return _result(large_body)
 
                 runtime = AgentRuntime(MemoryJournal(), ScriptedDecisionMaker((
                     lambda _: ModelDecision(command_requests=(InvokeTool("ping"),)),
@@ -553,9 +560,73 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(len(prepared.age_dehydrated_command_ids), 1)
                     tool = self._tool_messages(prepared.messages)[0]
                     self.assertIn("引用不表示原结果很大或失败", tool["content"])
-                    self.assertNotIn("7 bytes", tool["content"])
+                    self.assertNotIn(large_body, tool["content"])
                 finally:
                     await runtime.dispatcher.close()
+
+    async def test_short_tool_result_is_not_dehydrated_when_saving_below_threshold(self):
+        async def rest(_context, _arguments):
+            return _result("resting")
+
+        gateway = MemoryArtifactGateway()
+        events, _delivered = await self._history(
+            (
+                lambda _frame: ModelDecision(
+                    content="stopping",
+                    command_requests=(InvokeTool("rest"),),
+                ),
+                lambda _frame: _reply("first-done"),
+                lambda _frame: _reply("second-done"),
+            ),
+            {"rest": ToolBinding(rest)},
+            ("first", "second"),
+        )
+        prepared = self._projector(gateway=gateway).prepare(
+            events,
+            StateProjector().project_visible(self.SESSION, events),
+            self.SESSION,
+            "sys",
+        )
+        tool = self._tool_messages(prepared.messages)[0]
+        self.assertIn("resting", tool["content"])
+        self.assertEqual(prepared.age_dehydrated_command_ids, ())
+        self.assertEqual(gateway.for_session(self.SESSION).contents, {})
+
+    async def test_mixed_batch_dehydrates_large_result_and_keeps_short_result(self):
+        large_body = "L" * 1_500
+
+        async def run_large(_context, _arguments):
+            return _result(large_body)
+
+        async def run_short(_context, _arguments):
+            return _result("short-ack")
+
+        gateway = MemoryArtifactGateway()
+        events, _delivered = await self._history(
+            (
+                lambda _frame: ModelDecision(
+                    content="checking",
+                    command_requests=(InvokeTool("large"), InvokeTool("short")),
+                ),
+                lambda _frame: _reply("first-done"),
+                lambda _frame: _reply("second-done"),
+            ),
+            {"large": ToolBinding(run_large), "short": ToolBinding(run_short)},
+            ("first", "second"),
+        )
+        prepared = self._projector(gateway=gateway).prepare(
+            events,
+            StateProjector().project_visible(self.SESSION, events),
+            self.SESSION,
+            "sys",
+        )
+        tools = self._tool_messages(prepared.messages)
+        self.assertEqual(len(tools), 2)
+        self.assertNotIn(large_body, tools[0]["content"])
+        self.assertIn("引用不表示原结果很大或失败", tools[0]["content"])
+        self.assertIn("short-ack", tools[1]["content"])
+        self.assertEqual(prepared.age_dehydrated_command_ids, (tools[0]["tool_call_id"],))
+        self.assertEqual(len(gateway.for_session(self.SESSION).contents), 1)
 
     async def test_oversized_result_in_protection_window_is_stubbed(self):
         blob = "N" * 200
@@ -664,6 +735,7 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
         prepared = self._projector(
             gateway=gateway,
             size_externalize_chars=80,
+            min_dehydrate_saving_chars=1,
         ).prepare(
             events,
             StateProjector().project_visible(self.SESSION, events),
