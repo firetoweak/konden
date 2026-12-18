@@ -118,7 +118,7 @@ function Capabilities(){
 type PlansView={
   reminders:{id:string;purpose:string;due:string}[];
   routines:{routine_id:string;name:string;intent:string;state:string;schedule:string;next_run:string|null;last_run:string|null}[];
-  subscriptions:{subscription_id:string;source:string;filters:Record<string,unknown>;note:string;status:string}[];
+  subscriptions:{subscription_id:string;source:string;filters:Record<string,unknown>;note:string;status:string;last_error:string|null}[];
 };
 type Kind="subscription"|"reminder"|"routine";
 const date=(s:string)=>new Date(s).toLocaleString("zh-CN");
@@ -146,8 +146,9 @@ function Plans(){
       <div><b>{r.name}</b><small>{r.intent}</small><small>{formatSchedule(r.schedule)} · {r.next_run?"下次 "+date(r.next_run):"已暂停"}
       {r.last_run && " · 上次触发 "+date(r.last_run)}</small></div>{controls("routine",r.routine_id,r.state==="active")}</div>),
     value.subscriptions.map(s=><div className="setting-row" key={s.subscription_id}>
-      <div><b>{s.note||s.source}</b><small>{s.source} · {s.status==="active"?"订阅中":"已暂停"}</small>
-      <small>{Object.entries(s.filters).map(([k,v])=>k+" · "+String(v)).join(" / ")}</small></div>
+      <div><b>{s.note||s.source}</b><small>{s.source} · {s.status==="active"?(s.last_error?"监听异常":"订阅中"):"已暂停"}</small>
+      <small>{Object.entries(s.filters).map(([k,v])=>k+" · "+String(v)).join(" / ")}</small>
+      {s.status==="active" && s.last_error && <small role="alert">{s.last_error}</small>}</div>
       {controls("subscription",s.subscription_id,s.status==="active")}</div>)];
   const rows=filter ? groups?.[filter-1] : groups?.flat();
   return <div className="settings-scroll">

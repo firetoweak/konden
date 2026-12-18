@@ -27,13 +27,15 @@ class SessionSettings:
     def plans(self):
         reminders = self.host.clock.schedules.pending(MAIN, exclude_prefix=SCHEDULE_PREFIX)
         routines = self.host.routines.store.list(MAIN)
-        subscriptions = self.host.subscriptions.ingress.store.subscriptions(MAIN)
+        ingress = self.host.subscriptions.ingress
+        subscriptions = (ingress.shown(item) for item in ingress.store.subscriptions(MAIN)
+                         if item["status"] not in ("cancelled", "expired"))
         return {
             "reminders": [{"id": item.schedule_id, "purpose": item.purpose, "due": item.due_at.isoformat()}
                           for item in reminders],
             "routines": [item.for_model() for item in routines if item.routine_id != DAILY],
-            "subscriptions": [{key: item[key] for key in ("subscription_id", "note", "source", "filters", "status")}
-                              for item in subscriptions if item["status"] not in ("cancelled", "expired")],
+            "subscriptions": [{key: item[key] for key in ("subscription_id", "note", "source", "filters", "status", "last_error")}
+                              for item in subscriptions],
         }
 
     async def change(self, kind, identity, action):

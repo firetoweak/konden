@@ -8,6 +8,8 @@ konden 是一个在本机运行、长期陪你工作的个人 Agent。
 
 当前版本在 `main` 上开发。旧版 Bot 的代码和使用说明保留在 [legacy 标签](https://github.com/firetoweak/konden/tree/legacy)。
 
+收到飞书消息、邮件或 GitHub 变化时，konden 可以按订阅唤醒主线。其他能持续输出 JSON 的 CLI 也可以[登记为事件源](docs/架构/运行/事件入口.md#登记持续输出事件的-cli)。
+
 ## 快速开始
 
 在仓库根目录运行下面的命令。首次使用先运行 `setup`，以后只需运行 `start`。

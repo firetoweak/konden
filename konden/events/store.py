@@ -35,6 +35,7 @@ class EventStore:
                 CREATE TABLE IF NOT EXISTS source_cursors (
                     source_key TEXT PRIMARY KEY, cursor_json TEXT,
                     last_error TEXT, error_kind TEXT, error_at TEXT, updated_at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS stream_receipts (event_id TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS source_batches (
                     batch_id INTEGER PRIMARY KEY AUTOINCREMENT, source_key TEXT NOT NULL,
                     source_event_id TEXT NOT NULL UNIQUE, next_cursor_json TEXT NOT NULL);
@@ -223,6 +224,14 @@ class EventStore:
             self._advance(db, event.source_key)
         return True
 
+    def stage_stream(self, event: ExternalEvent, deliveries: list[tuple[str, dict]]) -> None:
+        # CLI streams can replay IDs out of order. No time watermark implies delivery.
+        with closing(self._connect()) as db, db:
+            if not db.execute("INSERT OR IGNORE INTO stream_receipts VALUES (?)", (event.event_id,)).rowcount:
+                return
+            self._stage_batch(db, event.source_key, event.event_id, "{}",
+                              [(event.event_id, bot, fact) for bot, fact in deliveries])
+
     def stage_poll(self, key: str, cursor: dict, deliveries: list[tuple[str, str, dict]]) -> None:
         next_cursor = encode(cursor)
         with closing(self._connect()) as db, db:
@@ -286,6 +295,6 @@ class EventStore:
     def recent(self, bot: str) -> list[dict]:
         with closing(self._connect()) as db:
             return [dict(row) for row in db.execute(
-                "SELECT * FROM delivery_log WHERE bot_session_id=? AND source IN ('mail','github')"
+                "SELECT * FROM delivery_log WHERE bot_session_id=? AND (source IN ('mail','github') OR source_key LIKE 'stream:%')"
                 " ORDER BY delivered_at DESC LIMIT 50", (bot,),
             )]
