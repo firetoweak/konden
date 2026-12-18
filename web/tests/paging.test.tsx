@@ -79,3 +79,50 @@ test("迟到回复跨页，轮询与翻页重叠时只显示一次，旧卡片�
   expect(rows().at(-1)?.reply.question).toEqual(question);
   expect(rows()[0].reply.text).toBe("消息 1");
 });
+
+test("跨页补收保留历史窗口，从已读窗口末尾连续向后加载",async()=>{
+  mockViewport(4800);
+  vi.stubGlobal("matchMedia",(media:string)=>Object.assign(new EventTarget(),{media,matches:false}));
+  const snapshot=(end:number)=>{
+    const latest=message(end);
+    const tail=page(end-48,end);
+    for (const row of Object.values(tail.messages)) row.user=false;
+    return {...tail,revision:end,sequence:end,head:latest.id,active:"m1",
+      marks:[],links:{},turns:[],topics:[{id:"m1",user:true,title:"会话",tail:latest.id,source:latest,latest}]};
+  };
+  let revision=60, caughtUp=false;
+  const newer:string[]=[];
+  vi.stubGlobal("fetch",async (url:string)=>{
+    const params=new URL(url,location.href).searchParams;
+    if (params.has("newer")) {
+      newer.push(params.get("newer")!);
+      const next=page(60,108);
+      return Response.json({...next,revision:157,window:{...next.window,newer:true}});
+    }
+    if (Number(params.get("after"))!==revision) return Response.json(snapshot(revision));
+    caughtUp=params.get("after")==="157";
+    return Response.json({space:"paging",revision});
+  });
+  const {container}=render(<VirtuosoMockContext.Provider value={{viewportHeight:600,itemHeight:100}}>
+    <App/>
+  </VirtuosoMockContext.Provider>);
+  await screen.findByLabelText("消息");
+  const viewport=container.querySelector<HTMLElement>(".viewport")!;
+  await waitFor(()=>expect(viewport.scrollTop).toBe(4200));
+  viewport.scrollTop=1017;
+  fireEvent.scroll(viewport);
+  await waitFor(()=>expect(document.getElementById("msg-m23")).toBeInTheDocument());
+  revision=157;
+  await waitFor(()=>expect(caughtUp).toBe(true));
+  expect(document.getElementById("msg-m23")).toBeInTheDocument();
+  expect(viewport.scrollTop).toBe(1017);
+  expect(newer).toEqual([]);
+  viewport.scrollTop=4600;
+  fireEvent.scroll(viewport);
+  await waitFor(()=>expect(newer).toEqual(["60"]));
+  fireEvent.click(screen.getByLabelText("回到底部"));
+  await waitFor(()=>expect(document.getElementById("msg-m157")).toBeInTheDocument());
+  await waitFor(()=>expect(screen.queryByLabelText("回到底部")).toBeNull());
+  revision=222;
+  await waitFor(()=>expect(document.getElementById("msg-m222")).toBeInTheDocument());
+});

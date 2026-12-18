@@ -472,3 +472,33 @@ test("正文按需预览远程图片，代码中的标签保留原样，复制�
   await screen.findByLabelText("已复制");
   expect(clipboard.writeText).toHaveBeenCalledWith(code);
 });
+
+test("主线空闲且对话版本未变时仍显示后台任务的变化，结束后移除", async () => {
+  mockViewport();
+  const at = new Date().toISOString();
+  const agent = {id:"one", agent:"codex", name:"Codex", state:"running", task:"分页加载", started:at, updated:at};
+  let agents = [agent];
+  vi.stubGlobal("fetch", async (url:string) => {
+    const status = {space:"activity",revision:1,busy:false,agents};
+    return url.includes("after=") ? Response.json(status)
+      : conversationResponse({...status,head:null,messages:{},marks:[]});
+  });
+  render(<App/>);
+  const button = await screen.findByRole("button", {name:"Codex 执行中"});
+  const icon = button.querySelector(".agent-icon");
+  expect(icon).toHaveAttribute("data-signal", "active");
+  fireEvent.click(button);
+  expect(await screen.findByText("分页加载")).toBeInTheDocument();
+  agents = [{...agent, state:"waiting"}];
+  expect(await screen.findByRole("button", {name:"Codex 等你确认"})).toBeVisible();
+  expect(icon).toHaveAttribute("data-signal", "waiting");
+  agents = [agent, {...agent, id:"two", state:"failed"}];
+  await waitFor(() => expect(icon).toHaveAttribute("data-signal", "error"));
+  agents = [agent, {...agent, id:"two", updated:new Date(Date.now()-91000).toISOString()}];
+  await waitFor(() => expect(icon).toHaveAttribute("data-signal", "quiet"));
+  agents = [{...agent,id:"child",agent:null,name:"分身",state:"running"}];
+  expect(await screen.findByRole("button",{name:"分身 执行中"})).toBeVisible();
+  agents = [];
+  await waitFor(()=>expect(screen.queryByRole("button",{name:"分身 执行中"})).toBeNull());
+  await waitFor(() => expect(screen.queryByText("分页加载")).toBeNull());
+});

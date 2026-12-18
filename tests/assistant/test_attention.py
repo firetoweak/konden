@@ -39,7 +39,7 @@ def test_note_survives_restart_without_becoming_a_reply_or_bookmark(tmp_path):
             cursor = {"space": view["space"], "after": view["revision"]}
             status = await main.conversation(**cursor)
             assert set(status) == {
-                "space", "revision", "busy", "failure", "approvals", "inbox", "controls", "questions",
+                "space", "revision", "busy", "failure", "agents", "approvals", "inbox", "controls", "questions",
             }
             assert not status["busy"]
             # Equal revisions from different data roots cannot share a conversation.

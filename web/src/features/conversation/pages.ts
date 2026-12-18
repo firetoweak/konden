@@ -9,7 +9,7 @@ export type Directory = {
 type Bounds = {topic:string|null; path:string|null; start:number; newer:boolean; info:Topic|null};
 export type Page = {window: Bounds; messages: Messages; revision:number; space:string};
 export type Delta = {delta:true; since:number; messages: Messages};
-export type WindowData = Bounds & {messages:Messages};
+export type WindowData = Bounds & {messages:Messages; initialStart:number};
 export type Windows = Record<string,WindowData>;
 
 export function windowKey(topic?:string|null, path?:string|null) {
@@ -33,7 +33,7 @@ export function insertPage(windows:Windows, page:Page, direction?:"before"|"newe
   const old = direction ? windows[key] : undefined;
   const messages = {...old?.messages};
   for (const m of Object.values(page.messages)) messages[m.id] = merge(messages[m.id],m);
-  return {...windows,[key]:{...page.window,messages,
+  return {...windows,[key]:{...page.window,messages,initialStart:old?.initialStart ?? page.window.start,
     start:old && direction==="newer" ? old.start : page.window.start,
     newer:old && direction==="before" ? old.newer : page.window.newer}};
 }

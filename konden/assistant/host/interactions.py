@@ -10,6 +10,7 @@ from konden.assistant.clarification import (
     questions_by_id,
 )
 from konden.assistant.control import ControlDecisionConflict, project_control
+from konden.assistant.host.activity import activity, activity_facts
 from konden.assistant.inputs import InputConflict
 from konden.assistant.rest import stopped_commands
 from konden.assistant.session_tools import MAIN_SESSION_ID
@@ -60,11 +61,12 @@ class Interactions:
 
     async def view(self, main_events):
         controls, questions = [], []
-        for owner in sorted(self._watch):
+        agents = []
+        for owner in sorted(self._watch | {key for key, _ in self.host.external.live}):
             events = main_events if owner == MAIN_SESSION_ID else await self.host.store.journal(owner).snapshot(owner)
             cached = self._cache.get(owner)
             if cached is None or cached[0] is not events:
-                cached = self._cache[owner] = (events, pending(events))
+                cached = self._cache[owner] = (events, pending(events), activity_facts(events))
                 if owner != MAIN_SESSION_ID:
                     self.child_answers.update({
                         (owner, e.delivery.delivery_id): e.payload.content for e in events
@@ -73,10 +75,12 @@ class Interactions:
             proposals, asks = cached[1]
             controls.extend(proposals)
             questions.extend(asks)
-            if not proposals and not asks and owner != MAIN_SESSION_ID and owner not in self.host.workers.live:
+            indicators = list(activity(self.host, owner, cached[2], bool(proposals or asks)))
+            agents.extend(indicators)
+            if not indicators and not proposals and not asks and owner != MAIN_SESSION_ID and owner not in self.host.workers.live:
                 self._watch.discard(owner)
                 del self._cache[owner]
-        return {"controls": controls, "questions": questions}
+        return {"controls": controls, "questions": questions, "agents": agents}
 
     async def _current(self, owner):
         if not self.host.address(owner):

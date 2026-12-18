@@ -1,3 +1,4 @@
+import { AgentIndicators } from "./AgentActivity";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import {MarkdownMessage} from "./features/conversation/MarkdownMessage";
@@ -41,12 +42,12 @@ function ThreadFooter({context}: {context?: ReactNode}) {
 }
 
 export function App() {
-  const {data,offline,load,noteTyping} = useConversation();
-  return data ? <Conversation key={data.space} data={data} load={load} offline={offline} onTyping={noteTyping}/>
+  const {data,offline,load,noteTyping,reading} = useConversation();
+  return data ? <Conversation key={data.space} data={data} load={load} reading={reading} offline={offline} onTyping={noteTyping}/>
     : offline ? <p className="loading">本地服务未连接，正在重试…</p> : null;
 }
 
-function Conversation({data, load, offline, onTyping}: {data: Snapshot; load:Load; offline: boolean; onTyping(): void}) {
+function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot; reading:React.RefObject<string|null>; load:Load; offline: boolean; onTyping(): void}) {
   const {space, head, note, windows} = data;
   const inbox = data.inbox ?? [];
   const [noteOpen, setNoteOpen] = useState(Boolean(note));
@@ -191,6 +192,9 @@ function Conversation({data, load, offline, onTyping}: {data: Snapshot; load:Loa
   const [landing,setLanding] = useState<{key:string;sequence:number}>();
   const followSent = useRef(false);
   const [following, setFollowing] = useState(true);
+  useLayoutEffect(()=>{
+    reading.current = !start && view && (view.newer || peek || !following) ? viewKey : null;
+  },[reading,viewKey,view,peek,start,following]);
   function scrollToBottom() {
     readings.current.delete(draft);
     if (view?.newer && view.topic) {
@@ -433,7 +437,12 @@ function Conversation({data, load, offline, onTyping}: {data: Snapshot; load:Loa
   // Virtuoso anchors existing rows when this decreases by the number prepended.
   const first = (view?.start ?? 0)+1;
   const restored = readings.current.get(draft);
-  const landingIndex = targetIndex>=0 ? {index:targetIndex,offset:0} : restored ?? (fresh >= 0 ? {index:fresh,offset:0} : undefined);
+  // Unread replies are an entry point when opening a conversation. Replacing
+  // its tail while following (or on 回到底部) must land on the last row.
+  const opened = useRef<string|null>(null);
+  useLayoutEffect(()=>{ opened.current = view ? viewKey : null; },[viewKey,!!view]);
+  const landingIndex = targetIndex>=0 ? {index:targetIndex,offset:0} : restored ??
+    (opened.current!==viewKey && fresh>=0 ? {index:fresh,offset:0} : undefined);
   const greetingPending = !head && !data.failure && (data.busy || (canGreet && !offline && !error));
   return <MantineProvider forceColorScheme={dark?"dark":"light"} theme={{primaryColor:"teal",defaultRadius:"md"}}>
   <div className={"shell"+(start?" landing":"")}>
@@ -443,6 +452,7 @@ function Conversation({data, load, offline, onTyping}: {data: Snapshot; load:Loa
     }}><Logo/>{!headerPicker && "konden"}</button>}
       {start && <button title="返回最近对话" aria-label="返回最近对话" onClick={()=>navigate(null)}><IconArrowBackUp/></button>}
       {headerPicker && models.picker}
+      {!!data.agents?.length && <AgentIndicators items={data.agents} offline={offline}/>}
       {head && !start && <button type="button" className="new-chat" title="新对话" aria-label="新对话"
         disabled={sending || uploading} onClick={()=>navigate(NEW_CONVERSATION,true)}><IconPlus/></button>}
       <div className="toolbar">
@@ -495,7 +505,7 @@ function Conversation({data, load, offline, onTyping}: {data: Snapshot; load:Loa
         <button aria-label="收起便签" title="收起便签" onClick={() => setNoteOpen(false)}><IconChevronUp/></button></div>
       <div className="note-body">{note.text}</div>
     </section>}
-    <Virtuoso key={draft+":"+generation+":"+!!view} className="viewport" ref={list} data={rows}
+    <Virtuoso key={draft+":"+generation+":"+view?.initialStart} className="viewport" ref={list} data={rows}
       firstItemIndex={first}
       onScroll={event=>{
         const el=event.currentTarget;

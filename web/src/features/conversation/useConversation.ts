@@ -1,7 +1,8 @@
 import {useCallback, useEffect, useRef, useState} from "react";
+import type {AgentActivity} from "../../AgentActivity";
 import type {Interactions} from "../../Interactions";
 import {request} from "../../request";
-import {applyDelta, insertPage, type Windows, type Directory, type Page, type Delta} from "./pages";
+import {applyDelta, insertPage, windowKey, type Windows, type Directory, type Page, type Delta} from "./pages";
 
 type InboxItem = {
   id: string; source: string; fact_type: string; summary: string;
@@ -10,6 +11,7 @@ type InboxItem = {
 
 type Status = Interactions & {
   modelSettings?:boolean;
+  agents?: AgentActivity[];
   inbox?: InboxItem[];
   space: string; revision: number; busy: boolean; failure?: string;
 };
@@ -25,15 +27,18 @@ export type Load = (params:Record<string,string>, signal:AbortSignal, direction?
 export function useConversation() {
   const [data, setData] = useState<Snapshot>();
   const [offline, setOffline] = useState(false);
+  const reading = useRef<string|null>(null);
   const typingAt = useRef(0);
   const noteTyping = useCallback(() => { typingAt.current = Date.now(); }, []);
   type Read = Status & Directory & (Page | Delta);
   const cursorRef = useRef<Pick<Status,"space"|"revision"> | undefined>(undefined);
   function update(next: Read | Status) {
     cursorRef.current = {space:next.space,revision:next.revision};
+    const pinned = reading.current;
     setData(old => {
       if (old && old.space === next.space && old.revision === next.revision) {
         if (old.busy === next.busy && old.failure === next.failure &&
+            JSON.stringify(old.agents) === JSON.stringify(next.agents) &&
             JSON.stringify(old.inbox ?? []) === JSON.stringify(next.inbox ?? []) &&
             JSON.stringify(old.approvals) === JSON.stringify(next.approvals) &&
             JSON.stringify(old.controls) === JSON.stringify(next.controls) &&
@@ -43,7 +48,17 @@ export function useConversation() {
       if (!("messages" in next)) return old;
       const windows = "delta" in next ? applyDelta(old!.windows,next) : insertPage({},next);
       const {messages, ...snapshot} = next;
-      if ("delta" in next && old) {
+      if (old && old.space === next.space && ("delta" in next || pinned)) {
+        // A poll outside the delta limit returns a bounded tail. Keep the
+        // reader's contiguous range and bridge any gap via normal newer reads.
+        if (!("delta" in next) && pinned && old.windows[pinned]) {
+          const view = old.windows[pinned];
+          const latest = next.topics.find(t=>t.id===view.topic);
+          const newer = view.newer || !latest || latest.latest.sequence > old.sequence;
+          if (!windows[pinned] || view.newer || next.window.start > view.start)
+            windows[pinned] = newer ? {...view,newer} : view;
+        }
+        if (pinned === windowKey(old.active)) snapshot.active = old.active;
         const topics = new Map(old.topics.map(t=>[t.id,t]));
         for (const topic of next.topics) topics.set(topic.id,topic);
         snapshot.topics = Array.from(topics.values());
@@ -92,5 +107,5 @@ export function useConversation() {
     void refresh();
     return () => { closed = true; clearTimeout(timer); };
   }, []);
-  return {data,offline,load,noteTyping};
+  return {data,offline,load,noteTyping,reading};
 }
