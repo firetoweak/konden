@@ -94,3 +94,18 @@ def test_specific_address_keeps_loopback_on_same_port_and_session(tmp_path):
             await Probe(config).serve(sockets=[sock])
 
     asyncio.run(run())
+
+
+def test_https_password_survives_restart_and_invalid_file_is_not_replaced(tmp_path):
+    from konden.web import https_password
+
+    path = tmp_path / "home" / "lan-password.txt"
+    first = https_password(path)
+    assert first and https_password(path) == first
+    restored = token_hex(8)
+    path.write_bytes(restored.encode() + b"\r\n")
+    assert https_password(path) == restored
+    path.write_bytes(b"")
+    with pytest.raises(ValueError):
+        https_password(path)
+    assert path.read_bytes() == b""

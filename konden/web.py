@@ -4,7 +4,9 @@ import asyncio
 from dataclasses import replace
 from functools import partial
 from ipaddress import IPv4Address
+import os
 from pathlib import Path
+import re
 import secrets
 
 import uvicorn
@@ -39,6 +41,21 @@ class LanServer(uvicorn.Server):
         print(f"本机访问 http://127.0.0.1:{port}/", flush=True)
 
 
+def https_password(path: Path) -> str:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        password = path.read_bytes().rstrip(b"\r\n")
+        if not re.fullmatch(rb"[0-9a-f]{16}", password):
+            raise ValueError(f"{path} 应包含 16 位小写十六进制密码") from None
+        return password.decode("ascii")
+    password = secrets.token_hex(8)
+    with os.fdopen(fd, "w", encoding="ascii") as stream:
+        stream.write(password)
+    return password
+
+
 def main():
     parser = argparse.ArgumentParser(description="启动 Konden 本地主线")
     parser.add_argument("--host", type=IPv4Address, default="127.0.0.1",
@@ -67,10 +84,14 @@ def main():
         parser.error("请先在 web 目录运行 npm run build。")
     password = None
     if args.host != IPv4Address("127.0.0.1"):
-        password = secrets.token_hex(8)
-        if not args.https:
-            print("仅在可信网络使用，HTTP 未加密。")
-        print(f"局域网用户名 konden，本次密码 {password}", flush=True)
+        if args.https:
+            path = home.root / "lan-password.txt"
+            password = https_password(path)
+            print(f"局域网用户名 konden，密码文件 {path}", flush=True)
+        else:
+            # Never send the persistent HTTPS credential over plain HTTP.
+            password = secrets.token_hex(8)
+            print(f"仅在可信网络使用，HTTP 未加密。局域网用户名 konden，本次密码 {password}", flush=True)
     app = create_app(home, config, assets, workspace=args.workspace, lan_password=password)
     config = uvicorn.Config(app, host=str(args.host), port=args.port, ssl_certfile=args.https,
                             proxy_headers=False, access_log=False)
