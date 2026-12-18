@@ -13,22 +13,15 @@ export type ModelSettingsApi = {
   savePreferences(value: Preferences): Promise<Preferences>;
   testModel(model: CatalogModel, effort: string | null): Promise<ModelTestResult>;
 };
-export const CHATGPT_PROVIDER = "openai-chatgpt";
-export const PROVIDERS = [
-  { value: "openai", label: "OpenAI", caption: "API Key" },
-  { value: CHATGPT_PROVIDER, label: "ChatGPT 订阅", caption: "ChatGPT 登录" },
-  { value: "deepseek", label: "DeepSeek", caption: "API Key" },
-  { value: "stepfun", label: "StepFun", caption: "API Key" },
-  { value: "qwen", label: "Qwen", caption: "百炼" },
-  { value: "bigmodel", label: "智谱", caption: "API Key" },
-  { value: "vllm", label: "vLLM", caption: "本地服务" },
-  { value: "ollama", label: "Ollama", caption: "本地服务" },
-];
+const providerLabels: Record<string,string> = {
+  openai:"OpenAI", "openai-chatgpt":"ChatGPT 订阅", deepseek:"DeepSeek", stepfun:"StepFun",
+  qwen:"Qwen · 百炼", bigmodel:"智谱", vllm:"vLLM", ollama:"Ollama", "doubao-asr":"豆包语音识别",
+};
 const EFFORTS: Record<string, string> = {none:"关闭思考", minimal:"最少", low:"低", medium:"中", high:"高", xhigh:"极高", max:"最高", ultra:"超高"};
-export function providerName(id: string) { return PROVIDERS.find((item) => item.value === id)!.label; }
+export function providerName(id: string) { return providerLabels[id] ?? id; }
 export function catalogFailure(cause: unknown) {
-  return {detail:cause instanceof Error ? cause.message : String(cause),
-    code:cause instanceof Error && cause.name === "reauthorize"};
+  if (cause instanceof Error && cause.name === "reauthorize") return "请在「供应商连接」重新授权 ChatGPT 订阅。";
+  return cause instanceof Error ? cause.message : String(cause);
 }
 export function effortName(model: CatalogModel, value: string | null) {
   return model.efforts.find((choice) => choice.value === (value ?? model.defaultEffort))?.label ?? "供应商默认";

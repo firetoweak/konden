@@ -6,7 +6,6 @@ export type Settings = {
   config: ModelConfig;
   selected: ModelProfile | null;
   pending: boolean;
-  connections_path: string;
 };
 
 export async function settingsRequest<T>(path = "", body?: object): Promise<T> {

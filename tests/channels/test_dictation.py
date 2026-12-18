@@ -104,8 +104,8 @@ def test_external_connections_allow_status_but_never_write(tmp_path):
     home = KondenHome(tmp_path, connection_file=path)
     client = TestClient(create_app(home, None, tmp_path), base_url=ORIGIN, client=("127.0.0.1", 4567))
     client.headers.update({"X-Konden": "1", "Origin": ORIGIN})
-    url = "/api/dictation/settings"
-    assert client.get(url).json()["readonly"] is True
+    url = "/api/connections/doubao-asr"
+    assert client.get("/api/connections").json()["readonly"] is True
     assert client.post(url, json={"api_key": "demo"}).status_code == 403
     assert path.read_bytes() == original
 
@@ -116,19 +116,19 @@ def test_local_settings_preserve_other_providers_and_apply_without_restart(servi
     original = initial_connections()
     del original["doubao-asr"]
     write_json(path, original)
-    url = "/api/dictation/settings"
+    url = "/api/connections/doubao-asr"
     client.headers.update({"X-Konden": "1", "Origin": ORIGIN})
-    assert client.get(url).json() == {"configured": False, "readonly": False}
+    assert client.get("/api/connections").json() == {"providers": {"doubao-asr": {"configured": False}}, "readonly": False}
     saved = client.post(url, json={"api_key": " secret-for-test "})
-    assert saved.json() == {"configured": True, "readonly": False}
-    assert client.get(url).json() == saved.json()
+    assert saved.json() == {"providers": {"doubao-asr": {"configured": True}}, "readonly": False}
+    assert client.get("/api/connections").json() == saved.json()
     invalid = client.post(url, json={"api_key": "secret-for-test invalid"})
     assert invalid.status_code == 400 and "secret-for-test" not in invalid.text
     assert not cloud.closed.is_set()
     assert client.post("/api/dictation/test", json={}).json() == {"connected": True}
     assert cloud.headers["X-Api-Key"] == "secret-for-test" and not cloud.frames
     assert client.post(url, json={"remove": True}, headers={"origin": "http://other"}).status_code == 403
-    assert client.post(url, json={"remove": True}).json()["configured"] is False
+    assert client.post(url, json={"remove": True}).json()["providers"]["doubao-asr"]["configured"] is False
     assert load_connections(path) == {**original, "doubao-asr": {"api_key": ""}}
 
 

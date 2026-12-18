@@ -6,7 +6,12 @@ import json
 from pathlib import Path
 
 from konden.config import config_path, load_app_config, parse_app_config, write_json
-from konden.llm.config import ModelConfig, initial_connections, load_connections
+from konden.llm.config import (
+    ModelConfig,
+    initial_connections,
+    load_connections,
+    provider_states,
+)
 from thinllm import (
     PROVIDERS,
     InvalidLLMResponse,
@@ -14,7 +19,6 @@ from thinllm import (
     LLMTransientError,
     MissingProviderSetting,
     list_models,
-    resolve_endpoint,
 )
 from thinllm.auth import ChatGPTSignIn, chatgpt_auth_path
 from thinllm.errors import ChatGPTReauthorizationRequired
@@ -166,17 +170,7 @@ class ModelSettings:
         return profile
 
     def provider_states(self) -> list[dict]:
-        connections = load_connections(self.connections_path)
-        result = []
-        for name, provider in PROVIDERS.items():
-            missing = None
-            try:
-                resolve_endpoint(name + "/probe", connections[name])
-            except MissingProviderSetting as error:
-                missing = error.setting
-            result.append({"provider": name, "configured": missing is None,
-                           "missing": missing, "local": provider.base_url is None})
-        return result
+        return provider_states(load_connections(self.connections_path))
 
     def require_ready(self, session_id: str):
         model = self.selected(session_id)
@@ -195,7 +189,7 @@ class ModelSettings:
         provider = profile.model.partition("/")[0]
         status = next(item for item in self.provider_states() if item["provider"] == provider)
         if not status["configured"]:
-            raise ModelConfigurationError(f"请先在 connections.json 中配置 {provider}.{status['missing']}")
+            raise ModelConfigurationError(f"请先在「供应商连接」中配置 {provider}.{status['missing']}")
 
     def select(self, session_id: str, model: str, reasoning_effort: str | None = None):
         self.selected(session_id)
@@ -214,7 +208,6 @@ class ModelSettings:
         return {
             "config": self.config().to_dict(),
             "providers": self.provider_states(),
-            "connections_path": str(self.connections_path),
         }
 
     def save(self, data: object) -> dict:

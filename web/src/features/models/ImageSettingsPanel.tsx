@@ -9,8 +9,8 @@ export type ImageApi = {
   saveSettings(value:ImageConfig): Promise<ImageConfig>;
 };
 
-export function ImageSettingsPanel({active, connected, configured, api}: {
-  active:boolean; connected:boolean; configured:boolean; api:ImageApi;
+export function ImageSettingsPanel({configure, active, connected, configured, api}: {
+  configure(provider:string):void; active:boolean; connected:boolean; configured:boolean; api:ImageApi;
 }) {
   const [saved, setSaved] = useState<ImageConfig | null>(null);
   const [draft, setDraft] = useState<ImageConfig | null>(null);
@@ -71,7 +71,7 @@ export function ImageSettingsPanel({active, connected, configured, api}: {
           <Text size="xs" c="dimmed" mt="sm">图片模型独立于聊天模型，使用 OpenAI API 按量计费。</Text></div>
         <Group gap="sm"><Text size="sm">OpenAI API</Text>
           <Badge size="xs" variant="light" color={configured ? "teal" : "gray"}>{configured ? "已配置" : "未配置"}</Badge></Group>
-        {!configured ? <Text size="sm" c="dimmed">请先在供应商连接文件中配置 OpenAI API 密钥。</Text> : null}
+        {!configured ? <Button variant="light" size="xs" onClick={()=>configure("openai")}>前往配置</Button> : null}
         <Select label="图片模型" description="目录来自当前 OpenAI 连接，实际可用性取决于账号权限。"
           placeholder={catalogLoading ? "正在读取图片模型…" : "选择图片模型"} searchable allowDeselect={false}
           value={draft.model} data={choices} disabled={disabled || !draft.enabled || !configured || catalogLoading || catalogError !== null}

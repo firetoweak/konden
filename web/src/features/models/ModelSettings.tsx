@@ -3,7 +3,6 @@ import {ModelSettingsPanel} from "./ModelSettingsPanel";
 import {configuredModel, configFrom, preferencesFrom, type ModelSettingsApi} from "./modelUi";
 import type {SearchApi, SearchSettings, SearchConfig, SearchTestResult} from "./searchTypes";
 import type {ImageApi} from "./ImageSettingsPanel";
-import {useChatGPTAuthorization} from "./useChatGPTAuthorization";
 import {settingsRequest, loadModels, type Settings} from "./api";
 
 function fromSearch(value: SearchConfig): SearchSettings {
@@ -27,10 +26,9 @@ const imageApi: ImageApi = {
   saveSettings: value => settingsRequest("/images", value),
 };
 
-export function ModelSettings({data, refresh, update, close, context, active}: {
-  context:boolean; active:boolean; data:Settings; refresh():void; update(value: Settings):void; close():void;
+export function ModelSettings({data, configure, update, close, context, active}: {
+  context:boolean; active:boolean; data:Settings; configure(provider:string):void; update(value: Settings):void; close():void;
 }) {
-  const chatGPT = useChatGPTAuthorization(refresh);
   const preferences = useMemo(() => preferencesFrom(data.config), [data.config]);
   const api = useMemo<ModelSettingsApi>(() => ({
     loadModels,
@@ -46,8 +44,8 @@ export function ModelSettings({data, refresh, update, close, context, active}: {
     },
   }), [update]);
   const fresh = !preferences.defaultModel;
-  return <ModelSettingsPanel active={active} context={context} connected preferences={preferences} connectionsPath={data.connections_path} refreshConnections={refresh}
+  return <ModelSettingsPanel active={active} context={context} connected preferences={preferences} configure={configure}
       allModels={data.config.model.candidates.map(configuredModel)} onSaved={close}
       saveLabel={fresh ? "保存并开始" : "保存并返回"} api={api}
-      searchApi={searchApi} imageApi={imageApi} connections={data.providers} chatGPT={chatGPT}/>;
+      searchApi={searchApi} imageApi={imageApi} connections={data.providers}/>;
 }

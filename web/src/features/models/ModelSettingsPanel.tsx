@@ -1,27 +1,22 @@
 import {
   ActionIcon, Alert, Badge, Button, Checkbox, Group,
-  NumberInput, Skeleton, Stack, Tabs, Text, TextInput, Tooltip,
+  NumberInput, Select, Skeleton, Stack, Tabs, Text, TextInput, Tooltip,
 } from "@mantine/core";
 import { IconCheck, IconRefresh, IconSearch, IconX } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
-import { CHATGPT_PROVIDER, catalogFailure, providerName, type CatalogModel, type ModelSettingsApi, type Preferences } from "./modelUi";
+import { catalogFailure, providerName, type CatalogModel, type ModelSettingsApi, type Preferences } from "./modelUi";
 import { SelectedModelsPanel } from "./SelectedModelsPanel";
 import { SearchSettingsPanel } from "./SearchSettingsPanel";
 import type { SearchApi } from "./searchTypes";
 import { ImageSettingsPanel, type ImageApi } from "./ImageSettingsPanel";
-import { ProviderPicker } from "./ProviderPicker";
-import type { ChatGPTAuthorization } from "./useChatGPTAuthorization";
-
-export function ModelSettingsPanel({ context, connectionsPath, refreshConnections, active, connected, preferences, allModels, onSaved, saveLabel = "保存配置", api, searchApi, imageApi, connections, chatGPT }: {
+export function ModelSettingsPanel({ context, configure, active, connected, preferences, allModels, onSaved, saveLabel = "保存配置", api, searchApi, imageApi, connections }: {
   context: boolean;
-  connectionsPath: string;
-  refreshConnections():void;
+  configure(provider:string):void;
   active: boolean;
   connected: boolean;
   searchApi: SearchApi;
   imageApi: ImageApi;
   connections: {provider: string; configured: boolean}[];
-  chatGPT: ChatGPTAuthorization;
   preferences: Preferences;
   allModels: CatalogModel[];
   onSaved(value: Preferences): void;
@@ -39,17 +34,12 @@ export function ModelSettingsPanel({ context, connectionsPath, refreshConnection
   const [loading, setLoading] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [rejectedAuthorization, setRejectedAuthorization] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const baseline = useRef(preferences);
-  const authorization = chatGPT.completed ?? "";
-  const chatGPTConnected = connections.some((item) => item.provider === CHATGPT_PROVIDER && item.configured)
-    && rejectedAuthorization !== authorization;
-  const selectedProvider = connections.find(item => item.provider === provider);
-  const catalogBlocked = provider === CHATGPT_PROVIDER ? !chatGPTConnected : !selectedProvider?.configured;
-  const catalogAuthorization = provider === CHATGPT_PROVIDER ? authorization : null;
+  const configured = new Set(connections.filter(item=>item.configured).map(item=>item.provider));
+  const catalogBlocked = !configured.has(provider);
   useEffect(() => {
     const previous = baseline.current;
     setDraft((current) => JSON.stringify(current) === JSON.stringify(previous) ? structuredClone(preferences) : current);
@@ -69,12 +59,10 @@ export function ModelSettingsPanel({ context, connectionsPath, refreshConnection
       if (current) { setCatalog(models); setKnown((previous) => mergeModels(previous, models)); }
     }, (cause: unknown) => {
       if (!current) return;
-      const failure = catalogFailure(cause);
-      if (failure.code && catalogAuthorization !== null) setRejectedAuthorization(catalogAuthorization);
-      setError(failure.detail);
+      setError(catalogFailure(cause));
     }).finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [active, context, page, provider, refresh, api, catalogBlocked, catalogAuthorization]);
+  }, [active, context, page, provider, refresh, api, catalogBlocked]);
 
   const changed = JSON.stringify(draft) !== JSON.stringify(preferences);
   const hasInvalidThreshold = Object.values(draft.favorites).some((favorite) =>
@@ -84,8 +72,9 @@ export function ModelSettingsPanel({ context, connectionsPath, refreshConnection
   const availableModels = mergeModels(allModels, known);
   const selectedModels = availableModels.filter((item) => draft.favorites[item.id]);
   const disabled = saving || !connected;
+  const missing = selectedModels.find(model=>!configured.has(model.provider));
   const selectedProviders = [...new Set(selectedModels.map((item) => item.provider))]
-    .filter((item) => item !== CHATGPT_PROVIDER || chatGPTConnected).sort().join(",");
+    .filter(name => configured.has(name)).sort().join(",");
   useEffect(() => {
     if (!active || (!context && page !== "selected")) return;
     let current = true; setSelectedError(null);
@@ -97,13 +86,11 @@ export function ModelSettingsPanel({ context, connectionsPath, refreshConnection
       if (!current) return;
       const failures = results.filter((item) => item.status === "rejected");
       if (failures.length) {
-        const reasons = failures.map((item) => catalogFailure(item.reason));
-        if (reasons.some((item) => item.code)) setRejectedAuthorization(authorization);
-        setSelectedError(reasons.map((item) => item.detail).join("。"));
+        setSelectedError(failures.map(item=>catalogFailure(item.reason)).join("。"));
       }
     });
     return () => { current = false; };
-  }, [active, context, page, selectedProviders, api, authorization]);
+  }, [active, context, page, selectedProviders, api]);
 
   function toggle(item: CatalogModel, checked: boolean) {
     setSavedNotice(false);
@@ -141,7 +128,7 @@ export function ModelSettingsPanel({ context, connectionsPath, refreshConnection
     </div>}
     <Tabs style={context ? {display:"none"} : undefined} value={page} onChange={setPage} className="model-settings-pages">
       <Tabs.List aria-label="模型配置分页" className="model-settings-nav">
-        <Tabs.Tab value="providers">供应商与模型</Tabs.Tab>
+        <Tabs.Tab value="providers">模型目录</Tabs.Tab>
         <Tabs.Tab value="selected" rightSection={<Badge size="sm" variant="light" color="gray">{selectedCount}</Badge>}>已选模型</Tabs.Tab>
         <Tabs.Tab value="search">网络搜索</Tabs.Tab>
         <Tabs.Tab value="images">图片生成</Tabs.Tab>
@@ -149,8 +136,9 @@ export function ModelSettingsPanel({ context, connectionsPath, refreshConnection
       <Tabs.Panel value="providers" className="model-settings-page">
         <div className="catalog-toolbar">
           <div className="catalog-filters">
-            <ProviderPicker provider={provider} disabled={disabled} chatGPT={chatGPT} chatGPTConnected={chatGPTConnected}
-              onChange={(value) => { setProvider(value); setQuery(""); }} />
+            <Select label="供应商" value={provider} disabled={disabled} allowDeselect={false}
+              data={connections.map(({provider:value})=>({value,label:providerName(value)}))}
+              onChange={value=>{if(value){setProvider(value); setQuery("");}}} />
             <Button variant="default" leftSection={<IconRefresh size={15} />} loading={loading} disabled={catalogBlocked}
               onClick={() => setRefresh((value) => value + 1)}>刷新目录</Button>
           </div>
@@ -160,20 +148,13 @@ export function ModelSettingsPanel({ context, connectionsPath, refreshConnection
         </div>
         <div className="catalog-scroll" aria-label="供应商模型目录" aria-busy={loading}>
           <div className="catalog-column-head" aria-hidden="true"><span>使用</span><span>模型</span></div>
-          {catalogBlocked && provider !== CHATGPT_PROVIDER ? <div className="catalog-empty">
-            <Text fw={600}>连接 {providerName(provider)}</Text>
-            <Text size="sm">在本机编辑以下文件，填写 {provider} 的连接信息后重新读取。</Text>
-            <code>{connectionsPath}</code>
-            <Text size="xs">密钥只在本机填写。也可以在供应商列表中连接 ChatGPT。</Text>
-            <Button variant="light" onClick={refreshConnections}>重新读取连接</Button>
-          </div> : catalogBlocked ? <div className="catalog-empty">
-            <Text size="sm" c="dimmed">{rejectedAuthorization === authorization
-              ? "ChatGPT 授权已失效，请在供应商下拉列表重新授权。"
-              : "在供应商下拉列表连接 ChatGPT 后，即可查看模型。"}</Text>
+          {catalogBlocked ? <div className="catalog-empty">
+            <Text fw={600}>{providerName(provider)} 尚未配置</Text>
+            <Button variant="light" onClick={()=>configure(provider)}>前往配置</Button>
           </div>
             : loading ? <Stack gap={14} p="lg" aria-label="正在读取模型目录"><Skeleton height={48} /><Skeleton height={48} /><Skeleton height={48} /></Stack>
             : error ? <Alert color="red" title="模型目录读取失败" m="lg">
-              <Text size="sm" style={{ whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{error}</Text><Button size="xs" variant="subtle" color="red" mt="sm" onClick={() => setRefresh((value) => value + 1)}>重新加载</Button>
+              <Text size="sm" style={{ whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{error}</Text><Button size="xs" variant="subtle" color="red" mt="sm" onClick={() => setRefresh((value) => value + 1)}>重新加载</Button><Button variant="subtle" size="xs" mt="sm" onClick={()=>configure(provider)}>检查连接</Button>
             </Alert>
             : visible.length === 0 ? <div className="catalog-empty"><IconSearch size={25} stroke={1.4} /><Text fw={500}>没有找到匹配的模型</Text>
               <Text size="sm" c="dimmed">{query ? "试试其他关键词，或清空搜索。" : "当前供应商没有可展示的模型。"}</Text>
@@ -198,14 +179,16 @@ export function ModelSettingsPanel({ context, connectionsPath, refreshConnection
         </div>
       </Tabs.Panel>
       <Tabs.Panel value="selected" className="model-settings-page">
+        {missing && <Group gap="xs" m="md"><Text size="sm">{providerName(missing.provider)} 尚未配置</Text>
+          <Button variant="light" size="xs" onClick={()=>configure(missing.provider)}>前往配置</Button></Group>}
         {selectedError ? <Alert color="red" m="md" title="部分模型能力读取失败">{selectedError}</Alert> : null}
         <SelectedModelsPanel models={selectedModels} preferences={draft} saving={disabled} onChange={updateFavorite}
           onRemove={(model) => toggle(model, false)}
           onDefaultChange={(value) => { setDraft((previous) => ({ ...previous, defaultModel: value })); setSavedNotice(false); }}
           testModel={api.testModel} />
       </Tabs.Panel>
-      <Tabs.Panel value="search" className="model-settings-page"><SearchSettingsPanel api={searchApi} connections={connections} connected={connected} loadModels={api.loadModels} /></Tabs.Panel>
-      <Tabs.Panel value="images" className="model-settings-page"><ImageSettingsPanel active={active && !context && page === "images"}
+      <Tabs.Panel value="search" className="model-settings-page"><SearchSettingsPanel configure={configure} api={searchApi} connections={connections} connected={connected} loadModels={api.loadModels} /></Tabs.Panel>
+      <Tabs.Panel value="images" className="model-settings-page"><ImageSettingsPanel configure={configure} active={active && !context && page === "images"}
         api={imageApi} connected={connected} configured={connections.some((item) => item.provider === "openai" && item.configured)}/></Tabs.Panel>
     </Tabs>
     {context || (page !== "search" && page !== "images") ? <div className="catalog-footer">
