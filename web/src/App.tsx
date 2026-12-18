@@ -3,7 +3,7 @@ import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import {MarkdownMessage} from "./features/conversation/MarkdownMessage";
 import type { ReactNode } from "react";
 import { Material, restoreFiles, saveFiles, upload, type Attachment } from "./Attachments";
-import { IconMessageCircle, IconActivity, IconPlayerStopFilled, IconChevronUp, IconNote, IconPlus, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX, IconSun, IconMoon, IconAdjustments } from "@tabler/icons-react";
+import { IconMessageCircle, IconActivity, IconPlayerStopFilled, IconChevronUp, IconNote, IconInbox, IconPlus, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX, IconSun, IconMoon, IconAdjustments } from "@tabler/icons-react";
 import { createClientId, formatMessageTime, restoreComposerText, saveComposerText } from "./index";
 import { ConversationRail, excerpt, useUnreadUpdates, type Message, type TimedReply } from "./ConversationRail";
 import {collectTopics, recentTranscript, timeline, type Topic} from "./features/conversation/topics";
@@ -19,8 +19,14 @@ import { MantineProvider } from "@mantine/core";
 import { Approvals, QuestionCard, Retry, type Interactions } from "./Interactions";
 import { request } from "./request";
 
+type InboxItem = {
+  id: string; source: string; fact_type: string; summary: string;
+  created_at: string; deadline_at: string | null;
+};
+
 type Status = Interactions & {
   modelSettings?:boolean;
+  inbox?: InboxItem[];
   space: string; revision: number; busy: boolean; failure?: string;
 };
 
@@ -52,12 +58,15 @@ function ThreadFooter({context}: {context?: ReactNode}) {
 export function App() {
   const [data, setData] = useState<Snapshot>();
   const [offline, setOffline] = useState(false);
+  const typingAt = useRef(0);
+  const noteTyping = useCallback(() => { typingAt.current = Date.now(); }, []);
   function update(next: Snapshot | Status) {
     setData(old => {
       if (!old || old.space !== next.space) return "messages" in next ? next : old;
       if (old.revision > next.revision) return old;
       if (old.revision === next.revision) {
         if (old.busy === next.busy && old.failure === next.failure &&
+            JSON.stringify(old.inbox ?? []) === JSON.stringify(next.inbox ?? []) &&
             JSON.stringify(old.approvals) === JSON.stringify(next.approvals) &&
             JSON.stringify(old.controls) === JSON.stringify(next.controls) &&
             JSON.stringify(old.questions) === JSON.stringify(next.questions)) return old;
@@ -74,7 +83,11 @@ export function App() {
       // Keep one read in flight. Changes during this window share the next snapshot.
       let delay = 50;
       try {
-        const response = await request("conversation" + cursor);
+        const typing = Date.now() - typingAt.current < 6000;
+        const response = await request(
+          "conversation" + cursor, undefined, undefined,
+          typing ? {"X-Konden-Typing": "1"} : undefined,
+        );
         const next: Snapshot | Status = await response.json();
         if (closed) return;
         update(next);
@@ -89,26 +102,32 @@ export function App() {
     void refresh();
     return () => { closed = true; clearTimeout(timer); };
   }, []);
-  return data ? <Conversation key={data.space} data={data} offline={offline}/>
+  return data ? <Conversation key={data.space} data={data} offline={offline} onTyping={noteTyping}/>
     : offline ? <p className="loading">本地服务未连接，正在重试…</p> : null;
 }
 
-function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
+function Conversation({data, offline, onTyping}: {data: Snapshot; offline: boolean; onTyping(): void}) {
   const {space, head, messages, marks, note} = data;
+  const inbox = data.inbox ?? [];
   const [noteOpen, setNoteOpen] = useState(Boolean(note));
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const [inboxBusy, setInboxBusy] = useState(false);
   const [seenNote, setSeenNote] = useState(note?.id);
   useEffect(() => {
     if (!note) setNoteOpen(false);
     else if (noteOpen) setSeenNote(note.id);
   }, [note?.id, noteOpen]);
   useEffect(() => {
-    if (!noteOpen) return;
+    if (!inbox.length) setInboxOpen(false);
+  }, [inbox.length]);
+  useEffect(() => {
+    if (!noteOpen && !inboxOpen) return;
     const escape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setNoteOpen(false);
+      if (e.key === "Escape") { setNoteOpen(false); setInboxOpen(false); }
     };
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);
-  }, [noteOpen]);
+  }, [noteOpen, inboxOpen]);
   const topics = useMemo(()=>collectTopics(messages),[messages]);
   const topicKey = "konden.topic." + space;
   const [selected, selectTopic] = useState(()=>localStorage.getItem(topicKey));
@@ -187,6 +206,23 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
   function changeDraft(value: string) {
     setContent(value);
     saveComposerText(draft, value);
+    if (value.trim()) onTyping();
+  }
+  async function flushInbox(delivery_id?: string) {
+    setInboxBusy(true);
+    try {
+      await request("inbox/flush", delivery_id ? {delivery_id} : {});
+      setError("");
+    } catch { setError("未能交付待看消息，请重试。"); }
+    finally { setInboxBusy(false); }
+  }
+  async function dismissInbox(delivery_id: string) {
+    setInboxBusy(true);
+    try {
+      await request("inbox/dismiss", {delivery_id});
+      setError("");
+    } catch { setError("未能忽略这条消息，请重试。"); }
+    finally { setInboxBusy(false); }
   }
   function changeText(value: string) {
     changeDraft(withQuote(value, quote));
@@ -397,8 +433,14 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
       {head && !start && <button type="button" className="new-chat" title="新对话" aria-label="新对话"
         disabled={sending || uploading} onClick={()=>navigate(NEW_CONVERSATION,true)}><IconPlus/></button>}
       <div className="toolbar">
+      {inbox.length > 0 && <button className="inbox-tab has-update" aria-label={`待看收件箱（${inbox.length}）`}
+        title={`待看收件箱（${inbox.length}）`} aria-expanded={inboxOpen} aria-controls="inbox"
+        onClick={() => { setNoteOpen(false); setInboxOpen(!inboxOpen); }}>
+        <IconInbox/><span>{inbox.length}</span>
+      </button>}
       {note && <button className={"note-tab" + (!noteOpen && seenNote !== note.id ? " has-update" : "")}
-        aria-label="便签" title="便签" aria-expanded={noteOpen} aria-controls="note" onClick={() => setNoteOpen(!noteOpen)}><IconNote/></button>}
+        aria-label="便签" title="便签" aria-expanded={noteOpen} aria-controls="note"
+        onClick={() => { setInboxOpen(false); setNoteOpen(!noteOpen); }}><IconNote/></button>}
       <button className={hasUpdates ? "has-update" : ""} title="历史" aria-label="历史" onClick={openHistory}><IconHistory/></button>
       <button className={hasUpdates ? "has-update" : ""} title="话题、发言与书签" aria-expanded={side} onClick={()=>setSide(!side)}><IconBookmark/><span className="visually-hidden">话题 {topics.size}</span></button>
       <button aria-label="切换主题" title="切换主题" onClick={()=>{
@@ -414,6 +456,27 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
         if(turns) openHistory();else setSection("marks");
       }}/>
     </>}
+    {inbox.length > 0 && inboxOpen && <section id="inbox" aria-label="待看收件箱">
+      <div className="inbox-head">
+        <span>待看收件箱（{inbox.length}）</span>
+        <button type="button" disabled={inboxBusy} onClick={() => void flushInbox()}>全部交给主线</button>
+        <button type="button" aria-label="收起收件箱" title="收起收件箱" onClick={() => setInboxOpen(false)}><IconChevronUp/></button>
+      </div>
+      <div className="inbox-list">
+        {inbox.map(item => <div className="inbox-item" key={item.id}>
+          <div className="inbox-info">
+            <div className="inbox-summary">{item.summary}</div>
+            <time dateTime={item.created_at} title={formatMessageTime(item.created_at).full}>
+              {formatMessageTime(item.created_at).short}
+            </time>
+          </div>
+          <div className="inbox-actions">
+            <button type="button" disabled={inboxBusy} onClick={() => void flushInbox(item.id)}>交给主线</button>
+            <button type="button" disabled={inboxBusy} onClick={() => void dismissInbox(item.id)}>忽略</button>
+          </div>
+        </div>)}
+      </div>
+    </section>}
     {note && noteOpen && <section id="note" aria-label="主线便签">
       <div>便签<time dateTime={note.at} title={formatMessageTime(note.at).full}>{formatMessageTime(note.at).short}</time>
         <button aria-label="收起便签" title="收起便签" onClick={() => setNoteOpen(false)}><IconChevronUp/></button></div>

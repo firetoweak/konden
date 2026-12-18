@@ -1,10 +1,12 @@
 """External subscriptions belong to the main Session, including after restart."""
 from datetime import UTC, datetime
 
+from konden.assistant.host.event_workers import EventWorkerCapacityError
 from konden.assistant.session_tools import MAIN_SESSION_ID
 from konden.events.ingress import EventIngress, SessionInfo
+from konden.events.push import PushTokenStore
 from konden.events.tool import LIST, SUBSCRIBE, TOOLS, UNSUBSCRIBE
-from konden.events.types import TargetDeleted
+from konden.events.types import DeliveryUnavailable, TargetDeleted
 from konden.runtime import (
     CommandOutcome,
     CommandOutcomeReceived,
@@ -24,12 +26,35 @@ async def _describe(identity):
 class Subscriptions:
     def __init__(self, host):
         self.host = host
+        self.push_tokens = PushTokenStore(host.home.state_root)
         self.ingress = EventIngress(host.home.state_root, self._deliver, _describe)
 
     async def _deliver(self, identity, fact):
         if identity != MAIN_SESSION_ID:
             raise TargetDeleted()
-        await self.host.fact(identity, **fact)
+        if fact.get("delivery_target") == "worker":
+            try:
+                await self.host.deliver_to_event_worker(
+                    fact["subscription_id"],
+                    fact["group_key"],
+                    task=fact.get("worker_task", ""),
+                    cwd=fact.get("worker_cwd"),
+                    fact_type=fact["fact_type"],
+                    data=fact["data"],
+                    source=fact["source"],
+                    delivery_id=fact["delivery_id"],
+                )
+            except EventWorkerCapacityError as error:
+                raise DeliveryUnavailable(str(error)) from error
+            return
+        await self.host.deliver(
+            identity,
+            fact["fact_type"],
+            fact["data"],
+            source=fact["source"],
+            delivery_id=fact["delivery_id"],
+            urgency=fact.get("urgency", "normal"),
+        )
 
     async def route(self, operation, identity, arguments):
         if identity != MAIN_SESSION_ID:

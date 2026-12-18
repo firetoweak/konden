@@ -8,12 +8,14 @@ from konden.assistant.context.memory import MEMORY_FACTS
 from konden.assistant.context.projection import visible_fact
 from konden.assistant.control import project_control
 from konden.assistant.delivery import USER_MESSAGE_SENT
+from konden.assistant.host.event_workers import is_event_worker
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.proactive_records import RECORDS_FACT
 from konden.runtime import (
     CommandOutcomeReceived,
     DomainFactCommitted,
     StepCommitted,
+    ToolBinding,
     UserMessageReceived,
 )
 from konden.runtime.json_values import thaw_value
@@ -21,6 +23,39 @@ from konden.runtime.json_values import thaw_value
 DREAM = "dream/"
 REVIEW = "dream.review"
 READ = "read_experience"
+ARCHIVE_SESSION = "archive_session"
+
+ARCHIVE_SESSION_SCHEMA = {"type": "function", "function": {
+    "name": ARCHIVE_SESSION,
+    "description": (
+        "归档已经了结的事件工作分身（main/evt-*）。归档后该分身不再参与日常启动扫描与事件复用，"
+        "后续新事件会另起干净分身；原历史记录仍可用 read_experience 回查。"
+    ),
+    "parameters": {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["session", "reason"],
+        "properties": {
+            "session": {"type": "string", "minLength": 1, "description": "要归档的事件分身地址（如 main/evt-...）。"},
+            "reason": {"type": "string", "minLength": 1, "description": "简要说明为何已了结并适合归档。"},
+        },
+    },
+}}
+
+
+def archive_session_binding(transport):
+    async def handle(context, arguments):
+        session = arguments.get("session")
+        reason = arguments.get("reason")
+        if (set(arguments) != {"session", "reason"}
+                or type(session) is not str or not session.strip()
+                or type(reason) is not str or not reason.strip()):
+            return {"ok": False, "code": "INVALID_ARGUMENT", "error": "请填写非空的 session 和 reason。"}
+        return await transport(ARCHIVE_SESSION, context.session_id, {
+            "session": session.strip(), "reason": reason.strip(),
+        })
+
+    return ToolBinding(handle)
 
 
 class ExperienceQuery(BaseModel):
@@ -112,7 +147,7 @@ def completed(events):
                and e.payload.outcome.value and e.payload.outcome.value.get("code") == "RESTING" for e in events)
 
 
-async def directory(sessions: SessionStore):
+async def directory(sessions: SessionStore, *, archived: frozenset[str] = frozenset()):
     starts = {}
     async for _, events in sessions.scan(is_dream):
         if completed(events):
@@ -122,9 +157,11 @@ async def directory(sessions: SessionStore):
                 key = item["session"]
                 starts[key] = max(starts.get(key, 1), item["end"] + 1)
     items = []
-    async for identity, events in sessions.scan(lambda sid: sid == "main" or sid.startswith("main/")):
+    async for identity, events in sessions.scan(
+        lambda sid: (sid == "main" or sid.startswith("main/")) and sid not in archived
+    ):
         start = starts.get(identity, 1)
-        if start > events[-1].sequence:
+        if start > events[-1].sequence and not is_event_worker(identity):
             continue
         hints = []
         for e in events:
@@ -134,6 +171,9 @@ async def directory(sessions: SessionStore):
                 hints.append(e.payload.content[:120])
             elif isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == "session.fork":
                 hints.append(e.payload.data["task"][:120])
-        items.append({"session": identity, "start": start, "end": events[-1].sequence,
-                      "through": events[-1].occurred_at.isoformat(), "topics": hints})
+        entry = {"session": identity, "start": min(start, events[-1].sequence), "end": events[-1].sequence,
+                 "through": events[-1].occurred_at.isoformat(), "topics": hints}
+        if is_event_worker(identity):
+            entry["event_worker"] = True
+        items.append(entry)
     return sorted(items, key=lambda item: item["session"])

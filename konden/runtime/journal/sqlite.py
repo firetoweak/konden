@@ -261,6 +261,20 @@ class SqliteJournal:
 
         return await self._write(accept)
 
+    async def has_delivery(self, session_id: str, source: str, delivery_id: str) -> bool:
+        """Check a receipt using the delivery index without replaying the session."""
+        def lookup() -> bool:
+            connection = self._connect()
+            try:
+                return connection.execute(
+                    "SELECT 1 FROM events WHERE session_id = ? AND delivery_source = ? AND delivery_id = ?",
+                    (session_id, source, delivery_id),
+                ).fetchone() is not None
+            finally:
+                connection.close()
+
+        return await self._read(lookup)
+
     async def snapshot(self, session_id: str) -> tuple[Event, ...]:
         return await self._read(lambda: self._snapshot_sync(session_id))
 

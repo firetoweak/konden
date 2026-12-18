@@ -57,6 +57,10 @@ FORK_SCHEMA["function"]["parameters"]["properties"]["attachments"] = {
 SEND_SCHEMA = _schema(SEND, "给其他会话发送消息，休眠的收件人会被唤醒。送达不表示任务完成。",
                       optional=("path",), target="填写委派、来信或 fork 结果中给出的地址。主线为 main。",
                       text="消息正文", path="可选，附上工作目录内一个文件的当前副本，填写相对路径。")
+SEND_SCHEMA["function"]["parameters"]["properties"]["urgent"] = {
+    "type": "boolean",
+    "description": "可选。默认 false，常规进展或完工汇报可等待主线空闲时查看；仅当发现严重错误、重大风险或必须尽快让主线介入时设为 true。",
+}
 
 
 DREAM_SCHEMA = _schema(START_DREAM, "仅主线可发起一次独立梦游。后台回顾新增经历、整理长期记忆，不直接联系用户。"
@@ -112,12 +116,17 @@ class SessionTools:
                 return {"ok": False, "code": "INVALID_ARGUMENT", "error": "attachments 需要附件 id 列表。"}
             expected = ["task", "cwd"] if "cwd" in arguments else ["task"]
         elif name == SEND:
+            if "urgent" in arguments and type(arguments["urgent"]) is not bool:
+                return {"ok": False, "code": "INVALID_ARGUMENT", "error": "urgent 必须是布尔值。"}
             expected = ["target", "text", "path"] if "path" in arguments else ["target", "text"]
         elif name == REST:
             expected = ["target", "reason"] if "reason" in arguments else ["target"]
         else:
             expected = schema["parameters"]["required"]
-        fields = {k: v for k, v in arguments.items() if name != FORK or k != "attachments"}
+        fields = {
+            k: v for k, v in arguments.items()
+            if not (name == FORK and k == "attachments") and not (name == SEND and k == "urgent")
+        }
         if (set(fields) != set(expected)
                 or any(type(value) is not str or not value.strip() for value in fields.values())):
             return {"ok": False, "code": "INVALID_ARGUMENT", "error": f"请只填写非空文本字段 {', '.join(expected)}"}

@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from konden.events.ingress import EventIngress, SessionInfo
+from konden.events.ingress import EventIngress, SessionInfo, event_delivery_id
 from konden.events.types import (
     DeliveryUnavailable,
     ExternalEvent,
@@ -187,7 +187,10 @@ class RoutingTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.ingress.store.cursor("mail:agently"), baseline)
         self.assertEqual(len(self.ingress.store.pending()), 1)
         await self.ingress.deliver_pending()
-        self.assertEqual(self.delivered[0][1]["delivery_id"], f"{event.event_id}:a")
+        self.assertEqual(
+            self.delivered[0][1]["delivery_id"],
+            event_delivery_id(event.source_key, event.event_id, "main:a"),
+        )
 
     async def test_deleted_target_expires_subscriptions_and_other_errors_remain_errors(self):
         await self.subscribe()
@@ -341,7 +344,9 @@ class RoutingTest(unittest.IsolatedAsyncioTestCase):
         await restarted.deliver_pending()
         self.assertEqual(restarted.store.cursor(key), {"observations": 3})
         self.assertEqual([fact["delivery_id"] for bot, fact in self.delivered if bot == "a"],
-                         [f"{key}:open:1:a", f"{key}:red:a", f"{key}:red:2:a"])
+                         [event_delivery_id(key, f"{key}:open:1", "main:a"),
+                          event_delivery_id(key, f"{key}:red", "main:a"),
+                          event_delivery_id(key, f"{key}:red:2", "main:a")])
 
     async def test_poll_respects_remote_backoff_and_keeps_errors_with_their_source(self):
         key = "github:owner/repo"

@@ -56,7 +56,11 @@ from konden.assistant.decision import (
 from konden.assistant.delivery import (
     PreviewEmitter,
 )
-from konden.assistant.experience import is_dream
+from konden.assistant.experience import (
+    ARCHIVE_SESSION,
+    archive_session_binding,
+    is_dream,
+)
 from konden.assistant.host.command_port import WorkerCommandPort
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.loop_guard import LoopGuard
@@ -185,6 +189,7 @@ async def build_assistant_assembly(
     event_transport=None,
     command_transport=None,
     external_transport=None,
+    archive_transport=None,
     session_tools: SessionTools | None = None,
     model_selection_source=None,
     home: KondenHome | None = None,
@@ -367,7 +372,11 @@ async def build_assistant_assembly(
         **compact_context.bindings(),
     }
     if is_dream(session_id):
-        bindings = {**memory_tools, **rest_binding()}
+        bindings = {
+            **memory_tools,
+            **({ARCHIVE_SESSION: archive_session_binding(archive_transport)} if archive_transport is not None else {}),
+            **rest_binding(),
+        }
     if "execute_command" in bindings:
         bindings["execute_command"] = with_command_interrupts(bindings["execute_command"], command_interrupts)
     bindings = _with_tool_progress(bindings, tool_progress_sink)
@@ -399,6 +408,7 @@ async def build_assistant_assembly(
         context_usage_sink=context_usage_sink,
         compact=compact_context,
         external_execution=external_transport is not None, event_subscriptions=event_transport is not None,
+        archive_sessions=archive_transport is not None,
         loop_guard=LoopGuard(),
         preview=preview,
     )

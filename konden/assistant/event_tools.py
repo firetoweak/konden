@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from konden.assistant.builtin_tools import current_command_id
+from konden.assistant.host.inbox import INBOX_BATCH_FACT
 from konden.assistant.toolsets import LoadedTool, ToolsetDescriptor
 from konden.events.ingress import EVENT_FACT
 from konden.events.tool import LIST, SCHEMAS
@@ -11,8 +12,14 @@ TOOLSET = "builtin:events"
 
 
 def schemas(events):
-    return SCHEMAS if any(isinstance(event.payload, DomainFactCommitted)
-                         and event.payload.fact_type == EVENT_FACT for event in events) else []
+    return SCHEMAS if any(
+        isinstance(event.payload, DomainFactCommitted)
+        and (
+            event.payload.fact_type == EVENT_FACT
+            or (event.payload.fact_type == INBOX_BATCH_FACT and bool(event.payload.data.get("has_external")))
+        )
+        for event in events
+    ) else []
 
 
 class EventToolsetProvider:

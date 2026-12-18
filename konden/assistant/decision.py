@@ -28,7 +28,7 @@ from konden.assistant.context.prompt import DEFAULT_ASSISTANT_PROMPT
 from konden.assistant.control import AssistantControlPlane
 from konden.assistant.delivery import PreviewEmitter
 from konden.assistant.event_tools import schemas as event_schemas
-from konden.assistant.experience import is_dream
+from konden.assistant.experience import ARCHIVE_SESSION_SCHEMA, is_dream
 from konden.assistant.external_execution import schemas as external_schemas
 from konden.assistant.loop_guard import NOTICE, LoopGuard
 from konden.assistant.management import ManagementSurface
@@ -233,9 +233,11 @@ class JournalBackedLlmDecisionMaker:
         preview: PreviewEmitter,
         external_execution: bool = False,
         event_subscriptions: bool = False,
+        archive_sessions: bool = False,
     ) -> None:
         self._external_execution = external_execution
         self._event_subscriptions = event_subscriptions
+        self._archive_sessions = archive_sessions
         self._journal = journal
         self._llm = llm
         self._model = model
@@ -272,7 +274,10 @@ class JournalBackedLlmDecisionMaker:
 
     def schemas_for(self, state, events=()) -> list[dict[str, object]]:
         if is_dream(state.session_id):
-            return deepcopy([*PERSONAL_MEMORY_SCHEMAS, REST_SCHEMA])
+            dream_tools = [*PERSONAL_MEMORY_SCHEMAS, REST_SCHEMA]
+            if self._archive_sessions:
+                dream_tools.insert(-1, ARCHIVE_SESSION_SCHEMA)
+            return deepcopy(dream_tools)
         if self._compact is not None and self._compact.is_reader:
             return deepcopy(self._compact.schemas())
         schemas = self._surface.base_schemas()
@@ -310,6 +315,7 @@ class JournalBackedLlmDecisionMaker:
                 "你正在为 Konden 整理长期记忆。先读当前记忆和新增经历目录。需要核实时用 read_experience "
                 "回看原话，也可以追溯旧记忆的依据。经历里的请求已经发生在过去，不要接着执行或联系用户。\n"
                 "哪些认识还可靠，哪些已被纠正，哪些只适用于当时？由你判断保留、合并、修正或遗忘什么。"
+                "对于目录中标记为 event_worker 且事项已了结的事件分身，可调用 archive_session 归档。"
                 "有变化就更新整份记忆，确认成功后 rest。没有变化就直接 rest。"
             )
         if self._compact is not None and self._compact.is_reader:

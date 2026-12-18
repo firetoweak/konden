@@ -103,7 +103,18 @@ h2{margin:0;font-size:19px}
 #note time{opacity:1}
 .note-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.85;max-height:48dvh;overflow:auto}
 .note-body::first-line{font-size:18px;font-weight:600}
-@media(max-width:600px){#note{top:73px;padding:12px 18px 20px}.shell:has(.note-tab) header{gap:2px;padding-inline:10px}}
+.inbox-tab{gap:4px;padding-inline:10px;font-size:13px;font-weight:600;background:var(--pale);color:var(--ink)}
+#inbox{position:fixed;z-index:4;top:87px;left:50%;transform:translateX(-50%);width:min(610px,calc(100% - 32px));padding:14px 20px 18px;border:1px solid var(--line);border-radius:14px;box-shadow:0 16px 50px #00000024;background:var(--bg);color:var(--ink)}
+.inbox-head{display:flex;align-items:center;gap:10px;font-size:13px;margin-bottom:10px}
+.inbox-head span{font-weight:600;margin-right:auto}
+.inbox-head button,.inbox-actions button{font-size:12px;padding:4px 10px;border:1px solid var(--line);border-radius:8px;background:transparent;color:inherit;cursor:pointer}
+.inbox-list{display:flex;flex-direction:column;gap:8px;max-height:44dvh;overflow:auto}
+.inbox-item{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px}
+.inbox-info{min-width:0;flex:1}
+.inbox-summary{font-size:13.5px;overflow-wrap:anywhere}
+.inbox-info time{font-size:12px;opacity:.7}
+.inbox-actions{display:flex;gap:6px;flex-shrink:0}
+@media(max-width:600px){#note,#inbox{top:73px;padding:12px 18px 20px}.shell:has(.note-tab) header{gap:2px;padding-inline:10px}}
 @media(max-width:365px){.shell:has(.note-tab) header button{gap:3px;padding-inline:5px}.shell:has(.note-tab) .brand{font-size:20px;gap:3px}}
 
 .approvals{max-height:34dvh;overflow:auto;margin-bottom:10px;border:1px solid #dcc5a8;border-radius:14px;background:#fffaf1;font-size:14px;overflow-wrap:anywhere}

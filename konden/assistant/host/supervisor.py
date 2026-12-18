@@ -46,7 +46,7 @@ class Worker:
         self.process = context.Process(
             target=worker_main, name=f"session:{self.identity}",
             args=(remote, admitted, self.identity, host.home, replace(host.config, llm=None),
-                  host.command_environment),
+                  host.command_environment, host.enable_external_events),
         )
         try:
             start_worker(self.process, extra_handles=(local, remote, admitted, admit))
@@ -107,6 +107,8 @@ class Worker:
         if kind == "idle":
             self.idle_revision, = values
             self.changed.set()
+            if self.identity == MAIN_SESSION_ID:
+                self.owner.host.wake_gate.changed.set()
             await self.retire()
         elif kind == "failure":
             self.failure = WorkerFailed(self.identity, values[0])

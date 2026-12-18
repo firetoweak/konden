@@ -76,6 +76,16 @@ class Bookmark(Delivery):
     saved: bool
 
 
+class InboxFlush(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    delivery_id: str | None = Field(default=None, min_length=1, max_length=256)
+
+
+class InboxDismiss(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    delivery_id: str = Field(min_length=1, max_length=256)
+
+
 def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, workspace: Path | None = None):
     changed = asyncio.Event()
     check_bookmarks = asyncio.Event()
@@ -94,6 +104,7 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, works
     async def lifespan(app):
         async with config.llm, open_main_session(home, config, notify, workspace=workspace) as main:
             app.state.main = main
+            main.set_inbox_listener(wake_readers)
             async with asyncio.TaskGroup() as group:
                 titles = group.create_task(main.bookmark_titles(check_bookmarks, wake_readers))
                 try:
@@ -107,7 +118,12 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, works
 
     @app.middleware("http")
     async def local_only(request: Request, call_next):
-        if request.url.path.startswith("/api/"):
+        if request.url.path == "/api/internal/events":
+            auth = request.headers.get("authorization", "")
+            token = auth.removeprefix("Bearer ").strip() if auth.startswith("Bearer ") else None
+            if not hasattr(app.state, "main") or not app.state.main.verify_push_token(token):
+                return JSONResponse({"detail": "本机事件推送鉴权失败。"}, status_code=403)
+        elif request.url.path.startswith("/api/"):
             origin = request.headers.get("origin")
             if request.headers.get("x-konden") != "1" or (origin and origin != str(request.base_url).rstrip("/")):
                 return JSONResponse({"detail": "仅允许本地页面操作。"}, status_code=403)
@@ -124,7 +140,10 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, works
         mount_settings(app, home, config.llm)
 
     @app.get("/api/conversation")
-    async def read(after: int | None = None, space: str | None = None):
+    async def read(request: Request, after: int | None = None, space: str | None = None):
+        app.state.main.note_web_poll()
+        if request.headers.get("x-konden-typing") == "1":
+            app.state.main.note_typing()
         signal = changed
         snapshot = await app.state.main.conversation(space=space, after=after)
         if "messages" not in snapshot:
@@ -135,6 +154,33 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, works
             snapshot["modelSettings"] = True
         return JSONResponse(snapshot)
 
+    @app.post("/api/inbox/flush")
+    async def flush_inbox(body: InboxFlush):
+        released = await app.state.main.flush_inbox(body.delivery_id)
+        wake_readers()
+        return {"released": released}
+
+    @app.post("/api/inbox/dismiss")
+    async def dismiss_inbox(body: InboxDismiss):
+        dismissed = app.state.main.dismiss_inbox(body.delivery_id)
+        wake_readers()
+        return {"dismissed": dismissed}
+
+    @app.post("/api/internal/events")
+    async def push_event(request: Request):
+        try:
+            body = await request.json()
+        except Exception as error:
+            raise HTTPException(422, "事件正文必须是有效 JSON。") from error
+        try:
+            result = await app.state.main.push_external_event(body)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        except RuntimeError as error:
+            raise HTTPException(503, str(error)) from error
+        wake_readers()
+        return result
+
     @app.get("/api/capabilities")
     async def capabilities():
         return await app.state.main.settings.capabilities()
@@ -144,8 +190,8 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, works
         return app.state.main.settings.context()
 
     @app.get("/api/plans")
-    async def plans():
-        return app.state.main.settings.plans()
+    async def plans(refresh: bool = False):
+        return await app.state.main.settings.plans(refresh=refresh)
 
     @app.post("/api/plans")
     async def change_plan(body: PlanChange):
@@ -153,7 +199,7 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, works
         error = await settings.change(body.kind, body.identity, body.action)
         if error:
             raise HTTPException(409, error)
-        return settings.plans()
+        return await settings.plans()
 
     @app.get("/api/memory")
     async def memory():
