@@ -33,7 +33,6 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 .dictation-options span{font-size:13px;color:var(--muted)}
 .dictation-status{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .dictation-status button{color:var(--green)}
-.dictation-status div{width:100%;white-space:pre-wrap;overflow-wrap:anywhere;max-height:18vh;overflow:auto;font-size:16px}
 .shell footer .attach{color:var(--muted)}
 .landing footer{position:absolute;top:49%;left:50%;transform:translate(-50%,-50%);padding-bottom:0}
 .landing footer>form textarea{min-height:68px}

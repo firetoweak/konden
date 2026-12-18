@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { VirtuosoMockContext } from "react-virtuoso";
 import { App } from "../src/App";
@@ -303,7 +303,8 @@ test("从书签搜索对应回复，回看旧消息后返回保留当前草稿",
     fireEvent.change(search,{target:{value}});
     expect(await screen.findByRole("button",{name:"杭州周末出游"})).toBeVisible();
   }
-  fireEvent.click(await screen.findByRole("button",{name:"从这里接着聊"}));
+  const settings = within(screen.getByRole("dialog"));
+  fireEvent.click(settings.getByRole("button",{name:"从这里接着聊"}));
   fireEvent.change(screen.getByLabelText("消息"),{target:{value:"旧话题草稿"}});
   fireEvent.click(screen.getByText("返回原处"));
   expect(screen.getByLabelText("消息")).toHaveValue("当前草稿");

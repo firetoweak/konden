@@ -199,7 +199,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     setText(value);
     saveComposerText(draft, value);
   }
-  const voice = useDictation(draft, input, changeText, sending || offline);
+  const voice = useDictation(draft, text, input, changeText, sending || offline);
   const popup = useRef<HTMLDialogElement>(null);
   const retry = useRef<{text: string; artifact_refs?: string[]; reply_to: string | null; new_conversation?: boolean; delivery_id: string} | null>(null);
   const list = useRef<VirtuosoHandle>(null);
@@ -232,7 +232,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     const field = input.current!;
     field.style.height = "auto";
     field.style.height = field.scrollHeight + "px";
-  }, [text, start, head]);
+  }, [voice.value, start, head]);
   function rememberReading() {
     const root = viewport.current;
     if (!root || position) return;
@@ -495,9 +495,12 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
           onClick={() => picker.current?.click()}><IconPaperclip/></button>
         <textarea onPaste={e => {
           if (e.clipboardData.files.length) {e.preventDefault(); void addFiles(Array.from(e.clipboardData.files));}
-        }} ref={input} onFocus={() => setNoteOpen(false)} rows={1} aria-label="消息" readOnly={sending || voice.active} value={text}
+        }} ref={input} onFocus={() => setNoteOpen(false)} rows={1} aria-label="消息" readOnly={sending} value={voice.value}
           placeholder={start ? "想聊点什么？" : peek ? "从这条消息接着聊…" : topic ? "继续聊「"+topic.title.slice(0,24)+"」…" : "跟 konden 说点什么…"}
-          onChange={e => changeText(e.target.value)}
+          onChange={e => voice.edit(e.currentTarget)}
+          onSelect={e => voice.select(e.currentTarget)}
+          onCompositionStart={e => voice.compositionStart(e.currentTarget)}
+          onCompositionEnd={e => voice.compositionEnd(e.currentTarget)}
           onKeyDown={e => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault(); void send();

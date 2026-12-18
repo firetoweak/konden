@@ -2,18 +2,28 @@ import {useLayoutEffect, useRef, useState, type RefObject} from "react";
 import {IconAdjustmentsHorizontal, IconMicrophone, IconPlayerStopFilled} from "@tabler/icons-react";
 import {startDictation, type Phase} from "./dictation";
 
-export function useDictation(draft: string, input: RefObject<HTMLTextAreaElement | null>,
+export function useDictation(draft: string, text: string, input: RefObject<HTMLTextAreaElement | null>,
                               change: (value: string) => void, disabled: boolean) {
   const session = useRef<ReturnType<typeof startDictation> | null>(null);
-  const [status, setStatus] = useState<{phase: Phase; preview: string}>();
+  const [phase, setPhase] = useState<Phase>();
+  const [preview, setPreview] = useState("");
+  const at = useRef(0);
+  const base = useRef("");
+  const composing = useRef(false);
+  const deferred = useRef<(() => void) | null>(null);
   const [background, setBackground] = useState("");
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState("");
-  const previewBox = useRef<HTMLDivElement>(null);
   const caret = useRef<number | null>(null);
 
   useLayoutEffect(() => {
-    const cancel = () => session.current?.cancel();
+    const cancel = () => {
+      composing.current = false;
+      deferred.current = null;
+      session.current?.cancel();
+      setPhase(undefined);
+      setPreview("");
+    };
     setBackground("");
     setEditing(false);
     setError("");
@@ -24,12 +34,52 @@ export function useDictation(draft: string, input: RefObject<HTMLTextAreaElement
     };
   }, [draft]);
   useLayoutEffect(() => {
-    if (previewBox.current) previewBox.current.scrollTop = previewBox.current.scrollHeight;
-    if (caret.current === null || !input.current) return;
-    input.current.focus({preventScroll: true});
-    input.current.setSelectionRange(caret.current, caret.current);
+    const field = input.current;
+    if (!field || caret.current === null) return;
+    field.setSelectionRange(caret.current, caret.current);
     caret.current = null;
-  }, [status, input]);
+  });
+
+  // Only the visible hypothesis is replaceable. Keyboard input and cursor
+  // moves commit the current value before later hypotheses arrive.
+  function edit(field: HTMLTextAreaElement) {
+    at.current = field.selectionEnd;
+    caret.current = null;
+    base.current = field.value;
+    if (field.value !== text) change(field.value);
+    if (preview) {
+      setPreview("");
+      session.current?.accept();
+    } else if (field.selectionStart === field.selectionEnd && !composing.current) {
+      deferred.current?.();
+    }
+  }
+
+  function select(field: HTMLTextAreaElement) {
+    if (!phase || composing.current) return;
+    const moved = field.selectionEnd !== at.current + preview.length;
+    if (moved || deferred.current || field.selectionStart !== field.selectionEnd) edit(field);
+  }
+
+  function insert(value: string, next: string) {
+    return value.slice(0, at.current) + next + value.slice(at.current);
+  }
+
+  function display(next: string, final: boolean) {
+    const field = input.current;
+    const selecting = field && field.selectionStart !== field.selectionEnd;
+    if (next && (composing.current || (selecting && !final))) {
+      deferred.current = () => display(next, final);
+      return;
+    }
+    deferred.current = null;
+    if (next) {
+      caret.current = at.current + next.length;
+      if (final) change(insert(base.current, next));
+    }
+    setPreview(final ? "" : next);
+    if (final) setPhase(undefined);
+  }
 
   function begin() {
     if (disabled || session.current || !input.current) return;
@@ -37,27 +87,40 @@ export function useDictation(draft: string, input: RefObject<HTMLTextAreaElement
       setError("当前页面无法录音，请使用支持麦克风的浏览器打开本机页面。");
       return;
     }
-    const {value, selectionEnd: at} = input.current;
+    base.current = text;
+    at.current = input.current.selectionEnd;
+    input.current.focus({preventScroll:true});
+    input.current.setSelectionRange(at.current, at.current);
     setEditing(false);
     setError("");
-    setStatus({phase: "connecting", preview: ""});
-    session.current = startDictation(background, (phase, preview) => setStatus({phase, preview}),
-      (text, problem) => {
-        session.current = null;
-        setStatus(undefined);
-        setError(problem);
-        if (text) {
-          caret.current = at + text.length;
-          change(value.slice(0, at) + text + value.slice(at));
-        }
-      });
+    setPhase("connecting");
+    session.current = startDictation(background, (phase, next) => {
+      setPhase(phase);
+      display(next, false);
+    }, (result, problem) => {
+      session.current = null;
+      setError(problem);
+      display(result, true);
+    });
   }
 
-  const recording = status?.phase === "recording";
+  const recording = phase === "recording";
   const label = recording ? "停止听写" : "开始听写";
-  const hint = recording ? "正在听写" : status?.phase === "finishing" ? "正在收尾…" : "正在连接，请允许使用麦克风…";
+  const hint = recording ? "正在听写" : phase === "finishing" ? "正在收尾…" : "正在连接，请允许使用麦克风…";
   return {
-    active: !!status,
+    active: !!phase,
+    value: preview ? insert(text, preview) : text,
+    edit, select,
+    compositionStart(field: HTMLTextAreaElement) {
+      composing.current = true;
+      if (preview) edit(field);
+    },
+    compositionEnd(field: HTMLTextAreaElement) {
+      composing.current = false;
+      at.current = field.selectionEnd;
+      base.current = field.value;
+      deferred.current?.();
+    },
     panel: <>
       {error && <div role="alert">{error}</div>}
       {editing && <div className="dictation-options">
@@ -67,19 +130,18 @@ export function useDictation(draft: string, input: RefObject<HTMLTextAreaElement
         </label>
         <span>豆包云端会处理音频和手填背景，可能产生费用。不会附带聊天记录或草稿。切换对话或话题后清空背景。</span>
       </div>}
-      {status && <div className="dictation-status">
+      {phase && <div className="dictation-status">
         <span role="status">{hint}</span>
         <button type="button" onClick={() => session.current?.cancel()}>取消听写</button>
-        {status.preview && <div ref={previewBox} dir="auto">{status.preview}</div>}
       </div>}
     </>,
     controls: <div className="dictation">
-      {!status && <button type="button" aria-expanded={editing} aria-label="听写设置"
+      {!phase && <button type="button" aria-expanded={editing} aria-label="听写设置"
         title="听写设置" onClick={() => setEditing(!editing)}>
         <IconAdjustmentsHorizontal size={18} aria-hidden="true"/>
       </button>}
       <button type="button" className="mic" aria-label={label} title={label}
-        disabled={status ? !recording : disabled} onClick={recording ? () => session.current?.stop() : begin}>
+        disabled={phase ? !recording : disabled} onClick={recording ? () => {input.current?.focus({preventScroll:true}); session.current?.stop();} : begin}>
         {recording ? <IconPlayerStopFilled/> : <IconMicrophone/>}
       </button>
     </div>,

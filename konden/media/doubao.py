@@ -55,7 +55,7 @@ def _frame(kind: int, encoding: int, data: bytes) -> bytes:
 
 
 def start_frame(background: str) -> bytes:
-    request = {"model_name": "bigmodel", "result_type": "full"}
+    request = {"model_name": "bigmodel", "result_type": "full", "show_utterances": True}
     if background:
         request["corpus"] = {"context": json.dumps({
             "context_type": "dialog_ctx", "context_data": [{"text": background}],
@@ -72,7 +72,7 @@ def audio_frame(data: bytes, *, last: bool) -> bytes:
     return _frame(0x22 if last else 0x20, 0x01, data)
 
 
-def transcript(packet: bytes | str) -> tuple[str, bool]:
+def transcript(packet: bytes | str) -> tuple[str, list[dict], bool]:
     invalid = RecognitionError("豆包返回的识别数据格式异常。")
     if not isinstance(packet, bytes) or len(packet) < 8 or packet[0] != 0x11:
         raise invalid
@@ -98,4 +98,19 @@ def transcript(packet: bytes | str) -> tuple[str, bool]:
     result = body.get("result", {})
     if not isinstance(result, dict) or not isinstance(result.get("text", ""), str):
         raise invalid
-    return result.get("text", ""), bool(packet[1] & 2)
+    utterances = result.get("utterances", [])
+    if not isinstance(utterances, list):
+        raise invalid
+    words = []
+    for utterance in utterances:
+        if not isinstance(utterance, dict) or not isinstance(utterance.get("words", []), list):
+            raise invalid
+        for word in utterance.get("words", []):
+            match word:
+                case {"text": str(text), "start_time": start, "end_time": end} if (
+                    type(start) is int and type(end) is int and start <= end
+                ):
+                    words.append({"text": text, "start": start, "end": end})
+                case _:
+                    raise invalid
+    return result.get("text", ""), words, bool(packet[1] & 2)

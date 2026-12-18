@@ -1,5 +1,6 @@
 """一次浏览器听写独占一条上游连接，不接触会话或消息。"""
 import asyncio
+from contextlib import suppress
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -50,14 +51,14 @@ async def _relay(browser: WebSocket, key: str, background: str):
                     await cloud.send(doubao.audio_frame(data, last=stopping))
                     audio = group.create_task(_receive(browser))
                 if reply in done:
-                    text, final = doubao.transcript(reply.result())
+                    text, words, final = doubao.transcript(reply.result())
                     if final:
                         if not stopping:
                             raise RecognitionError("豆包提前结束了识别，请重试。")
-                        await browser.send_json({"type": "final", "text": text})
+                        await browser.send_json({"type": "final", "text": text, "words": words})
                         audio.cancel()
                         return
-                    await browser.send_json({"type": "partial", "text": text})
+                    await browser.send_json({"type": "partial", "text": text, "words": words})
                     reply = group.create_task(cloud.recv())
 
 
@@ -109,4 +110,5 @@ def mount_dictation(app: FastAPI, home: KondenHome):
             await browser.send_json({"type": "error", "message": "豆包连接中断或超时，请重试。"})
         finally:
             if browser.client_state == browser.application_state == WebSocketState.CONNECTED:
-                await browser.close()
+                with suppress(WebSocketDisconnect):
+                    await browser.close()
