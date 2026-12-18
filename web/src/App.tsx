@@ -4,7 +4,7 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Nodes } from "mdast";
 import type { ReactNode } from "react";
 import { Material, restoreFiles, saveFiles, upload, type Attachment } from "./Attachments";
-import { IconActivity, IconChevronUp, IconNote, IconPlus, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX, IconSun, IconMoon, IconAdjustments } from "@tabler/icons-react";
+import { IconActivity, IconPlayerStopFilled, IconChevronUp, IconNote, IconPlus, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX, IconSun, IconMoon, IconAdjustments } from "@tabler/icons-react";
 import { createClientId, formatMessageTime, restoreComposerText, saveComposerText } from "./index";
 import { ConversationRail, excerpt, useUnreadUpdates, type Message } from "./ConversationRail";
 import {collectTopics, timeline, type Topic} from "./features/conversation/topics";
@@ -65,6 +65,10 @@ function renderText(node: Nodes, key = 0): ReactNode {
   }
 }
 
+function DayDivider({date}: {date: Date}) {
+  return <div className="date">{date.toLocaleDateString("zh-CN",{month:"long",day:"numeric",weekday:"short"})}</div>;
+}
+
 function ThreadFooter({context}: {context?: ReactNode}) {
   return <div className="thread thread-end">{context}</div>;
 }
@@ -110,7 +114,7 @@ export function App() {
     return () => { closed = true; clearTimeout(timer); };
   }, []);
   return data ? <Conversation key={data.space} data={data} offline={offline}/>
-    : <p className="loading">{offline ? "本地服务未连接，正在重试…" : "正在打开对话…"}</p>;
+    : offline ? <p className="loading">本地服务未连接，正在重试…</p> : null;
 }
 
 function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
@@ -370,10 +374,10 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
   const links = {messages,marks,navigate,locate,title,unread};
   const restored = readings.current.get(draft);
   const landingIndex = restored ?? (fresh >= 0 ? {index:fresh,offset:0} : undefined);
-  const landing = start || (!head && !data.busy && !data.failure && !data.approvals?.length && !data.controls?.length);
+  const greetingPending = !head && !data.failure && (data.busy || (canGreet && !offline && !error));
   return <MantineProvider forceColorScheme={dark?"dark":"light"} theme={{primaryColor:"teal",defaultRadius:"md"}}>
-  <div className={"shell"+(landing?" landing":"")}>
-    <header>{!landing && <button type="button" className="brand" aria-label="主页" onClick={()=>{
+  <div className={"shell"+(start?" landing":"")}>
+    <header>{!start && <button type="button" className="brand" disabled={!head} aria-label="主页" onClick={()=>{
       if (position) navigate(null);
       else if (head) navigate(NEW_CONVERSATION, true);
     }}><Logo/>konden</button>}
@@ -416,13 +420,21 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
         {peek && <aside><IconBookmark/><div><strong>回到「{title(peek)}」</strong>
           <small>从这里接续，原有交流仍可在话题里查看。</small></div>
           <button onClick={() => navigate(null)}>返回原处</button></aside>}
-        {live && data.busy && <div className="thinking" role="status"><Logo/>正在思考…<button type="button" disabled={sending} title="向主线发送停止当前工作的消息" onClick={requestStop}>请求停止</button></div>}
+        {live && greetingPending && <>
+          <DayDivider date={new Date()}/>
+          <article className="agent"><Logo/>
+            <span className="typing" role="status" aria-label="konden 正在输入"><i/><i/><i/></span>
+            {data.busy && <button type="button" className="stop-greeting" disabled={sending}
+              title="请求停止" aria-label="请求停止" onClick={requestStop}><IconPlayerStopFilled/></button>}
+          </article>
+        </>}
+        {live && head && data.busy && <div className="thinking" role="status"><Logo/>正在思考…<button type="button" disabled={sending} title="向主线发送停止当前工作的消息" onClick={requestStop}>请求停止</button></div>}
       </>}
       itemContent={(i, {message:m, reply, count, pathIndex}) => {
         const time = formatMessageTime(reply.at);
         const date = new Date(reply.at);
         const divider = (!i || new Date(rows[i-1].reply.at).toDateString() !== date.toDateString()) &&
-          <div className="date">{date.toLocaleDateString("zh-CN",{month:"long",day:"numeric",weekday:"short"})}</div>;
+          <DayDivider date={date}/>;
         if (count) return <div className="thread" id={"update-"+reply.sequence} data-row={i} data-index-in-path={pathIndex}>
           {divider}
           <article className="agent"><Logo/>
@@ -468,9 +480,9 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     <ConversationRail key={"rail:" + draft} path={path} marks={marks} viewport={viewport} locateMessage={locate}
       unread={unread} navigate={navigate}/>
     <footer>
-      {landing && <h1 className="greeting"><Logo/>konden</h1>}
+      {start && <h1 className="greeting"><Logo/>konden</h1>}
       {!position && fresh >= 0 && <button className="return" onClick={()=>locate(rows[fresh].message.id,rows[fresh].reply.sequence)}>查看新回复</button>}
-      {!landing && !following && <button className="bottom" title="回到底部" aria-label="回到底部" onClick={scrollToBottom}><IconArrowDown/></button>}
+      {head && !start && !following && <button className="bottom" title="回到底部" aria-label="回到底部" onClick={scrollToBottom}><IconArrowDown/></button>}
       {peek && <button className="return" title="回到原处" aria-label="回到原处" onClick={() => navigate(null)}><IconArrowBackUp/></button>}
       <Approvals controls={data.controls} approvals={data.approvals}/>
       {data.failure && <Retry message={data.failure} busy={data.busy}/>}
@@ -490,8 +502,8 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
         <textarea onPaste={e => {
           if (e.clipboardData.files.length) {e.preventDefault(); void addFiles(Array.from(e.clipboardData.files));}
         }} ref={input} onFocus={() => setNoteOpen(false)} rows={1} aria-label="消息" readOnly={sending} value={voice.value}
-          placeholder={landing ? "想聊点什么？" : peek ? "从这条消息接着聊…" : "继续聊…"}
-          aria-description={!landing && !peek ? topic?.title : undefined}
+          placeholder={start || !head ? "想聊点什么？" : peek ? "从这条消息接着聊…" : "继续聊…"}
+          aria-description={!start && !peek ? topic?.title : undefined}
           onChange={e => voice.edit(e.currentTarget)}
           onSelect={e => voice.select(e.currentTarget)}
           onCompositionStart={e => voice.compositionStart(e.currentTarget)}

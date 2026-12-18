@@ -43,6 +43,16 @@ strong,small{overflow-wrap:anywhere}
 aside strong{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;max-width:100%}
 .thinking{gap:12px;font-size:14px;color:var(--muted)}
 .thinking .logo{width:22px}
+.typing{display:flex;align-items:center;height:31px;gap:5px;color:var(--green)}
+.typing i{width:6px;height:6px;border-radius:50%;background:currentColor}
+.stop-greeting{height:31px;padding:6px;color:var(--muted)}
+.stop-greeting svg{width:13px;height:13px}
+@media(prefers-reduced-motion:no-preference){
+ .typing i{animation:typing 1.2s ease-in-out infinite}
+ .typing i:nth-child(2){animation-delay:.14s}
+ .typing i:nth-child(3){animation-delay:.28s}
+ @keyframes typing{0%,55%,100%{opacity:.4}27%{opacity:1;transform:translateY(-3px)}}
+}
 footer{padding:8px 0 max(24px,env(safe-area-inset-bottom));position:relative}
 .return,.bottom{margin-bottom:10px;padding:5px 12px;border-radius:18px}
 .bottom{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);box-shadow:0 3px 9px #23423410}

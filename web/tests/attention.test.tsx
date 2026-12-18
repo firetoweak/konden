@@ -328,10 +328,13 @@ test("首次问候到达时保留正在输入的草稿，新话题不再请求�
   });
   render(<App/>);
   const input = await screen.findByLabelText("消息");
+  expect(screen.queryByRole("heading",{name:"konden"})).toBeNull();
+  expect(screen.getByRole("status",{name:"konden 正在输入"})).toBeVisible();
   fireEvent.change(input,{target:{value:"我自己写的开场"}});
   expect(writes).toEqual([["/api/greet?space=hello", {}]]);
   greeted = true;
-  await screen.findByRole("button",{name:"主页"});
+  await screen.findByRole("button",{name:"新对话"});
+  expect(screen.queryByRole("status",{name:"konden 正在输入"})).toBeNull();
   expect(input).toHaveValue("我自己写的开场");
   fireEvent.click(screen.getByRole("button",{name:"主页"}));
   expect(screen.getByRole("heading",{name:"konden"})).toBeVisible();
