@@ -7,7 +7,7 @@ import type { SearchApi, SearchProvider, SearchSettings, SearchTestResult } from
 
 const SEARCH_PROVIDERS: SearchProvider[] = ["deepseek", "openai", "openai-chatgpt"];
 
-export function SearchSettingsPanel({ api, loadModels, connections, connected }: { api: SearchApi; loadModels(provider: string): Promise<CatalogModel[]>; connections: {provider:string;configured:boolean}[]; connected:boolean }) {
+export function SearchSettingsPanel({ configure, api, loadModels, connections, connected }: { configure(provider:string):void; api: SearchApi; loadModels(provider: string): Promise<CatalogModel[]>; connections: {provider:string;configured:boolean}[]; connected:boolean }) {
   const [catalog, setCatalog] = useState<CatalogModel[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogError, setCatalogError] = useState<string | null>(null);
@@ -99,9 +99,7 @@ export function SearchSettingsPanel({ api, loadModels, connections, connected }:
           onChange={(value) => change({ openaiModel: value! })} /> : null}
       </div>
       {catalogError && needsModel ? <Alert color="red" title="搜索模型目录读取失败" mt="md"><Text size="sm" style={{ whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{catalogError}</Text><Button size="xs" variant="subtle" onClick={() => setCatalogReload((value) => value + 1)}>重新加载模型</Button></Alert> : null}
-      {!configured ? <Text size="xs" c="dimmed" mt="md">{draft.provider === "openai-chatgpt"
-        ? "请先在「供应商与模型」完成 ChatGPT 订阅授权。"
-        : `请先在供应商连接文件中配置 ${providerName(draft.provider)}。`}</Text> : null}
+      {!configured && <Button size="xs" variant="light" mt="md" onClick={()=>configure(draft.provider)}>前往配置</Button>}
       {!draft.enabled ? <Text size="xs" c="dimmed" mt="md">网络搜索已停用，服务与模型选择会保留。</Text> : null}
       <section className="search-test-section" aria-label="搜索测试">
         <div className="search-test-heading"><Text fw={550} size="sm">测试搜索</Text></div>

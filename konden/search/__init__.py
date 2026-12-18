@@ -84,7 +84,7 @@ class SearchSettings:
             return resolve_endpoint(f"{config.provider}/search", connections[config.provider])
         except MissingProviderSetting as error:
             if config.provider == "openai-chatgpt":
-                raise ModelConfigurationError("请先在「供应商与模型」完成 ChatGPT 订阅授权。") from error
+                raise ModelConfigurationError("请先在「供应商连接」完成 ChatGPT 订阅授权。") from error
             raise ModelConfigurationError(f"请配置 {config.provider}.{error.setting}") from error
 
     def save(self, config: SearchConfig) -> dict:

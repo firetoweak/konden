@@ -44,6 +44,23 @@ class ModelConfig:
         return cls(**data)
 
 
+def provider_states(connections: dict) -> list[dict]:
+    result = []
+    for name, provider in PROVIDERS.items():
+        missing = None
+        try:
+            resolve_endpoint(name + "/probe", connections[name])
+        except MissingProviderSetting as error:
+            missing = error.setting
+        result.append({"provider": name, "configured": missing is None,
+                       "missing": missing, "local": provider.base_url is None})
+    return result
+
+
+def valid_api_key(key: str) -> bool:
+    return bool(key) and key.isascii() and key.isprintable() and " " not in key
+
+
 def initial_connections() -> dict:
     defaults = {"vllm": "http://127.0.0.1:8000/v1", "ollama": "http://127.0.0.1:11434/v1"}
     connections = {"doubao-asr": {"api_key": ""}}

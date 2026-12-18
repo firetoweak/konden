@@ -73,37 +73,6 @@ async def _dictate(browser: WebSocket, home: KondenHome):
 
 
 def mount_dictation(app: FastAPI, home: KondenHome):
-    @app.get("/api/dictation/settings")
-    async def settings():
-        try:
-            key = doubao.saved_key(home.connections_path)
-        except (FileNotFoundError, ValueError) as error:
-            raise HTTPException(400, "请检查 connections.json 中的连接配置。") from error
-        return {"configured": doubao.valid_key(key), "readonly": home.connection_file is not None}
-
-    @app.post("/api/dictation/settings")
-    async def save(request: Request):
-        require_local_browser(request)
-        if home.connection_file is not None:
-            raise HTTPException(403, "启动时指定的连接文件只读。")
-        # FastAPI's default validation errors may echo the submitted credential.
-        try:
-            body = await request.json()
-        except ValueError as error:
-            raise HTTPException(400, "请检查语音配置格式。") from error
-        match body:
-            case {"remove": True} if len(body) == 1:
-                key = ""
-            case {"api_key": str(value)} if len(body) == 1 and doubao.valid_key(value.strip()):
-                key = value.strip()
-            case _:
-                raise HTTPException(400, "请输入有效的豆包 API Key，不能包含空格或换行。")
-        try:
-            doubao.save_key(home.connections_path, key)
-        except (FileNotFoundError, ValueError) as error:
-            raise HTTPException(400, "请检查 connections.json 中的连接配置。") from error
-        return {"configured": bool(key), "readonly": False}
-
     @app.post("/api/dictation/test")
     async def test_connection(request: Request):
         require_local_browser(request)

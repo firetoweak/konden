@@ -18,6 +18,7 @@ from konden.assistant.attachments import (
 )
 from konden.assistant.inputs import InputConflict
 from konden.assistant.main import open_main_session
+from konden.channels.connections import mount_connections
 from konden.channels.dictation import mount_dictation
 from konden.channels.model_settings import mount_settings
 from konden.channels.trace import mount_trace
@@ -118,6 +119,7 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, works
     mount_dictation(app, home)
     trace = mount_trace(app, home)
     managed = config is not None and config.use_model_settings
+    mount_connections(app, home, managed)
     if managed:
         mount_settings(app, home, config.llm)
 
