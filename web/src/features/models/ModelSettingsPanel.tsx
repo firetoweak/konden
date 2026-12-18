@@ -156,8 +156,7 @@ export function ModelSettingsPanel({ context, configure, active, connected, pref
             : error ? <Alert color="red" title="模型目录读取失败" m="lg">
               <Text size="sm" style={{ whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{error}</Text><Button size="xs" variant="subtle" color="red" mt="sm" onClick={() => setRefresh((value) => value + 1)}>重新加载</Button><Button variant="subtle" size="xs" mt="sm" onClick={()=>configure(provider)}>检查连接</Button>
             </Alert>
-            : visible.length === 0 ? <div className="catalog-empty"><IconSearch size={25} stroke={1.4} /><Text fw={500}>没有找到匹配的模型</Text>
-              <Text size="sm" c="dimmed">{query ? "试试其他关键词，或清空搜索。" : "当前供应商没有可展示的模型。"}</Text>
+            : visible.length === 0 ? <div className="catalog-empty"><IconSearch size={25} stroke={1.4} /><Text fw={500}>{query ? "没有匹配的模型" : "暂无模型"}</Text>
               {query ? <Button size="xs" variant="subtle" onClick={() => setQuery("")}>清空搜索</Button> : null}</div>
             : <div role="list" aria-label={`${providerName(provider)} 模型`}>
               {visible.map((item) => {
@@ -197,7 +196,7 @@ export function ModelSettingsPanel({ context, configure, active, connected, pref
       <div className="catalog-actions">
         <Text size="xs" c={savedNotice ? "teal" : "dimmed"} role="status">
           {savedNotice ? <span className="saved-notice"><IconCheck size={13} />常用模型已保存</span>
-            : changed ? "有未保存的修改" : "配置已保存"}
+            : changed ? "有未保存的修改" : null}
         </Text>
         <Group gap="xs" wrap="nowrap">
           <Button variant="subtle" color="gray" disabled={!changed || disabled}

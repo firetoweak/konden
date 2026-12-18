@@ -22,6 +22,31 @@ def reply(text):
     )
 
 
+def test_first_visit_is_one_real_reply_across_tabs_and_restart(tmp_path):
+    async def run():
+        home = KondenHome(tmp_path)
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, AsyncMock())
+        config.llm.chat.side_effect = [reply("今天想从哪儿聊起？"), reply("好呀")]
+        async with open_main_session(home, config, Mock()) as main:
+            space = (await main.conversation())["space"]
+            await asyncio.gather(main.greet(space), main.greet(space))
+            await main.wait_idle()
+            config.llm.chat.assert_awaited_once()
+            assert "第一次见面" in str(config.llm.chat.await_args.args[0])
+            view = await main.conversation()
+            first, = view["messages"].values()
+            assert not first["user"] and first["text"] == "今天想从哪儿聊起？"
+        async with open_main_session(home, config, Mock()) as main:
+            await main.greet(space)
+            await main.send("聊聊旅行", delivery_id="trip")
+            await main.wait_idle()
+            view = await main.conversation()
+            assert list(view["messages"].values())[1]["parent"] == first["id"]
+            assert config.llm.chat.await_count == 2
+
+    asyncio.run(asyncio.wait_for(run(), timeout=30))
+
+
 def test_topic_changes_and_restart_preserve_one_history_and_deduplicate_input(tmp_path):
     async def run():
         home = KondenHome(tmp_path)
@@ -32,6 +57,7 @@ def test_topic_changes_and_restart_preserve_one_history_and_deduplicate_input(tm
             await main.wait_idle()
             config.llm.chat.assert_not_awaited()
             await main.send("先记住青柠", delivery_id="first")
+            await main.greet((await main.conversation())["space"])
             await main.wait_idle()
             await main.send("换个话题，哪天开会？", delivery_id="meeting")
             await main.wait_idle()

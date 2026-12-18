@@ -1,5 +1,30 @@
 export type Phase = "connecting" | "recording" | "finishing";
 
+type Hypothesis = {text:string; words:{text:string; start:number; end:number}[]};
+
+// Doubao revises the entire transcript, including earlier punctuation. Keep
+// one audio stream and expose only speech beyond the user's last edit.
+function continuation(current: Hypothesis, accepted?: Hypothesis): string {
+  if (!accepted) return current.text;
+  if (current.text.startsWith(accepted.text)) {
+    // Sentence punctuation added to the accepted words belongs to the old
+    // insertion point. Do not carry it to the caret after a manual edit.
+    return current.text.slice(accepted.text.length).replace(/^[，。？！、；：,.!?;:]+/u, "");
+  }
+  const boundary = accepted.words.at(-1)?.end;
+  if (boundary === undefined) return "";
+  // Locate new words from the right so repeated phrases stay distinct.
+  let offset = current.text.length;
+  for (let i = current.words.length - 1; i >= 0; i--) {
+    const word = current.words[i];
+    if (word.start < boundary) break;
+    const index = current.text.lastIndexOf(word.text, offset - word.text.length);
+    if (index < 0) return "";
+    offset = index;
+  }
+  return current.text.slice(offset);
+}
+
 export function startDictation(background: string, update: (phase: Phase, preview: string) => void,
                                finish: (text: string, error: string) => void) {
   const url = new URL("/api/dictation", location.href);
@@ -16,7 +41,8 @@ export function startDictation(background: string, update: (phase: Phase, previe
   let stream: MediaStream | undefined;
   let processor: AudioWorkletNode | undefined;
   let phase: Phase = "connecting";
-  let preview = "";
+  let latest: Hypothesis = {text:"", words:[]};
+  let accepted: Hypothesis | undefined;
   let closed = false;
   let timer: number;
 
@@ -95,23 +121,28 @@ export function startDictation(background: string, update: (phase: Phase, previe
     if (message?.type === "error") return close(message.message);
     if (message?.type === "configured") return void prepare();
     if (message?.type === "ready") return record();
-    if (typeof message?.text !== "string") return close("听写响应异常，请重试。");
+    if (typeof message?.text !== "string" || !Array.isArray(message.words)) return close("听写响应异常，请重试。");
+    latest = message;
+    const next = continuation(latest, accepted);
     if (message.type === "partial") {
-      preview = message.text;
-      update(phase, preview);
+      update(phase, next);
       if (phase === "recording") timeout(20000);
     } else if (message.type === "final" && phase === "finishing") {
-      close(message.text ? "" : "未识别到语音，请重试。", message.text);
+      close(message.text || accepted ? "" : "未识别到语音，请重试。", next);
     } else close("听写响应异常，请重试。");
   };
   function stop() {
     if (closed || phase !== "recording") return;
     phase = "finishing";
-    update(phase, preview);
+    update(phase, continuation(latest, accepted));
     timeout(10000);
     processor!.port.postMessage("flush");
     stream?.getTracks().forEach(track => track.stop());
     stream = undefined;
   }
-  return {cancel: () => close(), stop};
+  function accept() {
+    accepted = latest;
+    if (phase === "finishing") close();
+  }
+  return {cancel: () => close(), stop, accept};
 }

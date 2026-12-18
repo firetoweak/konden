@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { VirtuosoMockContext } from "react-virtuoso";
 import { App } from "../src/App";
@@ -17,6 +17,7 @@ afterEach(() => {
 });
 
 function mockViewport(scrollHeight = 600) {
+  vi.stubGlobal("IntersectionObserver", class {observe() {} disconnect() {}});
   vi.stubGlobal("ResizeObserver", class {observe() {} unobserve() {} disconnect() {}});
   vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(scrollHeight);
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
@@ -66,7 +67,7 @@ test("浏览和草稿不分叉，发言后原草稿留在原来的位置", async
   fireEvent.click(screen.getByLabelText("发送"));
   await waitFor(() => expect(screen.getByLabelText("消息")).toHaveValue(""));
   expect(posts).toEqual([{text: "继续", reply_to: "c", delivery_id: expect.any(String)}]);
-  await waitFor(()=>expect(screen.getByPlaceholderText("继续聊「杭州」…")).toBeVisible());
+  await waitFor(()=>expect(screen.getByLabelText("消息")).toHaveAccessibleDescription("杭州"));
   open("复测");
   expect(screen.getByLabelText("消息")).toHaveValue("留给复测");
   open("杭州");
@@ -75,7 +76,6 @@ test("浏览和草稿不分叉，发言后原草稿留在原来的位置", async
 
 test("旧话题迟到回复置顶但不抢窗口，接续仍指向最后一轮", async () => {
   mockViewport();
-  vi.stubGlobal("IntersectionObserver", class {observe() {} disconnect() {}});
   const base = {at:"2026-12-17T15:16:00Z", user:true, branch:false, updates:[]};
   const a = {...base,id:"a",parent:null,topic:"a",sequence:1,text:"测试识别",topicAnchor:"b"};
   const b = {...base,id:"b",parent:"a",topic:"a",sequence:2,text:"第一版",user:false,bookmarkTitle:"听写"};
@@ -135,10 +135,10 @@ test("刻度按问答分组，预览和定位不改变现场，从书签接续�
   expect(screen.getByText("西湖", {selector:".rail-card p"})).toBeVisible();
   fireEvent.click(screen.getByText("定位"));
   await waitFor(()=>expect(scroll).toHaveBeenCalledOnce());
-  expect(screen.queryByText("返回原处")).toBeNull();
+  expect(screen.queryByRole("button",{name:"返回原处"})).toBeNull();
   fireEvent.mouseEnter(tick);
   fireEvent.click(screen.getByText(/从这里接着聊/));
-  expect(screen.getByText("返回原处")).toBeVisible();
+  expect(screen.getByRole("button",{name:"返回原处"})).toBeVisible();
   expect(screen.queryByText("聊相册", {selector:".message"})).toBeNull();
   expect(localStorage.getItem("konden.location.rail")).toBe("b");
 });
@@ -157,7 +157,7 @@ test("便签收起和重看保留原草稿，不发送任何授权或消息", as
   fireEvent.change(input, {target:{value:"还在想"}});
   expect(screen.queryByText("要走短线吗？")).toBeNull();
   fireEvent.click(screen.getByRole("button", {name:"便签"}));
-  fireEvent.click(screen.getByText("收起 ↑"));
+  fireEvent.click(screen.getByRole("button",{name:"收起便签"}));
   expect(input).toHaveValue("还在想");
   expect(fetch.mock.calls.every((args: unknown[]) => (args[1] as RequestInit).method === "GET")).toBe(true);
 });
@@ -209,7 +209,8 @@ test("长对话只挂载末尾附近的消息，同一版本的状态更新保�
   const {container} = render(
     <VirtuosoMockContext.Provider value={{viewportHeight:600, itemHeight:100}}><App/></VirtuosoMockContext.Provider>
   );
-  await screen.findByText("正在思考…");
+  expect(await screen.findByRole("status",{name:"konden 正在输入"})).toHaveTextContent(/^$/);
+  expect(screen.getByRole("button",{name:"请求停止"})).toHaveTextContent(/^$/);
   expect(await screen.findByText("对话 499")).toBeInTheDocument();
   expect(screen.queryByText("对话 0")).toBeNull();
   expect(container.querySelectorAll(".tick").length).toBeLessThan(500);
@@ -303,52 +304,54 @@ test("从书签搜索对应回复，回看旧消息后返回保留当前草稿",
     fireEvent.change(search,{target:{value}});
     expect(await screen.findByRole("button",{name:"杭州周末出游"})).toBeVisible();
   }
-  fireEvent.click(await screen.findByRole("button",{name:"从这里接着聊"}));
+  const settings = within(screen.getByRole("dialog"));
+  fireEvent.click(settings.getByRole("button",{name:"从这里接着聊"}));
   fireEvent.change(screen.getByLabelText("消息"),{target:{value:"旧话题草稿"}});
-  fireEvent.click(screen.getByText("返回原处"));
+  fireEvent.click(screen.getByRole("button",{name:"返回原处"}));
   expect(screen.getByLabelText("消息")).toHaveValue("当前草稿");
   expect(writes).toEqual([]);
 });
 
-test("初见入口只在空主线出现，保护草稿并按可见文案发送一次", async () => {
+test("首次问候到达时保留正在输入的草稿，新话题不再请求问候", async () => {
   mockViewport();
-  const empty = {space:"welcome", revision:1, head:null, messages:{}, marks:[]};
-  const writes: {text:string; reply_to:string|null}[] = [];
+  const empty = {space:"hello", revision:1, head:null, messages:{}, marks:[], firstVisit:true};
+  const writes: unknown[] = [];
+  let greeted = false;
   vi.stubGlobal("fetch", async (url:string, init:RequestInit) => {
     if (init.body) {
-      writes.push(JSON.parse(String(init.body)));
+      writes.push([url, JSON.parse(String(init.body))]);
       return new Response(null, {status:204});
     }
-    if (!writes.length) return Response.json(empty);
-    const first = {topic:"a", sequence:1, id:"a", parent:null, user:true, text:writes[0].text,
+    if (!greeted) return Response.json(empty);
+    const first = {topic:"a", sequence:1, id:"a", parent:null, user:false, text:"今天想聊什么？",
       at:"2026-12-17T08:00:00Z", updates:[], branch:false};
-    return Response.json({...empty, revision:2, head:"a", messages:{a:first}});
+    return Response.json({...empty, firstVisit:false, revision:2, head:"a", messages:{a:first}});
   });
   render(<App/>);
   const input = await screen.findByLabelText("消息");
-  const prompt = "你能帮我做些什么？";
-  const start = screen.getByRole("button", {name:prompt});
+  expect(input).not.toHaveAttribute("placeholder");
+  expect(screen.queryByRole("heading",{name:"konden"})).toBeNull();
+  expect(screen.getByRole("status",{name:"konden 正在输入"})).toBeVisible();
   fireEvent.change(input,{target:{value:"我自己写的开场"}});
-  expect(start).toBeDisabled();
-  expect(writes).toHaveLength(0);
-  fireEvent.change(input,{target:{value:""}});
-  fireEvent.click(start);
-  await waitFor(()=>expect(screen.queryByRole("group",{name:"选择一句话开始对话"})).toBeNull());
-  expect(writes).toEqual([{text:prompt, reply_to:null, delivery_id:expect.any(String)}]);
+  expect(writes).toEqual([["/api/greet?space=hello", {}]]);
+  greeted = true;
+  await screen.findByRole("button",{name:"新对话"});
+  expect(screen.queryByRole("status",{name:"konden 正在输入"})).toBeNull();
+  expect(input).toHaveValue("我自己写的开场");
   fireEvent.click(screen.getByRole("button",{name:"主页"}));
-  expect(screen.queryByText(/你好，我是 Konden/)).toBeNull();
-  fireEvent.click(screen.getByText("返回最近对话"));
+  expect(screen.getByRole("heading",{name:"konden"})).toBeVisible();
+  fireEvent.click(screen.getByRole("button",{name:"返回最近对话"}));
   fireEvent.change(input,{target:{value:"原草稿"}});
   fireEvent.click(screen.getByRole("button",{name:"新对话"}));
   expect(input).toHaveValue("");
   fireEvent.change(input,{target:{value:"另一个话题"}});
-  fireEvent.click(screen.getByText("返回最近对话"));
+  fireEvent.click(screen.getByRole("button",{name:"返回最近对话"}));
   expect(input).toHaveValue("原草稿");
   expect(writes).toHaveLength(1);
   fireEvent.click(screen.getByRole("button",{name:"新对话"}));
   expect(input).toHaveValue("另一个话题");
   fireEvent.click(screen.getByLabelText("发送"));
-  await waitFor(()=>expect(writes[1]).toEqual({text:"另一个话题",reply_to:null,new_conversation:true,delivery_id:expect.any(String)}));
+  await waitFor(()=>expect(writes[1]).toEqual(["/api/send",{text:"另一个话题",reply_to:null,new_conversation:true,delivery_id:expect.any(String)}]));
 });
 
 test("设置不预读轨迹，离开时取消尚未返回的查询", async () => {

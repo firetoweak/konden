@@ -1,5 +1,5 @@
 import { Alert, Anchor, Badge, Button, Group, Select, Skeleton, Stack, Switch, Text, TextInput } from "@mantine/core";
-import { IconArrowUpRight, IconCheck, IconLink, IconSearch } from "@tabler/icons-react";
+import { IconArrowUpRight, IconCheck, IconSearch } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 
 import { providerName, type CatalogModel } from "./modelUi";
@@ -19,7 +19,7 @@ export function SearchSettingsPanel({ configure, api, loadModels, connections, c
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
-  const [query, setQuery] = useState("OpenAI Web Search 如何使用");
+  const [query, setQuery] = useState("");
   const [testing, setTesting] = useState(false);
   const [testError, setTestError] = useState<string | null>(null);
   const [result, setResult] = useState<SearchTestResult | null>(null);
@@ -76,7 +76,7 @@ export function SearchSettingsPanel({ configure, api, loadModels, connections, c
   return <>
     <div className="search-settings-scroll">
       <div className="search-enable-row">
-        <div><Text fw={550} size="sm">启用网络搜索</Text><Text size="xs" c="dimmed" mt={5}>搜索服务独立于聊天模型，复用供应商连接。</Text></div>
+        <Text fw={550} size="sm">启用网络搜索</Text>
         <Switch aria-label="启用网络搜索" checked={draft.enabled} disabled={saving || testing || !connected} onChange={(event) => change({ enabled: event.currentTarget.checked })} />
       </div>
       <div className="search-service-fields">
@@ -89,8 +89,9 @@ export function SearchSettingsPanel({ configure, api, loadModels, connections, c
             const openaiModel = provider === "deepseek" || model?.startsWith(`${provider}/`) ? model : null;
             change({ provider, openaiModel });
           }} />
-        <div className="search-connection"><Text size="xs" c="dimmed">供应商连接</Text>
-          <div><IconLink size={15} /><Text size="sm">{providerName(draft.provider)}</Text><Badge size="xs" variant="light" color={configured ? "teal" : "gray"}>{configured ? "已配置" : "未配置"}</Badge></div>
+        <div className="search-connection">
+          <Badge size="sm" variant="light" color={configured ? "teal" : "gray"}>{configured ? "已配置" : "未配置"}</Badge>
+          {!configured && <Button size="xs" variant="light" onClick={()=>configure(draft.provider)}>前往配置</Button>}
         </div>
         {needsModel ? <Select className="search-model-field" label="搜索模型" description="由此模型自动决定是否联网搜索。"
           searchable allowDeselect={false} value={draft.openaiModel} disabled={disabled || !configured || catalogLoading || catalogError !== null}
@@ -99,12 +100,9 @@ export function SearchSettingsPanel({ configure, api, loadModels, connections, c
           onChange={(value) => change({ openaiModel: value! })} /> : null}
       </div>
       {catalogError && needsModel ? <Alert color="red" title="搜索模型目录读取失败" mt="md"><Text size="sm" style={{ whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{catalogError}</Text><Button size="xs" variant="subtle" onClick={() => setCatalogReload((value) => value + 1)}>重新加载模型</Button></Alert> : null}
-      {!configured && <Button size="xs" variant="light" mt="md" onClick={()=>configure(draft.provider)}>前往配置</Button>}
-      {!draft.enabled ? <Text size="xs" c="dimmed" mt="md">网络搜索已停用，服务与模型选择会保留。</Text> : null}
       <section className="search-test-section" aria-label="搜索测试">
-        <div className="search-test-heading"><Text fw={550} size="sm">测试搜索</Text></div>
         <form className="search-test-form" onSubmit={(event) => { event.preventDefault(); void test(); }}>
-          <TextInput label="测试问题" placeholder="输入想搜索的问题" maxLength={128} value={query} disabled={disabled}
+          <TextInput label="测试问题" maxLength={128} value={query} disabled={disabled}
             onChange={(event) => { setQuery(event.currentTarget.value); setResult(null); setTestError(null); }} />
           <Button variant="default" type="submit" leftSection={<IconSearch size={15} />} loading={testing}
             disabled={!draft.enabled || saving || !query.trim() || !configured || !connected || (needsModel && draft.openaiModel === null)}>{testError ? "重试搜索" : "测试搜索"}</Button>
@@ -119,13 +117,13 @@ export function SearchSettingsPanel({ configure, api, loadModels, connections, c
                 <Anchor href={/^https?:\/\//i.test(source.url) ? source.url : undefined} target="_blank" rel="noreferrer" size="sm">{source.title}<IconArrowUpRight size={13} /></Anchor>
                 <Text size="xs" c="dimmed" className="search-source-url">{source.url}</Text><Text size="xs" c="dimmed" mt={6}>{source.snippet}</Text>
               </article>)}</div>
-            </section> : <div className="search-result-empty"><IconSearch size={22} stroke={1.4} /><Text size="sm" c="dimmed">测试后在这里查看结果与来源。</Text></div>}
+            </section> : null}
       </section>
     </div>
     <div className="catalog-footer">
       {saveError ? <Text size="xs" c="red" role="alert">{saveError}</Text> : null}
       <div className="catalog-actions"><Text size="xs" c={savedNotice ? "teal" : "dimmed"} role="status">
-        {savedNotice ? <span className="saved-notice"><IconCheck size={13} />搜索配置已保存</span> : changed ? "有未保存的搜索修改" : "搜索配置独立保存"}
+        {savedNotice ? <span className="saved-notice"><IconCheck size={13} />搜索配置已保存</span> : changed ? "有未保存的搜索修改" : null}
       </Text><Group gap="xs" wrap="nowrap"><Button variant="subtle" color="gray" disabled={!changed || saving || testing || !connected}
         onClick={() => { setDraft(structuredClone(saved)); setSavedNotice(false); setSaveError(null); setResult(null); setTestError(null); }}>撤销修改</Button>
         <Button disabled={!changed || testing || !connected} loading={saving} onClick={() => void save()}>保存搜索配置</Button></Group>

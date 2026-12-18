@@ -23,7 +23,13 @@ from konden.assistant.session_tools import MAIN_SESSION_ID
 from konden.assistant.sessions import SessionView, session_view
 from konden.config import AssistantConfig
 from konden.paths import KondenHome
-from konden.runtime import DeliveryConflictError, UserMessageReceived
+from konden.runtime import (
+    DeliveryConflictError,
+    DomainFactCommitted,
+    UserMessageReceived,
+)
+
+FIRST_VISIT = "first_visit"
 
 
 class MainSession:
@@ -38,6 +44,7 @@ class MainSession:
         self.attachments = host.attachments.for_session(MAIN_SESSION_ID)
         self._file_names = {}
         self._conversation = ConversationProjection()
+        self._input_lock = asyncio.Lock()
         self._external = host.external
 
     async def conversation(self, *, space: str | None = None, after: int | None = None):
@@ -58,6 +65,10 @@ class MainSession:
         if space == status["space"] and after == status["revision"]:
             return status
         view = self._conversation.read(events, answers)
+        if not view["head"]:
+            view["firstVisit"] = not any(
+                isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == FIRST_VISIT for e in events
+            )
         for event in events:
             if isinstance(event.payload, UserMessageReceived) and event.artifact_refs:
                 items = []
@@ -97,6 +108,27 @@ class MainSession:
         except DeliveryConflictError as error:
             raise InputConflict("书签位置或请求已改变，请刷新。") from error
 
+    async def greet(self, space: str):
+        """A first visit and the first user message compete for the same opening."""
+        async with self._input_lock:
+            view = await self.conversation()
+            if view["space"] != space or not view.get("firstVisit"):
+                return
+            if self.models is not None:
+                self.models.require_ready(MAIN_SESSION_ID)
+            await self._host.fact(
+                MAIN_SESSION_ID, FIRST_VISIT, {
+                    "notice": (
+                        "这是你和用户的第一次见面。你们以后会常常打交道，先认识一下眼前这个人。"
+                        "如果对方已经开口，就顺着对方的话聊，不必补问候。"
+                        "否则，像刚认识一个新朋友那样，简短地打个招呼，只问一个随口就能回答的小问题。"
+                        "可以问怎么称呼对方，也可以从最近着迷的事、闲下来喜欢做什么，或想一起尝试的小事里挑一个切口。"
+                        "用你自己的话说，不列选项，不介绍功能，也不用对方先想好要交给你什么任务。"
+                        "等对方回应后，接住他们愿意分享的内容，不要逐项追问。"
+                    ),
+                }, source=FIRST_VISIT, delivery_id=space, requests_decision=True,
+            )
+
     async def send(self, text: str, *, delivery_id: str, reply_to: str | None = None,
                    new_conversation: bool = False, artifact_refs: tuple[str, ...] = ()) -> SessionView:
         """Commit input and wake the main session without waiting for a reply."""
@@ -107,11 +139,12 @@ class MainSession:
             if new_conversation:
                 raise InputConflict("新对话不能同时接续指定消息。")
             await self._require_message(reply_to)
-        self._host.failures.pop(MAIN_SESSION_ID, None)
-        return await self._host.workers.request(
-            MAIN_SESSION_ID, "accept_input", content=text, delivery_id=delivery_id,
-            reply_to=reply_to, new_conversation=new_conversation, artifact_refs=artifact_refs,
-        )
+        async with self._input_lock:
+            self._host.failures.pop(MAIN_SESSION_ID, None)
+            return await self._host.workers.request(
+                MAIN_SESSION_ID, "accept_input", content=text, delivery_id=delivery_id,
+                reply_to=reply_to, new_conversation=new_conversation, artifact_refs=artifact_refs,
+            )
 
     async def retry(self):
         if self._host.failures.pop(MAIN_SESSION_ID, None) is not None:

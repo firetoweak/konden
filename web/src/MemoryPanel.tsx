@@ -66,7 +66,7 @@ export function MemoryPanel() {
         {data && <>
           <div className="budget"><meter aria-label="记忆用量" max={data.limit} value={data.tokens}/>
             <small>{data.tokens} / {data.limit} tokens</small></div>
-          {!data.content && <p>还没有长期记忆。你可以在对话中告诉主线，希望它以后记住什么。</p>}
+          {!data.content && <p>暂无长期记忆</p>}
           {data.content.split("\n").filter(Boolean).map(line => {
             const end = line.indexOf("] ");
             const ref = line.slice(1,end);
@@ -85,7 +85,7 @@ export function MemoryPanel() {
             <button className="dream-start" disabled={pending || data.running} onClick={() => change()}>
               <IconMoon/>{data.running ? "正在整理" : "立即梦游"}</button>
           </div>
-          <p>由主线发起，独立回顾近期经历，整理长期记忆。</p>
+          <p>回顾近期经历，整理长期记忆。</p>
           <div className="daily">
             <label><input type="checkbox" checked={data.enabled} disabled={pending}
               onChange={e => change(e.target.checked ? data.time || "02:00" : null)}/>每天提醒主线</label>

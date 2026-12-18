@@ -50,5 +50,5 @@ export function useModelSelector(enabled:boolean, configure:()=>void) {
       {selected ? "请检查模型连接" : "模型配置"}</button>}
     {error && <button type="button" onClick={refresh} role="alert">{error} · 重试</button>}
   </div>;
-  return {picker, data, refresh, update, saving};
+  return {picker, data, refresh, update, saving, ready};
 }
