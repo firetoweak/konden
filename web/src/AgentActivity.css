@@ -1,0 +1,24 @@
+.shell header .agent-indicators{gap:8px;padding:6px;min-height:36px;min-width:36px;color:var(--green);flex-wrap:wrap;max-width:130px}
+.agent-icon{position:relative;display:flex;align-items:center}
+.agent-icon svg{width:21px;height:21px}
+.agent-icon[data-active=false]{color:var(--muted)}
+.agent-icon[data-dot]::after,.agent-icon small{position:absolute;right:-4px;border-radius:12px;box-shadow:0 0 0 2px var(--paper)}
+.agent-icon[data-dot]::after{content:"";top:-2px;width:8px;height:8px;background:var(--muted)}
+.agent-icon[data-dot=error]::after{background:#e5534b}
+.agent-icon[data-dot=waiting]::after{background:#ed952b}
+.agent-icon small{bottom:-4px;min-width:13px;line-height:13px;font-size:10px;background:var(--green);color:var(--paper)}
+@media(prefers-reduced-motion:no-preference){
+  .agent-icon[data-active=true] svg{animation:agent-breathe 2.2s ease-in-out infinite}
+}
+@keyframes agent-breathe{50%{opacity:.5;transform:scale(.9)}}
+.agent-details{max-height:60dvh;overflow:auto;overflow-wrap:anywhere;font-size:14px;line-height:1.55}
+.agent-details section+section{margin-top:10px;border-top:1px solid var(--line);padding-top:10px}
+.agent-details strong{display:flex;align-items:center;gap:6px;color:var(--green);margin-bottom:4px}
+.agent-details small,.agent-progress{color:var(--muted)}
+@media(max-width:600px){
+  .shell header:has(.agent-indicators){padding-inline:8px;gap:2px;flex-wrap:wrap}
+  .shell header .agent-indicators{gap:6px;padding-inline:4px}
+  .shell header:has(.agent-indicators) .toolbar{gap:0}
+  .shell header:has(.agent-indicators) .toolbar button{padding-inline:6px}
+  .shell header:has(.agent-indicators) .model-bar{min-width:30px}
+}

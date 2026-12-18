@@ -471,3 +471,21 @@ test("正文按需预览远程图片，代码中的标签保留原样，复制�
   await screen.findByLabelText("已复制");
   expect(clipboard.writeText).toHaveBeenCalledWith(code);
 });
+
+test("主线空闲且对话版本未变时仍显示后台任务的变化，结束后移除", async () => {
+  mockViewport();
+  const at = new Date().toISOString();
+  const agent = {id:"one", agent:"codex", name:"Codex", state:"running", task:"分页加载", started:at, updated:at};
+  let agents = [agent];
+  vi.stubGlobal("fetch", async () => Response.json({
+    space:"activity", revision:1, busy:false, head:null, messages:{}, marks:[], agents,
+  }));
+  render(<App/>);
+  const button = await screen.findByRole("button", {name:"Codex 执行中"});
+  fireEvent.click(button);
+  expect(await screen.findByText("分页加载")).toBeInTheDocument();
+  agents = [{...agent, state:"waiting"}];
+  expect(await screen.findByRole("button", {name:"Codex 等你确认"})).toBeVisible();
+  agents = [];
+  await waitFor(() => expect(screen.queryByText("分页加载")).toBeNull());
+});

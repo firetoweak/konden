@@ -1,3 +1,4 @@
+import { AgentIndicators, type AgentActivity } from "./AgentActivity";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import {MarkdownMessage} from "./features/conversation/MarkdownMessage";
@@ -27,6 +28,7 @@ type InboxItem = {
 
 type Status = Interactions & {
   modelSettings?:boolean;
+  agents?: AgentActivity[];
   inbox?: InboxItem[];
   space: string; revision: number; busy: boolean; failure?: string;
 };
@@ -67,6 +69,7 @@ export function App() {
       if (old.revision > next.revision) return old;
       if (old.revision === next.revision) {
         if (old.busy === next.busy && old.failure === next.failure &&
+            JSON.stringify(old.agents) === JSON.stringify(next.agents) &&
             JSON.stringify(old.inbox ?? []) === JSON.stringify(next.inbox ?? []) &&
             JSON.stringify(old.approvals) === JSON.stringify(next.approvals) &&
             JSON.stringify(old.controls) === JSON.stringify(next.controls) &&
@@ -434,6 +437,7 @@ function Conversation({data, offline, onTyping}: {data: Snapshot; offline: boole
     }}><Logo/>{!headerPicker && "konden"}</button>}
       {start && <button title="返回最近对话" aria-label="返回最近对话" onClick={()=>navigate(null)}><IconArrowBackUp/></button>}
       {headerPicker && models.picker}
+      {!!data.agents?.length && <AgentIndicators items={data.agents} offline={offline}/>}
       {head && !start && <button type="button" className="new-chat" title="新对话" aria-label="新对话"
         disabled={sending || uploading} onClick={()=>navigate(NEW_CONVERSATION,true)}><IconPlus/></button>}
       <div className="toolbar">

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import suppress
 from dataclasses import replace
+from datetime import UTC, datetime
 import multiprocessing
 import os
 
@@ -25,6 +26,7 @@ class Worker:
         self.identity = identity
         self.owner = owner
         self.recovering = recovering
+        self.started = self.updated = datetime.now(UTC)
         self.revision = 0
         self.idle_revision = -1
         self.closing = False
@@ -89,13 +91,16 @@ class Worker:
     async def route(self, operation, target, arguments):
         if target != self.identity:
             raise ValueError("request does not belong to this Worker")
+        self.updated = datetime.now(UTC)
         if operation == "llm_chat":
             request_id = self.peer.active_request_id
 
             async def delta(text):
+                self.updated = datetime.now(UTC)
                 await self.peer.send(("delta", request_id, text))
 
             async def reasoning(text):
+                self.updated = datetime.now(UTC)
                 await self.peer.send(("reasoning_delta", request_id, text))
 
             return await complete_llm_chat(
@@ -220,6 +225,8 @@ class SessionWorkers:
     async def wake(self, identity):
         # Admission happened in the Journal. A cold start must not delay the sender.
         worker = await self._get(identity)
+        if not worker.busy:
+            worker.started = worker.updated = datetime.now(UTC)
         worker.revision += 1
         await worker.peer.send(("wake", worker.revision))
 
