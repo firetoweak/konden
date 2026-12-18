@@ -1,45 +1,38 @@
-import {excerpt, type Message, type TimedReply} from "../../ConversationRail";
+import type {Message, TimedReply} from "../../ConversationRail";
 import {splitQuote} from "./quote";
+
+export type Summary = Pick<Message, "id" | "topic" | "sequence" | "at" | "text" | "user" | "bookmarkTitle" | "saved" | "parentText" | "updateCount">;
 
 export type Topic = {
   id: string;
   title: string;
-  messages: Message[];
+  user: boolean;
+  tail: string;
+  source: Summary;
   latest: TimedReply;
 };
 
-// A late reply changes the preview, never the parent of the next turn.
-export function collectTopics(messages: Record<string, Message>) {
-  const topics = new Map<string, Topic>();
-  for (const message of Object.values(messages)) {
-    const id = message.topic;
-    let topic = topics.get(id);
-    if (!topic) {
-      const root = messages[id];
-      const title = (root.topicAnchor && messages[root.topicAnchor].bookmarkTitle) || excerpt(root);
-      topic = {id, title, messages: [], latest: message};
-      topics.set(id, topic);
-    }
-    topic.messages.push(message);
-    const last = message.updates.at(-1) ?? message;
-    if (last.sequence > topic.latest.sequence) topic.latest = last;
-  }
-  return topics;
+export function title(m: Summary) {
+  if (m.bookmarkTitle) return m.bookmarkTitle;
+  const original = (!m.user && m.parentText) || splitQuote(m.text).body;
+  if (!m.saved) return original.slice(0, 60);
+  const chars = Array.from(original.trim().slice(0, 22));
+  return chars.length > 10 ? chars.slice(0, 9).join("") + "…" : chars.join("");
 }
 
 // Display order is independent of both the originating turn and the next reply target.
 export function timeline(path: Message[]) {
   const rows: {message: Message; pathIndex: number; reply: TimedReply; count: number}[] = [];
   path.forEach((message,pathIndex)=>{
-    rows.push({message,pathIndex,reply:message,count:0});
-    message.updates.forEach((reply,i)=>rows.push({message,pathIndex,reply,count:i+1}));
+    if (!message.sourceOnly) rows.push({message,pathIndex,reply:message,count:0});
+    message.updates.forEach((reply,i)=>rows.push({message,pathIndex,reply,count:reply.ordinal ?? i+1}));
   });
   return rows.sort((a,b)=>a.reply.sequence-b.reply.sequence);
 }
 
 export type SpeechTurn = {speaker: "user" | "bot"; text: string};
 
-export function recentTranscript(rows: ReturnType<typeof timeline>, through?: number, draft = "") {
+export function recentTranscript(rows: ReturnType<typeof timeline> | SpeechTurn[], through?: number, draft = "") {
   const turns: SpeechTurn[] = [];
   let remaining = 500;
   function append(speaker: SpeechTurn["speaker"], text: string, limit: number) {
@@ -49,7 +42,12 @@ export function recentTranscript(rows: ReturnType<typeof timeline>, through?: nu
   }
   append("user", draft, 100);
   for (let i = rows.length - 1; i >= 0 && remaining > 0; i--) {
-    const {message, reply, count} = rows[i];
+    const row = rows[i];
+    if ("speaker" in row) {
+      append(row.speaker,row.text,remaining);
+      continue;
+    }
+    const {message,reply,count} = row;
     if ((through !== undefined && reply.sequence > through) || !reply.text) continue;
     const user = message.user && !count;
     append(user ? "user" : "bot", user ? splitQuote(reply.text).body : reply.text, remaining);

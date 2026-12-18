@@ -27,7 +27,7 @@ function continuation(current: Hypothesis, accepted?: Hypothesis): string {
   return current.text.slice(offset);
 }
 
-export function startDictation(dialog: SpeechTurn[], update: (phase: Phase, preview: string) => void,
+export function startDictation(input: SpeechTurn[] | Promise<SpeechTurn[]>, update: (phase: Phase, preview: string) => void,
                                finish: (text: string, error: string) => void) {
   const url = new URL("/api/dictation", location.href);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
@@ -70,6 +70,10 @@ export function startDictation(dialog: SpeechTurn[], update: (phase: Phase, prev
     clearTimeout(timer);
     timer = window.setTimeout(() => close("听写超时，请重试。"), ms);
   }
+  const background = Promise.resolve(input).catch(()=>{
+    close("读取近期对话失败，请重试。");
+    return [];
+  });
   async function prepare() {
     try {
       const media = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1}});
@@ -81,6 +85,7 @@ export function startDictation(dialog: SpeechTurn[], update: (phase: Phase, prev
       media.getAudioTracks()[0].onended = () => close("麦克风已断开，请重新连接。");
       context = new AudioContext({sampleRate: 16000});
       await Promise.all([context.resume(), context.audioWorklet.addModule("/dictation-worklet.js")]);
+      const dialog = await background;
       if (!closed) socket.send(JSON.stringify({dialog}));
     } catch (error) {
       close(error instanceof DOMException && error.name === "NotAllowedError"

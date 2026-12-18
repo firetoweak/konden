@@ -1,0 +1,81 @@
+import {cleanup, fireEvent, render, screen, waitFor} from "@testing-library/react";
+import {afterEach, expect, test, vi} from "vitest";
+import {VirtuosoMockContext} from "react-virtuoso";
+import {App} from "../src/App";
+import {applyDelta, insertPage, type Page} from "../src/features/conversation/pages";
+import {timeline} from "../src/features/conversation/topics";
+import {mockViewport} from "./mockViewport";
+
+function message(sequence:number) {
+  return {sequence,id:"m"+sequence,topic:"m1",parent:sequence>1?"m"+(sequence-1):null,
+    at:"2026-12-18T10:10:00Z",text:"消息 "+sequence,user:true,updates:[],sourceOnly:false,
+    saved:false,branch:false,updateCount:0};
+}
+function page(start:number,end:number):Page {
+  const messages = Array.from({length:end-start},(_,i)=>message(start+i+1));
+  return {space:"paging",revision:60,window:{start,topic:"m1",path:null,newer:end<60,info:null},
+    messages:Object.fromEntries(messages.map(m=>[m.id,m]))};
+}
+
+afterEach(()=>{
+  cleanup();
+  localStorage.clear();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  Reflect.deleteProperty(HTMLElement.prototype,"scrollTo");
+});
+
+test("连续上翻，前插后同一行在视口内的偏移不变，到起点不再请求",async()=>{
+  mockViewport(6000);
+  vi.stubGlobal("matchMedia",(media:string)=>Object.assign(new EventTarget(),{media,matches:false}));
+  const tail=message(60);
+  const requests:string[]=[];
+  vi.stubGlobal("fetch",async (url:string)=>{
+    const params=new URL(url,location.href).searchParams;
+    if (params.has("after")) return Response.json({space:"paging",revision:60});
+    if (params.has("before")) {
+      requests.push(params.get("before")!);
+      const end=Number(params.get("before"))-1;
+      return Response.json(page(end-20,end));
+    }
+    return Response.json({...page(40,60),head:tail.id,active:"m1",marks:[],links:{},turns:[],
+      topics:[{id:"m1",user:true,title:"会话",tail:tail.id,source:tail,latest:tail}]});
+  });
+  const {container}=render(<VirtuosoMockContext.Provider value={{viewportHeight:600,itemHeight:100}}>
+    <App/>
+  </VirtuosoMockContext.Provider>);
+  await screen.findByLabelText("消息");
+  const viewport=container.querySelector<HTMLElement>(".viewport")!;
+  Object.defineProperty(viewport,"scrollBy",{value:({top}:ScrollToOptions)=>{
+    viewport.scrollTop+=top!;
+    requestAnimationFrame(()=>fireEvent.scroll(viewport));
+  }});
+  for (const first of [41,21]) {
+    viewport.scrollTop=125;
+    fireEvent.scroll(viewport);
+    fireEvent.scroll(viewport);
+    await waitFor(()=>expect(viewport.scrollTop).toBe(2125));
+    await waitFor(()=>expect(requests.at(-1)).toBe(String(first)));
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+  }
+  viewport.scrollTop=0;
+  fireEvent.scroll(viewport);
+  await waitFor(()=>expect(document.getElementById("msg-m1")).toBeInTheDocument());
+  expect(requests).toEqual(["41","21"]);
+});
+
+test("迟到回复跨页，轮询与翻页重叠时只显示一次，旧卡片补答原位更新",()=>{
+  const late={sequence:61,ordinal:1,text:"迟到",at:message(1).at};
+  const stub={...message(1),sourceOnly:true,text:"",updates:[late],updateCount:1};
+  const change={delta:true as const,since:60,messages:{m1:stub}};
+  let windows=applyDelta(insertPage({},page(20,60)),change);
+  const rows=()=>timeline(Object.values(windows["topic.m1"].messages));
+  expect(rows()[0].reply.sequence).toBe(21);
+  windows=insertPage(windows,page(0,20),"before");
+  windows=applyDelta(windows,change);
+  const question={owner:"main",id:"q",answer:"同意"};
+  windows=applyDelta(windows,{...change,since:61,messages:{m1:{...stub,updates:[{...late,question}]}}});
+  expect(rows().map(r=>r.reply.sequence)).toEqual(Array.from({length:61},(_,i)=>i+1));
+  expect(rows().at(-1)?.reply.question).toEqual(question);
+  expect(rows()[0].reply.text).toBe("消息 1");
+});

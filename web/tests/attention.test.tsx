@@ -1,3 +1,4 @@
+import {conversationResponse} from "./conversationFixture";
 import {mockViewport} from "./mockViewport";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -21,7 +22,7 @@ test("手机隐藏刻度和空草稿的发送键，输入文字后仍能发送",
   mockViewport();
   const media = window.matchMedia;
   vi.stubGlobal("matchMedia", (query:string) => Object.assign(media(query), {matches:query === "(max-width: 600px)"}));
-  vi.stubGlobal("fetch", async () => Response.json({space:"mobile", revision:1, head:null, messages:{}, marks:[]}));
+  vi.stubGlobal("fetch", async () => conversationResponse({space:"mobile", revision:1, head:null, messages:{}, marks:[]}));
   render(<App/>);
   const field = await screen.findByLabelText("消息");
   await waitFor(() => expect(screen.queryByRole("navigation", {name:"对话刻度"})).toBeNull());
@@ -49,7 +50,7 @@ test("浏览和草稿不分叉，发言后原草稿留在原来的位置", async
       posts.push(JSON.parse(String(options.body)));
       return new Response(null, {status: 204});
     }
-    return Response.json(posts.length ? after : before);
+    return conversationResponse(posts.length ? after : before,_url);
   });
   const open = (name: string) => {
     fireEvent.click(screen.getByText(/^话题 \d/));
@@ -86,7 +87,7 @@ test("旧话题迟到回复置顶但不抢窗口，接续仍指向最后一轮",
   let view = {space:"topics",revision:5,messages:{a,b,c,d,f},head:"f",marks:[]};
   vi.stubGlobal("fetch", async (_url:string, init:RequestInit)=>{
     if (init.body) posts.push(JSON.parse(String(init.body)));
-    return Response.json(view);
+    return conversationResponse(view, _url);
   });
   render(<VirtuosoMockContext.Provider value={{viewportHeight:600,itemHeight:100}}><App/></VirtuosoMockContext.Provider>);
   fireEvent.click(await screen.findByText("话题 2"));
@@ -122,9 +123,9 @@ test("刻度按问答分组，预览和定位不改变现场，从书签接续�
     b: {...base, id:"b", sequence:2, user:false, text:"西湖", parent:"a"},
     c: {...base, id:"c", sequence:3, user:true, text:"聊相册", parent:"b"},
   };
-  vi.stubGlobal("fetch", async () => Response.json({
+  vi.stubGlobal("fetch", async (url:string) => conversationResponse({
     space:"rail", revision:3, messages, head:"c", marks:["b"],
-  }));
+  },url));
   render(<VirtuosoMockContext.Provider value={{viewportHeight:600, itemHeight:100}}><App/></VirtuosoMockContext.Provider>);
   const tick = await screen.findByRole("button", {name:/第 1 轮，书签/});
   expect(screen.getAllByRole("button", {name:/^第 .*轮/})).toHaveLength(2);
@@ -139,13 +140,13 @@ test("刻度按问答分组，预览和定位不改变现场，从书签接续�
   fireEvent.mouseEnter(tick);
   fireEvent.click(screen.getByText(/从这里接着聊/));
   expect(screen.getByRole("button",{name:"返回原处"})).toBeVisible();
-  expect(screen.queryByText("聊相册", {selector:".message p"})).toBeNull();
+  await waitFor(()=>expect(screen.queryByText("聊相册", {selector:".message p"})).toBeNull());
   expect(localStorage.getItem("konden.location.rail")).toBe("b");
 });
 
 test("便签收起和重看保留原草稿，不发送任何授权或消息", async () => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
-  const fetch = vi.fn(async () => Response.json({
+  const fetch = vi.fn(async () => conversationResponse({
     space:"note", head:null, messages:{}, marks:[], revision:1,
     note:{id:"n", at:"2026-12-16T06:00:00Z", text:"要走短线吗？"},
   }));
@@ -169,14 +170,14 @@ test("同名附件按身份移除，失败重试沿用投递编号，单独发�
   let uploads = 0;
   vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
     if (url === "/api/attachments") {
-      return Response.json({id: "file:" + ++uploads, name: "same.txt", image: false});
+      return conversationResponse({id: "file:" + ++uploads, name: "same.txt", image: false});
     }
     if (url === "/api/send") {
       sent.push(JSON.parse(String(options.body)));
       if (sent.length === 1) return new Response("", {status: 503});
       return new Response(null, {status: 204});
     }
-    return Response.json(snapshot);
+    return conversationResponse(snapshot,url);
   });
   const {container} = render(<App/>);
   await screen.findByLabelText("消息");
@@ -202,7 +203,7 @@ test("长对话只挂载末尾附近的消息，同一版本的状态更新保�
     at: "2026-12-16T06:00:00Z", updates: [], branch: false,
   }]));
   const cursor = {space:"long", revision:500};
-  const fetch = vi.fn(async (url:string) => Response.json(url.includes("?")
+  const fetch = vi.fn(async (url:string) => conversationResponse(url.includes("?")
     ? {...cursor, busy:true}
     : {...cursor, messages, head:"499", marks:[], busy:false}));
   vi.stubGlobal("fetch", fetch);
@@ -228,7 +229,7 @@ test("提问原地补答保留聊天草稿，重试不重复提交聊天", async
     busy: false, failure: "连接中断", questions: [question]};
   const posts: unknown[] = [];
   vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
-    if (!options.body) return Response.json(view);
+    if (!options.body) return conversationResponse(view,url);
     posts.push([url, JSON.parse(String(options.body))]);
     return new Response(null, {status: 204});
   });
@@ -258,9 +259,9 @@ test("主线对话没变化时分身审批也能刷新，扩展和外部操作�
   let release: () => void = () => {};
   vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
     if (!options.body) {
-      if (read) return Response.json({...base, approvals:[approval], controls:[proposal]});
+      if (read) return conversationResponse({...base, approvals:[approval], controls:[proposal]});
       read = true;
-      return Response.json({...base, head:null, messages:{}, marks:[], approvals:[], controls:[]});
+      return conversationResponse({...base, head:null, messages:{}, marks:[], approvals:[], controls:[]});
     }
     writes.push([url, JSON.parse(String(options.body))]);
     if (url === "/api/control/decision") await new Promise<void>(resolve => {release = resolve;});
@@ -290,7 +291,7 @@ test("从书签搜索对应回复，回看旧消息后返回保留当前草稿",
   const writes:string[]=[];
   vi.stubGlobal("fetch", async (url:string, init:RequestInit) => {
     if (init.body) writes.push(url);
-    return Response.json(snapshot);
+    return conversationResponse(snapshot,url);
   });
   render(<VirtuosoMockContext.Provider value={{viewportHeight:600,itemHeight:80}}><App/></VirtuosoMockContext.Provider>);
   const input=await screen.findByLabelText("消息");
@@ -322,10 +323,10 @@ test("首次问候到达时保留正在输入的草稿，新话题不再请求�
       writes.push([url, JSON.parse(String(init.body))]);
       return new Response(null, {status:204});
     }
-    if (!greeted) return Response.json(empty);
+    if (!greeted) return conversationResponse(empty);
     const first = {topic:"a", sequence:1, id:"a", parent:null, user:false, text:"今天想聊什么？",
       at:"2026-12-17T08:00:00Z", updates:[], branch:false};
-    return Response.json({...empty, firstVisit:false, revision:2, head:"a", messages:{a:first}});
+    return conversationResponse({...empty, firstVisit:false, revision:2, head:"a", messages:{a:first}});
   });
   render(<App/>);
   const input = await screen.findByLabelText("消息");
@@ -362,7 +363,7 @@ test("设置不预读轨迹，离开时取消尚未返回的查询", async () =>
       calls.push(init.signal!);
       return new Promise<Response>((_,reject)=>init.signal!.addEventListener("abort",()=>reject(init.signal!.reason)));
     }
-    return Response.json({space:"main",revision:1,messages:{},head:null,marks:[]});
+    return conversationResponse({space:"main",revision:1,messages:{},head:null,marks:[]});
   });
   render(<App/>);
   fireEvent.click(await screen.findByRole("button",{name:"设置"}));
@@ -388,14 +389,14 @@ test("待看收件箱允许用户直接忽略或放行给主线", async () => {
       actions.push([url, body]);
       if (url === "/api/inbox/dismiss") {
         inbox = inbox.filter(item => item.id !== body.delivery_id);
-        return Response.json({dismissed: true});
+        return conversationResponse({dismissed: true});
       }
       if (url === "/api/inbox/flush") {
         inbox = body.delivery_id ? inbox.filter(item => item.id !== body.delivery_id) : [];
-        return Response.json({released: 1});
+        return conversationResponse({released: 1});
       }
     }
-    return Response.json({space:"main", revision:1, busy:false, messages:{}, head:null, marks:[], inbox});
+    return conversationResponse({space:"main", revision:1, busy:false, messages:{}, head:null, marks:[], inbox});
   });
   render(<App/>);
   const tab = await screen.findByRole("button", {name:"待看收件箱（2）"});
@@ -417,7 +418,7 @@ test("引用只发送选中的原文，换话题和重试都不把引用变成�
   const b = {...base, id:"b", user:true, sequence:2, parent:"a", text:"几点出发？"};
   const posts: unknown[] = [];
   vi.stubGlobal("fetch", async (url:string, init:RequestInit) => {
-    if (url !== "/api/send") return Response.json({space:"ride", head:"b", revision:2, messages:{a,b}, marks:[]});
+    if (url !== "/api/send") return conversationResponse({space:"ride", head:"b", revision:2, messages:{a,b}, marks:[]});
     posts.push(JSON.parse(String(init.body)));
     return new Response(null, {status:posts.length === 1 ? 503 : 204});
   });
@@ -459,7 +460,7 @@ test("正文按需预览远程图片，代码中的标签保留原样，复制�
   ].join("\n");
   const m = {id:"a", topic:"a", user:true, text, parent:null, sequence:1,
     at:"2026-12-18T05:00:00Z", branch:false, updates:[]};
-  vi.stubGlobal("fetch", async () => Response.json({space:"code", head:"a", revision:1, messages:{a:m}, marks:[]}));
+  vi.stubGlobal("fetch", async () => conversationResponse({space:"code", head:"a", revision:1, messages:{a:m}, marks:[]}));
   render(<VirtuosoMockContext.Provider value={{viewportHeight:600,itemHeight:100}}><App/></VirtuosoMockContext.Provider>);
   expect(await screen.findByRole("table")).toHaveTextContent("12 km/h");
   expect(screen.getByRole("button", {name:"预览 配图"})).toBeVisible();
