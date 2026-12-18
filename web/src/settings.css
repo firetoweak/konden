@@ -13,7 +13,7 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 .toolbar button[aria-expanded=true]{color:var(--green);background:var(--pale)}
 .visually-hidden{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
 .shell button:not(:disabled):hover,.settings-body button:not(:disabled,:where([data-variant])):hover{background-color:var(--pale);color:var(--green)}
-.shell .user .message,.shell .update,.shell aside,.shell .send:disabled{background:var(--pale);color:var(--ink)}
+.shell .user .message,.shell aside,.shell .send:disabled{background:var(--pale);color:var(--ink)}
 .shell .send:disabled{color:var(--muted)}
 .shell .send:not(:disabled){background:var(--green);color:var(--surface)}
 .shell .meta .pin{padding:6px}

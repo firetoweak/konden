@@ -1,7 +1,7 @@
 import {mockViewport} from "./mockViewport";
 import {act, cleanup, fireEvent, render, screen, waitFor, within} from "@testing-library/react";
 import {afterEach, expect, test, vi} from "vitest";
-import {recentTranscript, timeline} from "../src/features/conversation/topics";
+import {recentTranscript} from "../src/features/conversation/topics";
 import {VirtuosoMockContext} from "react-virtuoso";
 import {App} from "../src/App";
 
@@ -23,7 +23,7 @@ async function setup(withQuestion = false) {
   HTMLDialogElement.prototype.close = function () { this.open = false; };
   const writes: unknown[] = [];
   const question = {owner:"main", id:"q"};
-  const base = {parent: null, user: true, updates: [], branch: false, at: "2026-12-16T06:00:00Z"};
+  const base = {parent: null, user: true, keepTail: false, branch: false, at: "2026-12-16T06:00:00Z"};
   vi.stubGlobal("fetch", async (_: string, options: RequestInit) => {
     if (options.body) writes.push(options.body);
     return Response.json({space: "main", revision: 3, head: "c", marks: ["a", "c"],
@@ -313,14 +313,14 @@ test("终稿后可改字并继续听写，下一次使用更新后的草稿", as
 
 test("听写上下文按时间截取 500 字，保留完整字符，回看不带后续回复", () => {
   const question = {owner:"main", id:"q"};
-  const base = {topic:"a", branch:false, at:"", updates:[]};
-  const rows = timeline([
-    {...base, id:"a", parent:null, sequence:1, user:true, text:"早期" + "🌿".repeat(498),
-      updates:[{text:"新", sequence:3, at:""}]},
+  const base = {topic:"a", branch:false, at:"", keepTail:false};
+  const rows = [
+    {...base, id:"a", parent:null, sequence:1, user:true, text:"早期" + "🌿".repeat(498)},
     {...base, id:"b", parent:"a", sequence:2, user:false, text:"好"},
-  ]);
-  const followup = {...rows[0].reply, text:"> [Konden](#message-2)\n> 好\n\n那就走吧"};
-  expect(recentTranscript([{...rows[0], reply:followup}])).toEqual([{speaker:"user",text:"那就走吧"}]);
+    {...base, id:"c", parent:"a", sequence:3, user:false, keepTail:true, text:"新"},
+  ];
+  const followup = {...rows[0], text:"> [Konden](#message-2)\n> 好\n\n那就走吧"};
+  expect(recentTranscript([followup])).toEqual([{speaker:"user",text:"那就走吧"}]);
   expect(recentTranscript(rows)).toEqual([
     {speaker:"user",text:"🌿".repeat(498)}, {speaker:"bot",text:"好"}, {speaker:"bot",text:"新"},
   ]);

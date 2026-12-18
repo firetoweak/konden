@@ -10,7 +10,7 @@ type Links = {
   messages:Record<string,Message>;
   marks:string[];
   navigate(id:string, compose?:boolean):void;
-  locate(id:string, sequence?:number):void;
+  locate(id:string):void;
   title(id:string):string;
   unread(m:Message):boolean;
 };
@@ -79,7 +79,7 @@ export function MessageIndex({messages,marks,navigate,locate,title,unread,histor
     const filtered=list.filter(id=>{
       const m=messages[id];
       return (!author || m.user===(author==="user")) && (!term ||
-        [title(id),excerpt(m),...(!history && !m.user && m.parent ? [excerpt(messages[m.parent])] : []),...m.updates.map(excerpt),...(replies.get(id)??[]).map(excerpt)].some(t=>t.toLowerCase().includes(term)));
+        [title(id),excerpt(m),...(!history && !m.user && m.parent ? [excerpt(messages[m.parent])] : []),...(replies.get(id)??[]).map(excerpt)].some(t=>t.toLowerCase().includes(term)));
     });
     return reverse?filtered.reverse():filtered;
   },[messages,marks,query,author,history,reverse,title,replies]);
@@ -107,9 +107,6 @@ export function MessageIndex({messages,marks,navigate,locate,title,unread,histor
               <div><small>你的提问</small>{excerpt(messages[m.parent])}</div>}
             {(history || title(id)!==excerpt(m)) && <div>{excerpt(m)}</div>}
             {replies.get(id)?.map(reply=><div key={reply.id}><small>Konden 的回复</small>{excerpt(reply)}</div>)}
-            {m.updates.map(u=><div key={u.sequence}>
-              <button onClick={()=>locate(id,u.sequence)}>后续回复 · {formatMessageTime(u.at).short}</button>{excerpt(u)}
-            </div>)}
           </div>;
         }}/>
     }

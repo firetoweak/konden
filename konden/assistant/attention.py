@@ -107,6 +107,7 @@ class _History:
 
     def apply(self, events, visible, child_answers=None):
         quotes = {}
+        followups = {}
         questions = self.questions
         messages = self.messages
         marks = self.marks
@@ -132,6 +133,7 @@ class _History:
                 continue
             attachments = []
             question = {}
+            keep_tail = False
             if isinstance(payload, UserMessageReceived):
                 if event.delivery and event.delivery.source == ANSWER_SOURCE:
                     # A late answer belongs with the card even when the user has changed topics.
@@ -140,7 +142,7 @@ class _History:
                     continue
                 if event.causation_id and key in visible:
                     # Freeze the text now. A later reply can still update the same message.
-                    quotes[key] = _continuation_text(messages, event)
+                    quotes[key] = _continuation_text(messages, event, followups)
                 parent = None if payload.new_conversation else event.causation_id or head
                 branch = parent is not None and parent != head
                 if head and (not parent or messages[parent]["topic"] != messages[head]["topic"]):
@@ -204,14 +206,14 @@ class _History:
                     question = {"question": card}
                 if payload.fact_type == USER_MESSAGE_SENT and "attachment" in data:
                     attachments.append(dict(data["attachment"]))
-                if parent and parent != head:
-                    # A late update belongs in the original exchange, even after a jump.
-                    messages[parent]["updates"].append({
-                        "text": text, "attachments": attachments, **question,
-                        "at": event.occurred_at.isoformat(), "sequence": event.sequence,
-                    })
-                    continue
-                tails[owner] = head = key
+                # Every delivery has its own address. A reply to an older turn
+                # stays in its topic without taking over the next user input.
+                keep_tail = parent is not None and parent != head
+                if keep_tail:
+                    if visible:
+                        followups.setdefault(parent, []).append(key)
+                else:
+                    tails[owner] = head = key
                 owners[key] = owner
                 user = branch = False
                 if data.get("bookmark"):
@@ -222,7 +224,7 @@ class _History:
             messages[key] = {
                 "topic": messages[parent]["topic"] if parent else key, "sequence": event.sequence,
                 "id": key, "parent": parent, "text": text, "user": user, "branch": branch,
-                "at": event.occurred_at.isoformat(), "updates": [], "attachments": attachments, **question,
+                "at": event.occurred_at.isoformat(), "keepTail": keep_tail, "attachments": attachments, **question,
             }
         self.head = head
         self.note = note
@@ -236,14 +238,19 @@ def _excerpt(entry):
     return " ".join(filter(None, [text, *(a["name"] for a in entry["attachments"])]))
 
 
-def _continuation_text(history, message):
+def _continuation_text(history, message, followups):
     cursor = message.causation_id
+    child = None
     lines = []
     while cursor and len(lines) < 3:
         entry = history[cursor]
         role = "用户" if entry["user"] else "助手"
-        lines.extend(f"助手：{_excerpt(update)}" for update in reversed(entry["updates"]))
+        # An explicit reply target already appears in the path. Do not quote
+        # its siblings or repeat the selected message through its parent.
+        replies = followups.get(cursor, ())
+        if child not in replies:
+            lines.extend(f"助手：{_excerpt(history[key])}" for key in reversed(replies))
         lines.append(f"{role}：{_excerpt(entry)}")
-        cursor = entry["parent"]
+        child, cursor = cursor, entry["parent"]
     quote = "\n".join(reversed(lines))
     return f"用户从以下历史位置接着聊。引用只表明话题，后来已确认的更改和撤销仍然有效。\n【历史引用】\n{quote}\n【本次发言】\n{message.payload.content}"

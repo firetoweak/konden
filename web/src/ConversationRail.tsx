@@ -16,21 +16,21 @@ export function excerpt(reply: Reply) {
 export type TimedReply = Reply & {at: string; sequence: number};
 export type Message = TimedReply & {
   id: string; parent: string | null; user: boolean; topic: string; topicAnchor?: string;
-  updates: TimedReply[]; branch: boolean; bookmarkTitle?: string | null;
+  keepTail: boolean; branch: boolean; bookmarkTitle?: string | null;
 };
 
 type Props = {
   path: Message[];
   marks: string[];
   viewport: RefObject<HTMLElement | null>;
-  locateMessage(id: string, sequence?: number): void;
+  locateMessage(id: string): void;
   unread: (m: Message) => boolean;
   navigate: (id: string) => void;
 };
 
-export function useUnreadUpdates(space: string, viewport: Props["viewport"], path: Message[], messages: Record<string,Message>) {
+export function useUnreadMessages(space: string, viewport: Props["viewport"], path: Message[], messages: Record<string,Message>) {
   const key = (id: string) => "konden.read." + space + "." + id;
-  // Existing conversations predate read receipts. Only flag new standalone replies.
+  // Only flag replies that arrived after the first visit.
   const baselineKey = "konden.firstVisit." + space;
   const [baseline] = useState(()=>Number(localStorage.getItem(baselineKey) ?? Object.values(messages).at(-1)?.sequence ?? 0));
   useEffect(()=>localStorage.setItem(baselineKey,String(baseline)),[baselineKey,baseline]);
@@ -38,9 +38,7 @@ export function useUnreadUpdates(space: string, viewport: Props["viewport"], pat
   const unread = useMemo(()=>{
     const pending = new Set<string>();
     for (const m of Object.values(messages)) {
-      if (m.updates.length
-        ? Number(localStorage.getItem(key(m.id))) < m.updates.length
-        : !m.user && m.sequence > baseline && localStorage.getItem(key(m.id)) === null) pending.add(m.id);
+      if (!m.user && m.sequence > baseline && localStorage.getItem(key(m.id)) === null) pending.add(m.id);
     }
     return (m: Message)=>pending.has(m.id);
   },[space,baseline,version,messages]);
@@ -51,8 +49,8 @@ export function useUnreadUpdates(space: string, viewport: Props["viewport"], pat
     const observer = new IntersectionObserver(entries => {
       for (const entry of entries) {
         if (!entry.isIntersecting || entry.intersectionRatio < 0.9 || document.hidden) continue;
-        const {unread: id, count} = (entry.target as HTMLElement).dataset;
-        localStorage.setItem(key(id!), count ?? "0");
+        const {unread: id} = (entry.target as HTMLElement).dataset;
+        localStorage.setItem(key(id!), "1");
         observer.unobserve(entry.target);
         refresh(n => n + 1);
       }
@@ -94,7 +92,6 @@ export function ConversationRail({path, marks, viewport, locateMessage, unread, 
   const latest = selected?.slice().reverse();
   const mark = latest?.find(m => saved.has(m.id));
   const anchor = mark ?? selected?.at(-1);
-  const update = selected?.find(unread) ?? latest?.find(m => m.updates.length);
   const hide = () => { window.clearTimeout(timer.current); setPreview(undefined); };
   const leave = () => { window.clearTimeout(timer.current); timer.current = window.setTimeout(hide, 150); };
 
@@ -105,8 +102,8 @@ export function ConversationRail({path, marks, viewport, locateMessage, unread, 
       const edge = root.getBoundingClientRect().top + root.clientHeight * 0.38;
       let index = turns.length - 1;
       if (root.scrollHeight - root.clientHeight - root.scrollTop > 8) {
-        for (const row of root.querySelectorAll<HTMLElement>("[data-index-in-path]")) {
-          index = turnAt[Number(row.dataset.indexInPath)];
+        for (const row of root.querySelectorAll<HTMLElement>("[data-row]")) {
+          index = turnAt[Number(row.dataset.row)];
           if (row.getBoundingClientRect().bottom > edge) break;
         }
       }
@@ -141,7 +138,7 @@ export function ConversationRail({path, marks, viewport, locateMessage, unread, 
   function locate(turn: Message[]) {
     hide();
     const target = turn.find(unread) ?? turn.slice().reverse().find(m => saved.has(m.id)) ?? turn[0];
-    locateMessage(target.id, unread(target) ? target.updates.at(-1)?.sequence : undefined);
+    locateMessage(target.id);
   }
   function show(id: string, el: HTMLElement) {
     window.clearTimeout(timer.current);
@@ -172,7 +169,6 @@ export function ConversationRail({path, marks, viewport, locateMessage, unread, 
         {formatMessageTime(anchor.at).short}<small>第 {turns.indexOf(selected)+1} 轮</small></div>
       <b>{mark?.bookmarkTitle || excerpt(selected[0]).slice(0,150)}</b>
       {selected.length > 1 && <p>{excerpt(selected.at(-1)!).slice(0,180)}</p>}
-      {update && <p className="rail-later">后续回复 · {excerpt(update.updates.at(-1)!).slice(0,150)}</p>}
       <div className="rail-actions"><button onClick={() => locate(selected)}>定位</button>
         <button onClick={() => {hide(); navigate(anchor.id);}}>从这里接着聊 ↗</button></div>
     </div>}

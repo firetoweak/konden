@@ -95,7 +95,8 @@ def test_fork_copies_only_request_while_main_remains_available(tmp_path):
             view = await main.conversation()
             assert view["messages"][view["head"]]["text"] == "先回答人"
             original = next(iter(view["messages"].values()))
-            update, = original["updates"]
+            update = next(reversed(view["messages"].values()))
+            assert update["parent"] == original["id"] and update["keepTail"]
             assert update["text"] == "回收" and not update["attachments"]
             current = view["messages"][view["head"]]
             assert original["topic"] != current["topic"]
