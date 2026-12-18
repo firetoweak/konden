@@ -16,10 +16,9 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 .shell .user .message,.shell .update,.shell aside,.shell .send:disabled{background:var(--pale);color:var(--ink)}
 .shell .send:disabled{color:var(--muted)}
 .shell .send:not(:disabled){background:var(--green);color:var(--surface)}
-.shell .meta time{opacity:1;font-size:12px}
 .shell .meta .pin{padding:6px}
 .shell article{margin-block:14px 22px}
-.shell .meta{gap:9px;margin-top:6px}
+.shell .meta{gap:8px;margin-top:4px}
 .shell .user .message{padding:12px 20px}
 .shell .bottom,.shell .return[aria-label]{padding:10px;border-radius:50%}
 .shell footer>form{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:10px;padding:16px 18px}
@@ -102,9 +101,15 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 .subnav{border-bottom:1px solid var(--line);margin-bottom:12px;gap:4px;flex-wrap:wrap}
 .subnav button{border-bottom:2px solid transparent;border-radius:0}
 .subnav button[aria-pressed=true]{border-color:var(--green);color:var(--green);font-weight:600}
-.filterbar{margin:4px 0 10px}
+.filterbar{margin:4px 0 12px}
+.index-search{position:relative;display:flex;align-items:center}
+.index-search svg{position:absolute;left:12px;width:18px;color:var(--muted);pointer-events:none}
+.filterbar .index-search input{padding-left:38px}
+.subnav .refresh{margin-left:auto}
+.return.has-update{position:relative}
+.return.has-update:after{position:absolute;top:4px;right:4px}
 .filterbar input,.filterbar select,.memories input[type=time]{min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:9px;font:inherit;color:inherit;padding:8px 12px;font-size:14px}
-.filterbar input,.filterbar small,.setting-row>div:first-child{flex:1;min-width:0}
+.filterbar input,.index-search,.setting-row>div:first-child{flex:1;min-width:0}
 .setting-row,.cap-entry,.index-row{padding:14px 3px;border-bottom:1px solid var(--line);overflow-wrap:anywhere;font-size:14px}
 .setting-row{flex-wrap:wrap;gap:12px}
 .setting-row>div:first-child{flex-basis:200px}
@@ -114,7 +119,8 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 .settings-page .memory-entry{background:transparent;border:0;border-radius:0;padding:14px 0;border-bottom:1px solid var(--line)}
 .index-row>div:not(.index-title){margin:5px 0;white-space:pre-wrap}
 .index-title button:first-child{font-weight:600;text-align:left;min-width:0;flex-shrink:1;overflow-wrap:anywhere}
-.index-row button{padding:4px 8px 4px 0}
+.index-row button{padding:6px}
+.index-title button:first-child{padding-left:0}
 .shell .history{height:min(70dvh,660px)}
 .shell dialog:has(.history){width:min(560px,calc(100% - 28px))}
 @media(max-width:1100px){
@@ -148,7 +154,7 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 }
 @media(max-width:375px){.shell header button.brand{font-size:0;gap:0}.toolbar button{padding:7px}.settings-top button{padding:6px}}
 
-[data-mantine-color-scheme=dark] :is(.message code,.message pre,.material,.retry button,.question>button,.bottom,.return,aside button,.approvals button,.approvals pre,.rail-card){background:var(--surface);color:var(--ink);border-color:var(--line)}
+[data-mantine-color-scheme=dark] :is(.message code,.message pre,.material,.retry button,.question>button,.bottom,.return,.approvals button,.approvals pre,.rail-card){background:var(--surface);color:var(--ink);border-color:var(--line)}
 [data-mantine-color-scheme=dark] :is(.approvals,.answered,.approvals summary,.rail-card p,.material .download:hover){background:var(--pale);color:var(--ink)}
 [data-mantine-color-scheme=dark] [role=alert]{color:#ffbaa5}
 

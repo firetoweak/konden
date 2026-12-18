@@ -2,7 +2,7 @@
 
 ## 单主线
 
-入口为 `python -m konden.web`，见 `konden/channels/web.py`、`web/src/App.tsx` 和 `web/src/Interactions.tsx`。依据[仓库说明](../../../../README.md)和[运行语义规约](../../../../docs/架构/运行语义规约.md)。从「消息」输入框发言，确认同一条主线的历史和草稿。检查 X-Konden 为 1 的 GET /api/conversation，刷新走长轮询。
+入口为 `python -m konden.web`，见 `konden/channels/web.py`、`web/src/App.tsx` 和 `web/src/Interactions.tsx`。依据[仓库说明](../../../../README.md)和[运行语义规约](../../../../docs/架构/运行语义规约.md)。空白「消息」框不显示占位文案。桌面悬停消息或用键盘聚焦显示时间与操作，移开保留已收藏标识。触屏可直接操作。从「消息」输入框发言，确认同一条主线的历史和草稿。检查 X-Konden 为 1 的 GET /api/conversation，刷新走长轮询。
 
 - 让助手用 ask_user 发出两个选项并 rest。点选直接提交，或在「自定义回答」填写后点「回答」。普通发言不替卡片回答。定时问题另验提前回答、到期未答和补答。
 - 委派两级分身并让它们回报 main，在结果回来前换话题。检查新回答留在当前现场，迟到的「后续回复」留在原话题，按提交顺序出现在其间追问和答复之后，显示自己的时间，能点回原消息。窄屏可点「回到底部」。

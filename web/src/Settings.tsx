@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { Modal } from "@mantine/core";
-import { IconActivity, IconAdjustments, IconBookmark, IconClock, IconCpu, IconPlug, IconMoon, IconPuzzle, IconX } from "@tabler/icons-react";
+import { IconRefresh, IconActivity, IconAdjustments, IconBookmark, IconClock, IconCpu, IconPlug, IconMoon, IconPuzzle, IconX } from "@tabler/icons-react";
 import { MemoryPanel } from "./MemoryPanel";
 import { Connections } from "./features/models/Connections";
 import { useChatGPTAuthorization } from "./features/models/useChatGPTAuthorization";
@@ -36,8 +36,8 @@ export function Settings({page, anchor, select, close, models, managed, children
     ? "选择第一个对话模型" : sections[page][0];
   return <Modal opened fullScreen withCloseButton={false} aria-label="设置" onClose={close}
     padding={0} classNames={{content:"settings-sheet",body:"settings-body"}}>
-    <div className="settings-top"><b>konden</b> / 设置与管理
-      <button aria-label="关闭设置" onClick={close}><IconX/>返回对话</button></div>
+    <div className="settings-top"><b>konden</b>
+      <button aria-label="关闭设置" title="返回对话" onClick={close}><IconX/></button></div>
     <div className="settings-grid">
       <nav aria-label="设置分类">{(Object.keys(sections) as Section[]).map(id => {
         const [name, Icon] = sections[id];
@@ -50,7 +50,7 @@ export function Settings({page, anchor, select, close, models, managed, children
       <div className="settings-page">
         <h1>{title}</h1>
         {page==="context" && <ContextInfo/>}
-        {modelPage && !managed && <p>此实例使用启动时指定的模型，无法从页面修改模型配置。</p>}
+        {modelPage && !managed && <p>启动时已指定模型，此处只读。</p>}
         {modelPage && managed && !models.data && <button onClick={models.refresh}>重新读取模型配置</button>}
         {visited && models.data && <div className="model-section" hidden={!modelPage}>
           <ModelSettings data={models.data} active={modelPage} context={page==="context"}
@@ -105,13 +105,12 @@ function Capabilities(){
   const groups=[value?.toolsets.filter(i=>!i.id.startsWith("mcp:")),value?.toolsets.filter(i=>i.id.startsWith("mcp:")),value?.skills,value?.clis];
   const rows=groups[index]?.filter(i=>([builtins[i.id],i.id,i.description].join(" ")).toLowerCase().includes(query.trim().toLowerCase()));
   return <div className="settings-scroll">
-    <p>主线上次读取的工具组和扩展。按需加载，连接状态以实际调用为准。</p>
     <div className="subnav">{["内置","MCP","Skill","CLI"].map((name,i)=>
       <button key={name} aria-pressed={index===i} onClick={()=>{tab(i);search("")}}>{name} {groups[i]?.length}</button>)}</div>
-    <div className="filterbar"><input type="search" aria-label="查找能力" placeholder="搜索名称或用途" value={query} onChange={e=>search(e.target.value)}/>
-      <button onClick={refresh}>刷新</button></div>
-    {status}{value===null && <p>主线还没有读取能力目录，开始对话后可在此查看。</p>}
-    {rows?.length===0 && <p>{query?"没有匹配的能力。":"目录里暂无此类能力。"}</p>}
+    <div className="filterbar"><input type="search" aria-label="查找能力" placeholder="搜索能力" value={query} onChange={e=>search(e.target.value)}/>
+      <button title="刷新" aria-label="刷新" onClick={refresh}><IconRefresh/></button></div>
+    {status}{value===null && <p>对话后可查看能力目录。</p>}
+    {rows?.length===0 && <p>{query?"没有匹配的能力。":"暂无此类能力"}</p>}
     {rows?.map(i=><div key={i.id} className="cap-entry"><b>{builtins[i.id]??i.id}{builtins[i.id] && <small>{i.id}</small>}{i.version && <small>{i.version}</small>}</b><div>{i.description}</div></div>)}
   </div>;
 }
@@ -153,9 +152,9 @@ function Plans(){
   const rows=filter ? groups?.[filter-1] : groups?.flat();
   return <div className="settings-scroll">
     <div className="subnav">{["全部","一次性提醒","例行任务","事件订阅"].map((n,i)=>
-      <button key={n} aria-pressed={filter===i} onClick={()=>choose(i)}>{n}</button>)}</div>
-    <div className="filterbar"><small>这里显示主线已登记的安排。每日梦游在「记忆与梦游」中管理。</small>
-      <button disabled={pending} onClick={refresh}>刷新</button></div>
-    {status}{error && <p role="alert">{error}</p>}{rows?.length===0 && <p>暂无安排。可以在对话里告诉 Konden 需要跟进什么、何时提醒。</p>}{rows}
+      <button key={n} aria-pressed={filter===i} onClick={()=>choose(i)}>{n}</button>)}
+      <button className="refresh" title="刷新" aria-label="刷新" disabled={pending} onClick={refresh}><IconRefresh/></button>
+    </div>
+    {status}{error && <p role="alert">{error}</p>}{rows?.length===0 && <p>暂无安排</p>}{rows}
   </div>
 }

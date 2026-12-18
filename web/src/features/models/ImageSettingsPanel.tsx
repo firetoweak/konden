@@ -72,20 +72,19 @@ export function ImageSettingsPanel({configure, active, connected, configured, ap
         <Group gap="sm"><Text size="sm">OpenAI API</Text>
           <Badge size="xs" variant="light" color={configured ? "teal" : "gray"}>{configured ? "已配置" : "未配置"}</Badge></Group>
         {!configured ? <Button variant="light" size="xs" onClick={()=>configure("openai")}>前往配置</Button> : null}
-        <Select label="图片模型" description="目录来自当前 OpenAI 连接，实际可用性取决于账号权限。"
+        <Select label="图片模型"
           placeholder={catalogLoading ? "正在读取图片模型…" : "选择图片模型"} searchable allowDeselect={false}
           value={draft.model} data={choices} disabled={disabled || !draft.enabled || !configured || catalogLoading || catalogError !== null}
           onChange={(value) => change({model:value})}/>
         {catalogError ? <Alert color="red" title="图片模型目录读取失败"><Text size="sm" style={{ whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{catalogError}</Text>
           <Button variant="subtle" size="xs" onClick={() => setCatalogReload((value) => value + 1)}>重新加载图片模型</Button></Alert>
           : configured && !catalogLoading && models.length === 0 ? <Text size="sm" c="dimmed">当前连接没有返回可选择的图片模型。</Text> : null}
-        <Text size="sm" c="dimmed">保存配置不会生成图片。启用后，在对话中描述想要的图片即可。</Text>
       </Stack>
     </div>
     <div className="catalog-footer">
       {saveError ? <Text size="xs" c="red" role="alert">{saveError}</Text> : null}
       <div className="catalog-actions"><Text size="xs" c={notice ? "teal" : "dimmed"} role="status">
-        {notice ? "图片配置已保存" : changed ? "有未保存的图片修改" : "图片配置独立保存"}</Text>
+        {notice ? "图片配置已保存" : changed ? "有未保存的图片修改" : null}</Text>
         <Group gap="xs" wrap="nowrap"><Button variant="subtle" color="gray" disabled={disabled || !changed}
           onClick={() => {setDraft(saved); setNotice(false); setSaveError(null);}}>撤销修改</Button>
           <Button loading={saving} disabled={!changed || disabled || (draft.enabled && (!configured || !draft.model))}

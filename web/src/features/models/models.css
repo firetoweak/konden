@@ -63,16 +63,12 @@
 .search-enable-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-bottom: 28px; }
 .search-service-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 23px 28px; align-items: end; }
 .search-service-fields .mantine-InputWrapper-label, .search-test-form .mantine-InputWrapper-label { margin-bottom: 7px; font-size: 12px; font-weight: 400; }
-.search-connection { padding-bottom: 8px; min-width: 0; }
-.search-connection > div { display: flex; align-items: center; gap: 8px; margin-top: 11px; }
-.search-connection svg, .search-connection .mantine-Badge-root { flex-shrink: 0; }
+.search-connection { display: flex; align-items: center; gap: 12px; min-height: 36px; }
 .search-model-field { grid-column: 1 / -1; }
 .search-model-field .mantine-InputWrapper-description { margin-bottom: 9px; }
 .search-test-section { border-top: 1px solid var(--konden-border); margin-top: 28px; padding-top: 24px; }
-.search-test-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
 .search-test-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: end; }
 .search-test-form .mantine-Button-label { font-size: 12px; font-weight: 400; }
-.search-result-empty { display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 12px; min-height: 190px; color: var(--mantine-color-dimmed); }
 .search-result-loading { display: grid; gap: 14px; padding: 28px 0; }
 .search-result { margin-top: 26px; }
 .search-result-meta { color: var(--mantine-color-teal-text); }
@@ -115,12 +111,10 @@
   .model-settings-nav .mantine-Tabs-tab { padding-inline: 10px; font-size: 12px; }
   .search-settings-scroll, .image-settings-scroll { padding: 23px 18px; }
   .search-enable-row { gap: 16px; margin-bottom: 24px; }
-  .search-enable-row > div > .mantine-Text-root:last-child { max-width: 28ch; line-height: 1.7; }
   .search-service-fields { grid-template-columns: minmax(0, 1fr); gap: 22px; }
-  .search-connection { padding-bottom: 0; }
+  .search-connection { margin-top: -12px; }
   .search-test-form { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .search-test-form > .mantine-Button-root { justify-self: end; }
-  .search-result-empty { min-height: 140px; }
 }
 :root {--konden-border:var(--line);--konden-accent-text:var(--green);--konden-border-strong:#c2d6ce;--konden-hover:#eaf4ee;--konden-panel:white;--konden-card-soft:#f6f9f6}
 body {background:inherit;color:inherit;font:inherit}

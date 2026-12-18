@@ -4,7 +4,7 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Nodes } from "mdast";
 import type { ReactNode } from "react";
 import { Material, restoreFiles, saveFiles, upload, type Attachment } from "./Attachments";
-import { IconActivity, IconPlayerStopFilled, IconChevronUp, IconNote, IconPlus, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX, IconSun, IconMoon, IconAdjustments } from "@tabler/icons-react";
+import { IconMessageCircle, IconActivity, IconPlayerStopFilled, IconChevronUp, IconNote, IconPlus, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX, IconSun, IconMoon, IconAdjustments } from "@tabler/icons-react";
 import { createClientId, formatMessageTime, restoreComposerText, saveComposerText } from "./index";
 import { ConversationRail, excerpt, useUnreadUpdates, type Message } from "./ConversationRail";
 import {collectTopics, timeline, type Topic} from "./features/conversation/topics";
@@ -63,10 +63,6 @@ function renderText(node: Nodes, key = 0): ReactNode {
     case "html": return node.value;
     default: return children;
   }
-}
-
-function DayDivider({date}: {date: Date}) {
-  return <div className="date">{date.toLocaleDateString("zh-CN",{month:"long",day:"numeric",weekday:"short"})}</div>;
 }
 
 function ThreadFooter({context}: {context?: ReactNode}) {
@@ -417,11 +413,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
       computeItemKey={(_, row) => row.reply.sequence}
       components={{Footer: ThreadFooter}}
       context={<>
-        {peek && <aside><IconBookmark/><div><strong>回到「{title(peek)}」</strong>
-          <small>从这里接续，原有交流仍可在话题里查看。</small></div>
-          <button onClick={() => navigate(null)}>返回原处</button></aside>}
         {live && (head ? data.busy : greetingPending) && <>
-          {!head && <DayDivider date={new Date()}/>}
           <article className="agent"><Logo/>
             <span className="typing" role="status" aria-label="konden 正在输入"><i/><i/><i/></span>
             {data.busy && <button type="button" className="stop-reply" disabled={sending}
@@ -432,8 +424,9 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
       itemContent={(i, {message:m, reply, count, pathIndex}) => {
         const time = formatMessageTime(reply.at);
         const date = new Date(reply.at);
-        const divider = (!i || new Date(rows[i-1].reply.at).toDateString() !== date.toDateString()) &&
-          <DayDivider date={date}/>;
+        const previousDay = i ? new Date(rows[i-1].reply.at) : new Date();
+        const divider = previousDay.toDateString() !== date.toDateString() &&
+          <div className="date">{date.toLocaleDateString("zh-CN",{month:"short",day:"numeric",weekday:"short"})}</div>;
         if (count) return <div className="thread" id={"update-"+reply.sequence} data-row={i} data-index-in-path={pathIndex}>
           {divider}
           <article className="agent"><Logo/>
@@ -480,9 +473,11 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
       unread={unread} navigate={navigate}/>
     <footer>
       {start && <h1 className="greeting"><Logo/>konden</h1>}
-      {!position && fresh >= 0 && <button className="return" onClick={()=>locate(rows[fresh].message.id,rows[fresh].reply.sequence)}>查看新回复</button>}
+      {!position && fresh >= 0 && <button className="return has-update" title="查看新回复" aria-label="查看新回复" onClick={()=>locate(rows[fresh].message.id,rows[fresh].reply.sequence)}><IconMessageCircle/></button>}
       {head && !start && !following && <button className="bottom" title="回到底部" aria-label="回到底部" onClick={scrollToBottom}><IconArrowDown/></button>}
-      {peek && <button className="return" title="回到原处" aria-label="回到原处" onClick={() => navigate(null)}><IconArrowBackUp/></button>}
+      {peek && <aside><IconGitBranch/><strong>{title(peek)}</strong>
+        <button title="返回原处" aria-label="返回原处" onClick={()=>navigate(null)}><IconArrowBackUp/></button>
+      </aside>}
       <Approvals controls={data.controls} approvals={data.approvals}/>
       {data.failure && <Retry message={data.failure} busy={data.busy}/>}
       {(error || offline) && <div role="alert">{error || "本地服务未连接，正在重试…"}</div>}
@@ -501,8 +496,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
         <textarea onPaste={e => {
           if (e.clipboardData.files.length) {e.preventDefault(); void addFiles(Array.from(e.clipboardData.files));}
         }} ref={input} onFocus={() => setNoteOpen(false)} rows={1} aria-label="消息" readOnly={sending} value={voice.value}
-          placeholder={start || !head ? "想聊点什么？" : peek ? "从这条消息接着聊…" : "继续聊…"}
-          aria-description={!start && !peek ? topic?.title : undefined}
+          aria-description={peek ? "接续「"+title(peek)+"」" : start ? undefined : topic?.title}
           onChange={e => voice.edit(e.currentTarget)}
           onSelect={e => voice.select(e.currentTarget)}
           onCompositionStart={e => voice.compositionStart(e.currentTarget)}

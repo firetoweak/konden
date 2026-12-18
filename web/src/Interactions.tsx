@@ -120,7 +120,7 @@ function QuestionForm({card, draft}: {card: Question; draft: string}) {
     {options.map(option => <button key={option} disabled={sending}
       onClick={() => void answer(option)}>{option}</button>)}
     <form onSubmit={e => {e.preventDefault(); if (text.trim() && !sending) void answer(text.trim());}}>
-      <textarea aria-label="自定义回答" rows={1} placeholder="写下你的回答…" value={text} readOnly={sending}
+      <textarea aria-label="自定义回答" rows={1} value={text} readOnly={sending}
         onChange={e => {setText(e.target.value); saveComposerText(draft, e.target.value);}}/>
       <button disabled={sending || !text.trim()}>回答</button>
     </form>

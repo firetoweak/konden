@@ -125,10 +125,10 @@ export function useDictation(draft: string, text: string, input: RefObject<HTMLT
       {error && <div role="alert">{error}</div>}
       {editing && <div className="dictation-options">
         <label>听写背景（可选）
-          <input maxLength={200} value={background} placeholder="例如，项目名是 Konden"
+          <input maxLength={200} value={background}
             onChange={e => setBackground(e.target.value)}/>
         </label>
-        <span>豆包云端会处理音频和手填背景，可能产生费用。不会附带聊天记录或草稿。切换对话或话题后清空背景。</span>
+        <span>豆包云端会处理音频和背景，可能收费。不会发送草稿或聊天记录。切换话题或对话后清空背景。</span>
       </div>}
     </>,
     controls: <div className="dictation">

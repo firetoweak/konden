@@ -6,7 +6,7 @@ button:not(:disabled):hover{background:#dce9df;color:var(--green)}
 button:focus-visible{outline:2px solid #b4682f;outline-offset:2px}
 button svg,aside>svg,.branch svg{width:18px;height:18px;flex-shrink:0;stroke-width:1.65}
 .shell{display:flex;flex-direction:column;height:100dvh}
-header,.brand,.panelTitle,aside,form{display:flex;align-items:center}
+header,.brand,.panelTitle,aside,.shell form{display:flex;align-items:center}
 header{padding:14px clamp(18px,4.2vw,68px);border-bottom:1px solid var(--line);gap:10px}
 .brand{font:bold 29px Georgia,serif;letter-spacing:-1px;color:#153e37;gap:8px;margin-right:auto}
 .logo{width:32px;height:32px;color:var(--green);flex-shrink:0}
@@ -17,8 +17,9 @@ aside,.update{background:var(--pale);color:#155c51}
 .thread-end{padding-bottom:32px}
 .loading{text-align:center;color:var(--muted);margin-top:25vh}
 h1{font-weight:500;font-size:25px;color:#21473f;margin-top:12px}
-.date,.branch{display:flex;align-items:center;gap:16px;margin:12px 0 20px;font-size:13px;color:var(--muted)}
-.date:before,.date:after,.branch:after{content:"";flex:1;border-top:1px solid var(--line)}
+.date{justify-content:center}
+.branch,.date{display:flex;align-items:center;gap:16px;margin:12px 0 20px;font-size:13px;color:var(--muted)}
+.branch:after{content:"";flex:1;border-top:1px solid var(--line)}
 .branch{gap:7px;color:var(--green);margin-top:22px}
 .branch:after{border-top-style:dashed}
 article{display:flex;gap:14px;align-items:flex-start;margin:8px 0 14px}
@@ -33,11 +34,13 @@ article .logo{width:26px;height:31px}
 .user .meta{justify-content:flex-end}
 .pin{padding:6px;color:var(--muted)}
 .pin.saved{color:var(--green)}
-time{font-size:12px;opacity:0}
-article:hover time,article:focus-within time{opacity:1}
-aside{margin-top:16px;gap:13px;border-radius:14px;padding:18px}
-aside>div{min-width:0;flex:1}
-aside button,.return,.bottom{background:#fffefa;border:1px solid #ccdad1;color:var(--green)}
+time{font-size:12px}
+@media(hover:hover) and (pointer:fine){
+ article:not(:hover,:focus-within) .meta>:not(.saved){opacity:0}
+}
+aside{gap:12px;border-radius:12px;padding:6px 8px 6px 16px;margin-bottom:8px}
+aside strong{flex:1;min-width:0;font-size:14px;font-weight:500}
+.return,.bottom{background:#fffefa;border:1px solid #ccdad1;color:var(--green)}
 small,.panel p{font-size:14px;color:var(--muted);display:block}
 strong,small{overflow-wrap:anywhere}
 aside strong{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;max-width:100%}
@@ -54,10 +57,9 @@ aside strong{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hi
 footer{padding:8px 0 max(24px,env(safe-area-inset-bottom));position:relative}
 .return,.bottom{margin-bottom:10px;padding:5px 12px;border-radius:18px}
 .bottom{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);box-shadow:0 3px 9px #23423410}
-form{border-radius:21px;border:1px solid #cbd9d0;padding:10px 12px 10px 20px;gap:10px;align-items:flex-end;background:white;box-shadow:0 7px 26px #17372c0b}
-form:focus-within{border-color:var(--green);box-shadow:0 0 0 2px #11665a12}
+.shell form{border-radius:21px;border:1px solid #cbd9d0;padding:10px 12px 10px 20px;gap:10px;align-items:flex-end;background:white;box-shadow:0 7px 26px #17372c0b}
+.shell form:focus-within{border-color:var(--green);box-shadow:0 0 0 2px #11665a12}
 textarea{flex:1;resize:none;padding:7px 0;line-height:26px;min-width:0;max-height:27vh;outline:0;border:0;background:none}
-textarea::placeholder{color:var(--muted)}
 .send{background:var(--green);color:white;width:40px;height:40px;border-radius:13px}
 .send svg{width:23px;height:23px}
 .send:disabled{background:#e2e9e3;color:#73857c;cursor:default}
@@ -71,9 +73,8 @@ h2{margin:0;font-size:19px}
  header{padding:12px 14px;gap:4px}.brand{font-size:24px}.brand .logo{width:26px}
  header button{padding:8px}.viewport{scrollbar-gutter:auto}.thread,footer{width:calc(100% - 28px)}
  article{gap:9px}.message,.update{font-size:16px}.user .body{max-width:93%}
- .user .message{padding:8px 12px}.pin{padding:9px}.meta time{opacity:1}
- aside{padding:14px;gap:7px;flex-wrap:wrap}aside>div{flex-basis:82%}aside button{margin-left:25px}
- footer{padding-bottom:max(12px,env(safe-area-inset-bottom))}form{padding:8px 10px 8px 14px}
+ .user .message{padding:8px 12px}.pin{padding:9px}
+ footer{padding-bottom:max(12px,env(safe-area-inset-bottom))}
  dialog{top:64px}.panel{padding:15px}
 }.message p,.message ul,.message ol,.message h3,.update p{margin:0 0 .55em}
 .message :last-child,.update :last-child{margin-bottom:0}
@@ -131,3 +132,13 @@ h2{margin:0;font-size:19px}
 .question button:disabled,.approvals button:disabled,.retry button:disabled{cursor:default;opacity:.55}
 .answered{margin-top:10px;color:#244c41;border-left:3px solid #8cb3a6;padding:4px 12px;white-space:pre-wrap}
 .answered span{display:block;color:var(--green);font-size:13px;font-weight:600}
+
+@media(prefers-reduced-motion:no-preference){
+ .meta>*,.shell button{transition:opacity 140ms ease-out,background-color 140ms ease-out,color 140ms ease-out}
+ .shell footer>form{transition:border-color 160ms ease-out,box-shadow 160ms ease-out}
+ .shell .quick-links,.shell dialog[open],.dictation-options,.rail-card{animation:reveal 160ms ease-out}
+ .shell .quick-links,.shell dialog[open]{transform-origin:top right}
+ .rail-card{transform-origin:left center}
+ .dictation-options{transform-origin:bottom right}
+ @keyframes reveal{from{opacity:0;scale:.98}}
+}

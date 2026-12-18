@@ -2,7 +2,7 @@ import type {Interactions} from "./Interactions";
 import type {Topic} from "./features/conversation/topics";
 import {useMemo, useState, type ReactNode} from "react";
 import {Virtuoso} from "react-virtuoso";
-import {IconX} from "@tabler/icons-react";
+import {IconX, IconSearch, IconSortAscending, IconSortDescending, IconFocus2, IconArrowBackUp} from "@tabler/icons-react";
 import {excerpt, type Message} from "./ConversationRail";
 import {formatMessageTime} from "./index";
 
@@ -31,7 +31,7 @@ export function QuickLinks({messages,marks,navigate,locate,title,unread,close,al
       <button aria-label="收起侧栏" onClick={close}><IconX/></button>
     </div>
     {tab==="最近话题" ? <>
-      {!recent.length && <small>发言后，话题会出现在这里。</small>}
+      {!recent.length && <small>暂无话题</small>}
       {recent.map(topic=>{
         const fresh=topic.messages.some(unread);
         const time=formatMessageTime(topic.latest.at);
@@ -40,17 +40,17 @@ export function QuickLinks({messages,marks,navigate,locate,title,unread,close,al
         return <button className="quick-link topic" key={topic.id} aria-current={current===topic.id}
           onClick={()=>open(topic)}>
           <span><strong>{topic.title}</strong><time title={time.full}>{time.short}</time></span>
-          <span className="preview">{excerpt(topic.latest)}</span>
+          {topic.title !== excerpt(topic.latest) && <span className="preview">{excerpt(topic.latest)}</span>}
           {(fresh || pending) && <small className={fresh?"has-update":""}>
             {pending?"待你回答":"新回复"}
           </small>}
         </button>;
       })}
     </> : <>
-      {!ids.length && <small>{turns?"还没有发言":"点击消息下方的书签即可收藏。"}</small>}
+      {!ids.length && <small>{turns?"暂无发言":"暂无书签"}</small>}
       {ids.slice(0,6).map(id=><button className={"quick-link"+(unread(messages[id])?" has-update":"")} key={id}
         onClick={()=>turns?locate(id):navigate(id)}><strong>{turns ? excerpt(messages[id]) : title(id)}</strong>
-        <small>{formatMessageTime(messages[id].at).full} · {messages[id].user?"你":"Konden"}</small></button>)}
+        <small>{formatMessageTime(messages[id].at).full}{!turns && (messages[id].user?" · 你":" · Konden")}</small></button>)}
       <button className="quick-all" onClick={()=>all(turns)}>{turns?"浏览历史":"查看全部书签"}<span>{ids.length}　→</span></button>
     </>}
   </div>;
@@ -83,23 +83,26 @@ export function MessageIndex({messages,marks,navigate,locate,title,unread,histor
     });
     return reverse?filtered.reverse():filtered;
   },[messages,marks,query,author,history,reverse,title,replies]);
+  const order = reverse ? "最早在前" : "最新在前";
   return <div className="message-index">
     <div className="filterbar">
-      <input type="search" aria-label={history?"搜索历史":"搜索书签"} placeholder={history ? "搜索原文和后续回复" : "搜索标题、原文和回复"} value={query} onChange={e=>setQuery(e.target.value)}/>
+      <label className="index-search"><IconSearch aria-hidden="true"/><input type="search" aria-label={history?"搜索历史":"搜索书签"} value={query} onChange={e=>setQuery(e.target.value)}/></label>
       <select aria-label="消息作者" value={author} onChange={e=>setAuthor(e.target.value)}>
         <option value="">全部</option><option value="user">你</option><option value="agent">Konden</option>
       </select>
-      <button onClick={()=>sort(!reverse)}>{reverse?"最早在前":"最新在前"}</button>
+      <button title={order} aria-label={order} onClick={()=>sort(!reverse)}>{reverse?<IconSortAscending/>:<IconSortDescending/>}</button>
     </div>
-    <small>{ids.length} 条{history?"消息":"书签"}</small>
-    {!ids.length ? <p>{query||author?"没有匹配的消息。":history?"还没有消息。":"点击消息下方的书签，保存想回看的位置。"}</p> :
+    {!ids.length ? <p>{query||author?"没有匹配的消息。":history?"暂无消息":"暂无书签"}</p> :
       <Virtuoso key={query+author+reverse} data={ids} style={{flex:1}} initialItemCount={Math.min(8,ids.length)}
         computeItemKey={(_,id)=>id} itemContent={(_,id)=>{
           const m=messages[id];
           return <div className="index-row">
             <div className="index-title"><button className={unread(m)?"has-update":""} onClick={()=>locate(id)}>
-              {history?(m.user?"你":"Konden"):title(id)}</button>{bookmark(id)}</div>
-            <small>{formatMessageTime(m.at).full} · {m.user?"你":"Konden"}</small>
+              {history?(m.user?"你":"Konden"):title(id)}</button>{bookmark(id)}
+              <button title="定位原文" aria-label="定位原文" onClick={()=>locate(id)}><IconFocus2/></button>
+              <button title="从这里接着聊" aria-label="从这里接着聊" onClick={()=>navigate(id,true)}><IconArrowBackUp/></button>
+            </div>
+            <small>{formatMessageTime(m.at).full}{!history && (m.user?" · 你":" · Konden")}</small>
             {!history && !m.user && m.parent && messages[m.parent].user && title(id) !== excerpt(messages[m.parent]) &&
               <div><small>你的提问</small>{excerpt(messages[m.parent])}</div>}
             {(history || title(id)!==excerpt(m)) && <div>{excerpt(m)}</div>}
@@ -107,8 +110,6 @@ export function MessageIndex({messages,marks,navigate,locate,title,unread,histor
             {m.updates.map(u=><div key={u.sequence}>
               <button onClick={()=>locate(id,u.sequence)}>后续回复 · {formatMessageTime(u.at).short}</button>{excerpt(u)}
             </div>)}
-            <button onClick={()=>locate(id)}>定位原文</button>
-            <button onClick={()=>navigate(id,true)}>从这里接着聊</button>
           </div>;
         }}/>
     }

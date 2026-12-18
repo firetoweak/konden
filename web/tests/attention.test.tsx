@@ -67,7 +67,7 @@ test("浏览和草稿不分叉，发言后原草稿留在原来的位置", async
   fireEvent.click(screen.getByLabelText("发送"));
   await waitFor(() => expect(screen.getByLabelText("消息")).toHaveValue(""));
   expect(posts).toEqual([{text: "继续", reply_to: "c", delivery_id: expect.any(String)}]);
-  await waitFor(()=>expect(screen.getByPlaceholderText("继续聊…")).toHaveAccessibleDescription("杭州"));
+  await waitFor(()=>expect(screen.getByLabelText("消息")).toHaveAccessibleDescription("杭州"));
   open("复测");
   expect(screen.getByLabelText("消息")).toHaveValue("留给复测");
   open("杭州");
@@ -135,10 +135,10 @@ test("刻度按问答分组，预览和定位不改变现场，从书签接续�
   expect(screen.getByText("西湖", {selector:".rail-card p"})).toBeVisible();
   fireEvent.click(screen.getByText("定位"));
   await waitFor(()=>expect(scroll).toHaveBeenCalledOnce());
-  expect(screen.queryByText("返回原处")).toBeNull();
+  expect(screen.queryByRole("button",{name:"返回原处"})).toBeNull();
   fireEvent.mouseEnter(tick);
   fireEvent.click(screen.getByText(/从这里接着聊/));
-  expect(screen.getByText("返回原处")).toBeVisible();
+  expect(screen.getByRole("button",{name:"返回原处"})).toBeVisible();
   expect(screen.queryByText("聊相册", {selector:".message"})).toBeNull();
   expect(localStorage.getItem("konden.location.rail")).toBe("b");
 });
@@ -307,7 +307,7 @@ test("从书签搜索对应回复，回看旧消息后返回保留当前草稿",
   const settings = within(screen.getByRole("dialog"));
   fireEvent.click(settings.getByRole("button",{name:"从这里接着聊"}));
   fireEvent.change(screen.getByLabelText("消息"),{target:{value:"旧话题草稿"}});
-  fireEvent.click(screen.getByText("返回原处"));
+  fireEvent.click(screen.getByRole("button",{name:"返回原处"}));
   expect(screen.getByLabelText("消息")).toHaveValue("当前草稿");
   expect(writes).toEqual([]);
 });
@@ -329,6 +329,7 @@ test("首次问候到达时保留正在输入的草稿，新话题不再请求�
   });
   render(<App/>);
   const input = await screen.findByLabelText("消息");
+  expect(input).not.toHaveAttribute("placeholder");
   expect(screen.queryByRole("heading",{name:"konden"})).toBeNull();
   expect(screen.getByRole("status",{name:"konden 正在输入"})).toBeVisible();
   fireEvent.change(input,{target:{value:"我自己写的开场"}});
