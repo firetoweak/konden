@@ -14,6 +14,7 @@ Protocol messages (one JSON object per line):
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -25,9 +26,15 @@ import signal
 
 from konden.execution.local.windows_job import WindowsJob
 
-from .types import ExternalEvent, SourceUnavailable, parse_external_event
+from .types import (
+    BUILTIN_SOURCES,
+    ExternalEvent,
+    SourceUnavailable,
+    parse_external_event,
+)
 
 ADAPTERS_FILENAME = "event_adapters.json"
+MAX_STDERR_TAIL_BYTES = 4096
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +80,8 @@ def load_adapter_specs(state_root: Path) -> dict[str, AdapterSpec]:
         if not isinstance(fields, list) or any(type(f) is not str or not f for f in fields):
             raise ValueError(f"adapter {source} filter_fields must be a list of strings")
         normalized = source.strip().lower()
+        if normalized in BUILTIN_SOURCES:
+            raise ValueError(f"adapter source {normalized} is reserved for built-in sources")
         specs[normalized] = AdapterSpec(
             source=normalized,
             command=tuple(command),
@@ -170,6 +179,24 @@ class ManagedCliAdapter:
         if job is not None and process.pid is not None:
             with suppress(OSError):
                 job.assign(process.pid)
+        stderr_chunks: deque[bytes] = deque()
+        stderr_size = 0
+
+        async def drain_stderr() -> None:
+            nonlocal stderr_size
+            if process.stderr is None:
+                return
+            while True:
+                chunk = await process.stderr.read(1024)
+                if not chunk:
+                    return
+                stderr_chunks.append(chunk)
+                stderr_size += len(chunk)
+                while stderr_size > MAX_STDERR_TAIL_BYTES and stderr_chunks:
+                    dropped = stderr_chunks.popleft()
+                    stderr_size -= len(dropped)
+
+        stderr_task = asyncio.create_task(drain_stderr())
         try:
             assert process.stdout is not None and process.stdin is not None
             while True:
@@ -249,12 +276,15 @@ class ManagedCliAdapter:
                         retry=False,
                     )
             code = await process.wait()
-            stderr_text = ""
-            if process.stderr is not None:
-                stderr_text = (await process.stderr.read()).decode("utf-8", errors="replace").strip()
+            with suppress(asyncio.CancelledError):
+                await stderr_task
+            stderr_text = b"".join(stderr_chunks)[-MAX_STDERR_TAIL_BYTES:].decode("utf-8", errors="replace").strip()
             detail = f"{self.spec.label} 适配器已退出（退出码 {code}）"
             if stderr_text:
                 detail += f"：{stderr_text[:240]}"
             raise SourceUnavailable("connection", detail, retry=True)
         finally:
             await _terminate_process(process, job)
+            if not stderr_task.done():
+                stderr_task.cancel()
+            await asyncio.gather(stderr_task, return_exceptions=True)

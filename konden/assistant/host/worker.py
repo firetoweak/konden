@@ -59,7 +59,7 @@ async def session_tools(store, identity, deliver):
     return SessionTools(identity, deliver, messages, tuple(toolsets.values()), frozenset(domains))
 
 
-async def assemble(home, config, identity, peer, command_environment):
+async def assemble(home, config, identity, peer, command_environment, *, enable_external_events: bool = True):
     store = SessionStore(home.runtime_sessions_root)
     journal = store.journal(identity)
     events = await journal.snapshot(identity)
@@ -102,13 +102,14 @@ async def assemble(home, config, identity, peer, command_environment):
         compact_transport=None if is_dream(identity) else peer.request,
         model_selection_source=model_selection if config.use_model_settings else None,
         external_transport=peer.request, automation_transport=peer.request,
-        event_transport=peer.request, command_transport=peer.request,
-        archive_transport=peer.request,
+        event_transport=peer.request if enable_external_events else None,
+        command_transport=peer.request,
+        archive_transport=peer.request if enable_external_events else None,
         command_environment=command_environment, session_failed_sink=failed,
     )
 
 
-async def run_worker(connection, identity, home, config, command_environment):
+async def run_worker(connection, identity, home, config, command_environment, enable_external_events: bool = True):
     stop = asyncio.Event()
     ready = asyncio.Event()
     revision = 0
@@ -159,7 +160,10 @@ async def run_worker(connection, identity, home, config, command_environment):
             raise ValueError(kind)
 
     peer = PipePeer(connection, handle, signal)
-    assembly = await assemble(home, config, identity, peer, command_environment)
+    assembly = await assemble(
+        home, config, identity, peer, command_environment,
+        enable_external_events=enable_external_events,
+    )
     scheduler = assembly.scheduler
     async with assembly.mcp.client_manager:
         reader = asyncio.create_task(peer.run())
@@ -197,7 +201,7 @@ async def run_worker(connection, identity, home, config, command_environment):
             await scheduler.close()
 
 
-def worker_main(connection, admitted, identity, home, config, command_environment):
+def worker_main(connection, admitted, identity, home, config, command_environment, enable_external_events: bool = True):
     enter_worker_process_group()
     parent = multiprocessing.parent_process()
     assert parent is not None
@@ -205,7 +209,7 @@ def worker_main(connection, admitted, identity, home, config, command_environmen
     try:
         with admitted:
             admitted.recv()
-        asyncio.run(run_worker(connection, identity, home, config, command_environment))
+        asyncio.run(run_worker(connection, identity, home, config, command_environment, enable_external_events))
     except BaseException as error:
         connection.send(("failure", ProcessFailure.capture(error)))
         raise

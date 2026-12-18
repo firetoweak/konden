@@ -8,6 +8,7 @@ import re
 
 EVENT_FACT = "event.received"
 SOURCE = "events"
+BUILTIN_SOURCES = frozenset({"mail", "github"})
 
 _SOURCE_NAME = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
 _ALLOWED_ENVELOPE_KEYS = frozenset({
@@ -49,6 +50,9 @@ def parse_external_event(raw: object) -> ExternalEvent:
     if not _SOURCE_NAME.fullmatch(source):
         raise ValueError("source 格式无效，须为小写字母开头的短标识。")
     source_key = raw["source_key"].strip()
+    prefix = f"{source}:"
+    if not source_key.startswith(prefix) or not source_key[len(prefix):] or "*" in source_key:
+        raise ValueError(f"source_key 必须以 '{prefix}' 开头且包含非空具体标识，不能含通配符。")
     event_id = raw["event_id"].strip()
     kind = raw["kind"].strip()
     try:

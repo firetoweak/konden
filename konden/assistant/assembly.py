@@ -408,6 +408,7 @@ async def build_assistant_assembly(
         context_usage_sink=context_usage_sink,
         compact=compact_context,
         external_execution=external_transport is not None, event_subscriptions=event_transport is not None,
+        archive_sessions=archive_transport is not None,
         loop_guard=LoopGuard(),
         preview=preview,
     )

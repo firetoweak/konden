@@ -233,9 +233,11 @@ class JournalBackedLlmDecisionMaker:
         preview: PreviewEmitter,
         external_execution: bool = False,
         event_subscriptions: bool = False,
+        archive_sessions: bool = False,
     ) -> None:
         self._external_execution = external_execution
         self._event_subscriptions = event_subscriptions
+        self._archive_sessions = archive_sessions
         self._journal = journal
         self._llm = llm
         self._model = model
@@ -272,7 +274,10 @@ class JournalBackedLlmDecisionMaker:
 
     def schemas_for(self, state, events=()) -> list[dict[str, object]]:
         if is_dream(state.session_id):
-            return deepcopy([*PERSONAL_MEMORY_SCHEMAS, ARCHIVE_SESSION_SCHEMA, REST_SCHEMA])
+            dream_tools = [*PERSONAL_MEMORY_SCHEMAS, REST_SCHEMA]
+            if self._archive_sessions:
+                dream_tools.insert(-1, ARCHIVE_SESSION_SCHEMA)
+            return deepcopy(dream_tools)
         if self._compact is not None and self._compact.is_reader:
             return deepcopy(self._compact.schemas())
         schemas = self._surface.base_schemas()

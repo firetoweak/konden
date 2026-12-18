@@ -11,13 +11,17 @@ from datetime import UTC, datetime
 import os
 from pathlib import Path
 import sqlite3
+from uuid import uuid4
 
 EVENT_WORKER_PREFIX = "main/evt-"
 DEFAULT_MAX_ACTIVE_EVENT_WORKERS = 8
 
 
 def is_event_worker(session_id: str) -> bool:
-    return session_id.startswith(EVENT_WORKER_PREFIX)
+    if not session_id.startswith(EVENT_WORKER_PREFIX):
+        return False
+    suffix = session_id.removeprefix(EVENT_WORKER_PREFIX)
+    return bool(suffix) and "/" not in suffix
 
 
 def max_event_workers_from_env() -> int:
@@ -100,16 +104,35 @@ class EventWorkerStore:
                 ).fetchone()
         return int(row[0])
 
-    def register(
+    def reserve_or_get(
         self,
         *,
         route_key: str,
         subscription_id: str,
         group_key: str,
-        session_id: str,
-    ) -> None:
+        max_active: int,
+    ) -> tuple[str, bool]:
+        """Atomically reuse an active worker identity or persist a new one before Session creation.
+
+        Persisting the target identity first guarantees that a crash either before or
+        after Session creation reconciles onto the exact same session_id without spawning
+        a duplicate worker.
+        """
         now = _now_iso()
         with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT session_id FROM worker_routes WHERE route_key = ? AND status = 'active'",
+                (route_key,),
+            ).fetchone()
+            if existing is not None:
+                return existing["session_id"], False
+            active = int(db.execute("SELECT COUNT(*) FROM worker_routes WHERE status = 'active'").fetchone()[0])
+            if active >= max_active:
+                raise EventWorkerCapacityError(
+                    f"活跃事件分身已达上限（{max_active}），请等待已有分身完成或归档。"
+                )
+            session_id = f"{EVENT_WORKER_PREFIX}{uuid4().hex[:16]}"
             db.execute(
                 """
                 INSERT INTO worker_routes (
@@ -117,6 +140,15 @@ class EventWorkerStore:
                 ) VALUES (?, ?, ?, ?, 'active', ?)
                 """,
                 (route_key, subscription_id, group_key, session_id, now),
+            )
+            return session_id, True
+
+    def release_uncreated(self, session_id: str) -> None:
+        """Remove a reserved route if Session creation was rejected before writing anything."""
+        with closing(self._connect()) as db, db:
+            db.execute(
+                "DELETE FROM worker_routes WHERE session_id = ? AND status = 'active'",
+                (session_id,),
             )
 
     def active_workers(self) -> list[dict[str, str]]:

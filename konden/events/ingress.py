@@ -18,6 +18,7 @@ from .matcher import matches_filters
 from .store import EventStore, now_iso
 from .supervisor import AdapterSpec, ManagedCliAdapter, load_adapter_specs
 from .types import (
+    BUILTIN_SOURCES,
     EVENT_FACT,
     SOURCE,
     DeliveryUnavailable,
@@ -50,6 +51,12 @@ def _failure(code: str, error: str) -> dict:
 
 def subscription_id(session_id: str, command_id: str) -> str:
     return "sub-" + hashlib.sha256(f"{session_id}:{command_id}".encode()).hexdigest()[:24]
+
+
+def event_delivery_id(source_key: str, event_id: str, scope: str) -> str:
+    """Derive one collision-free delivery id from (source_key, event_id, target scope)."""
+    encoded = json.dumps([source_key, event_id, scope], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return "evd-" + hashlib.sha256(encoded).hexdigest()[:24]
 
 
 def _resolve_group_key(event: ExternalEvent, group_mode: str) -> str:
@@ -482,7 +489,7 @@ class EventIngress:
                         "group_key": group_key,
                         "worker_task": item["note"],
                         "worker_cwd": item.get("worker_cwd"),
-                        "delivery_id": f"{event.event_id}:{item['subscription_id']}",
+                        "delivery_id": event_delivery_id(event.source_key, event.event_id, f"worker:{item['subscription_id']}"),
                         "data": {**base_data, "subscriptions": [sub_ref]},
                     },
                 ))
@@ -502,7 +509,7 @@ class EventIngress:
                     "source": SOURCE,
                     "requests_decision": True,
                     "urgency": by_bot_urgency[bot],
-                    "delivery_id": f"{event.event_id}:{bot}",
+                    "delivery_id": event_delivery_id(event.source_key, event.event_id, f"main:{bot}"),
                     "data": {**base_data, "subscriptions": subs},
                 },
             )
@@ -531,6 +538,8 @@ class EventIngress:
     async def push(self, raw_event: dict) -> dict[str, object]:
         """Validate and durably accept an externally pushed ExternalEvent."""
         event = parse_external_event(raw_event)
+        if event.source in BUILTIN_SOURCES:
+            raise ValueError(f"内置来源 {event.source} 不允许通过本机 Push 接口写入。")
         inserted = await self.accept(event)
         await self.deliver_pending()
         return {"ok": True, "ack": event.event_id, "duplicate": not inserted}

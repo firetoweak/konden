@@ -224,7 +224,8 @@ class EventStore:
         """Diff against the latest durable observation, including a staged observation awaiting delivery."""
         with closing(self._connect()) as db:
             row = db.execute(
-                "SELECT next_cursor_json FROM source_batches WHERE source_key=? ORDER BY batch_id DESC LIMIT 1",
+                "SELECT next_cursor_json FROM source_batches "
+                "WHERE source_key=? AND next_cursor_json != '' ORDER BY batch_id DESC LIMIT 1",
                 (key,),
             ).fetchone()
         cursor = json.loads(row[0]) if row is not None else self.cursor(key)
@@ -240,7 +241,7 @@ class EventStore:
                        (key, message, kind, now if message else None, now))
 
     def stage_external(self, event: ExternalEvent, deliveries: list[tuple[str, dict]]) -> bool:
-        """Deduplicate push/CLI adapter events by exact (source_key, event_id)."""
+        """Deduplicate push/CLI adapter events by exact (source_key, event_id) without touching source_cursors."""
         now = now_iso()
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -251,8 +252,7 @@ class EventStore:
             if cursor.rowcount == 0:
                 return False
             self._stage_batch(
-                db, event.source_key, f"ext:{event.source_key}:{event.event_id}",
-                encode({"last_event_id": event.event_id, "last_occurred_at": event.occurred_at.isoformat()}),
+                db, event.source_key, f"ext:{event.source_key}:{event.event_id}", "",
                 [(event.event_id, bot, fact) for bot, fact in deliveries],
             )
             self._advance(db, event.source_key)
@@ -313,7 +313,8 @@ class EventStore:
         for row in db.execute("SELECT * FROM source_batches WHERE source_key=? ORDER BY batch_id", (key,)).fetchall():
             if db.execute("SELECT 1 FROM pending_deliveries WHERE batch_id=?", (row["batch_id"],)).fetchone():
                 break
-            EventStore._record_cursor(db, key, row["next_cursor_json"])
+            if row["next_cursor_json"]:
+                EventStore._record_cursor(db, key, row["next_cursor_json"])
             db.execute("DELETE FROM source_batches WHERE batch_id=?", (row["batch_id"],))
 
     def pending(self) -> list[dict]:

@@ -205,12 +205,18 @@ class PendingInboxStore:
             ).fetchall()
         return [self._from_row(row) for row in rows]
 
-    def has_delivery(self, delivery_id: str) -> bool:
+    def has_delivery(self, delivery_id: str, *, source: str | None = None) -> bool:
         with closing(self._connect()) as db:
-            row = db.execute(
-                "SELECT 1 FROM inbox_items WHERE delivery_id = ? LIMIT 1",
-                (delivery_id,),
-            ).fetchone()
+            if source is None:
+                row = db.execute(
+                    "SELECT 1 FROM inbox_items WHERE delivery_id = ? LIMIT 1",
+                    (delivery_id,),
+                ).fetchone()
+            else:
+                row = db.execute(
+                    "SELECT 1 FROM inbox_items WHERE delivery_id = ? AND source = ? LIMIT 1",
+                    (delivery_id, source),
+                ).fetchone()
         return row is not None
 
     def has_pending(self, target_session_id: str = MAIN_SESSION_ID) -> bool:
@@ -330,43 +336,51 @@ class PendingInboxStore:
         )
 
 
-def batch_to_fact(batch: SealedBatch) -> dict[str, object]:
-    """Build the Journal fact payload for a sealed inbox batch.
+def _single_item_fact(item: InboxItem) -> dict[str, object]:
+    return {
+        "fact_type": item.fact_type,
+        "data": item.data,
+        "source": item.source,
+        "delivery_id": item.delivery_id,
+        "causation_id": item.causation_id,
+        "artifact_refs": item.artifact_refs,
+    }
 
-    A single-item batch preserves its exact original fact_type, delivery_id,
-    and causation_id so topic ownership and projection stay lossless.
-    Multi-item batches fold bursts per (source, fact_type) to protect context.
+
+def _is_foldable(item: InboxItem) -> bool:
+    """Only attachment-free external events without causal topic ownership may fold."""
+    return item.fact_type == "event.received" and not item.artifact_refs and item.causation_id is None
+
+
+def batch_to_facts(batch: SealedBatch) -> list[dict[str, object]]:
+    """Build deterministic Journal fact payloads for a sealed inbox batch.
+
+    Messages carrying attachments, causal links (e.g. session.message), or non-external
+    facts are emitted individually with their original identity and metadata intact.
+    Multiple plain external events fold per (source, fact_type) into one bounded batch.
     """
-    if len(batch.items) == 1:
-        item = batch.items[0]
-        return {
-            "fact_type": item.fact_type,
-            "data": item.data,
-            "source": item.source,
-            "delivery_id": item.delivery_id,
-            "causation_id": item.causation_id,
-            "artifact_refs": item.artifact_refs,
-        }
+    preserved: list[dict[str, object]] = []
+    foldable: list[InboxItem] = []
+    for item in batch.items:
+        if _is_foldable(item):
+            foldable.append(item)
+        else:
+            preserved.append(_single_item_fact(item))
+
+    if len(foldable) == 1:
+        preserved.append(_single_item_fact(foldable[0]))
+        return preserved
+    if not foldable:
+        return preserved
 
     grouped: dict[tuple[str, str], list[InboxItem]] = {}
-    for item in batch.items:
+    for item in foldable:
         grouped.setdefault((item.source, item.fact_type), []).append(item)
 
     entries: list[dict[str, object]] = []
-    artifact_refs: list[str] = []
-    seen_refs: set[str] = set()
-    has_external = False
-
     for (source, fact_type), items in grouped.items():
-        if fact_type == "event.received":
-            has_external = True
         kept = items[-MAX_INLINE_ITEMS_PER_SOURCE:]
         omitted = len(items) - len(kept)
-        for item in kept:
-            for ref in item.artifact_refs:
-                if ref not in seen_refs:
-                    seen_refs.add(ref)
-                    artifact_refs.append(ref)
         entry: dict[str, object] = {
             "source": source,
             "fact_type": fact_type,
@@ -385,19 +399,20 @@ def batch_to_fact(batch: SealedBatch) -> dict[str, object]:
             entry["omitted"] = omitted
         entries.append(entry)
 
-    return {
+    preserved.append({
         "fact_type": INBOX_BATCH_FACT,
         "data": {
             "batch_id": batch.batch_id,
-            "count": len(batch.items),
-            "has_external": has_external,
+            "count": len(foldable),
+            "has_external": True,
             "groups": entries,
         },
         "source": INBOX_SOURCE,
         "delivery_id": batch.batch_id,
         "causation_id": None,
-        "artifact_refs": tuple(artifact_refs),
-    }
+        "artifact_refs": (),
+    })
+    return preserved
 
 
 class WakeGate:

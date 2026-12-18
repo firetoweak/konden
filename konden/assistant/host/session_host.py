@@ -41,14 +41,12 @@ from konden.assistant.external_execution import TOOLS as EXTERNAL_TOOLS
 from konden.assistant.host.commands import CommandHost
 from konden.assistant.host.dreams import DAILY
 from konden.assistant.host.event_workers import (
-    EVENT_WORKER_PREFIX,
-    EventWorkerCapacityError,
     EventWorkerStore,
     is_event_worker,
     max_event_workers_from_env,
 )
 from konden.assistant.host.external_execution import ExternalExecution
-from konden.assistant.host.inbox import PendingInboxStore, WakeGate, batch_to_fact
+from konden.assistant.host.inbox import PendingInboxStore, WakeGate, batch_to_facts
 from konden.assistant.host.interactions import Interactions
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.subscriptions import Subscriptions
@@ -101,6 +99,7 @@ class SessionHost:
     def __init__(self, home, config, sink, resources, *, enable_external_events: bool = True):
         self.home = home
         self.config = config
+        self.enable_external_events = enable_external_events
         self.models = None
         if config.use_model_settings:
             self.models = ModelSettings(home, home.runtime_sessions_root, path=home.config_path)
@@ -121,8 +120,8 @@ class SessionHost:
         self.wake_gate = WakeGate()
         self._inbox_flush_lock = asyncio.Lock()
         self.on_inbox_changed = None
-        self.event_workers = EventWorkerStore(home.state_root / "event_workers.sqlite")
-        self.max_event_workers = max_event_workers_from_env()
+        self.event_workers = EventWorkerStore(home.state_root / "event_workers.sqlite") if enable_external_events else None
+        self.max_event_workers = max_event_workers_from_env() if enable_external_events else 0
         self._event_worker_lock = asyncio.Lock()
         self.clock = OneShotClock(OneShotSchedules(home.state_root / "automation.sqlite"))
         self.routines = RoutineClock(RoutineStore(home.state_root / "routines.sqlite"))
@@ -131,6 +130,12 @@ class SessionHost:
         resources.push_async_callback(self.commands.close)
         self.ready = False
         self._delivery_lock = asyncio.Lock()
+
+    def is_archived(self, identity: str) -> bool:
+        return self.event_workers is not None and self.event_workers.is_archived(identity)
+
+    def archived_ids(self) -> frozenset[str]:
+        return self.event_workers.archived_ids() if self.event_workers is not None else frozenset()
 
     async def start(self, workspace):
         if workspace is not None:
@@ -150,7 +155,7 @@ class SessionHost:
         self.workers = SessionWorkers(self)
         self.resources.push_async_callback(self.workers.close)
 
-        archived = self.event_workers.archived_ids()
+        archived = self.archived_ids()
 
         def owned(identity):
             if identity in archived:
@@ -217,8 +222,11 @@ class SessionHost:
             self.resources.push_async_callback(self._close_background, asyncio.create_task(coro))
 
     def address(self, identity):
-        return ((identity == MAIN_SESSION_ID or identity.startswith(MAIN_SESSION_ID + "/"))
-                and self.store.path(identity).parent.is_dir())
+        return (
+            (identity == MAIN_SESSION_ID or identity.startswith(MAIN_SESSION_ID + "/"))
+            and not self.is_archived(identity)
+            and self.store.path(identity).parent.is_dir()
+        )
 
     def _fork_directory(self, identity):
         return self.home.state_root / "forks" / self.store.path(identity).parent.name
@@ -306,6 +314,10 @@ class SessionHost:
         """
         if urgency not in ("normal", "urgent"):
             raise ValueError(f"invalid urgency: {urgency}")
+        if target == MAIN_SESSION_ID and self.inbox.has_delivery(delivery_id, source=source):
+            # Already accepted by PendingInbox (pending, sealed, delivered, or user-dismissed).
+            # Never bypass the inbox on replay/recovery to create a duplicate or resurrect dismissed items.
+            return False
         if (
             urgency == "normal"
             and target == MAIN_SESSION_ID
@@ -339,17 +351,17 @@ class SessionHost:
         return True
 
     async def _commit_sealed_batch(self, batch) -> None:
-        payload = batch_to_fact(batch)
-        await self.fact(
-            batch.target_session_id,
-            payload["fact_type"],
-            payload["data"],
-            source=payload["source"],
-            delivery_id=payload["delivery_id"],
-            causation_id=payload["causation_id"],
-            artifact_refs=payload["artifact_refs"],
-            requests_decision=True,
-        )
+        for payload in batch_to_facts(batch):
+            await self.fact(
+                batch.target_session_id,
+                payload["fact_type"],
+                payload["data"],
+                source=payload["source"],
+                delivery_id=payload["delivery_id"],
+                causation_id=payload["causation_id"],
+                artifact_refs=payload["artifact_refs"],
+                requests_decision=True,
+            )
         self.inbox.mark_delivered(batch.batch_id)
         self._notify_inbox_changed()
 
@@ -600,17 +612,20 @@ class SessionHost:
             target = arguments["target"]
             if target == sender or not self.address(target):
                 return {"ok": False, "code": "INVALID_TARGET", "error": "请使用已知的其他会话地址。"}
-        if name == SEND and "path" in arguments:
-            if recovering:
-                # Recovery can confirm receipt (Journal or Pending Inbox) but cannot recreate original bytes.
-                events = await self.store.journal(target).snapshot(target)
-                if (
-                    any(e.delivery and e.delivery.source == f"session.message:{sender}"
-                        and e.delivery.delivery_id == command_id for e in events)
-                    or self.inbox.has_delivery(command_id)
-                ):
-                    return {"ok": True, "code": "MESSAGE_ACCEPTED", "data": {"target": target}}
+        if name == SEND and recovering:
+            # Uniform recovery check for both plain text and attachment sends: once accepted
+            # in target Journal or PendingInbox (even if later dismissed), never re-route.
+            source_id = f"session.message:{sender}"
+            events = await self.store.journal(target).snapshot(target)
+            if (
+                any(e.delivery and e.delivery.source == source_id
+                    and e.delivery.delivery_id == command_id for e in events)
+                or self.inbox.has_delivery(command_id, source=source_id)
+            ):
+                return {"ok": True, "code": "MESSAGE_ACCEPTED", "data": {"target": target}}
+            if "path" in arguments:
                 return {"ok": False, "code": "FILE_NOT_SENT", "error": "文件未送达，请核对文件后重新发送。"}
+        if name == SEND and "path" in arguments:
             root = bound_directory(await self.store.journal(sender).snapshot(sender))
             try:
                 attachment = await asyncio.to_thread(
@@ -690,29 +705,36 @@ class SessionHost:
         causation_id: str | None = None,
     ) -> str:
         """Route an external event into an isolated cold-start worker under main/evt-*."""
+        if self.event_workers is None:
+            raise RuntimeError("外部事件接入组件未启用。")
         route_key = f"{subscription_id}:{group_key}"
         async with self._event_worker_lock:
-            existing = self.event_workers.active_session(route_key)
-            if existing is not None and self.address(existing):
+            identity, created_route = self.event_workers.reserve_or_get(
+                route_key=route_key,
+                subscription_id=subscription_id,
+                group_key=group_key,
+                max_active=self.max_event_workers,
+            )
+            if self.store.path(identity).parent.is_dir():
                 await self.deliver(
-                    existing, fact_type, data, source=source, delivery_id=delivery_id,
+                    identity, fact_type, data, source=source, delivery_id=delivery_id,
                     urgency="urgent", causation_id=causation_id,
                 )
-                return existing
-            if self.event_workers.active_count() >= self.max_event_workers:
-                raise EventWorkerCapacityError(
-                    f"活跃事件分身已达上限（{self.max_event_workers}），请等待已有分身完成或归档。"
-                )
-            identity = f"{EVENT_WORKER_PREFIX}{uuid4().hex[:16]}"
-            if cwd is None:
-                directory = self._fork_directory(identity)
-                directory.mkdir(parents=True, exist_ok=True)
-            else:
-                root = bound_directory(await self.store.journal(MAIN_SESSION_ID).snapshot(MAIN_SESSION_ID))
-                resolved = delegation_directory(bind_files(FileWorkspace(root)), cwd)
-                if isinstance(resolved, dict):
-                    raise ValueError(resolved["error"])
-                directory = resolved
+                return identity
+            try:
+                if cwd is None:
+                    directory = self._fork_directory(identity)
+                    directory.mkdir(parents=True, exist_ok=True)
+                else:
+                    root = bound_directory(await self.store.journal(MAIN_SESSION_ID).snapshot(MAIN_SESSION_ID))
+                    resolved = delegation_directory(bind_files(FileWorkspace(root)), cwd)
+                    if isinstance(resolved, dict):
+                        raise ValueError(resolved["error"])
+                    directory = resolved
+            except BaseException:
+                if created_route and not self.store.path(identity).parent.exists():
+                    self.event_workers.release_uncreated(identity)
+                raise
             if self.models is not None:
                 self.models.initialize_session(identity, parent=MAIN_SESSION_ID)
             memory = personal_memory_store(self.home).read()
@@ -758,29 +780,27 @@ class SessionHost:
                     },
                 ),
             )
-            self.event_workers.register(
-                route_key=route_key,
-                subscription_id=subscription_id,
-                group_key=group_key,
-                session_id=identity,
-            )
         await self.wake(identity)
         return identity
 
     async def archive_session(self, session_id: str, *, reason: str, actor: str) -> dict:
+        if self.event_workers is None:
+            return {"ok": False, "code": "EVENTS_DISABLED", "error": "外部事件接入组件未启用。"}
         if actor != MAIN_SESSION_ID and not is_dream(actor):
             return {"ok": False, "code": "MAIN_OR_DREAM_ONLY", "error": "只有主线或梦游可以归档事件分身。"}
-        if not is_event_worker(session_id) or not self.address(session_id):
-            return {"ok": False, "code": "INVALID_SESSION", "error": "只能归档已存在的事件工作分身（main/evt-*）。"}
-        worker = self.workers.live.get(session_id)
-        if worker is not None and worker.busy:
-            return {"ok": False, "code": "SESSION_BUSY", "error": "该事件分身正在执行中，请等它空闲后再归档。"}
-        archived = self.event_workers.archive(session_id, reason=reason, archived_by=actor)
-        return {
-            "ok": True,
-            "code": "SESSION_ARCHIVED" if archived else "ALREADY_ARCHIVED",
-            "data": {"session": session_id},
-        }
+        async with self._event_worker_lock:
+            if not is_event_worker(session_id) or not self.store.path(session_id).parent.is_dir():
+                return {"ok": False, "code": "INVALID_SESSION", "error": "只能归档已存在的事件工作分身（main/evt-*）。"}
+            if self.event_workers.is_archived(session_id):
+                return {"ok": True, "code": "ALREADY_ARCHIVED", "data": {"session": session_id}}
+            worker = self.workers.live.get(session_id)
+            if worker is not None and worker.busy:
+                return {"ok": False, "code": "SESSION_BUSY", "error": "该事件分身正在执行中，请等它空闲后再归档。"}
+            _, state = await self.store.projected(session_id)
+            if session_view(state).should_wake:
+                return {"ok": False, "code": "SESSION_BUSY", "error": "该事件分身仍有待处理事件，请等它空闲后再归档。"}
+            self.event_workers.archive(session_id, reason=reason, archived_by=actor)
+            return {"ok": True, "code": "SESSION_ARCHIVED", "data": {"session": session_id}}
 
     async def _dream(self, command_id):
         identity = DREAM + command_id
@@ -790,7 +810,7 @@ class SessionHost:
             if self.models is not None:
                 self.models.initialize_session(identity, parent=MAIN_SESSION_ID)
             memory = personal_memory_store(self.home).read()
-            archived = self.event_workers.archived_ids()
+            archived = self.archived_ids()
             await self.store.create(identity, directory=workspace, initial_fact={
                 "fact_type": PERSONAL_MEMORY, "source": PERSONAL_MEMORY, "delivery_id": str(memory.version),
                 "data": memory.model_dump(), "requests_decision": False,
