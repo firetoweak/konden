@@ -12,6 +12,9 @@ export type Dictation = {
 export function useDictation(draft: string, text: string, input: RefObject<HTMLTextAreaElement | null>,
                               change: (value: string) => void, disabled: boolean, mic: Dictation) {
   const disabledMic = disabled || mic.busy;
+  // A quote can change after recording starts. Commit into the current draft.
+  const commit = useRef(change);
+  useLayoutEffect(() => { commit.current = change; }, [change]);
   const session = useRef<ReturnType<typeof startDictation> | null>(null);
   const [phase, setPhase] = useState<Phase>();
   const [preview, setPreview] = useState("");
@@ -79,7 +82,7 @@ export function useDictation(draft: string, text: string, input: RefObject<HTMLT
     deferred.current = null;
     if (next) {
       caret.current = at.current + next.length;
-      if (final) change(insert(base.current, next));
+      if (final) commit.current(insert(base.current, next));
     }
     setPreview(final ? "" : next);
     if (final) setPhase(undefined);

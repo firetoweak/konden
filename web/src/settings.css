@@ -5,7 +5,7 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 .shell button.brand{font-size:28px;color:var(--ink);padding:0;background:none}
 .shell button.new-chat{background:var(--pale);color:var(--green);border-radius:50%;padding:11px}
 .shell header{border:none;padding:22px clamp(24px,3vw,56px);min-height:84px;justify-content:flex-end;gap:20px}
-.quick-links,.shell footer>form,.shell dialog,.bottom,.rail-card{background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow)}
+.quick-links,.shell footer>form,.shell dialog,.rail-card{background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow)}
 .toolbar,.quick-head,.settings-top,.filterbar,.subnav,.index-title,.setting-row{display:flex;align-items:center;gap:8px}
 .toolbar button,.quick-head button{border-radius:24px}
 .toolbar button{padding:11px;color:var(--muted)}
@@ -19,11 +19,9 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 .shell .meta .pin{padding:6px}
 .shell article{margin-block:14px 22px}
 .shell .meta{gap:8px;margin-top:4px}
-.shell .user .message{padding:12px 20px}
-.shell .bottom,.shell .return[aria-label]{padding:10px;border-radius:50%}
 .shell footer>form{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:10px;padding:16px 18px}
 .shell footer>form:focus-within{border-color:var(--green)}
-.shell footer>form textarea{grid-row:1;grid-column:1/-1;width:100%;padding-inline:7px}
+.shell footer>form textarea{grid-column:1/-1;width:100%;padding-inline:7px}
 .shell footer .model-bar{margin:0;min-width:0;justify-content:flex-end;grid-column:2}
 .shell footer .composer-model-controls{max-width:100%;background:var(--paper);border-radius:18px}
 .shell footer .send{border-radius:50%;grid-column:4;width:36px;height:36px}
@@ -103,7 +101,6 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 .index-search svg{position:absolute;left:12px;width:18px;color:var(--muted);pointer-events:none}
 .filterbar .index-search input{padding-left:38px}
 .subnav .refresh{margin-left:auto}
-.return.has-update{position:relative}
 .return.has-update:after{position:absolute;top:4px;right:4px}
 .filterbar input,.filterbar select,.memories input[type=time]{min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:9px;font:inherit;color:inherit;padding:8px 12px;font-size:14px}
 .filterbar input,.index-search,.setting-row>div:first-child{flex:1;min-width:0}
@@ -130,7 +127,6 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
  .toolbar{gap:2px}.toolbar button{padding:9px}
  .toolbar button svg{width:18px;height:18px}
  .shell .meta{gap:6px}
- .shell .user .message{padding:10px 15px}
  .shell article{margin-block:10px 16px}
  .shell button.new-chat{padding:8px}
  .shell footer>form{padding:12px;gap:7px}
@@ -151,7 +147,7 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 }
 @media(max-width:375px){.shell header button.brand{font-size:0;gap:0}.toolbar button{padding:7px}.settings-top button{padding:6px}}
 
-[data-mantine-color-scheme=dark] :is(.message code,.message pre,.material,.retry button,.question>button,.bottom,.return,.approvals button,.approvals pre,.rail-card){background:var(--surface);color:var(--ink);border-color:var(--line)}
+[data-mantine-color-scheme=dark] :is(.material:not(.photo),.retry button,.question>button,.approvals button,.approvals pre,.rail-card){background:var(--surface);color:var(--ink);border-color:var(--line)}
 [data-mantine-color-scheme=dark] :is(.approvals,.answered,.approvals summary,.rail-card p,.material .download:hover){background:var(--pale);color:var(--ink)}
 [data-mantine-color-scheme=dark] [role=alert]{color:#ffbaa5}
 
