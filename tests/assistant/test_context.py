@@ -49,7 +49,7 @@ class ArtifactBoundaryTest(unittest.TestCase):
             self.assertIsNotNone(artifact_id)
             self.assertEqual(externalized["data"]["background"], reference)
             self.assertEqual(externalized["code"], "COMMAND_BACKGROUND")
-            # A subsequent projection/dehydration must retain the same handoff too.
+            # A subsequent projection must retain the same handoff too.
             again, _ = externalize_payload(externalized, store, max_chars=200, preview_chars=10)
             self.assertEqual(again["data"]["background"], reference)
 
@@ -198,7 +198,7 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
             if message["role"] == "assistant"
         ], ["human reply", "peer reply"])
 
-    async def test_error_or_unknown_result_is_not_age_dehydrated(self):
+    async def test_error_or_unknown_result_keeps_reported_status(self):
         for ok in (False, None):
             with self.subTest(ok=ok):
                 async def failed(_context, _arguments):
@@ -216,7 +216,6 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
                 prepared = self._projector().prepare(
                     events, StateProjector().project_visible(self.SESSION, events), self.SESSION,
                 )
-                self.assertEqual(prepared.age_dehydrated_command_ids, ())
                 payload = json.loads(self._tool_messages(prepared.messages)[0]["content"])
                 self.assertEqual(set(payload), {"ok", "code", "data", "error", "hint"})
                 self.assertIs(payload["ok"], ok)
@@ -249,7 +248,6 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["code"], "REMOTE_FAILED")
         self.assertEqual(payload["data"]["reference"], artifact_id)
         self.assertTrue(payload["data"]["preview"])
-        self.assertEqual(prepared.age_dehydrated_command_ids, ())
 
     def _projector(self, **overrides) -> ModelContextProjector:
         gateway = overrides.pop("gateway", MemoryArtifactGateway())
@@ -428,7 +426,7 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
     def _tool_messages(self, messages):
         return [message for message in messages if message["role"] == "tool"]
 
-    async def test_result_after_two_human_interjections_is_not_dehydrated_as_already_seen(self):
+    async def test_result_after_two_human_interjections_appends_without_rewriting_the_call(self):
         started, release = asyncio.Event(), asyncio.Event()
 
         async def work(_context, _arguments):
@@ -459,7 +457,6 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
         prepared = self._projector().prepare(
             events, StateProjector().project_visible(self.SESSION, events), self.SESSION, "sys",
         )
-        self.assertEqual(prepared.age_dehydrated_command_ids, ())
         self.assertEqual(prepared.messages[:len(earlier.messages)], earlier.messages)
         stamp, notice, result = prepared.messages[len(earlier.messages):]
         received = events[-1].occurred_at.astimezone().isoformat(timespec="seconds")
@@ -468,31 +465,6 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(tool["content"])["code"], "NO_RESULT_YET")
         self.assertIn(tool["tool_call_id"], notice["content"])
         self.assertEqual(json.loads(result["content"]), _result("LATE_RESULT"))
-
-    async def test_latest_user_turn_is_not_age_dehydrated(self):
-        async def ping(_context, _arguments):
-            return _result("fresh-result")
-
-        events, _delivered = await self._history(
-            (
-                lambda _frame: ModelDecision(
-                    content="checking",
-                    command_requests=(InvokeTool("ping"),),
-                ),
-                lambda _frame: _reply("done"),
-            ),
-            {"ping": ToolBinding(ping)},
-            ("go",),
-        )
-        prepared = self._projector().prepare(
-            events,
-            StateProjector().project_visible(self.SESSION, events),
-            self.SESSION,
-            "sys",
-        )
-        tool = self._tool_messages(prepared.messages)[0]
-        self.assertIn("fresh-result", tool["content"])
-        self.assertEqual(prepared.age_dehydrated_command_ids, ())
 
     async def test_failed_result_before_latest_user_stays(self):
         async def boom(_context, _arguments):
@@ -524,40 +496,41 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
         )
         tool = self._tool_messages(prepared.messages)[0]
         self.assertIn("failed-on-purpose", tool["content"])
-        self.assertEqual(prepared.age_dehydrated_command_ids, ())
 
-    async def test_external_facts_open_new_protection_windows(self):
-        facts = [{"fact_type": "test.result", "data": {"message": "done"},
-                  "source": "test", "delivery_id": "result", "requests_decision": True}]
-        for fact in facts:
-            with self.subTest(fact=fact["fact_type"]):
-                async def ping(_context, _arguments):
-                    return _result("7 bytes")
+    async def test_new_inputs_preserve_the_full_tool_history_prefix(self):
+        async def ping(_context, _arguments):
+            return _result("7 bytes")
 
-                runtime = AgentRuntime(MemoryJournal(), ScriptedDecisionMaker((
-                    lambda _: ModelDecision(command_requests=(InvokeTool("ping"),)),
-                    lambda _: _reply("used"),
-                    lambda _: _reply("seen"),
-                )), {"ping": ToolBinding(ping), })
-                try:
-                    await runtime.receive_user_message(self.SESSION, "go", delivery_id="go")
-                    await settle_session(runtime, self.SESSION)
-                    await runtime.receive_domain_fact(self.SESSION, **fact)
-                    await runtime.advance(self.SESSION)
-                    while runtime.dispatcher.active_count:
-                        await asyncio.sleep(0)
-                    events = await runtime.snapshot(self.SESSION)
-                    prepared = self._projector().prepare(
-                        events, StateProjector().project_visible(self.SESSION, events), self.SESSION,
-                    )
-                    self.assertEqual(len(prepared.age_dehydrated_command_ids), 1)
-                    tool = self._tool_messages(prepared.messages)[0]
-                    self.assertIn("引用不表示原结果很大或失败", tool["content"])
-                    self.assertNotIn("7 bytes", tool["content"])
-                finally:
-                    await runtime.dispatcher.close()
+        runtime = AgentRuntime(MemoryJournal(), ScriptedDecisionMaker((
+            lambda _: ModelDecision(command_requests=(InvokeTool("ping"),)),
+            lambda _: _reply("used"),
+        )), {"ping": ToolBinding(ping)})
+        self.addAsyncCleanup(runtime.dispatcher.close)
+        projector = self._projector()
 
-    async def test_oversized_result_in_protection_window_is_stubbed(self):
+        async def messages():
+            events = await runtime.snapshot(self.SESSION)
+            state = StateProjector().project_visible(self.SESSION, events)
+            return projector.prepare(events, state, self.SESSION).messages
+
+        await runtime.receive_user_message(self.SESSION, "go", delivery_id="go")
+        await settle_session(runtime, self.SESSION)
+        first = await messages()
+        self.assertIn("7 bytes", self._tool_messages(first)[0]["content"])
+        for kind, source, data in (
+            ("event.received", "events", {"source": "crm", "event_id": "42"}),
+            ("inbox.batch", "inbox", {"has_external": True, "count": 2, "groups": []}),
+            ("session.message", "session.message:main/child", {"sender": "main/child", "text": "done"}),
+        ):
+            await runtime.receive_domain_fact(
+                self.SESSION, kind, data, source=source, delivery_id=kind, requests_decision=True,
+            )
+            current = await messages()
+            self.assertEqual(current[:len(first)], first)
+            self.assertIn(kind, current[-1]["content"])
+            first = current
+
+    async def test_oversized_result_is_externalized_on_first_observation(self):
         blob = "N" * 200
 
         async def ping(_context, _arguments):
@@ -641,7 +614,7 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(full_outcome["ok"], False)
         self.assertEqual(full_outcome["error"], failure_body)
 
-    async def test_old_oversized_success_drops_preview_without_new_artifact(self):
+    async def test_followup_preserves_oversized_result_preview_and_reference(self):
         blob = "old-large-result-" + "Y" * 200
 
         async def ping(_context, _arguments):
@@ -675,17 +648,13 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
         payload = json.loads(tool["content"])
         artifact_id = payload["data"]["reference"]
         self.assertEqual(payload["ok"], True)
-        self.assertEqual(payload["data"]["preview"], "")
         self.assertIn(
             tool["tool_call_id"],
             prepared.size_externalized_command_ids,
         )
-        self.assertIn(
-            tool["tool_call_id"],
-            prepared.age_dehydrated_command_ids,
-        )
         store = gateway.for_session(self.SESSION)
         self.assertEqual(tuple(store.contents), (artifact_id,))
+        self.assertEqual(payload["data"]["preview"], store.contents[artifact_id][:10])
         full_outcome = json.loads(store.read(artifact_id, 0, 3000).content)
         self.assertEqual(full_outcome["ok"], True)
         self.assertEqual(full_outcome["data"], blob)

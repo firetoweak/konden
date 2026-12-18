@@ -58,7 +58,7 @@ from konden.runtime.model import (
     argument_rejection,
 )
 
-PROJECTOR_VERSION = 33
+PROJECTOR_VERSION = 34
 MESSAGE_EXTENSIONS = "message_extensions"
 DEFAULT_SIZE_EXTERNALIZE_CHARS = 32_000
 DEFAULT_PREVIEW_CHARS = 2_000
@@ -100,9 +100,7 @@ class ModelContextSettings:
 @dataclass(frozen=True, slots=True)
 class PreparedModelContext:
     messages: list[dict[str, object]]
-    protection_start_index: int
     size_externalized_command_ids: tuple[str, ...]
-    age_dehydrated_command_ids: tuple[str, ...]
     source_sequences: tuple[int, ...] = ()
     evicted_image_command_ids: tuple[str, ...] = ()
     projector_version: int = PROJECTOR_VERSION
@@ -115,8 +113,7 @@ class _Projected:
     kind: str
     command_id: str | None = None
     sequence: int = 0
-    observed_position: int = 0
-    result_position: int = 0
+    externalizable: bool = False
 
 
 def outcome_text(outcome: CommandOutcome) -> str:
@@ -379,7 +376,7 @@ def _translate_visible_events(
                 content = records_message(shown_data)["content"]
             items.append(_Projected(
                 {"role": "user", "content": content},
-                "trigger" if payload.requests_decision else "fact",
+                "fact",
                 sequence=event.sequence,
             ))
             continue
@@ -474,8 +471,7 @@ def _project_step(
             }
             for state, effect in shown
         ]
-    items.append(_Projected(message, "assistant", sequence=step.sequence,
-                            observed_position=step.step.observed_journal_position))
+    items.append(_Projected(message, "assistant", sequence=step.sequence))
     for state, effect in shown:
         command_id = state.command.command_id
         result_id = state.canonical_outcome_event_id
@@ -487,7 +483,7 @@ def _project_step(
                     "content": f"此时才收到此前 {effect.name} 调用（{command_id}）的结果。以下是工具输出。",
                 }, "notice", sequence=result_at),
                 _Projected({"role": "user", "content": outcome_text(state.outcome)},
-                           "late_result", command_id, result_at),
+                           "late_result", command_id, result_at, externalizable=effect.name != READ_CONTENT),
             ]
             result_at = 0
         if result_at:
@@ -507,7 +503,7 @@ def _project_step(
                 "tool",
                 command_id,
                 step.sequence,
-                result_position=result_at,
+                externalizable=bool(result_at) and effect.name != READ_CONTENT,
             )
         )
     return items
@@ -613,7 +609,7 @@ def _stub_content(
     outcome_content: str,
     size_chars: int,
     reference: str,
-    preview: str = "",
+    preview: str,
 ) -> str:
     outcome = json.loads(outcome_content)
     if not isinstance(outcome, dict):
@@ -639,7 +635,7 @@ def _stub_content(
     if outcome.get("images"):
         stub["images"] = outcome["images"]
     if outcome["code"] == "COMMAND_BACKGROUND":
-        # The handoff stays addressable when output is externalized or dehydrated.
+        # The handoff stays addressable when output is externalized.
         stub["data"]["background"] = outcome["data"]["background"]
     return json.dumps(stub, ensure_ascii=False, separators=(",", ":"))
 
@@ -693,7 +689,7 @@ def catalog_for_model(data: Mapping[str, object]) -> dict[str, object]:
 
 
 class ModelContextProjector:
-    """产品层 Model Context：保护窗 + 体积外置 + Level 1 脱水。
+    """按单条结果体积和工具图片预算组装模型上下文。
 
     Journal 事实不变。command_id → artifact_id 只活在投影缓存里。
     """
@@ -742,13 +738,6 @@ class ModelContextProjector:
         ]
         store = self._gateway.for_session(session_id)
         size_ids = self._externalize_oversized(items, session_id, store)
-        protection_start = self._protection_start(items)
-        age_ids = self._dehydrate_eligible(
-            items,
-            session_id,
-            store,
-            protection_start,
-        )
         evicted_ids = self._evict_images(items)
         messages = [
             items[0].message,
@@ -772,15 +761,13 @@ class ModelContextProjector:
                 *(item.sequence for item in items[1:]),
                 *((0,) if plan_text is not None else ()),
             ),
-            protection_start_index=protection_start,
             size_externalized_command_ids=tuple(size_ids),
-            age_dehydrated_command_ids=tuple(age_ids),
             evicted_image_command_ids=tuple(evicted_ids),
             work_plan_context=plan_text,
         )
 
     def _evict_images(self, items: list[_Projected]) -> list[str]:
-        """工具图片数量超出时最旧先脱水。
+        """工具图片超出预算时，先移除最早的内嵌图片。
 
         纯资源规则：不判断旧图是否已被新图取代，那属于模型的语义判断。
         模型认为旧图仍需要，用保留在文字里的 id 调 read_image 取回。
@@ -806,16 +793,11 @@ class ModelContextProjector:
         store: ArtifactStore,
     ) -> list[str]:
         changed: list[str] = []
-        read_ids = _content_read_ids(items)
         for item in items:
-            if item.kind not in {"tool", "late_result"}:
-                continue
-            if item.kind == "tool" and not item.result_position:
+            if not item.externalizable:
                 continue
             if item.command_id is None:
                 raise ValueError("projected tool message lacks command id")
-            if item.command_id in read_ids:
-                continue
             content = item.message["content"]
             meta = _externalized_meta(content)
             if meta is not None:
@@ -845,109 +827,6 @@ class ModelContextProjector:
             changed.append(item.command_id)
         return changed
 
-    def _dehydrate_eligible(
-        self,
-        items: list[_Projected],
-        session_id: str,
-        store: ArtifactStore,
-        protection_start: int,
-    ) -> list[str]:
-        changed: list[str] = []
-        pending = []
-        read_ids = _content_read_ids(items)
-        payloads = [item.message for item in items]
-        index = 0
-        while index < len(payloads):
-            message = payloads[index]
-            if (
-                index >= protection_start
-                or items[index].kind != "assistant"
-                or "tool_calls" not in message
-            ):
-                index += 1
-                continue
-            calls = message["tool_calls"]
-            if type(calls) is not list or not calls:
-                raise TypeError("projected assistant tool_calls must be a list")
-
-            result_end = index + 1
-            while result_end < len(payloads) and items[result_end].kind == "tool":
-                result_end += 1
-
-            results = payloads[index + 1 : result_end]
-            call_ids = [call["id"] for call in calls]
-            result_ids = [result["tool_call_id"] for result in results]
-            batch_complete = (
-                len(result_ids) == len(call_ids)
-                and set(result_ids) == set(call_ids)
-                and result_end <= protection_start
-            )
-            if not batch_complete:
-                index += 1
-                continue
-
-            # Results are displayed beside their calls, even when they arrive
-            # after a later reply. Display order does not prove observation.
-            last_result = max(item.result_position for item in items[index + 1:result_end])
-            consumed = any(
-                items[later].kind == "assistant"
-                and items[later].observed_position >= last_result
-                for later in range(result_end, protection_start)
-            )
-            succeeded = all(_tool_succeeded(result) for result in results)
-            if consumed and succeeded:
-                for tool_index in range(index + 1, result_end):
-                    item = items[tool_index]
-                    if item.command_id is None:
-                        raise ValueError("projected tool message lacks command id")
-                    if item.command_id in read_ids:
-                        result = json.loads(item.message["content"])
-                        for fragment in result["data"]["fragments"]:
-                            del fragment["content"]
-                        result["hint"] = "此处仅保留已读位置；需要原文时用 read_content 读取原 reference 和片段范围。"
-                        item.message["content"] = json.dumps(result, ensure_ascii=False)
-                        changed.append(item.command_id)
-                        continue
-                    meta = _externalized_meta(item.message["content"])
-                    if meta is not None:
-                        if meta.get("preview"):
-                            payload = json.loads(item.message["content"])
-                            payload["data"]["preview"] = ""
-                            item.message["content"] = json.dumps(
-                                payload,
-                                ensure_ascii=False,
-                                separators=(",", ":"),
-                            )
-                            changed.append(item.command_id)
-                        continue
-                    original = item.message["content"]
-                    if not isinstance(original, str):
-                        original = json.dumps(
-                            thaw_value(original),
-                            ensure_ascii=False,
-                        )
-                    pending.append((item, original))
-                    changed.append(item.command_id)
-            index = result_end
-
-        missing = {item.command_id: original for item, original in pending
-                   if (session_id, item.command_id) not in self._index}
-        if missing:
-            refs = store.save_many(list(missing.values()))
-            for command_id, ref in zip(missing, refs, strict=True):
-                self._index[session_id, command_id] = ref.artifact_id
-        for item, original in pending:
-            item.message["content"] = _stub_content(original, len(original), self._index[session_id, item.command_id])
-        return changed
-
-    def _protection_start(self, items: list[_Projected]) -> int:
-        """The window opens at the latest reason to act from outside the Session."""
-        last_trigger = 0
-        for index, item in enumerate(items):
-            if item.kind in {"user", "trigger"}:
-                last_trigger = index
-        return last_trigger
-
     def _save(
         self,
         session_id: str,
@@ -962,26 +841,3 @@ class ModelContextProjector:
         artifact_id = store.save(content).artifact_id
         self._index[key] = artifact_id
         return artifact_id
-
-
-def _tool_succeeded(message: Mapping[str, object]) -> bool:
-    content = message["content"]
-    if not isinstance(content, str):
-        raise TypeError("projected tool content must be str")
-    payload = json.loads(content)
-    if not isinstance(payload, dict):
-        raise TypeError("projected tool content must be a JSON object")
-    ok = payload["ok"]
-    if ok is None:
-        return False
-    if type(ok) is not bool:
-        raise TypeError("projected tool ok must be bool")
-    return ok
-
-
-def _content_read_ids(items: list[_Projected]) -> set[str]:
-    return {
-        call["id"] for item in items if item.kind == "assistant"
-        for call in item.message.get("tool_calls", [])
-        if call["function"]["name"] == READ_CONTENT
-    }

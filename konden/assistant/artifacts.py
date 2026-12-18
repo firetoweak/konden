@@ -58,9 +58,6 @@ class ArtifactStore(Protocol):
     def save(self, content: str) -> ArtifactRef:
         ...
 
-    def save_many(self, contents: list[str]) -> list[ArtifactRef]:
-        ...
-
     def read(
         self,
         artifact_id: str,
@@ -96,22 +93,16 @@ class FileArtifactStore:
             """)
 
     def save(self, content: str) -> ArtifactRef:
-        return self.save_many([content])[0]
-
-    def save_many(self, contents: list[str]) -> list[ArtifactRef]:
-        if any(type(content) is not str for content in contents):
+        if type(content) is not str:
             raise TypeError("artifact content 必须是 str")
-        refs = [ArtifactRef(f"art_{uuid4().hex}", len(content)) for content in contents]
+        ref = ArtifactRef(f"art_{uuid4().hex}", len(content))
         with closing(sqlite3.connect(self._root / "contents.sqlite")) as db, db:
-            db.executemany("INSERT INTO artifacts VALUES (?, ?)", (
-                (ref.artifact_id, len(content)) for ref, content in zip(refs, contents, strict=True)
-            ))
+            db.execute("INSERT INTO artifacts VALUES (?, ?)", (ref.artifact_id, ref.size_chars))
             db.executemany("INSERT INTO blocks VALUES (?, ?, ?)", (
                 (ref.artifact_id, index // ARTIFACT_BLOCK_CHARS, content[index:index + ARTIFACT_BLOCK_CHARS])
-                for ref, content in zip(refs, contents, strict=True)
                 for index in range(0, len(content), ARTIFACT_BLOCK_CHARS)
             ))
-        return refs
+        return ref
 
     def read(self, artifact_id: str, offset: int, limit: int) -> ArtifactChunk:
         _validate_read_request(artifact_id, offset, limit)
