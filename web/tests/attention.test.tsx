@@ -17,6 +17,19 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
 });
 
+test("手机隐藏刻度和空草稿的发送键，输入文字后仍能发送", async () => {
+  mockViewport();
+  const media = window.matchMedia;
+  vi.stubGlobal("matchMedia", (query:string) => Object.assign(media(query), {matches:query === "(max-width: 600px)"}));
+  vi.stubGlobal("fetch", async () => Response.json({space:"mobile", revision:1, head:null, messages:{}, marks:[]}));
+  render(<App/>);
+  const field = await screen.findByLabelText("消息");
+  await waitFor(() => expect(screen.queryByRole("navigation", {name:"对话刻度"})).toBeNull());
+  expect(screen.queryByRole("button", {name:"发送"})).toBeNull();
+  fireEvent.change(field, {target:{value:"继续"}});
+  expect(screen.getByRole("button", {name:"发送"})).toBeEnabled();
+});
+
 test("浏览和草稿不分叉，发言后原草稿留在原来的位置", async () => {
   // jsdom does not implement the native dialog methods.
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
