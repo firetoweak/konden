@@ -33,3 +33,24 @@ def test_lan_browser_requires_login_and_keeps_local_boundaries(tmp_path):
 
     local = TestClient(app, base_url="http://127.0.0.1:8765", client=("127.0.0.1", 50000))
     assert local.get("/", headers={"Host": "localhost:8765"}).status_code == 200
+
+def test_lan_dictation_requires_authenticated_same_origin_wss(tmp_path, monkeypatch):
+    from konden.media import doubao
+
+    monkeypatch.setattr(doubao, "api_key", lambda _: token_hex(8))
+    password = token_hex(8)
+    app = create_app(Mock(), None, tmp_path, lan_password=password)
+    origin = "https://192.168.1.20"
+    client = TestClient(app, base_url=origin, client=("192.168.1.21", 50000))
+
+    def connect(source):
+        return client.websocket_connect("wss://192.168.1.20/api/dictation", headers={"origin": source},
+                                        subprotocols=["konden.dictation.v2"])
+
+    with pytest.raises(WebSocketDisconnect), connect(origin):
+        pytest.fail("anonymous dictation")
+    client.auth = ("konden", password)
+    with pytest.raises(WebSocketDisconnect), connect("https://other"):
+        pytest.fail("cross-origin dictation")
+    with connect(origin) as socket:
+        assert socket.receive_json() == {"type": "configured"}

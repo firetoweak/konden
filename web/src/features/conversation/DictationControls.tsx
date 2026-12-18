@@ -90,6 +90,10 @@ export function useDictation(draft: string, text: string, input: RefObject<HTMLT
 
   function begin() {
     if (disabledMic || session.current || !input.current) return;
+    if (window.isSecureContext === false) {
+      setError("当前连接不安全，浏览器无法录音。请通过受信任的 HTTPS 地址打开，或使用输入法语音输入。");
+      return;
+    }
     if (!navigator.mediaDevices?.getUserMedia || !window.WebSocket || !window.AudioContext || !window.AudioWorkletNode) {
       setError("当前页面无法录音，请使用支持麦克风的浏览器打开本机页面。");
       return;

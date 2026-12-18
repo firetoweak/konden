@@ -25,6 +25,7 @@ def main():
     parser.add_argument("--host", type=IPv4Address, default="127.0.0.1",
                         help="监听 IPv4 地址，0.0.0.0 开启所有网卡的访问")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--https", type=Path, metavar="PEM", help="启用 HTTPS，指定包含证书和私钥的 PEM 文件")
     parser.add_argument("--home", type=Path)
     parser.add_argument("--workspace", type=Path, help="首次启动时绑定已有项目目录，重启沿用")
     parser.add_argument("--connections", type=Path)
@@ -48,9 +49,12 @@ def main():
     password = None
     if args.host != IPv4Address("127.0.0.1"):
         password = secrets.token_hex(8)
-        print(f"仅在可信网络使用，HTTP 未加密。局域网用户名 konden，本次密码 {password}", flush=True)
+        if not args.https:
+            print("仅在可信网络使用，HTTP 未加密。")
+        print(f"局域网用户名 konden，本次密码 {password}", flush=True)
     app = create_app(home, config, assets, workspace=args.workspace, lan_password=password)
-    uvicorn.run(app, host=str(args.host), port=args.port, proxy_headers=False, access_log=False)
+    uvicorn.run(app, host=str(args.host), port=args.port, ssl_certfile=args.https,
+                proxy_headers=False, access_log=False)
 
 
 if __name__ == "__main__":
