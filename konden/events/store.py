@@ -252,7 +252,7 @@ class EventStore:
             if cursor.rowcount == 0:
                 return False
             self._stage_batch(
-                db, event.source_key, f"ext:{event.source_key}:{event.event_id}", "",
+                db, event.source_key, f"ext:{uuid4().hex}", "",
                 [(event.event_id, bot, fact) for bot, fact in deliveries],
             )
             self._advance(db, event.source_key)

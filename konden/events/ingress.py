@@ -63,7 +63,7 @@ def _resolve_group_key(event: ExternalEvent, group_mode: str) -> str:
     if group_mode == "single":
         return "default"
     if group_mode == "per_event":
-        return event.event_id
+        return event_delivery_id(event.source_key, event.event_id, "per_event")
     if event.group_key:
         return event.group_key
     if event.source == "github" and "pr" in event.fields and event.fields["pr"] is not None:
@@ -100,6 +100,7 @@ class EventIngress:
             raise ValueError("KONDEN_GITHUB_POLL_SECONDS must be positive and finite")
         self.changed = asyncio.Event()
         self._mutation = asyncio.Lock()
+        self._delivery_lock = asyncio.Lock()
         self._reconciliation = asyncio.Lock()
         self._sources: dict[str, asyncio.Task] = {}
         self._blocked: set[str] = set()
@@ -545,6 +546,11 @@ class EventIngress:
         return {"ok": True, "ack": event.event_id, "duplicate": not inserted}
 
     async def deliver_pending(self) -> None:
+        # Push and the background loop must take the pending snapshot under the same lock.
+        async with self._delivery_lock:
+            await self._drain_pending()
+
+    async def _drain_pending(self) -> None:
         clock = asyncio.get_running_loop()
         for row in self.store.pending():
             identity = row["delivery_id"]

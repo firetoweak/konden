@@ -122,7 +122,6 @@ class SessionHost:
         self.on_inbox_changed = None
         self.event_workers = EventWorkerStore(home.state_root / "event_workers.sqlite") if enable_external_events else None
         self.max_event_workers = max_event_workers_from_env() if enable_external_events else 0
-        self._event_worker_lock = asyncio.Lock()
         self.clock = OneShotClock(OneShotSchedules(home.state_root / "automation.sqlite"))
         self.routines = RoutineClock(RoutineStore(home.state_root / "routines.sqlite"))
         self.subscriptions = Subscriptions(self) if enable_external_events else None
@@ -323,6 +322,9 @@ class SessionHost:
             and target == MAIN_SESSION_ID
             and self.wake_gate.should_defer(target, worker_busy=self._main_worker_busy())
         ):
+            # A retry can arrive after a direct commit, with the quiet window now closed.
+            if await self.store.journal(target).has_delivery(target, source, delivery_id):
+                return True
             inserted = self.inbox.enqueue(
                 delivery_id=delivery_id,
                 target_session_id=target,
@@ -608,24 +610,19 @@ class SessionHost:
 
     async def _deliver(self, sender, command_id, name, arguments, *, recovering=False):
         attachment = None
-        if name in (SEND, REST):
-            target = arguments["target"]
-            if target == sender or not self.address(target):
-                return {"ok": False, "code": "INVALID_TARGET", "error": "请使用已知的其他会话地址。"}
-        if name == SEND and recovering:
-            # Uniform recovery check for both plain text and attachment sends: once accepted
-            # in target Journal or PendingInbox (even if later dismissed), never re-route.
+        target = arguments.get("target")
+        if name == SEND and recovering and self.store.path(target).parent.is_dir():
+            # Archiving prevents new sends, but cannot revoke a receipt.
             source_id = f"session.message:{sender}"
-            events = await self.store.journal(target).snapshot(target)
-            if (
-                any(e.delivery and e.delivery.source == source_id
-                    and e.delivery.delivery_id == command_id for e in events)
-                or self.inbox.has_delivery(command_id, source=source_id)
-            ):
+            if (self.inbox.has_delivery(command_id, source=source_id)
+                    or await self.store.journal(target).has_delivery(target, source_id, command_id)):
                 return {"ok": True, "code": "MESSAGE_ACCEPTED", "data": {"target": target}}
-            if "path" in arguments:
-                return {"ok": False, "code": "FILE_NOT_SENT", "error": "文件未送达，请核对文件后重新发送。"}
+        invalid_target = {"ok": False, "code": "INVALID_TARGET", "error": "请使用已知的其他会话地址。"}
         if name == SEND and "path" in arguments:
+            if target == sender or not self.address(target):
+                return invalid_target
+            if recovering:
+                return {"ok": False, "code": "FILE_NOT_SENT", "error": "文件未送达，请核对文件后重新发送。"}
             root = bound_directory(await self.store.journal(sender).snapshot(sender))
             try:
                 attachment = await asyncio.to_thread(
@@ -633,8 +630,10 @@ class SessionHost:
                 )
             except (AttachmentRejected, FileNotFoundError, PermissionError, IsADirectoryError) as error:
                 return {"ok": False, "code": "FILE_UNAVAILABLE", "error": str(error)}
-        # A concurrent fork must either join the stopped subtree or never start.
+        # Recheck admission after attachment I/O, serialized with archive and subtree stop.
         async with self._delivery_lock:
+            if name in (SEND, REST) and (target == sender or not self.address(target)):
+                return invalid_target
             if sender != MAIN_SESSION_ID and await self._stopped(sender, command_id):
                 return {"ok": False, "code": "STOPPED", "error": "此前的委派已被叫停。"}
             return await self._deliver_current(sender, command_id, name, arguments, attachment)
@@ -708,7 +707,7 @@ class SessionHost:
         if self.event_workers is None:
             raise RuntimeError("外部事件接入组件未启用。")
         route_key = f"{subscription_id}:{group_key}"
-        async with self._event_worker_lock:
+        async with self._delivery_lock:
             identity, created_route = self.event_workers.reserve_or_get(
                 route_key=route_key,
                 subscription_id=subscription_id,
@@ -788,7 +787,7 @@ class SessionHost:
             return {"ok": False, "code": "EVENTS_DISABLED", "error": "外部事件接入组件未启用。"}
         if actor != MAIN_SESSION_ID and not is_dream(actor):
             return {"ok": False, "code": "MAIN_OR_DREAM_ONLY", "error": "只有主线或梦游可以归档事件分身。"}
-        async with self._event_worker_lock:
+        async with self._delivery_lock:
             if not is_event_worker(session_id) or not self.store.path(session_id).parent.is_dir():
                 return {"ok": False, "code": "INVALID_SESSION", "error": "只能归档已存在的事件工作分身（main/evt-*）。"}
             if self.event_workers.is_archived(session_id):

@@ -3,11 +3,13 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 import json
 import sys
+import threading
 from unittest.mock import AsyncMock, Mock
 
 from fastapi.testclient import TestClient
 import pytest
 
+from konden.assistant.attachments import AttachmentStore
 from konden.assistant.experience import ExperienceQuery, completed, read_experience
 from konden.assistant.host.event_workers import (
     EventWorkerCapacityError,
@@ -21,7 +23,7 @@ from konden.channels.web import create_app
 from konden.config import AssistantConfig
 from konden.events.ingress import EventIngress, SessionInfo
 from konden.events.supervisor import AdapterSpec, ManagedCliAdapter, load_adapter_specs
-from konden.events.types import PollResult, parse_external_event
+from konden.events.types import PollResult, SourceUnavailable, parse_external_event
 from konden.paths import KondenHome
 from tests.assistant.test_fork import assignment, result
 from tests.assistant.test_session_commands_process import action
@@ -451,3 +453,104 @@ def test_event_worker_cold_start_reuse_cap_dream_archive_restart_and_experience_
         assert EventWorkerStore(home.state_root / "event_workers.sqlite").is_archived(worker_id)
 
     asyncio.run(asyncio.wait_for(run(), timeout=50))
+
+
+def test_concurrent_push_does_not_redeliver_while_waiting_for_receipt(tmp_path):
+    async def run():
+        received = []
+        entered = asyncio.Event()
+        resume = asyncio.Event()
+
+        async def deliver(target, fact):
+            received.append(fact["data"]["event_id"])
+            if len(received) == 1:
+                entered.set()
+                await resume.wait()
+
+        ingress = EventIngress(tmp_path, deliver, AsyncMock(return_value=SessionInfo("main", False)))
+        assert (await ingress.subscribe("s", "main", {"source": "crm"}))["ok"]
+        event = {"source": "crm", "source_key": "crm:a", "kind": "update", "occurred_at": "2099-01-01T00:00:00Z"}
+        first = asyncio.create_task(ingress.push(dict(event, event_id="one")))
+        await entered.wait()
+        second = asyncio.create_task(ingress.push(dict(event, event_id="two")))
+        await asyncio.sleep(0)
+        resume.set()
+        await asyncio.gather(first, second)
+        assert received == ["one", "two"]
+
+    asyncio.run(asyncio.wait_for(run(), timeout=5))
+
+
+@pytest.mark.parametrize("pairs", [
+    [("crm:a", "b:c"), ("crm:a:b", "c")],
+    [("crm:a", "42"), ("crm:b", "42")],
+])
+def test_distinct_events_keep_separate_pending_batches_and_worker_groups(tmp_path, pairs):
+    async def run():
+        deliver = AsyncMock()
+        ingress = EventIngress(tmp_path, deliver, AsyncMock(return_value=SessionInfo("main", False)))
+        assert (await ingress.subscribe("s", "main", {
+            "source": "crm", "target": "worker", "group_mode": "per_event",
+        }))["ok"]
+        for key, identity in pairs:
+            event = parse_external_event({
+                "source": "crm", "source_key": key, "event_id": identity,
+                "kind": "update", "occurred_at": "2099-01-01T00:00:00Z",
+            })
+            assert await ingress.accept(event)
+            assert not await ingress.accept(event)
+        await ingress.deliver_pending()
+        assert len({call.args[1]["group_key"] for call in deliver.await_args_list}) == 2
+
+    asyncio.run(run())
+
+
+def test_cli_oversized_line_is_a_source_protocol_error():
+    adapter = ManagedCliAdapter(AdapterSpec("crm", (sys.executable, "-c", "print('x' * 70000)"), "CRM"))
+    with pytest.raises(SourceUnavailable) as error:
+        asyncio.run(adapter.stream(AsyncMock()))
+    assert error.value.kind == "protocol" and not error.value.retry
+
+
+def test_archive_rejects_inflight_send_but_preserves_prior_receipt(tmp_path, monkeypatch):
+    async def run():
+        llm = AsyncMock()
+        llm.chat.return_value = action("rest")
+        home = KondenHome(tmp_path)
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        async with open_main_session(home, config, Mock(), workspace=tmp_path) as main:
+            host = main._host
+            target = await host.deliver_to_event_worker(
+                "sub", "lead", task="review", cwd=None, fact_type="event.received",
+                data={"source": "crm"}, source="events", delivery_id="lead-1",
+            )
+            await host.workers.wait_idle(target)
+            args = {"target": target, "text": "report"}
+            assert (await host._deliver("main", "sent", "send", args))["ok"]
+            await host.workers.wait_idle(target)
+
+            (tmp_path / "file.txt").write_text("report")
+            loop = asyncio.get_running_loop()
+            copied = asyncio.Event()
+            resume = threading.Event()
+            snapshot = AttachmentStore.snapshot_output
+
+            def pause_after_copy(store, root, path):
+                result = snapshot(store, root, path)
+                loop.call_soon_threadsafe(copied.set)
+                assert resume.wait(10)
+                return result
+
+            monkeypatch.setattr(AttachmentStore, "snapshot_output", pause_after_copy)
+            late = asyncio.create_task(host._deliver("main", "late", "send", dict(args, path="file.txt")))
+            try:
+                await asyncio.wait_for(copied.wait(), timeout=5)
+                assert (await host.archive_session(target, reason="done", actor="main"))["ok"]
+            finally:
+                resume.set()
+            assert (await late)["code"] == "INVALID_TARGET"
+            assert (await host._deliver("main", "sent", "send", args, recovering=True))["ok"]
+            events = await host.store.journal(target).snapshot(target)
+            assert all(not e.delivery or e.delivery.delivery_id != "late" for e in events)
+
+    asyncio.run(asyncio.wait_for(run(), timeout=30))

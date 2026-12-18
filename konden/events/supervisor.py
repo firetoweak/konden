@@ -35,6 +35,7 @@ from .types import (
 
 ADAPTERS_FILENAME = "event_adapters.json"
 MAX_STDERR_TAIL_BYTES = 4096
+MAX_JSONL_BYTES = 64 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +169,7 @@ class ManagedCliAdapter:
         kwargs: dict[str, object] = {
             "stdin": asyncio.subprocess.PIPE,
             "stdout": asyncio.subprocess.PIPE,
+            "limit": MAX_JSONL_BYTES,
             "stderr": asyncio.subprocess.PIPE,
             "env": env,
             "cwd": self.spec.cwd,
@@ -200,7 +202,14 @@ class ManagedCliAdapter:
         try:
             assert process.stdout is not None and process.stdin is not None
             while True:
-                raw_line = await process.stdout.readline()
+                try:
+                    raw_line = await process.stdout.readuntil(b"\n")
+                except asyncio.IncompleteReadError as error:
+                    raw_line = error.partial
+                except asyncio.LimitOverrunError as error:
+                    raise SourceUnavailable(
+                        "protocol", f"外部适配器 {self.spec.source} 单行超过 {MAX_JSONL_BYTES} 字节。", retry=False,
+                    ) from error
                 if not raw_line:
                     break
                 text = raw_line.decode("utf-8", errors="replace").strip()

@@ -190,6 +190,14 @@ def test_main_quiet_window_defers_normal_allows_urgent_dismiss_and_external_isol
             await urgent_seen.wait()
             await main.wait_idle()
 
+            # 已直写后丢失回执，即使重投时进入静默窗，也不能再入箱。
+            main.note_typing()
+            assert await main._host.deliver(
+                "main", "session.message", {"sender": "main/urgent", "text": "发现致命错误"},
+                source="session.message:main/urgent", delivery_id="urg-1",
+            )
+            assert [item["id"] for item in (await main.conversation())["inbox"]] == [normal_id]
+
             # 用户直接在前端忽略那条常规消息，主线模型永远不会因它被调用。
             calls_before = llm.chat.await_count
             assert main.dismiss_inbox(normal_id) is True
