@@ -4,7 +4,6 @@
 body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--ink)}
 .shell button.brand{font-size:28px;color:var(--ink);padding:0;background:none}
 .shell button.new-chat{background:var(--pale);color:var(--green);border-radius:50%;padding:11px}
-.new-heading{font-size:24px;font-weight:600;text-align:center;margin:0 0 20px}
 .shell header{border:none;padding:22px clamp(24px,3vw,56px);min-height:84px;justify-content:flex-end;gap:20px}
 .quick-links,.shell footer>form,.shell dialog,.bottom,.rail-card{background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow)}
 .toolbar,.quick-head,.settings-top,.filterbar,.subnav,.index-title,.setting-row{display:flex;align-items:center;gap:8px}
@@ -22,8 +21,7 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 .shell article{margin-block:14px 22px}
 .shell .meta{gap:9px;margin-top:6px}
 .shell .user .message{padding:12px 20px}
-.shell .bottom,.shell .return[aria-label],.shell .resume{padding:10px;border-radius:50%}
-.shell .resume{margin-top:18px}
+.shell .bottom,.shell .return[aria-label]{padding:10px;border-radius:50%}
 .shell footer>form{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:10px;padding:16px 18px}
 .shell footer>form:focus-within{border-color:var(--green)}
 .shell footer>form textarea{grid-row:1;grid-column:1/-1;width:100%;padding-inline:7px}
@@ -44,10 +42,8 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
  @keyframes dictation-spin{to{transform:rotate(360deg)}}
 }
 .shell footer .attach{color:var(--muted)}
-.landing footer{position:absolute;top:49%;left:50%;transform:translate(-50%,-50%);padding-bottom:0}
 .landing footer>form textarea{min-height:80px}
-.landing .viewport,.landing .rail{visibility:hidden}
-.resume{color:var(--green);position:absolute;top:100%;left:50%;transform:translateX(-50%);white-space:nowrap}
+.landing .viewport,.landing .rail{display:none}
 .quick-links{position:fixed;right:22px;top:49%;transform:translateY(-50%);width:min(268px,calc(100vw - 32px));border-radius:16px;max-height:68dvh;overflow:auto;padding:6px 14px;z-index:3}
 .quick-head{border-bottom:1px solid var(--line);gap:1px;padding-block:6px;position:sticky;top:0;background:var(--surface);z-index:1}
 .quick-head button{padding:7px 6px;font-size:13px}
@@ -164,24 +160,16 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 .settings-page .model-settings-content{--mantine-color-dimmed:var(--muted)}
 @media(max-height:580px){.settings-body{overflow-y:auto}.settings-grid{min-height:485px}.settings-grid nav button:nth-child(n){margin-block:0}}
 
-.landing:has(.welcome) .viewport{display:none}
-.landing footer.welcome{position:static;transform:none;margin:auto;padding:22px 5px 56px;overflow-y:auto;min-height:0}
+.landing footer{position:static;transform:none;margin:auto;padding:22px 5px 56px;overflow-y:auto;min-height:0}
 .greeting{display:flex;align-items:center;justify-content:center;gap:14px;margin:0 0 48px;font:bold 52px/1 Georgia,serif;letter-spacing:-2px;color:var(--ink)}
 .greeting .logo{width:52px;height:52px}
-.starters{display:flex;justify-content:center;gap:clamp(16px,3vw,44px);margin:30px auto 0}
-.starters button{padding:10px 12px;color:var(--muted);gap:9px;font-size:14px;border-radius:16px}
-.starters svg{color:var(--green);width:20px;height:20px}
-.starters button:disabled{opacity:.55;cursor:default}
 @media(max-width:680px){
- .starters{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-top:24px}
- .starters button{flex-direction:column;gap:8px;font-size:12px;padding:8px 0}
  .greeting{margin-bottom:36px;font-size:42px;gap:11px}
  .greeting .logo{width:42px;height:42px}
- .landing footer.welcome{padding:16px 3px 44px}
+ .landing footer{padding:16px 3px 44px}
 }
 @media(max-height:530px){
  .greeting{margin-bottom:16px;font-size:30px}
  .greeting .logo{width:30px;height:30px}
- .starters{margin-top:10px}
- .landing footer.welcome{padding-block:6px 16px}
+ .landing footer{padding-block:6px 16px}
 }

@@ -204,6 +204,11 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *, works
             return FileResponse(path, media_type=store.inspect(ref).mime)
         return FileResponse(path, media_type="application/octet-stream", filename=path.name)
 
+    @app.post("/api/greet", status_code=204)
+    async def greet(space: str):
+        await app.state.main.greet(space)
+        notify()
+
     @app.post("/api/send", status_code=204)
     async def send(body: Send):
         if managed:

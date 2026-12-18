@@ -4,7 +4,7 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Nodes } from "mdast";
 import type { ReactNode } from "react";
 import { Material, restoreFiles, saveFiles, upload, type Attachment } from "./Attachments";
-import { IconActivity, IconChevronUp, IconNote, IconPlus, IconMessageCircle, IconCompass, IconBulb, IconCalendarTime, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX, IconSun, IconMoon, IconAdjustments } from "@tabler/icons-react";
+import { IconActivity, IconChevronUp, IconNote, IconPlus, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX, IconSun, IconMoon, IconAdjustments } from "@tabler/icons-react";
 import { createClientId, formatMessageTime, restoreComposerText, saveComposerText } from "./index";
 import { ConversationRail, excerpt, useUnreadUpdates, type Message } from "./ConversationRail";
 import {collectTopics, timeline, type Topic} from "./features/conversation/topics";
@@ -25,18 +25,17 @@ type Status = Interactions & {
 
 type Snapshot = Status & {
   messages: Record<string, Message>; head: string | null;
+  firstVisit?: boolean;
   note?: {id: string; text: string; at: string} | null;
   marks: string[];
 };
 
 const NEW_CONVERSATION = "new";
 
-const starters = [
-  [IconMessageCircle, "认识一下", "我们先认识一下，你想问我什么？"],
-  [IconCompass, "了解能力", "你能帮我做些什么？"],
-  [IconBulb, "理清思路", "我有件事想和你一起理一理。"],
-  [IconCalendarTime, "长期跟进", "我想让你长期跟进一件事。"],
-] as const;
+// The first assistant reply continues the empty composer's draft, including live dictation.
+function topicSlot(topic?: Topic) {
+  return topic?.messages[0].user ? "topic." + topic.id : "live";
+}
 
 function Logo({unreadId}: {unreadId?: string}) {
   return <svg data-unread={unreadId} className="logo" viewBox="0 0 32 32" aria-hidden="true">
@@ -148,7 +147,8 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
   const [section, setSection] = useState<Section|null>(null);
   const [history, setHistory] = useState(false);
   const [sideOpen, setSide] = useState<boolean>();
-  const side = sideOpen ?? (!!head && !start && window.innerWidth > 1100);
+  const greetingOnly = topics.size === 1 && topic?.messages.length === 1 && !topic.messages[0].user;
+  const side = sideOpen ?? (!!head && !start && !greetingOnly && window.innerWidth > 1100);
   useEffect(()=>{
     const screen = window.matchMedia("(max-width:1100px)");
     const collapse = () => { if (screen.matches) setSide(false); };
@@ -168,7 +168,12 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
   },[side, history, section, noteOpen]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
-  const draft = space + "." + (position ?? (topic ? "topic." + topic.id : "live"));
+  const canGreet = data.firstVisit && (!data.modelSettings || models.ready);
+  useEffect(() => {
+    if (!canGreet) return;
+    void request("greet?" + new URLSearchParams({space}), {}).catch(e => setError(String(e)));
+  }, [canGreet, space]);
+  const draft = space + "." + (position ?? topicSlot(topic));
   const [text, setText] = useState("");
   const [files, setFiles] = useState<Attachment[]>([]);
   useLayoutEffect(()=>{
@@ -284,7 +289,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     const index = rows.findIndex(row=>row.reply.sequence===sequence);
     if (index<0) {
       const target = topics.get(messages[id].topic)!;
-      readings.current.set(space+".topic."+target.id, {index:timeline(target.messages).findIndex(row=>row.reply.sequence===sequence), offset:0});
+      readings.current.set(space+"."+topicSlot(target), {index:timeline(target.messages).findIndex(row=>row.reply.sequence===sequence), offset:0});
       openTopic(target);
       return;
     }
@@ -328,21 +333,17 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     } catch { setError("未确认停止请求是否送达，请检查对话。"); }
     finally { setSending(false); }
   }
-  async function send(message = text) {
-    if (voice.active || (!message.trim() && !files.length) || models.saving || sending || uploading) return;
+  async function send() {
+    if (voice.active || (!text.trim() && !files.length) || models.saving || sending || uploading) return;
     const old = retry.current;
     const refs = files.map(file => file.id);
-    const sameInput = old?.text === message && old.reply_to === replyTo && !!old.new_conversation === start
+    const sameInput = old?.text === text && old.reply_to === replyTo && !!old.new_conversation === start
       && JSON.stringify(old.artifact_refs ?? []) === JSON.stringify(refs);
     const payload = sameInput ? old : {
-      text: message, delivery_id: createClientId(), reply_to: replyTo,
+      text, delivery_id: createClientId(), reply_to: replyTo,
       ...(start ? {new_conversation: true} : {}),
       ...(refs.length ? {artifact_refs: refs} : {}),
     };
-    if (message !== text) {
-      setText(message);
-      saveComposerText(draft, message);
-    }
     retry.current = payload;
     setSending(true);
     try {
@@ -370,13 +371,13 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
   const restored = readings.current.get(draft);
   const landingIndex = restored ?? (fresh >= 0 ? {index:fresh,offset:0} : undefined);
   const landing = start || (!head && !data.busy && !data.failure && !data.approvals?.length && !data.controls?.length);
-  const welcome = landing && !head;
   return <MantineProvider forceColorScheme={dark?"dark":"light"} theme={{primaryColor:"teal",defaultRadius:"md"}}>
   <div className={"shell"+(landing?" landing":"")}>
-    <header>{!welcome && <button type="button" className="brand" aria-label={start?"返回对话":"主页"} onClick={()=>{
+    <header>{!landing && <button type="button" className="brand" aria-label="主页" onClick={()=>{
       if (position) navigate(null);
       else if (head) navigate(NEW_CONVERSATION, true);
     }}><Logo/>konden</button>}
+      {start && <button title="返回最近对话" aria-label="返回最近对话" onClick={()=>navigate(null)}><IconArrowBackUp/></button>}
       {head && !start && <button type="button" className="new-chat" title="新对话" aria-label="新对话"
         disabled={sending || uploading} onClick={()=>navigate(NEW_CONVERSATION,true)}><IconPlus/></button>}
       <div className="toolbar">
@@ -466,12 +467,8 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
       }}/>
     <ConversationRail key={"rail:" + draft} path={path} marks={marks} viewport={viewport} locateMessage={locate}
       unread={unread} navigate={navigate}/>
-    <footer className={welcome ? "welcome" : undefined}>
-      {welcome && <h1 className="greeting"><Logo/>konden</h1>}
-      {start && <>
-        <h1 className="new-heading">新对话</h1>
-        <button className="resume" title="返回最近对话" aria-label="返回最近对话" onClick={()=>navigate(null)}><IconArrowBackUp/></button>
-      </>}
+    <footer>
+      {landing && <h1 className="greeting"><Logo/>konden</h1>}
       {!position && fresh >= 0 && <button className="return" onClick={()=>locate(rows[fresh].message.id,rows[fresh].reply.sequence)}>查看新回复</button>}
       {!landing && !following && <button className="bottom" title="回到底部" aria-label="回到底部" onClick={scrollToBottom}><IconArrowDown/></button>}
       {peek && <button className="return" title="回到原处" aria-label="回到原处" onClick={() => navigate(null)}><IconArrowBackUp/></button>}
@@ -493,8 +490,8 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
         <textarea onPaste={e => {
           if (e.clipboardData.files.length) {e.preventDefault(); void addFiles(Array.from(e.clipboardData.files));}
         }} ref={input} onFocus={() => setNoteOpen(false)} rows={1} aria-label="消息" readOnly={sending} value={voice.value}
-          placeholder={start || welcome ? "想聊点什么？" : peek ? "从这条消息接着聊…" : "继续聊…"}
-          aria-description={!start && !welcome && !peek ? topic?.title : undefined}
+          placeholder={landing ? "想聊点什么？" : peek ? "从这条消息接着聊…" : "继续聊…"}
+          aria-description={!landing && !peek ? topic?.title : undefined}
           onChange={e => voice.edit(e.currentTarget)}
           onSelect={e => voice.select(e.currentTarget)}
           onCompositionStart={e => voice.compositionStart(e.currentTarget)}
@@ -508,13 +505,6 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
         {voice.controls}
         <button className="send" title="发送" aria-label="发送" disabled={voice.active || (!text.trim() && !files.length) || uploading || sending || models.saving}><IconArrowUp/></button>
       </form>
-      {welcome && <div className="starters" role="group" aria-label="选择一句话开始对话">
-        {starters.map(([Icon, label, message]) => <button key={message} type="button" title={message} aria-label={message}
-          disabled={voice.active || !!text || !!files.length || uploading || sending || models.saving || offline}
-          onClick={() => void send(message)}>
-          <Icon aria-hidden="true"/>{label}
-        </button>)}
-      </div>}
     </footer>
     <dialog onClose={() => setHistory(false)} ref={popup} aria-label="历史" onClick={e => {
       if (e.target === e.currentTarget) popup.current?.close();
