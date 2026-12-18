@@ -152,7 +152,6 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 [data-mantine-color-scheme=dark] :is(.approvals,.answered,.approvals summary,.rail-card p,.material .download:hover){background:var(--pale);color:var(--ink)}
 [data-mantine-color-scheme=dark] [role=alert]{color:#ffbaa5}
 
-.thinking button{color:var(--green);font-size:13px}
 .index-title button:first-child{display:block;max-width:90%;white-space:pre-wrap}
 [data-mantine-color-scheme=dark] .catalog-empty code{background:var(--pale);color:var(--ink)}
 [data-mantine-color-scheme=dark] .rail-actions button{color:var(--green)}

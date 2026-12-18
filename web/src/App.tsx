@@ -420,15 +420,14 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
         {peek && <aside><IconBookmark/><div><strong>回到「{title(peek)}」</strong>
           <small>从这里接续，原有交流仍可在话题里查看。</small></div>
           <button onClick={() => navigate(null)}>返回原处</button></aside>}
-        {live && greetingPending && <>
-          <DayDivider date={new Date()}/>
+        {live && (head ? data.busy : greetingPending) && <>
+          {!head && <DayDivider date={new Date()}/>}
           <article className="agent"><Logo/>
             <span className="typing" role="status" aria-label="konden 正在输入"><i/><i/><i/></span>
-            {data.busy && <button type="button" className="stop-greeting" disabled={sending}
+            {data.busy && <button type="button" className="stop-reply" disabled={sending}
               title="请求停止" aria-label="请求停止" onClick={requestStop}><IconPlayerStopFilled/></button>}
           </article>
         </>}
-        {live && head && data.busy && <div className="thinking" role="status"><Logo/>正在思考…<button type="button" disabled={sending} title="向主线发送停止当前工作的消息" onClick={requestStop}>请求停止</button></div>}
       </>}
       itemContent={(i, {message:m, reply, count, pathIndex}) => {
         const time = formatMessageTime(reply.at);

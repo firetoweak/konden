@@ -6,7 +6,7 @@ button:not(:disabled):hover{background:#dce9df;color:var(--green)}
 button:focus-visible{outline:2px solid #b4682f;outline-offset:2px}
 button svg,aside>svg,.branch svg{width:18px;height:18px;flex-shrink:0;stroke-width:1.65}
 .shell{display:flex;flex-direction:column;height:100dvh}
-header,.brand,.panelTitle,aside,form,.thinking{display:flex;align-items:center}
+header,.brand,.panelTitle,aside,form{display:flex;align-items:center}
 header{padding:14px clamp(18px,4.2vw,68px);border-bottom:1px solid var(--line);gap:10px}
 .brand{font:bold 29px Georgia,serif;letter-spacing:-1px;color:#153e37;gap:8px;margin-right:auto}
 .logo{width:32px;height:32px;color:var(--green);flex-shrink:0}
@@ -41,12 +41,10 @@ aside button,.return,.bottom{background:#fffefa;border:1px solid #ccdad1;color:v
 small,.panel p{font-size:14px;color:var(--muted);display:block}
 strong,small{overflow-wrap:anywhere}
 aside strong{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;max-width:100%}
-.thinking{gap:12px;font-size:14px;color:var(--muted)}
-.thinking .logo{width:22px}
 .typing{display:flex;align-items:center;height:31px;gap:5px;color:var(--green)}
 .typing i{width:6px;height:6px;border-radius:50%;background:currentColor}
-.stop-greeting{height:31px;padding:6px;color:var(--muted)}
-.stop-greeting svg{width:13px;height:13px}
+.stop-reply{width:32px;height:32px;padding:0;color:var(--muted)}
+.stop-reply svg{width:13px;height:13px}
 @media(prefers-reduced-motion:no-preference){
  .typing i{animation:typing 1.2s ease-in-out infinite}
  .typing i:nth-child(2){animation-delay:.14s}

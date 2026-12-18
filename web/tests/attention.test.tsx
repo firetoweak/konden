@@ -209,7 +209,8 @@ test("长对话只挂载末尾附近的消息，同一版本的状态更新保�
   const {container} = render(
     <VirtuosoMockContext.Provider value={{viewportHeight:600, itemHeight:100}}><App/></VirtuosoMockContext.Provider>
   );
-  await screen.findByText("正在思考…");
+  expect(await screen.findByRole("status",{name:"konden 正在输入"})).toHaveTextContent(/^$/);
+  expect(screen.getByRole("button",{name:"请求停止"})).toHaveTextContent(/^$/);
   expect(await screen.findByText("对话 499")).toBeInTheDocument();
   expect(screen.queryByText("对话 0")).toBeNull();
   expect(container.querySelectorAll(".tick").length).toBeLessThan(500);
