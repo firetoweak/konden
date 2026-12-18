@@ -67,6 +67,14 @@ async function setup(withQuestion = false) {
   return {input, start, socket, emit, track, stream, getUserMedia, closeAudio, writes, unmount};
 }
 
+test("非安全页面提示使用 HTTPS，不请求录音", async () => {
+  const {getUserMedia} = await setup();
+  vi.stubGlobal("isSecureContext", false);
+  fireEvent.click(screen.getByLabelText("开始听写"));
+  expect(screen.getByRole("alert")).toHaveTextContent("HTTPS");
+  expect(getUserMedia).not.toHaveBeenCalled();
+});
+
 test("中间结果整段替换，停止后仅插入一次原文，光标跟随且不发送", async () => {
   const {input, start, socket, emit, track, writes, closeAudio} = await setup();
   expect(screen.queryByRole("button", {name: "听写设置"})).toBeNull();

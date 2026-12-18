@@ -23,20 +23,23 @@ class LanAccess:
         if local:
             hosts.add("localhost")
         allowed = {f"{host}:{port}" for host in hosts}
-        if port == 80:
+        secure = scope["scheme"] in {"https", "wss"}
+        if port == (443 if secure else 80):
             allowed.update(hosts)
         valid = len(headers.getlist("host")) == 1 and headers["host"] in allowed
 
-        # Dictation uses WebSocket and stays on the local browser.
-        if scope["type"] == "websocket" and not (local and valid):
+        if valid and local:
+            return await self.app(scope, receive, send)
+        authenticated = compare_digest(headers.get("authorization", "").encode("latin1"), self.authorization)
+        if scope["type"] == "websocket":
+            if valid and secure and authenticated and scope["path"] == "/api/dictation":
+                return await self.app(scope, receive, send)
             return await send({"type": "websocket.close", "code": 1008})
         if not valid:
             response = PlainTextResponse("Invalid host header", 400)
-        elif local:
-            return await self.app(scope, receive, send)
         elif scope["path"] == "/api/internal/events":
             response = PlainTextResponse("Local only", 403)
-        elif not compare_digest(headers.get("authorization", "").encode("latin1"), self.authorization):
+        elif not authenticated:
             response = PlainTextResponse("Login required", 401, {"WWW-Authenticate": 'Basic realm="konden"'})
         else:
             return await self.app(scope, receive, send)
