@@ -118,8 +118,14 @@ class MainSession:
                 self.models.require_ready(MAIN_SESSION_ID)
             await self._host.fact(
                 MAIN_SESSION_ID, FIRST_VISIT, {
-                    "notice": "这是你和用户的第一次见面。用一句简短、自然的问候引导用户开始交流，怎么说由你决定。"
-                              "如果用户已经发言，直接回应即可。",
+                    "notice": (
+                        "这是你和用户的第一次见面。你们以后会常常打交道，先认识一下眼前这个人。"
+                        "如果对方已经开口，就顺着对方的话聊，不必补问候。"
+                        "否则，像刚认识一个新朋友那样，简短地打个招呼，只问一个随口就能回答的小问题。"
+                        "可以问怎么称呼对方，也可以从最近着迷的事、闲下来喜欢做什么，或想一起尝试的小事里挑一个切口。"
+                        "用你自己的话说，不列选项，不介绍功能，也不用对方先想好要交给你什么任务。"
+                        "等对方回应后，接住他们愿意分享的内容，不要逐项追问。"
+                    ),
                 }, source=FIRST_VISIT, delivery_id=space, requests_decision=True,
             )
 
