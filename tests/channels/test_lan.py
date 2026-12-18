@@ -54,3 +54,43 @@ def test_lan_dictation_requires_authenticated_same_origin_wss(tmp_path, monkeypa
         pytest.fail("cross-origin dictation")
     with connect(origin) as socket:
         assert socket.receive_json() == {"type": "configured"}
+
+
+def test_specific_address_keeps_loopback_on_same_port_and_session(tmp_path):
+    import asyncio
+    import errno
+    import socket
+
+    import httpx
+    import uvicorn
+
+    from konden.web import LanServer
+
+    async def run():
+        password = token_hex(8)
+        app = create_app(None, None, tmp_path, lan_password=password)
+        app.state.main = Mock(conversation=AsyncMock(return_value={"messages": [], "space": "shared"}))
+        config = uvicorn.Config(app, host="127.0.0.2", port=0, lifespan="off", proxy_headers=False)
+
+        class Probe(LanServer):
+            async def main_loop(self):
+                async with httpx.AsyncClient(trust_env=False, headers={"X-Konden": "1"}) as client:
+                    assert (await client.get(remote)).status_code == 401
+                    shared = await client.get(remote, auth=("konden", password))
+                    assert shared.json()["space"] == "shared"
+                    assert (await client.get(local)).json() == shared.json()
+                    assert (await client.get(local, headers={"Host": f"localhost:{port}"})).status_code == 200
+
+        with socket.socket() as sock:
+            try:
+                sock.bind((config.host, 0))
+            except OSError as exc:
+                if exc.errno != errno.EADDRNOTAVAIL:
+                    raise
+                pytest.skip("second loopback address unavailable")
+            port = sock.getsockname()[1]
+            remote = f"http://{config.host}:{port}/api/conversation"
+            local = f"http://127.0.0.1:{port}/api/conversation"
+            await Probe(config).serve(sockets=[sock])
+
+    asyncio.run(run())

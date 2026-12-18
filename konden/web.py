@@ -1,6 +1,8 @@
 """Personal conversation host. Run with python -m konden.web."""
 import argparse
+import asyncio
 from dataclasses import replace
+from functools import partial
 from ipaddress import IPv4Address
 from pathlib import Path
 import secrets
@@ -18,6 +20,23 @@ from konden.config import (
 )
 from konden.llm.connections import ModelConnections
 from konden.paths import KondenHome
+
+
+class LanServer(uvicorn.Server):
+    """Share the app lifespan, connections and shutdown across both listeners."""
+
+    async def startup(self, sockets=None):
+        await super().startup(sockets)
+        port = self.servers[0].sockets[0].getsockname()[1]
+        protocol = partial(self.config.http_protocol_class, config=self.config,
+                           server_state=self.server_state, app_state=self.lifespan.state)
+        try:
+            local = await asyncio.get_running_loop().create_server(protocol, "127.0.0.1", port)
+        except OSError:
+            await self.shutdown(sockets)
+            raise
+        self.servers.append(local)
+        print(f"本机访问 http://127.0.0.1:{port}/", flush=True)
 
 
 def main():
@@ -53,8 +72,11 @@ def main():
             print("仅在可信网络使用，HTTP 未加密。")
         print(f"局域网用户名 konden，本次密码 {password}", flush=True)
     app = create_app(home, config, assets, workspace=args.workspace, lan_password=password)
-    uvicorn.run(app, host=str(args.host), port=args.port, ssl_certfile=args.https,
-                proxy_headers=False, access_log=False)
+    config = uvicorn.Config(app, host=str(args.host), port=args.port, ssl_certfile=args.https,
+                            proxy_headers=False, access_log=False)
+    # A wildcard already covers loopback and cannot share its port with a second socket.
+    server = LanServer if password and not args.host.is_unspecified else uvicorn.Server
+    server(config).run()
 
 
 if __name__ == "__main__":
