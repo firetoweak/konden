@@ -1,10 +1,17 @@
-import {useLayoutEffect, useRef, useState, type RefObject} from "react";
+import {useLayoutEffect, useRef, useState, type TextareaHTMLAttributes, type RefObject} from "react";
 import {IconLoader2, IconMicrophone, IconPlayerStopFilled, IconX} from "@tabler/icons-react";
 import type {SpeechTurn} from "./topics";
 import {startDictation, type Phase} from "./dictation";
 
+export type Dictation = {
+  busy: boolean;
+  setBusy(active: boolean): void;
+  context(prefix: string): SpeechTurn[];
+};
+
 export function useDictation(draft: string, text: string, input: RefObject<HTMLTextAreaElement | null>,
-                              change: (value: string) => void, disabled: boolean, context: (caret: number) => SpeechTurn[]) {
+                              change: (value: string) => void, disabled: boolean, mic: Dictation) {
+  const disabledMic = disabled || mic.busy;
   const session = useRef<ReturnType<typeof startDictation> | null>(null);
   const [phase, setPhase] = useState<Phase>();
   const [preview, setPreview] = useState("");
@@ -79,7 +86,7 @@ export function useDictation(draft: string, text: string, input: RefObject<HTMLT
   }
 
   function begin() {
-    if (disabled || session.current || !input.current) return;
+    if (disabledMic || session.current || !input.current) return;
     if (!navigator.mediaDevices?.getUserMedia || !window.WebSocket || !window.AudioContext || !window.AudioWorkletNode) {
       setError("当前页面无法录音，请使用支持麦克风的浏览器打开本机页面。");
       return;
@@ -90,11 +97,13 @@ export function useDictation(draft: string, text: string, input: RefObject<HTMLT
     input.current.setSelectionRange(at.current, at.current);
     setError("");
     setPhase("connecting");
-    session.current = startDictation(context(at.current), (phase, next) => {
+    mic.setBusy(true);
+    session.current = startDictation(mic.context(text.slice(0, at.current)), (phase, next) => {
       setPhase(phase);
       display(next, false);
     }, (result, problem) => {
       session.current = null;
+      mic.setBusy(false);
       setError(problem);
       display(result, true);
     });
@@ -103,20 +112,24 @@ export function useDictation(draft: string, text: string, input: RefObject<HTMLT
   const recording = phase === "recording";
   const hint = recording ? "正在听写" : phase === "finishing" ? "正在收尾…" : "正在连接，请允许使用麦克风…";
   const label = recording ? "停止听写" : phase ? hint : "开始听写";
-  return {
-    active: !!phase,
+  const field: TextareaHTMLAttributes<HTMLTextAreaElement> = {
     value: preview ? insert(text, preview) : text,
-    edit, select,
-    compositionStart(field: HTMLTextAreaElement) {
+    onChange: e => edit(e.currentTarget),
+    onSelect: e => select(e.currentTarget),
+    onCompositionStart(e) {
       composing.current = true;
-      if (preview) edit(field);
+      if (preview) edit(e.currentTarget);
     },
-    compositionEnd(field: HTMLTextAreaElement) {
+    onCompositionEnd(e) {
       composing.current = false;
-      at.current = field.selectionEnd;
-      base.current = field.value;
+      at.current = e.currentTarget.selectionEnd;
+      base.current = e.currentTarget.value;
       deferred.current?.();
     },
+  };
+  return {
+    active: !!phase,
+    field,
     panel: error && <div role="alert">{error}</div>,
     controls: <div className="dictation">
       {phase && <>
@@ -126,7 +139,7 @@ export function useDictation(draft: string, text: string, input: RefObject<HTMLT
         </button>
       </>}
       <button type="button" className="mic" data-recording={recording || undefined} aria-label={label} title={label}
-        disabled={phase ? !recording : disabled} onClick={recording ? () => {input.current?.focus({preventScroll:true}); session.current?.stop();} : begin}>
+        disabled={phase ? !recording : disabledMic} onClick={recording ? () => {input.current?.focus({preventScroll:true}); session.current?.stop();} : begin}>
         {recording ? <IconPlayerStopFilled/> : phase ? <IconLoader2 className="dictation-spinner"/> : <IconMicrophone/>}
       </button>
     </div>,

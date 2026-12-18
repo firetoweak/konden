@@ -1,6 +1,8 @@
+import {mockViewport} from "./mockViewport";
 import {act, cleanup, fireEvent, render, screen, waitFor, within} from "@testing-library/react";
 import {afterEach, expect, test, vi} from "vitest";
 import {recentTranscript, timeline} from "../src/features/conversation/topics";
+import {VirtuosoMockContext} from "react-virtuoso";
 import {App} from "../src/App";
 
 afterEach(() => {
@@ -10,22 +12,26 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   Reflect.deleteProperty(navigator, "mediaDevices");
+  Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
 });
 
-async function setup() {
+async function setup(withQuestion = false) {
   vi.stubGlobal("matchMedia", (media: string) => Object.assign(new EventTarget(), {
     media, matches: false, addListener() {}, removeListener() {},
   }));
   vi.stubGlobal("ResizeObserver", class {observe() {} unobserve() {} disconnect() {}});
   HTMLDialogElement.prototype.close = function () { this.open = false; };
   const writes: unknown[] = [];
+  const question = {owner:"main", id:"q"};
   const base = {parent: null, user: true, updates: [], branch: false, at: "2026-12-16T06:00:00Z"};
   vi.stubGlobal("fetch", async (_: string, options: RequestInit) => {
     if (options.body) writes.push(options.body);
-    return Response.json({space: "main", revision: 3, head: "c", marks: ["a", "c"], messages: {
+    return Response.json({space: "main", revision: 3, head: "c", marks: ["a", "c"],
+      questions: withQuestion ? [{...question, question:"选哪个？", options:["第一个"], deadline:null}] : [],
+      messages: {
       b: {...base, id: "b", topic: "b", sequence: 1, text: "其他话题"},
       a: {...base, id: "a", topic: "a", sequence: 2, text: "原话题"},
-      c: {...base, id: "c", topic: "a", sequence: 3, text: "最新消息", parent: "a"},
+      c: {...base, id: "c", topic: "a", sequence: 3, text: "最新消息", parent: "a", user: !withQuestion, question: withQuestion ? question : undefined},
     }});
   });
   const track = {stop: vi.fn()};
@@ -49,7 +55,8 @@ async function setup() {
   const emit = (type: string, text = "", words:object[] = []) => act(() => {
     socket.onmessage({data: JSON.stringify({type, text, words})});
   });
-  const {unmount} = render(<App/>);
+  if (withQuestion) mockViewport();
+  const {unmount} = render(withQuestion ? <VirtuosoMockContext.Provider value={{viewportHeight:600,itemHeight:100}}><App/></VirtuosoMockContext.Provider> : <App/>);
   const input = await screen.findByLabelText("消息") as HTMLTextAreaElement;
   fireEvent.change(input, {target: {value: "前后"}});
   input.setSelectionRange(1, 1);
@@ -297,6 +304,7 @@ test("终稿后可改字并继续听写，下一次使用更新后的草稿", as
 });
 
 test("听写上下文按时间截取 500 字，保留完整字符，回看不带后续回复", () => {
+  const question = {owner:"main", id:"q"};
   const base = {topic:"a", branch:false, at:"", updates:[]};
   const rows = timeline([
     {...base, id:"a", parent:null, sequence:1, user:true, text:"早期" + "🌿".repeat(498),
@@ -309,4 +317,30 @@ test("听写上下文按时间截取 500 字，保留完整字符，回看不带
   expect(recentTranscript(rows, 2, "旧" + "草".repeat(100))).toEqual([
     {speaker:"user",text:"🌿".repeat(399)}, {speaker:"bot",text:"好"}, {speaker:"user",text:"草".repeat(100)},
   ]);
+});
+
+test("卡片听写仅使用回答草稿，收尾前禁交，结束后点回答才提交", async () => {
+  const {input, emit, socket, writes} = await setup(true);
+  localStorage.setItem("konden.dictation.context.main.draft","1");
+  const card = within(await screen.findByLabelText("回答问题"));
+  const answer = card.getByLabelText("自定义回答") as HTMLTextAreaElement;
+  fireEvent.change(answer, {target:{value:"我想。"}});
+  answer.setSelectionRange(2,2);
+  fireEvent.click(card.getByLabelText("开始听写"));
+  expect(screen.getByLabelText("开始听写")).toBeDisabled();
+  emit("configured");
+  await waitFor(() => expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog:[{speaker:"user",text:"我想"}]})));
+  emit("ready");
+  emit("partial","选");
+  expect(answer).toHaveValue("我想选。");
+  expect(card.getByText("第一个")).toBeDisabled();
+  fireEvent.click(card.getByLabelText("停止听写"));
+  expect(card.getByText("回答")).toBeDisabled();
+  emit("final","选第二个");
+  expect(answer).toHaveValue("我想选第二个。");
+  expect(input).toHaveValue("前后");
+  expect(writes).toEqual([]);
+  fireEvent.click(card.getByText("回答"));
+  await waitFor(() => expect(answer).toHaveValue(""));
+  expect(writes.map(v => JSON.parse(String(v)))).toEqual([{owner:"main",question:"q",text:"我想选第二个。"}]);
 });
