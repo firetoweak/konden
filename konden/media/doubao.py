@@ -2,6 +2,7 @@
 import gzip
 import json
 from pathlib import Path
+import re
 import struct
 import uuid
 import zlib
@@ -54,12 +55,38 @@ def _frame(kind: int, encoding: int, data: bytes) -> bytes:
     return bytes((0x11, kind, encoding, 0)) + struct.pack(">I", len(payload)) + payload
 
 
-def start_frame(background: str) -> bytes:
-    request = {"model_name": "bigmodel", "result_type": "full", "show_utterances": True}
-    if background:
-        request["corpus"] = {"context": json.dumps({
-            "context_type": "dialog_ctx", "context_data": [{"text": background}],
-        }, ensure_ascii=False)}
+_TERM = re.compile(r"(?<![a-zA-Z0-9_-])[a-zA-Z][a-zA-Z0-9_-]{1,19}(?![a-zA-Z0-9_-])|《[一-龥]{2,8}》|「[一-龥]{2,8}」")
+
+
+def _context(dialog: list[dict[str, str]]) -> dict:
+    # Bound the hints locally without relying on the provider's tokenizer.
+    terms = {"konden": "konden"}
+    term_size = len("konden")
+    for turn in reversed(dialog):
+        for match in reversed(_TERM.findall(turn["text"])):
+            word = match.strip("《》「」")
+            if len(terms) < 6 and term_size + len(word) <= 28 and word.lower() not in terms:
+                terms[word.lower()] = word
+                term_size += len(word)
+    context: dict = {"hotwords": [{"word": word} for word in terms.values()]}
+    recent = []
+    remaining = 80 - term_size
+    for turn in reversed(dialog):
+        text = turn["text"][-remaining:]
+        recent.append({**turn, "text": text})
+        remaining -= len(text)
+        if not remaining:
+            break
+    if recent:
+        context.update(context_type="dialog_ctx", context_data=recent[::-1])
+    return context
+
+
+def start_frame(dialog: list[dict[str, str]]) -> bytes:
+    request = {
+        "model_name": "bigmodel", "result_type": "full", "show_utterances": True,
+        "corpus": {"context": json.dumps(_context(dialog), ensure_ascii=False)},
+    }
     body = {
         "user": {"uid": "konden"},
         "audio": {"format": "pcm", "codec": "raw", "rate": 16000, "bits": 16, "channel": 1},

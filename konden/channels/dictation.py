@@ -1,9 +1,10 @@
 """一次浏览器听写独占一条上游连接，不接触会话或消息。"""
 import asyncio
 from contextlib import suppress
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from starlette.websockets import WebSocketState
 from websockets.exceptions import InvalidStatus, WebSocketException
 
@@ -12,12 +13,25 @@ from konden.media import doubao
 from konden.media.doubao import RecognitionError
 from konden.paths import KondenHome
 
-PROTOCOL = "konden.dictation.v1"
+PROTOCOL = "konden.dictation.v2"
+
+
+class Turn(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    speaker: Literal["user", "bot"]
+    text: str = Field(min_length=1, max_length=500)
 
 
 class Start(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    background: str = Field(max_length=500)
+    dialog: list[Turn] = Field(max_length=500)
+
+    @field_validator("dialog")
+    @classmethod
+    def limit_dialog(cls, turns: list[Turn]) -> list[Turn]:
+        if sum(len(turn.text) for turn in turns) > 500:
+            raise ValueError("dialog too long")
+        return turns
 
 
 async def _receive(browser: WebSocket):
@@ -27,12 +41,12 @@ async def _receive(browser: WebSocket):
     return message
 
 
-async def _relay(browser: WebSocket, key: str, background: str):
+async def _relay(browser: WebSocket, key: str, dialog: list[Turn]):
     async with asyncio.TaskGroup() as group:
         # Keep listening for cancellation even during the upstream handshake and final drain.
         audio = group.create_task(_receive(browser))
         async with doubao.connection(key) as cloud:
-            await cloud.send(doubao.start_frame(background))
+            await cloud.send(doubao.start_frame([turn.model_dump() for turn in dialog]))
             await browser.send_json({"type": "ready"})
             stopping = False
             reply = group.create_task(cloud.recv())
@@ -70,7 +84,7 @@ async def _dictate(browser: WebSocket, home: KondenHome):
         start = Start.model_validate_json(message.get("text") or "")
     except ValidationError as error:
         raise RecognitionError("听写上下文格式错误或超过 500 字。") from error
-    await _relay(browser, key, start.background)
+    await _relay(browser, key, start.dialog)
 
 
 def mount_dictation(app: FastAPI, home: KondenHome):

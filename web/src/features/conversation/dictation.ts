@@ -1,3 +1,5 @@
+import type {SpeechTurn} from "./topics";
+
 export type Phase = "connecting" | "recording" | "finishing";
 
 type Hypothesis = {text:string; words:{text:string; start:number; end:number}[]};
@@ -25,13 +27,13 @@ function continuation(current: Hypothesis, accepted?: Hypothesis): string {
   return current.text.slice(offset);
 }
 
-export function startDictation(background: string, update: (phase: Phase, preview: string) => void,
+export function startDictation(dialog: SpeechTurn[], update: (phase: Phase, preview: string) => void,
                                finish: (text: string, error: string) => void) {
   const url = new URL("/api/dictation", location.href);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   let socket: WebSocket;
   try {
-    socket = new WebSocket(url, "konden.dictation.v1");
+    socket = new WebSocket(url, "konden.dictation.v2");
   } catch (error) {
     if (!(error instanceof DOMException)) throw error;
     finish("", "浏览器阻止了听写连接，请检查本站权限。");
@@ -79,7 +81,7 @@ export function startDictation(background: string, update: (phase: Phase, previe
       media.getAudioTracks()[0].onended = () => close("麦克风已断开，请重新连接。");
       context = new AudioContext({sampleRate: 16000});
       await Promise.all([context.resume(), context.audioWorklet.addModule("/dictation-worklet.js")]);
-      if (!closed) socket.send(JSON.stringify({background}));
+      if (!closed) socket.send(JSON.stringify({dialog}));
     } catch (error) {
       close(error instanceof DOMException && error.name === "NotAllowedError"
         ? "麦克风权限被拒绝，请在浏览器中允许本站使用麦克风。"

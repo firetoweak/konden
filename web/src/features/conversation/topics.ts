@@ -36,16 +36,21 @@ export function timeline(path: Message[]) {
   return rows.sort((a,b)=>a.reply.sequence-b.reply.sequence);
 }
 
-// Walk only the displayed topic, newest first. Count Unicode code points, including separators.
-export function recentTranscript(rows: ReturnType<typeof timeline>, through?: number) {
-  const parts: string[] = [];
+export type SpeechTurn = {speaker: "user" | "bot"; text: string};
+
+export function recentTranscript(rows: ReturnType<typeof timeline>, through?: number, draft = "") {
+  const turns: SpeechTurn[] = [];
   let remaining = 500;
-  for (let i = rows.length - 1; i >= 0 && remaining > 0; i--) {
-    const {reply} = rows[i];
-    if ((through !== undefined && reply.sequence > through) || !reply.text) continue;
-    const tail = Array.from(reply.text.slice(-2 * remaining)).slice(-remaining);
-    parts.push(tail.join(""));
-    remaining -= tail.length + 1;
+  function append(speaker: SpeechTurn["speaker"], text: string, limit: number) {
+    const tail = Array.from(text.slice(-2 * limit)).slice(-limit);
+    if (tail.length) turns.push({speaker, text: tail.join("")});
+    remaining -= tail.length;
   }
-  return parts.reverse().join("\n");
+  append("user", draft, 100);
+  for (let i = rows.length - 1; i >= 0 && remaining > 0; i--) {
+    const {message, reply, count} = rows[i];
+    if ((through !== undefined && reply.sequence > through) || !reply.text) continue;
+    append(message.user && !count ? "user" : "bot", reply.text, remaining);
+  }
+  return turns.reverse();
 }
