@@ -66,7 +66,7 @@ test("浏览和草稿不分叉，发言后原草稿留在原来的位置", async
   fireEvent.click(screen.getByLabelText("发送"));
   await waitFor(() => expect(screen.getByLabelText("消息")).toHaveValue(""));
   expect(posts).toEqual([{text: "继续", reply_to: "c", delivery_id: expect.any(String)}]);
-  await waitFor(()=>expect(screen.getByPlaceholderText("继续聊「杭州」…")).toBeVisible());
+  await waitFor(()=>expect(screen.getByPlaceholderText("继续聊…")).toHaveAccessibleDescription("杭州"));
   open("复测");
   expect(screen.getByLabelText("消息")).toHaveValue("留给复测");
   open("杭州");
@@ -157,7 +157,7 @@ test("便签收起和重看保留原草稿，不发送任何授权或消息", as
   fireEvent.change(input, {target:{value:"还在想"}});
   expect(screen.queryByText("要走短线吗？")).toBeNull();
   fireEvent.click(screen.getByRole("button", {name:"便签"}));
-  fireEvent.click(screen.getByText("收起 ↑"));
+  fireEvent.click(screen.getByRole("button",{name:"收起便签"}));
   expect(input).toHaveValue("还在想");
   expect(fetch.mock.calls.every((args: unknown[]) => (args[1] as RequestInit).method === "GET")).toBe(true);
 });
@@ -337,13 +337,13 @@ test("初见入口只在空主线出现，保护草稿并按可见文案发送�
   await waitFor(()=>expect(screen.queryByRole("group",{name:"选择一句话开始对话"})).toBeNull());
   expect(writes).toEqual([{text:prompt, reply_to:null, delivery_id:expect.any(String)}]);
   fireEvent.click(screen.getByRole("button",{name:"主页"}));
-  expect(screen.queryByText(/你好，我是 Konden/)).toBeNull();
-  fireEvent.click(screen.getByText("返回最近对话"));
+  expect(screen.queryByRole("heading",{name:"konden"})).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"返回最近对话"}));
   fireEvent.change(input,{target:{value:"原草稿"}});
   fireEvent.click(screen.getByRole("button",{name:"新对话"}));
   expect(input).toHaveValue("");
   fireEvent.change(input,{target:{value:"另一个话题"}});
-  fireEvent.click(screen.getByText("返回最近对话"));
+  fireEvent.click(screen.getByRole("button",{name:"返回最近对话"}));
   expect(input).toHaveValue("原草稿");
   expect(writes).toHaveLength(1);
   fireEvent.click(screen.getByRole("button",{name:"新对话"}));

@@ -70,6 +70,10 @@ test("中间结果整段替换，停止后仅插入一次原文，光标跟随�
   start();
   await waitFor(() => expect(socket.send).toHaveBeenCalledWith(JSON.stringify({background: "项目名"})));
   emit("ready");
+  const cancel = screen.getByRole("button",{name:"取消听写"});
+  expect(cancel).toHaveAttribute("title","取消听写");
+  expect(cancel.closest("form")).toBe(input.closest("form"));
+  expect(screen.getByRole("status")).toHaveTextContent("正在听写");
   emit("partial", "肯定");
   emit("partial", "康登");
   expect(input).toHaveValue("前康登后");
@@ -88,7 +92,7 @@ test("中间结果整段替换，停止后仅插入一次原文，光标跟随�
   expect(socket.close).toHaveBeenCalledOnce();
   expect(writes).toEqual([]);
   fireEvent.click(screen.getByLabelText("新对话"));
-  fireEvent.click(screen.getByText("返回最近对话"));
+  fireEvent.click(screen.getByRole("button",{name:"返回最近对话"}));
   expect(input).toHaveValue("前 Konden！ 后");
 });
 
@@ -119,7 +123,7 @@ test("切换对话时取消收尾，迟到结果不能写入任一草稿", async
   expect(socket.close).toHaveBeenCalledOnce();
   emit("final", "迟到");
   expect(input).toHaveValue("");
-  fireEvent.click(screen.getByText("返回最近对话"));
+  fireEvent.click(screen.getByRole("button",{name:"返回最近对话"}));
   expect(input).toHaveValue("前后");
 });
 
@@ -158,7 +162,7 @@ test("取消后才授权也会释放麦克风，不会启动云端识别", async
   const pending = Promise.withResolvers<typeof stream>();
   getUserMedia.mockReturnValue(pending.promise);
   start();
-  fireEvent.click(screen.getByText("取消听写"));
+  fireEvent.click(screen.getByRole("button",{name:"取消听写"}));
   await act(async () => pending.resolve(stream));
   expect(track.stop).toHaveBeenCalledOnce();
   expect(socket.send).not.toHaveBeenCalled();
@@ -206,7 +210,7 @@ test("修改识别文字后整段修订不能回写已编辑的词，取消只�
     {text:"纠正", start:120, end:350}, {text:"下一句", start:400, end:720},
   ]);
   expect(input).toHaveValue("前改下一句后");
-  fireEvent.click(screen.getByText("取消听写"));
+  fireEvent.click(screen.getByRole("button",{name:"取消听写"}));
   expect(input).toHaveValue("前改后");
 });
 

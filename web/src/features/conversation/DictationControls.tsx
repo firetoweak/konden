@@ -1,5 +1,5 @@
 import {useLayoutEffect, useRef, useState, type RefObject} from "react";
-import {IconAdjustmentsHorizontal, IconMicrophone, IconPlayerStopFilled} from "@tabler/icons-react";
+import {IconAdjustmentsHorizontal, IconLoader2, IconMicrophone, IconPlayerStopFilled, IconX} from "@tabler/icons-react";
 import {startDictation, type Phase} from "./dictation";
 
 export function useDictation(draft: string, text: string, input: RefObject<HTMLTextAreaElement | null>,
@@ -105,8 +105,8 @@ export function useDictation(draft: string, text: string, input: RefObject<HTMLT
   }
 
   const recording = phase === "recording";
-  const label = recording ? "停止听写" : "开始听写";
   const hint = recording ? "正在听写" : phase === "finishing" ? "正在收尾…" : "正在连接，请允许使用麦克风…";
+  const label = recording ? "停止听写" : phase ? hint : "开始听写";
   return {
     active: !!phase,
     value: preview ? insert(text, preview) : text,
@@ -130,19 +130,20 @@ export function useDictation(draft: string, text: string, input: RefObject<HTMLT
         </label>
         <span>豆包云端会处理音频和手填背景，可能产生费用。不会附带聊天记录或草稿。切换对话或话题后清空背景。</span>
       </div>}
-      {phase && <div className="dictation-status">
-        <span role="status">{hint}</span>
-        <button type="button" onClick={() => session.current?.cancel()}>取消听写</button>
-      </div>}
     </>,
     controls: <div className="dictation">
-      {!phase && <button type="button" aria-expanded={editing} aria-label="听写设置"
+      {phase ? <>
+        <span role="status" className="visually-hidden">{hint}</span>
+        <button type="button" title="取消听写" aria-label="取消听写" onClick={() => session.current?.cancel()}>
+          <IconX aria-hidden="true"/>
+        </button>
+      </> : <button type="button" aria-expanded={editing} aria-label="听写设置"
         title="听写设置" onClick={() => setEditing(!editing)}>
         <IconAdjustmentsHorizontal size={18} aria-hidden="true"/>
       </button>}
-      <button type="button" className="mic" aria-label={label} title={label}
+      <button type="button" className="mic" data-recording={recording || undefined} aria-label={label} title={label}
         disabled={phase ? !recording : disabled} onClick={recording ? () => {input.current?.focus({preventScroll:true}); session.current?.stop();} : begin}>
-        {recording ? <IconPlayerStopFilled/> : <IconMicrophone/>}
+        {recording ? <IconPlayerStopFilled/> : phase ? <IconLoader2 className="dictation-spinner"/> : <IconMicrophone/>}
       </button>
     </div>,
   };

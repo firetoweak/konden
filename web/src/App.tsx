@@ -4,7 +4,7 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Nodes } from "mdast";
 import type { ReactNode } from "react";
 import { Material, restoreFiles, saveFiles, upload, type Attachment } from "./Attachments";
-import { IconActivity, IconPlus, IconMessageCircle, IconCompass, IconBulb, IconCalendarTime, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX, IconSun, IconMoon, IconAdjustments } from "@tabler/icons-react";
+import { IconActivity, IconChevronUp, IconNote, IconPlus, IconMessageCircle, IconCompass, IconBulb, IconCalendarTime, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX, IconSun, IconMoon, IconAdjustments } from "@tabler/icons-react";
 import { createClientId, formatMessageTime, restoreComposerText, saveComposerText } from "./index";
 import { ConversationRail, excerpt, useUnreadUpdates, type Message } from "./ConversationRail";
 import {collectTopics, timeline, type Topic} from "./features/conversation/topics";
@@ -32,10 +32,10 @@ type Snapshot = Status & {
 const NEW_CONVERSATION = "new";
 
 const starters = [
-  [IconMessageCircle, "我们先认识一下，你想问我什么？"],
-  [IconCompass, "你能帮我做些什么？"],
-  [IconBulb, "我有件事想和你一起理一理。"],
-  [IconCalendarTime, "我想让你长期跟进一件事。"],
+  [IconMessageCircle, "认识一下", "我们先认识一下，你想问我什么？"],
+  [IconCompass, "了解能力", "你能帮我做些什么？"],
+  [IconBulb, "理清思路", "我有件事想和你一起理一理。"],
+  [IconCalendarTime, "长期跟进", "我想让你长期跟进一件事。"],
 ] as const;
 
 function Logo({unreadId}: {unreadId?: string}) {
@@ -373,21 +373,21 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
   const welcome = landing && !head;
   return <MantineProvider forceColorScheme={dark?"dark":"light"} theme={{primaryColor:"teal",defaultRadius:"md"}}>
   <div className={"shell"+(landing?" landing":"")}>
-    <header><button type="button" className="brand" aria-label={start?"返回对话":"主页"} onClick={()=>{
+    <header>{!welcome && <button type="button" className="brand" aria-label={start?"返回对话":"主页"} onClick={()=>{
       if (position) navigate(null);
       else if (head) navigate(NEW_CONVERSATION, true);
-    }}><Logo/>konden</button>
+    }}><Logo/>konden</button>}
       {head && !start && <button type="button" className="new-chat" title="新对话" aria-label="新对话"
-        disabled={sending || uploading} onClick={()=>navigate(NEW_CONVERSATION,true)}><IconPlus/><span>新对话</span></button>}
+        disabled={sending || uploading} onClick={()=>navigate(NEW_CONVERSATION,true)}><IconPlus/></button>}
       <div className="toolbar">
       {note && <button className={"note-tab" + (!noteOpen && seenNote !== note.id ? " has-update" : "")}
-        aria-expanded={noteOpen} aria-controls="note" onClick={() => setNoteOpen(!noteOpen)}>便签</button>}
+        aria-label="便签" title="便签" aria-expanded={noteOpen} aria-controls="note" onClick={() => setNoteOpen(!noteOpen)}><IconNote/></button>}
       <button className={hasUpdates ? "has-update" : ""} title="历史" aria-label="历史" onClick={openHistory}><IconHistory/></button>
       <button className={hasUpdates ? "has-update" : ""} title="话题、发言与书签" aria-expanded={side} onClick={()=>setSide(!side)}><IconBookmark/><span className="visually-hidden">话题 {topics.size}</span></button>
       <button aria-label="切换主题" title="切换主题" onClick={()=>{
         localStorage.setItem("konden.theme", dark?"light":"dark");setDark(!dark);
       }}>{dark?<IconSun/>:<IconMoon/>}</button>
-      <button disabled={models.saving} aria-label="设置" onClick={()=>{setNoteOpen(false);configure();}}><IconAdjustments/><span>设置</span></button>
+      <button disabled={models.saving} aria-label="设置" title="设置" onClick={()=>{setNoteOpen(false);configure();}}><IconAdjustments/></button>
       </div>
     </header>
     {side && <>
@@ -399,7 +399,7 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     </>}
     {note && noteOpen && <section id="note" aria-label="主线便签">
       <div>便签<time dateTime={note.at} title={formatMessageTime(note.at).full}>{formatMessageTime(note.at).short}</time>
-        <button onClick={() => setNoteOpen(false)}>收起 ↑</button></div>
+        <button aria-label="收起便签" title="收起便签" onClick={() => setNoteOpen(false)}><IconChevronUp/></button></div>
       <div className="note-body">{note.text}</div>
     </section>}
     <Virtuoso key={draft} className="viewport" ref={list} data={rows}
@@ -467,17 +467,14 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
     <ConversationRail key={"rail:" + draft} path={path} marks={marks} viewport={viewport} locateMessage={locate}
       unread={unread} navigate={navigate}/>
     <footer className={welcome ? "welcome" : undefined}>
-      {welcome && <div className="greeting">
-        <h1>你好，我是 Konden<span>。</span></h1>
-        <p>我会在聊天中慢慢了解你，记住重要的事，也能帮你持续跟进。<br/>我们从哪儿开始？</p>
-      </div>}
+      {welcome && <h1 className="greeting"><Logo/>konden</h1>}
       {start && <>
         <h1 className="new-heading">新对话</h1>
-        <button className="resume" onClick={()=>navigate(null)}>返回最近对话</button>
+        <button className="resume" title="返回最近对话" aria-label="返回最近对话" onClick={()=>navigate(null)}><IconArrowBackUp/></button>
       </>}
       {!position && fresh >= 0 && <button className="return" onClick={()=>locate(rows[fresh].message.id,rows[fresh].reply.sequence)}>查看新回复</button>}
-      {!landing && !following && <button className="bottom" onClick={scrollToBottom}><IconArrowDown/>回到底部</button>}
-      {peek && <button className="return" onClick={() => navigate(null)}><IconArrowBackUp/>回到原处</button>}
+      {!landing && !following && <button className="bottom" title="回到底部" aria-label="回到底部" onClick={scrollToBottom}><IconArrowDown/></button>}
+      {peek && <button className="return" title="回到原处" aria-label="回到原处" onClick={() => navigate(null)}><IconArrowBackUp/></button>}
       <Approvals controls={data.controls} approvals={data.approvals}/>
       {data.failure && <Retry message={data.failure} busy={data.busy}/>}
       {(error || offline) && <div role="alert">{error || "本地服务未连接，正在重试…"}</div>}
@@ -491,12 +488,13 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
         <input type="file" hidden multiple ref={picker} onChange={e => {
           void addFiles(Array.from(e.target.files ?? [])); e.target.value = "";
         }}/>
-        <button type="button" className="attach" aria-label="添加附件" disabled={sending || uploading}
+        <button type="button" className="attach" title="添加附件" aria-label="添加附件" disabled={sending || uploading}
           onClick={() => picker.current?.click()}><IconPaperclip/></button>
         <textarea onPaste={e => {
           if (e.clipboardData.files.length) {e.preventDefault(); void addFiles(Array.from(e.clipboardData.files));}
         }} ref={input} onFocus={() => setNoteOpen(false)} rows={1} aria-label="消息" readOnly={sending} value={voice.value}
-          placeholder={start ? "想聊点什么？" : peek ? "从这条消息接着聊…" : topic ? "继续聊「"+topic.title.slice(0,24)+"」…" : "跟 konden 说点什么…"}
+          placeholder={start || welcome ? "想聊点什么？" : peek ? "从这条消息接着聊…" : "继续聊…"}
+          aria-description={!start && !welcome && !peek ? topic?.title : undefined}
           onChange={e => voice.edit(e.currentTarget)}
           onSelect={e => voice.select(e.currentTarget)}
           onCompositionStart={e => voice.compositionStart(e.currentTarget)}
@@ -508,13 +506,13 @@ function Conversation({data, offline}: {data: Snapshot; offline: boolean}) {
           }}/>
         {data.modelSettings && models.picker}
         {voice.controls}
-        <button className="send" aria-label="发送" disabled={voice.active || (!text.trim() && !files.length) || uploading || sending || models.saving}><IconArrowUp/></button>
+        <button className="send" title="发送" aria-label="发送" disabled={voice.active || (!text.trim() && !files.length) || uploading || sending || models.saving}><IconArrowUp/></button>
       </form>
       {welcome && <div className="starters" role="group" aria-label="选择一句话开始对话">
-        {starters.map(([Icon, message]) => <button key={message} type="button"
+        {starters.map(([Icon, label, message]) => <button key={message} type="button" title={message} aria-label={message}
           disabled={voice.active || !!text || !!files.length || uploading || sending || models.saving || offline}
           onClick={() => void send(message)}>
-          <Icon aria-hidden="true"/>{message}
+          <Icon aria-hidden="true"/>{label}
         </button>)}
       </div>}
     </footer>
