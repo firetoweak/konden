@@ -13,9 +13,10 @@ type Links = {
   navigate(id:string, compose?:boolean):void;
   locate(id:string):void;
   unread(m:Summary):boolean;
+  bookmark(id:string,saved:boolean):ReactNode;
 };
 
-export function QuickLinks({data,navigate,locate,unread,close,all,topics,current,open,questions}: Links & {
+export function QuickLinks({data,navigate,locate,unread,bookmark,close,all,topics,current,open,questions}: Links & {
   close():void; all(turns:boolean):void;
   questions: Interactions["questions"]; topics: Map<string,Topic>; current?: string; open(topic:Topic):void;
 }){
@@ -67,9 +68,16 @@ export function QuickLinks({data,navigate,locate,unread,close,all,topics,current
       {error && <small role="alert">{error}</small>}
     </> : <>
       {!ids.length && <small>{turns?"暂无发言":"暂无书签"}</small>}
-      {ids.slice(0,6).map(id=><button className={"quick-link"+(unread(messages[id])?" has-update":"")} key={id}
-        onClick={()=>turns?locate(id):navigate(id)}><strong>{turns ? excerpt(messages[id]) : title(messages[id])}</strong>
-        <small>{formatMessageTime(messages[id].at).full}{!turns && (messages[id].user?" · 你":" · Konden")}</small></button>)}
+      {ids.slice(0,6).map(id=>{
+        const m=messages[id];
+        return <div className="quick-row" key={id}>
+          <button className={"quick-link"+(unread(m)?" has-update":"")} onClick={()=>turns?locate(id):navigate(id)}>
+            <strong>{turns ? excerpt(m) : title(m)}</strong>
+            <small>{formatMessageTime(m.at).full}{!turns && (m.user?" · 你":" · Konden")}</small>
+          </button>
+          {!turns && bookmark(id,m.saved)}
+        </div>;
+      })}
       <button className="quick-all" onClick={()=>all(turns)}>{turns?"浏览历史":"查看全部书签"}<span>{turns?data.userCount:data.markCount}　→</span></button>
     </>}
   </div>;
@@ -78,7 +86,7 @@ export function QuickLinks({data,navigate,locate,unread,close,all,topics,current
 type Entry = Summary & {replies:TimedReply[]};
 
 export function MessageIndex({data,navigate,locate,unread,history=false,bookmark}:Links & {
-  history?:boolean;bookmark(id:string,saved:boolean):ReactNode;
+  history?:boolean;
 }){
   const [query,setQuery]=useState("");
   const [author,setAuthor]=useState("");
@@ -114,7 +122,7 @@ export function MessageIndex({data,navigate,locate,unread,history=false,bookmark
       <Virtuoso key={query+author+reverse} data={entries} endReached={()=>{if(more)setOffset(entries.length);}} style={{flex:1}} initialItemCount={Math.min(8,entries.length)}
         computeItemKey={(_,m)=>m.id} itemContent={(_,m)=>{
           const id=m.id;
-          return <div className="index-row">
+          return <div className={history?"index-row":"index-row bookmark-row"}>
             <div className="index-title"><button className={unread(m)?"has-update":""} onClick={()=>locate(id)}>
               {history?(m.user?"你":"Konden"):title(m)}</button>{bookmark(id,m.saved)}
               <button title="定位原文" aria-label="定位原文" onClick={()=>locate(id)}><IconFocus2/></button>

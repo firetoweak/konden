@@ -70,7 +70,12 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 .topic .has-update{display:inline-flex;align-items:center;gap:5px;color:var(--accent)}
 .quick-head button:last-child,.settings-top button,.index-title .pin{margin-left:auto}
 .quick-head button[aria-pressed=true],.settings-grid nav button[aria-current]{background:var(--pale);color:var(--accent);font-weight:600}
-.quick-links .quick-link{display:block;text-align:left;width:100%;padding:10px 1px;border-bottom:1px solid var(--line);border-radius:0}
+.quick-row{display:flex;align-items:center;border-bottom:1px solid var(--line)}
+.quick-links .quick-link{display:block;text-align:left;width:100%;padding:10px 1px;border-radius:0}
+.quick-row .quick-link{flex:1;min-width:0}
+@media(hover:hover) and (pointer:fine){
+ :is(.quick-row,.bookmark-row):not(:hover,:focus-within) .pin{opacity:0}
+}
 .quick-link strong{font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;display:block}
 .quick-link small{font-size:12px;margin-top:2px}.quick-links>small{padding:18px 4px}
 .quick-all{justify-content:space-between;color:var(--accent);font-size:13px;width:100%;padding:9px 0}

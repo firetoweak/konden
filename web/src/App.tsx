@@ -437,7 +437,7 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
     setHistory(true);
     popup.current?.showModal();
   }
-  const links = {data,navigate,locate,unread};
+  const links = {data,navigate,locate,unread,bookmark};
   const peekTitle = peek && (messages?.[peek] ?? data.links[peek]);
   const targetIndex = landing?.key===viewKey ? path.findIndex(r=>r.sequence===landing.sequence) : -1;
   // Virtuoso anchors existing rows when this decreases by the number prepended.
@@ -628,11 +628,11 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
     }}>
       <div className="panel history"><div className="panelTitle"><h2>历史</h2>
         <button aria-label="关闭" onClick={() => popup.current?.close()}><IconX/></button></div>
-        {history && <MessageIndex {...links} history bookmark={bookmark}/>}
+        {history && <MessageIndex {...links} history/>}
       </div>
     </dialog>
     {section && <Settings speechContextKey={speechContextKey} page={section} anchor={traceAnchor} select={page=>{setTraceAnchor(undefined);setSection(page)}} close={()=>{setTraceAnchor(undefined);setSection(null)}} managed={!!data.modelSettings} models={models}>
-      <MessageIndex {...links} bookmark={bookmark}/>
+      <MessageIndex {...links}/>
     </Settings>}
   </div></MantineProvider>;
 }
