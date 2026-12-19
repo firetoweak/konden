@@ -11,13 +11,17 @@ ANSWER_SOURCE = "clarification_answer"
 REPLY_DESCRIPTION = "要回复的用户发言编号。多段对话交错或补报进展时，分别指定对应请求的编号。省略时跟随本次来信。"
 
 
+def command_cutoff(events, command_id):
+    step = next(e.payload.step for e in reversed(events) if isinstance(e.payload, StepCommitted)
+                and any(c.command_id == command_id for c in e.payload.step.commands))
+    return step.observed_journal_position
+
+
 async def check_reply(journal, session_id, command_id, sequence):
     if sequence is None:
         return None
     events = await journal.snapshot(session_id)
-    step = next(e.payload.step for e in reversed(events) if isinstance(e.payload, StepCommitted)
-                and any(c.command_id == command_id for c in e.payload.step.commands))
-    if sequence <= step.observed_journal_position:
+    if sequence <= command_cutoff(events, command_id):
         target = events[sequence - 1]
         if isinstance(target.payload, UserMessageReceived) and not (
             target.delivery and target.delivery.source == ANSWER_SOURCE

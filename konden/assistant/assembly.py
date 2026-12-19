@@ -301,7 +301,7 @@ async def build_assistant_assembly(
     if history_store is not None:
         history = history_tools.tools(history_store, attachments)
         groups.append(BoundToolset(
-            ToolsetDescriptor(history_tools.TOOLSET, "按对话 ID 查最近交流、跨对话搜索消息、从消息追溯工具执行和分身回报。"),
+            ToolsetDescriptor(history_tools.TOOLSET, "查当前或指定对话的最近交流、跨对话搜索消息、从消息追溯工具执行和分身回报。"),
             [tool.schema() for tool in history],
         ))
     surface = ToolSurface(

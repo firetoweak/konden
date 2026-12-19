@@ -5,6 +5,7 @@ import json
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError
 
 from konden.assistant.attention import ConversationProjection, conversation_id
+from konden.assistant.builtin_tools import current_command_id
 from konden.assistant.clarification import ANSWER_SOURCE
 from konden.assistant.commands import COMMAND_FINISHED
 from konden.assistant.context.projection import (
@@ -12,6 +13,7 @@ from konden.assistant.context.projection import (
     shown_arguments,
     visible_fact,
 )
+from konden.assistant.delivery import command_cutoff
 from konden.assistant.external_execution import SOURCE as EXTERNAL
 from konden.assistant.file_attachments import is_file_attachment_id
 from konden.assistant.session_tools import MAIN_SESSION_ID
@@ -31,7 +33,7 @@ class Page(BaseModel):
 
 
 class Conversation(Page):
-    conversation_id: str = Field(pattern=r"^C[1-9][0-9]*$", description="发言或检索结果中的对话 ID。")
+    conversation_id: str | None = Field(default=None, pattern=r"^C[1-9][0-9]*$", description="省略时查最近一次用户发言所在对话。查其他对话可填检索结果中的对话 ID。")
 
 
 class Search(Page):
@@ -125,6 +127,9 @@ def _invalid(reason):
 
 async def _query(store, attachments, q):
     events = await store.journal(MAIN_SESSION_ID).snapshot(MAIN_SESSION_ID)
+    current = isinstance(q, Conversation) and q.conversation_id is None
+    if current:
+        events = events[:command_cutoff(events, current_command_id())]
     projection = ConversationProjection()
     projection.update(events, {})
     h = projection.history
@@ -148,10 +153,14 @@ async def _query(store, attachments, q):
             return _invalid("找不到这条消息，请先用 search_history 查消息编号。")
         data = _trace(h, events, store.project(MAIN_SESSION_ID, events), q, render)
     else:
-        keys = next((rows for topic, rows in h.by_topic.items()
-                     if conversation_id(h.messages[topic]["sequence"]) == q.conversation_id), None)
+        if current:
+            topic = next((r["topic"] for r in reversed(h.rows.values()) if r["user"]), None)
+            keys = h.by_topic.get(topic)
+        else:
+            keys = next((rows for topic, rows in h.by_topic.items()
+                         if conversation_id(h.messages[topic]["sequence"]) == q.conversation_id), None)
         if keys is None:
-            return _invalid("找不到该对话，请使用发言或 search_history 返回的对话 ID。")
+            return _invalid("找不到该对话，请使用 search_history 返回的对话 ID。")
         data = _page(keys, q, render)
         # Keep the source separate from this conversation, even on a short first page.
         if data["items"] and "before" not in data and (parent := h.rows[keys[0]]["parent"]):
@@ -174,7 +183,7 @@ def tools(store, attachments):
                           PydanticParameters(model).schema(), execute)
 
     return (
-        tool("read_conversation", "按对话 ID 查最近交流。最早一页若有来源消息，另列为 origin，可用其对话 ID 和消息编号 before 查更早背景。message 为消息编号，用户发言编号可用于 reply_to。", Conversation),
+        tool("read_conversation", "默认查最近一次用户发言所在对话的交流。最早一页若有来源消息，另列为 origin，可用其对话 ID 和消息编号 before 查更早背景。message 为消息编号，用户发言编号可用于 reply_to。", Conversation),
         tool("search_history", "用非空关键词跨全部对话查正文和提问答复，不区分大小写。", Search),
         tool("read_trace", "按用户发言或助手回复编号查关联请求、工具调用与结果、后台完成、分身来信及回复。按请求归集，关联不代表成功，空结果表示尚无记录。省略历史查询和休息。", Trace),
     )

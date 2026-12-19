@@ -3,6 +3,7 @@ from io import BytesIO
 import json
 from unittest.mock import AsyncMock
 
+from konden.assistant.builtin_tools import command_identity_scope
 from konden.assistant.compact.store import CompactStore
 from konden.assistant.history_tools import tools
 from konden.assistant.host.session_store import SessionStore
@@ -35,7 +36,7 @@ def test_return_after_compaction_can_recover_source_and_execution_without_memory
         llm.chat.side_effect = [
             result("send_message", recipient="user", text="已改周日"),
             action("load_toolset", toolset_id="builtin:history"),
-            action("read_conversation", conversation_id=f"C{number}"),
+            action("read_conversation"),
             action("read_trace", message=number),
             action("rest"),
         ]
@@ -45,8 +46,8 @@ def test_return_after_compaction_can_recover_source_and_execution_without_memory
             await main.send("那个事情怎么样了？", delivery_id="c", reply_to=anchor)
             await main.wait_idle()
             initial, loaded, read, traced = [call.args[0] for call in llm.chat.await_args_list[-4:]]
-            assert "核对西湖路线" not in str(initial) and "更正为周日" in str(initial)
-            assert f"对话 ID C{number}" in str(initial[-2])
+            assert "核对西湖路线" not in str(initial[:-1]) and "更正为周日" in str(initial)
+            assert "已切换对话" in str(initial[-2]) and "核对西湖路线" in initial[-1]["content"]
             assert loaded[:len(initial)] == initial
             messages = json.loads(read[-1]["content"])["data"]["items"]
             assert [m["text"] for m in messages] == ["核对西湖路线", "那个事情怎么样了？"]
@@ -77,7 +78,13 @@ def test_history_pages_distinguish_bookmark_from_source_and_search_removed_marks
             await main.send("继续", delivery_id="d")
             await main.wait_idle()
             await main.bookmark(anchor, False, delivery_id="remove")
-            read, search, trace = tools(SessionStore(home.runtime_sessions_root), main.attachments)
+            store = SessionStore(home.runtime_sessions_root)
+            read, search, trace = tools(store, main.attachments)
+            # A newer user turn must not redirect a query issued before the switch.
+            _, state = await store.projected("main")
+            with command_identity_scope(state.steps[1].commands[0].command.command_id):
+                earlier = (await read.execute({}))["data"]["items"]
+            assert [m["text"] for m in earlier] == ["开始", "Alpha", "原问题"]
             hit, = (await search.execute({"query": "alpha"}))["data"]["items"]
             assert "saved" not in hit and "bookmark" not in hit
             n = hit["message"]
@@ -86,7 +93,11 @@ def test_history_pages_distinguish_bookmark_from_source_and_search_removed_marks
             assert source["items"][0]["attachments"] == [{"id": file.attachment_id, "name": "plan.txt", "type": "file"}]
             new, = (await search.execute({"query": "新问题"}))["data"]["items"]
             cid = new["conversation_id"]
-            assert cid != hit["conversation_id"] and f"对话 ID {cid}" in str(llm.chat.await_args.args[0][-2])
+            assert cid != hit["conversation_id"]
+            start, follow = [c.args[0] for c in llm.chat.await_args_list[-2:]]
+            assert "已切换对话" in str(start[-2]) and start[-1]["content"] == "新问题"
+            assert follow[:len(start)] == start
+            assert "已切换对话" not in str(follow[-2]) and "对话 ID C" not in str(follow[-2])
             last = (await read.execute({"conversation_id": cid, "limit": 2}))["data"]
             assert [m["text"] for m in last["items"]] == ["继续", "最新进展"]
             assert "origin" not in last
@@ -117,7 +128,7 @@ def test_conversation_id_from_assistant_greeting_matches_later_user_input(tmp_pa
             read, search, _ = tools(SessionStore(home.runtime_sessions_root), main.attachments)
             hit, = (await search.execute({"query": "你好"}))["data"]["items"]
             cid = hit["conversation_id"]
-            assert f"对话 ID {cid}" in str(llm.chat.await_args.args[0][-2])
+            assert "已切换对话" not in str(llm.chat.await_args.args[0][-2])
             page = (await read.execute({"conversation_id": cid}))["data"]
             assert [m["text"] for m in page["items"]] == ["你好", "聊聊旅行", "好呀"]
 

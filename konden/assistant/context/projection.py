@@ -14,7 +14,7 @@ from konden.assistant.artifacts import (
     is_valid_artifact_id,
 )
 from konden.assistant.attachments import AttachmentGateway, AttachmentStore
-from konden.assistant.attention import BOOKMARK, BOOKMARK_TITLE, conversation_id
+from konden.assistant.attention import BOOKMARK, BOOKMARK_TITLE, ConversationProjection
 from konden.assistant.clarification import (
     ANSWER_SOURCE,
     DEADLINE_REACHED,
@@ -262,6 +262,26 @@ def visible_fact(payload, questions, controls):
     return shown_data
 
 
+def _conversation_switches(events, visible):
+    if not any(isinstance(e.payload, UserMessageReceived) and e.event_id in visible
+               and (e.causation_id or e.payload.new_conversation) for e in events):
+        return {}
+    projection = ConversationProjection()
+    projection.update(events, {})
+    # Compare user turns only. Late deliveries update the clue, never the active topic.
+    previous = None
+    latest = {}
+    switches = {}
+    for row in projection.history.rows.values():
+        topic = row["topic"]
+        if row["user"]:
+            if previous is not None and previous != topic and row["id"] in visible:
+                switches[row["id"]] = latest.get(topic)
+            previous = topic
+        latest[topic] = row
+    return switches
+
+
 def _translate_visible_events(
     events: tuple[Event, ...],
     state: DecisionState,
@@ -322,13 +342,8 @@ def _translate_visible_events(
         for earlier, later in pairwise(state.steps)
     }
     late: dict[str, list[_Projected]] = {}
-    # Resolve addresses in arrival order, including inputs outside the current window.
-    entry = None
+    switches = _conversation_switches(events, visible)
     for event in ordered:
-        if (isinstance(event.payload, UserMessageReceived)
-                and not (event.delivery and event.delivery.source == ANSWER_SOURCE)
-                and (event.causation_id or event.payload.new_conversation or entry is None)):
-            entry = sequences[event.causation_id or event.event_id]
         if event.event_id not in visible:
             continue
         payload = event.payload
@@ -339,7 +354,15 @@ def _translate_visible_events(
                 if not is_retired_question_id(question_id):
                     asked = question_text(questions[question_id])
                     text = f"针对你的提问：\n{asked}\n\n我的回答：\n{text}"
-            items.append(_received_at(event, entry))
+            if clue := switches.get(event.event_id):
+                author = "用户" if clue["user"] else "助手"
+                excerpt = clue["text"]
+                if len(excerpt) > 120:
+                    excerpt = excerpt[:120] + "…"
+                if excerpt:
+                    quote = json.dumps(excerpt, ensure_ascii=False)
+                    text = f"该对话上条消息片段（{author}，仅供参考）：{quote}\n本次发言：{text}"
+            items.append(_received_at(event, event.event_id in switches))
             items.append(
                 _Projected(
                     {
@@ -388,13 +411,13 @@ def _translate_visible_events(
     return _hoist_tool_images(items)
 
 
-def _received_at(event, entry=None) -> _Projected:
+def _received_at(event, switched=False) -> _Projected:
     """Keep the original arrival time across long conversations."""
     address = ""
     if isinstance(event.payload, UserMessageReceived) and not (event.delivery and event.delivery.source == ANSWER_SOURCE):
         address = f" 用户发言编号 {event.sequence}"
-        if entry is not None:
-            address += f"，对话 ID {conversation_id(entry)}"
+        if switched:
+            address += "，已切换对话"
     return _Projected(
         {
             "role": "system",
