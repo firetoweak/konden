@@ -12,13 +12,13 @@ description: 按要保护的保证选择 konden 现有 TLA+ 检查，运行统�
 | 改动涉及的保证与破坏后果 | 检查条目 | 仓库根目录命令 |
 |---|---|---|
 | 命令接管后不盲目重跑，失权者不能补写终局；否则可能重复副作用或伪造结果。 | [01 命令执行与接管](../../../formal/01-CommandRecovery/README.md) | `python scripts/ci.py formal --model 1` |
-| 冻结输入只消费一次，取消与提交互斥；否则会吞输入、重复处理或提交已取消批次。 | [02 决策与取消](../../../formal/02-DecisionCancellation/README.md) | `python scripts/ci.py formal --model 2` |
+| 冻结输入只消费一次，新发言或紧急事实抢占后旧判断不能提交，取消与提交互斥；否则会吞输入、重复处理或提交已取消批次。 | [02 决策与取消](../../../formal/02-DecisionCancellation/README.md) | `python scripts/ci.py formal --model 2` |
 | 前台打断禁止旧命令再启动，关闭续步并停止原操作后登记未知，终局按原身份接纳一次；否则可能打断后仍启动或记录已中断却仍执行。 | [03 前台打断](../../../formal/03-ForegroundInterrupt/README.md) | `python scripts/ci.py formal --model 3` |
 | 相关并行结果收齐后只触发一次续步，调用与结果按身份配对；否则会提前判断或错配工具结果。 | [04 并行收口与配对](../../../formal/04-ToolPairing/README.md) | `python scripts/ci.py formal --model 4` |
-| 后台交接不阻塞原轮，补报独立去重，前台打断不误停后台；否则会卡住会话、重复补报或误杀任务。 | [05 后台交接与补报](../../../formal/05-BackgroundReport/README.md) | `python scripts/ci.py formal --model 5` |
-| 事实重放一致，旧响应不能覆盖新投影，缓存不能反写当前值；否则会展示倒退或从旧观察恢复错误状态。 | [08 事实与投影](../../../formal/08-FactProjection/README.md) | `python scripts/ci.py formal --model 8` |
+| 后台交接不阻塞原轮，补报独立去重，前台打断不误停后台，父级叫停后的补报不重新唤醒旧工作；否则会卡住会话、重复补报或误杀任务。 | [05 后台交接与补报](../../../formal/05-BackgroundReport/README.md) | `python scripts/ci.py formal --model 5` |
+| 事实重放一致，旧页不能越过轮询游标写入当前窗口，缓存不能反写当前值；否则会展示倒退或从旧观察恢复错误状态。 | [08 事实与投影](../../../formal/08-FactProjection/README.md) | `python scripts/ci.py formal --model 8` |
 | MCP 句柄有唯一所有者，失效后不复用，启动与清理错误都保留；否则会泄漏连接或掩盖故障。 | [09 MCP 生命周期](../../../formal/09-McpLifecycle/README.md) | `python scripts/ci.py formal --model 9` |
-| Push 和后台重试不能重复接纳同一投递，崩溃补投沿用冻结身份。 | [10 收件箱投递](../../../formal/10-InboxDelivery/README.md) | `python scripts/ci.py formal --model 10` |
+| 外部事件先入箱，重试不重复接纳，忽略项不复活，补投沿用冻结身份。 | [10 收件箱投递](../../../formal/10-InboxDelivery/README.md) | `python scripts/ci.py formal --model 10` |
 
 这些 README 是本技能的检查条目：各自唯一保存覆盖的文件／函数、模型动作对应、有限范围、公平性假设、指定变异、源码同步提交和日落条件。按链接读取实际记录，不在入口复制同步提交或另建状态表。
 
@@ -26,7 +26,7 @@ description: 按要保护的保证选择 konden 现有 TLA+ 检查，运行统�
 
 ## 核对对应并运行
 
-先对照[运行语义规约](../../../docs/架构/运行语义规约.md)和条目的现行依据，确认本次保护的性质、实际源码版本及范围。README 的历史结果不能作为本轮通过。源码同步尚未建立、覆盖入口搬移或改动未被模型描述时，按[维护与同步](references/maintenance.md)核对；没有确认对应前，只报告模型结果，源码证据标为未验证或 `blocked`。
+沿条目中的源码入口核对实际写入、恢复路径和回归断言，确认本次保护的性质、实际源码版本及范围。README 的历史结果不能作为本轮通过。源码同步尚未建立、覆盖入口搬移或改动未被模型描述时，按[维护与同步](references/maintenance.md)核对；没有确认对应前，只报告模型结果，源码证据标为未验证或 `blocked`。
 
 ```sh
 git status --short
@@ -67,4 +67,4 @@ Python 版本读 [.python-version](../../../.python-version)，Java 使用 PATH 
 
 ## 持续维护
 
-相关改动开发时使用 `$verify-konden-formal`。合并、重构或其他修改跳过了这次验证，使用 pstack `$maintain-formal-verification-skill`，从本技能的检查条目取得覆盖与同步记录，按[维护与同步](references/maintenance.md)追踪漂移，再回到上述运行、解读和负对照流程。[月校准](../../../docs/开发流程.md#月校准)还要复核各条目的日落条件。
+相关改动开发时使用 `$verify-konden-formal`。合并、重构或其他修改跳过了这次验证，使用 pstack `$maintain-formal-verification-skill`，从本技能的检查条目取得覆盖与同步记录，按[维护与同步](references/maintenance.md)追踪漂移，再回到上述运行、解读和负对照流程。校准时复核各条目的日落条件。

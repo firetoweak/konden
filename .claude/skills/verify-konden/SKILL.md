@@ -5,11 +5,11 @@ description: 在独立数据目录启动并验证 konden 单主线 Web，核对�
 
 # 验证单主线 Web
 
-先读[功能地图](features/README.md)、相关功能的需求依据、项目 AGENTS.md 和[运行语义规约](../../../docs/架构/运行语义规约.md)。现有行为与确认过的要求冲突时记录产品缺口。历史产品的团队、名册和群聊只供追溯。
+从[功能地图](features/README.md)选择本次入口，核对当前源码、相关测试和已确认需求。地图与实现不符时实测区分验证偏差和产品缺陷，不以历史结果代替本次证据。
 
 ## 启动与检查
 
-在任务 worktree 使用项目 Python 和构建好的 web/dist。缺少依赖时按仓库 README 准备，前端变更后先执行 `python scripts/ci.py web`。验证首次安装和网页模型配置时直接用 `run.py start`，不传 `--model` 或 `--require-model`。固定模型验证其他功能时，将以下命令的模型和连接路径换成当前可用配置。
+在任务 worktree 使用项目 Python 和构建好的 web/dist。缺少依赖时按[快速开始](../../../README.md#快速开始)准备，前端变更后先执行 `python scripts/ci.py web`。验证首次安装和网页模型配置时直接用 `run.py start`，不传 `--model` 或 `--require-model`。固定模型验证其他功能时，将以下命令的模型和连接路径换成当前可用配置。
 
 ```sh
 python .claude/skills/verify-konden/run.py start --model openai-chatgpt/gpt-6.3-astra --connections ~/.konden/connections.json --require-model

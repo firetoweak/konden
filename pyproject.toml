@@ -33,7 +33,7 @@ ignore = [
 force-sort-within-sections = true
 
 # BLE001 在这里按模块登记。tests/architecture/test_exception_boundaries.py
-# 进一步检查每个吞下宽泛异常的函数，依据见 docs/架构/运行语义规约.md。
+# 进一步检查每个吞下宽泛异常的函数。
 [tool.ruff.lint.per-file-ignores]
 # 测试使用示例凭据、临时路径和夹具默认值。循环闭包在同一轮迭代内消费。
 "tests/**" = ["S105", "S106", "S107", "S108", "B008", "B023"]

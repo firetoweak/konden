@@ -1,8 +1,9 @@
-import {cleanup, fireEvent, render, screen, waitFor} from "@testing-library/react";
+import {act, cleanup, fireEvent, render, renderHook, screen, waitFor} from "@testing-library/react";
 import {afterEach, expect, test, vi} from "vitest";
 import {VirtuosoMockContext} from "react-virtuoso";
 import {App} from "../src/App";
 import {applyDelta, insertPage, type Page} from "../src/features/conversation/pages";
+import {useConversation} from "../src/features/conversation/useConversation";
 import {mockViewport} from "./mockViewport";
 
 function message(sequence:number) {
@@ -61,6 +62,34 @@ test("连续上翻，前插后同一行在视口内的偏移不变，到起点�
   fireEvent.scroll(viewport);
   await waitFor(()=>expect(document.getElementById("msg-m1")).toBeInTheDocument());
   expect(requests).toEqual(["41","21"]);
+});
+
+test("轮询推进后重读迟到的历史页，避免显示旧内容",async()=>{
+  let release!: (response:Response)=>void;
+  const delayed = new Promise<Response>(resolve=>{release=resolve});
+  let loading = false;
+  vi.stubGlobal("fetch",async (url:string)=>{
+    const params=new URL(url,location.href).searchParams;
+    if (params.has("before")) {
+      if (!loading) { loading=true; return delayed; }
+      return Response.json({...page(0,20),revision:61});
+    }
+    if (!params.has("after")) return Response.json({...page(20,60),topics:[]});
+    if (loading && params.get("after")==="60")
+      return Response.json({space:"paging",revision:61,delta:true,since:60,topics:[],messages:{}});
+    return Response.json({space:"paging",revision:Number(params.get("after"))});
+  });
+  const {result}=renderHook(useConversation);
+  await waitFor(()=>expect(result.current.data?.revision).toBe(60));
+  const pending=result.current.load({before:"21"},new AbortController().signal,"before");
+  await waitFor(()=>expect(result.current.data?.revision).toBe(61));
+  await act(async()=>{
+    const stale=page(0,20);
+    stale.messages.m20.text="旧内容";
+    release(Response.json(stale));
+    await pending;
+  });
+  expect(result.current.data?.windows["topic.m1"].messages.m20.text).toBe("消息 20");
 });
 
 test("迟到回复跨页，轮询与翻页重叠时只显示一次，旧卡片补答原位更新",()=>{

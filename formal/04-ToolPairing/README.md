@@ -1,31 +1,19 @@
 # 并行结果收口与调用配对
 
-## 维护基线
+源码同步提交：`1b3da6c3d7a9ad65ae32788f92beaee3bb62b38f`，`in sync`。从 `03b199a0` 核对 `574bedcc`、`31ea4a8c`、`572b6cd1`、`bbb981c5`、`79a0f928`、`59716c32` 和 `1b3da6c3`。输入优先级、历史查询和上下文组织改变，本组收口判据不变。
 
-源码同步提交：`03b199a00869d65bb97187f978d78ec88374b7e3`。2026-12-16 复核为 `updated`。
+## 范围与对应
 
-`Stop` 记录叫停时已产生的续步次数，对应 Session 持久化叫停事实。`StateProjector` 按命令所属决策的观察位置区分新旧工作。此前发出的命令可以补交结果，但不会再因此触发判断。无参休眠仍在签发时关闭同批续步，带目标的叫停给发起者返回结果，只有目标子树关闭旧工作。该模型只检查单组命令，不覆盖跨会话传播、重启和进程退出。
+[StateProjector](../../konden/runtime/state.py) 按原决策的观察位置和续步归属判断是否需要再决策。`DispatchGroup` 发出三个调用，其中两个要求续步。`Output` 保留部分输出，`Receive` 按身份接纳成功、失败或未知，最后一个相关结果才有续步权。`Stop` 对应父级叫停的事实，之后仍登记结果但不再为旧工作续步。
 
-统一 TLC 与 `$statechart` 覆盖 5,057 个状态，六项性质通过。移除 `Receive` 的叫停判断，最短反例为派发、叫停、两个相关结果依次返回，最后一次错误唤醒。隔离源码去掉 `_requires_decision` 的位置判断，`test_stopped_work_cannot_wake_when_its_only_tool_returns` 捕获旧结果把会话变回可运行。恢复后通过。
+`OneFollowUpPerGroup`、`NoWakeForIrrelevant`、`WakeAfterGroup` 和 `NoWakeAfterStop` 约束本组独立引起的续步。`NoPartialAsTerminal` 和 `EveryCallPaired` 检查终局来源、调用配对和最终收齐，后者以 `Settle` 弱公平为前提。
 
-## 实现与范围
+[上下文投影](../../konden/assistant/context/projection.py) 为未返回调用保留占位。模型只抽象一次观察时的配对，不验证跨多轮的冻结前缀或迟到结果显示位置，也不涵盖外部输入抢占、递归叫停传播与重启。
 
-`Receive` 按到达顺序接纳结果并判断相关命令是否收齐，`Output` 单独保留部分输出。`ProtocolPairs` 用调用身份配对已知结果，为尚未返回的调用生成等待占位。续步选择见 [StateProjector](../../konden/runtime/state.py)，提供给模型的协议消息见 [上下文投影](../../konden/assistant/context/projection.py)。
+## 复核
 
-一个 Step 有三个调用，其中两个要求继续判断，一个只留结果。允许任意结果顺序，每个调用最多展示一次部分输出，终局可为成功、已知失败或收口后的未知。检查对象是由本组工具结果独自触发的决策。人的插话和领域恢复后补交的真实结果另有续步规则。
+`python scripts/ci.py formal --model 4` 与 `$statechart` 检查通过，5,057 个不同状态。正例超过 500 状态绘图上限。
 
-`Relevant` 取已提交 Command 的 `decision_on_outcome`，不取原工具绑定默认值；`ends_step` 对整批的影响在提交前已经冻结。`Receive` 对应 `_apply_outcome`／`_apply_orphaned` 后的 `_requires_decision` 与 `_parallel_decision_group_closed`，后者再核对后续事实，只有最后相关终局取得续步权。`ProtocolPairs` 对应 `_project_step` 按 Step 一次构造可见调用及每个同身份结果，占位 `NOT_STARTED`／`NO_RESULT_YET` 的 `ok` 为 null；部分输出不等于终局。`_shown_tool` 现在接受所有 `InvokeTool`，外部事实唤醒和实际模型接口接受情况不从本检查外推。
+删除 `Receive` 的叫停检查命中 `NoWakeAfterStop`。让每个相关结果都触发续步命中 `OneFollowUpPerGroup`。隔离源码移除 `_requires_decision` 的叫停位置判断，[迟到结果回归](../../tests/runtime/test_semantic_slice.py) 发现等待中的会话重新可运行，还原后通过。
 
-## 检查的性质
-
-`OneFollowUpPerGroup` 和 `WakeAfterGroup` 合起来要求未被叫停的相关调用全部收口时恰有一次续步。`NoWakeAfterStop` 要求叫停之后本组续步次数不再增加。`NoPartialAsTerminal` 区分输出证据与已收口结果，`NoWakeForIrrelevant` 限制唤醒来源。`EveryCallPaired` 检查每次投影中调用与结果身份一一对应，在结果处理弱公平且运行最终收口的前提下，占位最终获得可配对的终局。
-
-## 实测与变异复核
-
-在仓库根目录运行 `python scripts/ci.py formal --model 4`。Windows、Temurin 21.0.13.1+2、tla2tools 1.7.4、单个 TLC worker，生成 2,102 个状态，去重后 1,809 个。本轮返回码和耗时见任务原始记录。
-
-在模型临时副本中，把 `Receive` 中的 `closes` 改成 `c \in Relevant`，使每个相关结果都触发续步。用同一条命令运行，TLC 报告 `OneFollowUpPerGroup`。第一个相关结果到达时另一个仍在运行，TLC 在第 3 个状态就发现提前续步。原模型复核运行通过。
-
-## 日落条件
-
-如果工具不再并行收口，或同一协议层已经同时验证按身份配对与成组触发，删除本模型。
+当并行收口移除，或协议层已同时覆盖配对和成组触发时删除。
