@@ -54,7 +54,7 @@ def test_note_survives_restart_without_becoming_a_reply_or_bookmark(tmp_path):
     asyncio.run(run())
 
 
-def test_nested_bookmark_isolates_later_turns_and_quotes_without_rewinding_history(tmp_path):
+def test_nested_bookmark_isolates_later_turns_without_rewinding_history(tmp_path):
     async def run():
         home = KondenHome(tmp_path)
         llm = AsyncMock()
@@ -94,7 +94,7 @@ def test_nested_bookmark_isolates_later_turns_and_quotes_without_rewinding_histo
             assert llm.chat.await_count == 4
             request = llm.chat.await_args.args[0]
             assert f'所在对话起点 {fresh["messages"][c]["sequence"]}' in str(request[-2])
-            assert "杭州半日游" in str(request[-1]) and "继续" in str(request[-1])
+            assert request[-1]["content"] == "继续"
             assert "改成周日吧" in str(request[:-1]) and "复测笔记同步" in str(request[:-1])
             h = await say("还有什么？", "more")
             data = await main.conversation()

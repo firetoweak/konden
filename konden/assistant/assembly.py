@@ -6,7 +6,12 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 import sys
 
-from konden.assistant import event_tools, external_execution, proactive_tools
+from konden.assistant import (
+    event_tools,
+    external_execution,
+    history_tools,
+    proactive_tools,
+)
 from konden.assistant.agent_messages import (
     FILE_SCHEMA,
     MESSAGE_SCHEMAS,
@@ -191,6 +196,7 @@ async def build_assistant_assembly(
     external_transport=None,
     archive_transport=None,
     session_tools: SessionTools | None = None,
+    history_store=None,
     model_selection_source=None,
     home: KondenHome | None = None,
 ) -> AssistantAssembly:
@@ -291,6 +297,13 @@ async def build_assistant_assembly(
         builtin_tools, records,
         automation=automation_transport is not None,
     )
+    history = ()
+    if history_store is not None:
+        history = history_tools.tools(history_store, attachments)
+        groups.append(BoundToolset(
+            ToolsetDescriptor(history_tools.TOOLSET, "按书签查对话原文、跨对话搜索消息、从消息追溯工具执行和分身回报。"),
+            [tool.schema() for tool in history],
+        ))
     surface = ToolSurface(
         bound_toolsets=groups,
         inherited=session_tools.toolsets if session_tools else (),
@@ -354,7 +367,7 @@ async def build_assistant_assembly(
         ),
         **(external_execution.bindings(external_transport, builtin_tools.files) if external_transport is not None else {}),
         **memory_tools,
-        **{tool.name: ToolBinding(loaded_handler(tool, gateway, settings)) for tool in records},
+        **{tool.name: ToolBinding(loaded_handler(tool, gateway, settings)) for tool in (*records, *history)},
         **(routine_bindings(automation_transport) if automation_transport is not None else {}),
         **(event_bindings(event_transport) if event_transport is not None else {}),
         **(

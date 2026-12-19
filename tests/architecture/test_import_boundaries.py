@@ -215,6 +215,7 @@ class LayerImportBoundaryTest(unittest.TestCase):
             "cli.py": {"konden.tools.spec"},
             "clarification.py": {"konden.tools.spec"},
             "personal_memory.py": {"konden.tools.spec"},
+            "history_tools.py": {"konden.tools.spec"},
             "proactive_tools.py": {"konden.tools.spec"},
             "skills.py": {"konden.tools.spec"},
             "tool_results.py": {"konden.tools.control"},

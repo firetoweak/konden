@@ -55,7 +55,7 @@ def _topic(h, root):
             "source": _summary(h, h.last_reply.get(root, root))}
 
 
-def _sequences(h, topic):
+def conversation_sequences(h, topic):
     if not topic:
         return []
     if topic not in h.messages:
@@ -76,7 +76,7 @@ def _sequences(h, topic):
 def _speech(h, q):
     turns = []
     remaining = 500
-    for sequence in reversed(_sequences(h, q.topic)):
+    for sequence in reversed(conversation_sequences(h, q.topic)):
         m = h.rows[sequence]
         text = _body(m)[-remaining:]
         if text:
@@ -128,7 +128,7 @@ def _window(h, q):
     if target and target not in h.messages:
         raise InputConflict("找不到这个对话位置。")
     topic = h.messages[target]["topic"] if target else q.topic or (h.head and h.messages[h.head]["topic"])
-    rows = _sequences(h, topic)
+    rows = conversation_sequences(h, topic)
     end = len(rows)
     if q.before is not None:
         end = bisect_left(rows, q.before)

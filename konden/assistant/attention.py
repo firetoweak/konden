@@ -72,18 +72,10 @@ class ConversationProjection:
         # Do not retain a partial update if projecting a malformed event fails.
         self.events = ()
         self.history = _History()
-        history.apply(additions, (), answers)
+        history.apply(additions, answers)
         self.events = events
         self.answers = dict(answers)
         self.history = history
-
-
-def continuation_texts(events, visible):
-    """Read through hidden history too, but only quote visible continuations."""
-    if not any(e.causation_id and isinstance(e.payload, UserMessageReceived) and e.event_id in visible
-               for e in events):
-        return {}
-    return _History().apply(events, visible)
 
 
 class _History:
@@ -120,9 +112,7 @@ class _History:
         if card := message.get("question"):
             self.forwarded[card["owner"], card["id"]] = sequence
 
-    def apply(self, events, visible, child_answers=None):
-        quotes = {}
-        followups = {}
+    def apply(self, events, child_answers=None):
         questions = self.questions
         messages = self.messages
         marks = self.marks
@@ -164,11 +154,6 @@ class _History:
                 else:
                     topic = anchor or messages[head]["topic"]
                     parent = self.topic_tails.get(topic, topic)
-                if anchor and key in visible:
-                    text = payload.content
-                    if not head or messages[head]["topic"] != anchor:
-                        text = _continuation_text(messages, parent, text, followups)
-                    quotes[key] = messages[anchor]["sequence"], text
                 owners[key] = key
                 tails[key] = head = key
                 text = payload.content
@@ -231,10 +216,7 @@ class _History:
                 # Every delivery has its own address. A reply to an older turn
                 # stays in its topic without taking over the next user input.
                 keep_tail = parent is not None and parent != head
-                if keep_tail:
-                    if visible:
-                        followups.setdefault(parent, []).append(key)
-                else:
+                if not keep_tail:
                     tails[owner] = head = key
                 owners[key] = owner
                 topic = messages[parent]["topic"] if parent else key
@@ -256,28 +238,3 @@ class _History:
                 self.has_user = True
         self.head = head
         self.note = note
-        return quotes
-
-
-def _excerpt(entry):
-    text = entry["text"]
-    if answer := entry.get("question", {}).get("answer"):
-        text += f"\n用户答复：{answer}"
-    return " ".join(filter(None, [text, *(a["name"] for a in entry["attachments"])]))
-
-
-def _continuation_text(history, cursor, content, followups):
-    child = None
-    lines = []
-    while cursor and len(lines) < 3:
-        entry = history[cursor]
-        role = "用户" if entry["user"] else "助手"
-        # An explicit reply target already appears in the path. Do not quote
-        # its siblings or repeat the selected message through its parent.
-        replies = followups.get(cursor, ())
-        if child not in replies:
-            lines.extend(f"助手：{_excerpt(history[key])}" for key in reversed(replies))
-        lines.append(f"{role}：{_excerpt(entry)}")
-        child, cursor = cursor, entry["parent"]
-    quote = "\n".join(reversed(lines))
-    return f"用户从以下历史位置接着聊。引用只表明话题，后来已确认的更改和撤销仍然有效。\n【历史引用】\n{quote}\n【本次发言】\n{content}"
