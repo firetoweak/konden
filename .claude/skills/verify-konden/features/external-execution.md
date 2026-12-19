@@ -1,5 +1,13 @@
 # 外部执行
 
+## 单主线
+
+先核对隔离实例已登记并启用的执行器，见 `konden/external_execution/registry.py`。真实派单需要对应程序及独立授权。测试审批交错时可在隔离 home 的 `state/external_agents.json` 登记本地替身，命令为项目 Python 和 `tests/fixtures/acp_agent.py` 的绝对路径，明确标记为模拟。
+
+请主线委派任务文本 `PERMISSION`，将两项请求都转给人。点页头执行器图标核对「等你确认」，在「待确认操作」逐项展开「查看操作参数」。两项都指向 `result.txt`，依次点「拒绝一次」，检查 `approvals` 由两项减为一项再清空，工作目录的 `decision-int.json` 与 `decision-str.json` 分别记录 `reject_once`。另验真实执行器的任务结果。
+
+## 旧版记录
+
 Bot 将任务派给外部 Agent，用户可查看现场、补充指令、停止任务并处理审批。
 
 需求依据见 [Issue #332](https://github.com/firetoweak/konden/issues/332)及[修订一](https://github.com/firetoweak/konden/issues/332#issuecomment-7304775602)、[外部执行指南](../../../../docs/外部执行.md)和[外部执行架构](../../../../docs/架构/能力/外部执行.md)。

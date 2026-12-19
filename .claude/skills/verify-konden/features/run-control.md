@@ -1,5 +1,11 @@
 # 运行控制：运行中发送、停止与失败再试
 
+## 单主线
+
+发出耗时请求，趁「konden 正在输入」时点「请求停止」。在时间线与主线快照中查找停止请求，再核对助手实际停止了哪些工作。`web/src/App.tsx` 通过 `/api/send` 提交这条发言，不能据此断定进程已退出。可重试的中断另见[异常恢复](crash-recovery.md)。
+
+## 旧版记录
+
 控制正在执行的回合。来源：`Composer.tsx`（运行中 `停止`、`发送`）、`Conversation.tsx`（新消息接 `POST .../inputs`，携带 `interrupt=false`；`停止` 接 `POST .../cancel`；模型失败横幅 `执行已停止` 带 `查看详情`/`再试`；请求失败横幅 `操作失败`）、`ErrorNotice.tsx`、`ExecutionProcess.tsx`（结果不确定的调用显示 `中断`）、`konden/tools/builtin/command_execution.py`（`COMMAND_INTERRUPTED`）、`konden/assistant/host/supervisor.py`（`cancel_turn`/`retry`/`accept_input`）。用户侧没有「停止执行」按钮。
 
 需求依据：[Web：对话与操作](../../../../docs/架构/入口/Web.md#对话与操作)、[平台与回收边界](../../../../docs/架构/能力/执行环境.md#平台与回收边界)、[子协作回收](../../../../docs/架构/运行/子任务.md#回收与资源)。输入接纳、当前轮停止、后台命令和子协作各有范围，停止不回退成果。

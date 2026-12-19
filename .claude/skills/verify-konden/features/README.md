@@ -2,7 +2,14 @@
 
 ## 单主线
 
-从 [验证入口](../SKILL.md) 启动独立 home。当前核对范围见 [Web 对话与提问](web-session-chat.md)、[模型配置](model-settings.md)、[执行轨迹](execution-trace.md)、[扩展操作](extensions.md)和[异常恢复](crash-recovery.md)各页的「单主线」段。真实请求、脚本模型和自动化测试的结论分别记录。其他旧版场景需重新核对入口和产品语义。
+从[验证入口](../SKILL.md)启动独立 home。按[主线与分身](../../../../docs/主线与分身.md)核对下列各页的「单主线」段。真实请求、受控替身和自动化测试分别记录。
+
+- 首次进入和换设备时，查[启动](setup-and-launch.md)、[模型配置](model-settings.md)和[布局](layout-appearance.md)。
+- 在[对话与提问](web-session-chat.md)里核对话题、草稿、引用和实际交付。另查[附件](composer-attachments.md)、[多页刷新](realtime-events.md)、[运行控制](run-control.md)和[异常恢复](crash-recovery.md)。
+- 委派时查[分身与工作目录](subtasks.md)、[待看收件箱](inbox.md)和[外部执行](external-execution.md)。从[执行轨迹](execution-trace.md)回查模型决策与工具结果。
+- 在设置里核对[能力与扩展](extensions.md)、[一次性提醒](scheduling.md)、[例行任务](routines.md)和[事件订阅](external-events.md)。
+
+没有「单主线」段的文件仅供追溯。名册、同事私信、群聊、自动落地与同步、独立子任务计划卡依赖旧版 Bot，见[仓库说明](../../../../README.md)。分身回报不计作旧版私信通过。
 
 ## 旧版功能地图
 

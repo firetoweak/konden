@@ -1,5 +1,11 @@
 # 实时事件与连接
 
+## 单主线
+
+打开两个同话题页面，在第一页发送唯一标记，等第二页无需刷新就能看到同一发言及助手交付。检查 `web/src/App.tsx` 发起的 `GET /api/conversation` 长轮询，带 `X-Konden: 1`，后续请求携带 `space` 和 `after`。对照 `konden/assistant/main.py`，同一版本可省略 `messages`，取证时另发无参数查询。重载后核对消息身份和数量不变。
+
+## 旧版记录
+
 > 指向旧版本的链接仅供追溯。旧 Host、团队通信和 Web 应用已移除，相关验证结果只适用于旧版本。
 
 页面通过 `GET /api/events`（SSE）接收所有实时更新，`connected` 事件里的 `connection_id` 用于后续写操作。来源：`konden/channels/web/app.py` 的 `stream_events` 与 `SSE_KEEPALIVE_SECONDS`、`konden/channels/web/hub.py`（`subscribe` 快照）、`konden/channels/web/channel.py`（`_require_connection`）、`konden/assistant/host/supervisor.py`（`release`）、`web/src/realtime/eventBridge.ts`、`runtimeSlice.ts`、`textDeltaBuffer.ts`、`AgentSidebar.tsx`、`Composer.tsx`。

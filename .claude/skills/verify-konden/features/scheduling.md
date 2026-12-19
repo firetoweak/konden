@@ -1,5 +1,11 @@
 # 定时唤醒
 
+## 单主线
+
+请主线实际登记一项带唯一标记、不会在测试期间到期的提醒。打开「设置」→「任务计划」→「一次性提醒」，对照 `GET /api/plans` 的 `reminders` 核对内容和本地时间。点「取消提醒」并确认，刷新后核对该项消失。议程文字不能证明已登记。到期投递另验。
+
+## 旧版记录
+
 助手可用 `schedule_once` 安排一次性稍后提醒，用 `cancel_schedule` 取消；等待期间输入框上方显示倒计时一行。来源：`konden/automation/tool.py`（工具参数与结果）、`konden/automation/once.py`（`OneShotSchedules` 存储、`OneShotClock.run` 触发循环、事实 `automation.time_reached`）、`konden/automation/recovery.py`（只补全重启前 UNKNOWN 的 `schedule_once`/`cancel_schedule` 调用）、`konden/assistant/host/supervisor.py`（`_deliver_scheduled`、`schedule_changed`）、`konden/assistant/conversations.py`（`waiting_until`）、`ScheduledWait.tsx`。存储 `$KONDEN_HOME/state/automation.sqlite`。
 
 需求依据：[自动化：一次性唤醒](../../../../docs/架构/运行/自动化.md#一次性唤醒)、[Web：展示状态的来源](../../../../docs/架构/入口/Web.md#展示状态的来源)。定时安排不新建会话，取消与恢复沿原身份，归零和送达不证明工作完成。
