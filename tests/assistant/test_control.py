@@ -415,7 +415,7 @@ class ConversationalControlTest(unittest.IsolatedAsyncioTestCase):
             job = host.store.start(SESSION_ID, snapshot)
             host.store.finish(job["reader"], "较早对话的摘要。")
             job = host.store.job(SESSION_ID)
-            host.prepare_window(job, snapshot)
+            await host.prepare_window(job, snapshot)
             publication = json.loads(host.store.job(SESSION_ID)["prepared"])
             self.assertTrue(await boundary.publish(publication))
             await runtime.receive_user_message(SESSION_ID, "压缩后继续", delivery_id="after")

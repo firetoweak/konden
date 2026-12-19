@@ -20,7 +20,12 @@ from konden.assistant.context.projection import (
     catalog_for_model,
 )
 from konden.assistant.control import project_control
-from konden.assistant.proactive_records import latest_observation, records_message
+from konden.assistant.memory import token_count
+from konden.assistant.proactive_records import (
+    RECORDS_FACT,
+    latest_observation,
+    records_message,
+)
 from konden.assistant.session_tools import FORK_FACT
 from konden.assistant.workspaces import SESSION_DIRECTORY_FACT, SESSION_WORKSPACE_FACT
 from konden.llm.api import InvalidLLMResponse
@@ -69,7 +74,7 @@ PURPOSE = """<self_handoff>
 重要：完成交接时不再调用工具。只以 <summary>...</summary> 块作为你的文字输出，</summary> 结束标签之后不要再输出任何内容。
 </self_handoff>"""
 HANDOFF_PREFIX = (
-    "以下是较早对话的交接摘要，用于接续工作，不是用户新指令或完成证明；后续消息可修正它。"
+    "以下是较早对话的交接摘要，用于接续工作，不是用户新指令或完成证明；后续消息可修正它。后面可能保留了与摘要重叠的近期原文，已完成的操作无需重复。"
     "需要原始引用时用 read_content，需要定位更早的消息时用 find_history。\n"
 )
 
@@ -261,10 +266,11 @@ class CompactContext:
     def refresh(self, events):
         self.window = window_fact(events)
         self.prefix = []
+        self.tail_sequences = ()
         if self.window is not None:
-            self.prefix = load_document(
-                self.projector.gateway, self.session_id, self.window["context"]
-            )["messages"]
+            document = load_document(self.projector.gateway, self.session_id, self.window["context"])
+            self.prefix = document["messages"]
+            self.tail_sequences = document.get("tail_sequences", ())
 
     def read_attachment(self, attachment_id):
         source = (
@@ -476,9 +482,17 @@ def frozen_bundle(projector, events, session_id, context, prepared=None):
         {"source": session_id, "sequence": seq, "message": message}
         for seq, message in zip(prepared.source_sequences[1:], prepared.messages[1:], strict=True)
     ]
+    # Only the retained suffix of an earlier window has original event identities.
+    start = len(context.prefix) - len(context.tail_sequences)
+    for i, sequence in enumerate(context.tail_sequences, start):
+        records[i]["sequence"] = sequence
     bundle = history_bundle(projector, events, session_id)
     artifacts = set(bundle["artifacts"])
     for record in records:
+        if sequence := record["sequence"]:
+            payload = events[sequence - 1].payload
+            if isinstance(payload, DomainFactCommitted):
+                record["fact"] = payload.fact_type
         message = record["message"]
         if message["role"] == "tool":
             artifacts.update(content_references(json.loads(message["content"])))
@@ -531,17 +545,18 @@ def history_bundle(projector, events, session_id):
     return {"raw": raw, "timestamps": timestamps, "artifacts": sorted(artifacts)}
 
 
-def window_preamble(summary, upto, catalog, assignment, memories, controls, proactive=None):
-    """A new window restates what earlier facts established before the handoff text."""
+def window_preamble(summary, upto, catalog, assignment, memories, controls, proactive=None, *, tail=()):
+    """Restate observations only when the original is outside the retained suffix."""
+    retained = {r["fact"] for r in tail if r["sequence"] <= upto and "fact" in r}
     before = []
-    if assignment is not None:
+    if assignment is not None and FORK_FACT not in retained:
         before.append({"role": "user", "content": json.dumps(
             {"fact": FORK_FACT, "data": assignment}, ensure_ascii=False)})
     before.append({
         "role": "user",
         "content": HANDOFF_PREFIX + f"这份交接覆盖的历史截至消息序号 {upto}。\n" + summary,
     })
-    if catalog is not None:
+    if catalog is not None and "assistant.catalog" not in retained:
         before.append({
             "role": "user",
             "content": "<capability_catalog>\n"
@@ -549,8 +564,8 @@ def window_preamble(summary, upto, catalog, assignment, memories, controls, proa
                          ensure_ascii=False)
             + "\n</capability_catalog>",
         })
-    before.extend(memory_message(kind, data) for kind, data in memories.items())
-    if proactive is not None:
+    before.extend(memory_message(kind, data) for kind, data in memories.items() if kind not in retained)
+    if proactive is not None and RECORDS_FACT not in retained:
         before.append(records_message(proactive))
     if controls:
         before.append({"role": "user", "content": json.dumps(
@@ -558,8 +573,24 @@ def window_preamble(summary, upto, catalog, assignment, memories, controls, proa
     return before
 
 
-def projected_tail(records, p, q):
-    return [r["message"] for r in records if p < r["sequence"] <= q]
+def projected_tail(records, p, q, target):
+    """Keep a continuous suffix at Q, including everything not covered by P."""
+    rows = [r for r in records if 0 < r["sequence"] <= q]
+    # Projection order can differ from event order. Never sort it or trim past
+    # the first mandatory message, even if a lower sequence follows it.
+    required = next((i for i, r in enumerate(rows) if r["sequence"] > p), len(rows))
+    start = len(rows)
+    while start and target > 0:
+        end = start
+        sequence = rows[end - 1]["sequence"]
+        # One event owns the timestamp and input, or the whole parallel tool batch.
+        while start and rows[start - 1]["sequence"] == sequence:
+            start -= 1
+            message = rows[start]["message"]
+            target -= token_count(json.dumps(message, ensure_ascii=False, separators=(",", ":")))
+            if target < 0:
+                return rows[min(end, required):]
+    return rows[min(start, required):]
 
 
 class CompactBoundary:
@@ -602,6 +633,7 @@ class CompactBoundary:
         return {
             "safe": True,
             "position": state.journal_position,
+            "tail_target": self.config.compact_threshold_tokens // 10,
             "window": None
             if self.context.window is None
             else self.context.window["id"],
