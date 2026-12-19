@@ -27,11 +27,19 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 .shell .meta .pin{padding:6px}
 .shell article{margin-block:14px 22px}
 .shell .meta{gap:8px;margin-top:4px}
-.shell footer>form{max-width:640px;margin-inline:auto;flex-wrap:wrap;align-items:center;gap:6px;padding:7px 10px;border-radius:28px}
+.shell footer>form{max-width:640px;margin-inline:auto;flex-wrap:wrap;align-items:center;gap:2px 4px;padding:7px 10px;border-radius:20px}
+@media(min-width:601px){
+ .shell footer>form textarea{flex-basis:100%;padding:3px 6px;line-height:22px}
+ .shell footer .composer-actions{margin-right:auto}
+ .shell footer .model-picker-trigger,.shell footer .configure{width:36px;height:36px;padding:0;color:var(--muted)}
+ .shell footer :is(.composer-actions,.model-bar,.dictation,.send) svg{width:16px;height:16px}
+}
 .shell footer>form:focus-within{border-color:var(--accent)}
 .shell footer>form>.quote-bar{order:-2;flex-basis:100%}
-.shell footer .composer-actions{order:-1}
-.shell footer>form textarea{flex:1 1 64px;padding-inline:2px}
+@media(max-width:600px){
+ .shell footer .composer-actions{order:-1}
+ .shell footer>form textarea{flex:1 1 64px;padding-inline:2px}
+}
 .shell footer .send[hidden]{display:none}
 .shell header:has(.model-bar) .brand{margin-right:0}
 .shell header .model-bar{flex:1;min-width:0;margin:0}

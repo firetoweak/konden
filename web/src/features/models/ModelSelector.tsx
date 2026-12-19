@@ -1,4 +1,5 @@
 import {useCallback, useEffect, useState} from "react";
+import {IconSettings} from "@tabler/icons-react";
 import {ModelPicker, type Selection} from "./ModelPicker";
 import {configuredModel, preferencesFrom, type CatalogModel} from "./modelUi";
 import {settingsRequest, loadModels, type Settings} from "./api";
@@ -46,8 +47,9 @@ export function useModelSelector(enabled:boolean, configure:()=>void) {
       selection={selected ? {model:selected.model,effort:selected.reasoning_effort ?? null} : null}
       onSelect={value => void select(value)} disabled={saving}
       disabledProviders={data.providers.filter(item => !item.configured).map(item => item.provider)}/>}
-    {!ready && data && <button type="button" className="configure" onClick={configure}>
-      {selected ? "请检查模型连接" : "模型配置"}</button>}
+    {!ready && data && <button type="button" className="configure" onClick={configure}
+      title={selected ? "请检查模型连接" : "模型配置"} aria-label={selected ? "请检查模型连接" : "模型配置"}>
+      <IconSettings aria-hidden="true"/></button>}
     {error && <button type="button" onClick={refresh} role="alert">{error} · 重试</button>}
   </div>;
   return {picker, data, refresh, update, saving, ready};

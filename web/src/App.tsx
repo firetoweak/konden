@@ -105,7 +105,7 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
   const configure = useCallback(() => setSection("models"), []);
   const models = useModelSelector(!!data.modelSettings, configure);
   const mobile = useMediaQuery("(max-width: 600px)");
-  const headerPicker = mobile ? models.ready : !!data.modelSettings;
+  const headerPicker = mobile && models.ready;
   useEffect(() => {
     if (!side) return;
     const dismiss = (event:KeyboardEvent) => {
@@ -448,7 +448,7 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
     <header>{!start && <button type="button" className="brand" disabled={!head} aria-label="主页" onClick={()=>{
       if (position) navigate(null);
       else if (head) navigate(NEW_CONVERSATION, true);
-    }}><Logo/>{(!mobile || !headerPicker) && "konden"}</button>}
+    }}><Logo/>{!headerPicker && "konden"}</button>}
       {start && <button title="返回最近对话" aria-label="返回最近对话" onClick={()=>navigate(null)}><IconArrowBackUp/></button>}
       {headerPicker && models.picker}
       {!!data.agents?.length && <AgentIndicators items={data.agents} offline={offline}/>}
@@ -612,7 +612,7 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
         </div>
         {data.modelSettings && !headerPicker && models.picker}
         {voice.controls}
-        <button className="send" hidden={!text.trim() && !files.length} title="发送" aria-label="发送" disabled={(!start && !view) || voice.active || (!text.trim() && !files.length) || uploading || sending || models.saving}><IconArrowUp/></button>
+        <button className="send" hidden={mobile && !text.trim() && !files.length} title="发送" aria-label="发送" disabled={(!start && !view) || voice.active || (!text.trim() && !files.length) || uploading || sending || models.saving}><IconArrowUp/></button>
       </form>
     </footer>
     <dialog onClose={() => setHistory(false)} ref={popup} aria-label="历史" onClick={e => {
