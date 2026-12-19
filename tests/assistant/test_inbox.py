@@ -289,3 +289,59 @@ def test_plain_text_send_recovery_never_duplicates_or_resurrects_dismissed_inbox
         assert delivered_texts == ["first-deferred"]
 
     asyncio.run(asyncio.wait_for(run(), timeout=35))
+
+
+def test_main_can_search_omitted_events_without_opening_pending_or_dismissed_mail(tmp_path):
+    async def run():
+        home = KondenHome(tmp_path)
+        llm = AsyncMock()
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        llm.chat.side_effect = [action("search_events", source="mail", query="contract"), action("rest")]
+        async with open_main_session(home, config, Mock()) as main:
+            host = main._host
+            main.note_typing()
+
+            async def deliver(source, key, urgency="normal"):
+                await host.deliver("main", "event.received", {
+                    "source": source, "event_id": key, "payload": {"subject": "Contract " + key},
+                    "subscriptions": [],
+                }, source="events", delivery_id=key, urgency=urgency)
+
+            await deliver("mail", "early")
+            for i in range(MAX_INLINE_ITEMS_PER_SOURCE):
+                await deliver("github", f"ci-{i}")
+            await deliver("mail", "ignored")
+            assert main.dismiss_inbox("ignored")
+            await main.flush_inbox()
+            await main.wait_idle()
+            first, second = llm.chat.await_args_list
+            assert "search_events" in {s["function"]["name"] for s in first.kwargs["tools"]}
+            assert "Contract early" not in str(first.args[0])
+            assert "Contract early" in str(second.args[0]) and "Contract ignored" not in str(second.args[0])
+            batch = next(e.payload.data["batch_id"] for e in await host.store.journal("main").snapshot("main")
+                         if isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == INBOX_BATCH_FACT)
+
+        llm.chat.side_effect = [action("rest")]
+        async with open_main_session(home, config, Mock()) as main:
+            host = main._host
+            main.note_typing()
+            await deliver("mail", "pending")
+            await deliver("mail", "direct", urgency="urgent")
+            await main.wait_idle()
+
+            async def search(**args):
+                return await host.route("search_events", "main", args)
+
+            page = (await search(source="mail", limit=1))["data"]
+            assert [item["event_id"] for item in page["items"]] == ["early"]
+            assert page["next_offset"] == 1
+            final = (await search(source="mail", offset=page["next_offset"]))["data"]
+            assert [item["event_id"] for item in final["items"]] == ["direct"]
+            assert final["next_offset"] is None
+            scoped = await search(batch_id=batch, source="mail")
+            assert scoped["data"]["items"] == page["items"]
+            assert (await search(batch_id=batch, query="no-such-subject"))["data"]["items"] == []
+            assert (await search(limit=True))["code"] == "INVALID_ARGUMENT"
+            assert (await host.route("search_events", "main/child", {}))["code"] == "MAIN_ONLY"
+
+    asyncio.run(asyncio.wait_for(run(), timeout=60))
