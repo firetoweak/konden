@@ -2,9 +2,9 @@
 import asyncio
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import FastAPI, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
@@ -16,6 +16,7 @@ from konden.assistant.attachments import (
     is_image_attachment_id,
     is_valid_attachment_id,
 )
+from konden.assistant.conversation import Page
 from konden.assistant.inputs import InputConflict
 from konden.assistant.main import open_main_session
 from konden.channels.connections import mount_connections
@@ -146,13 +147,22 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
         mount_settings(app, home, config.llm)
 
     @app.get("/api/conversation")
-    async def read(request: Request, after: int | None = None, space: str | None = None):
+    async def read(request: Request, page: Annotated[Page, Depends()],
+                   after: int | None = None, space: str | None = None):
+        cursors = (page.before, page.newer, page.around)
+        if (page.offset < 0 or any(v is not None and v < 1 for v in cursors)
+                or sum(v is not None for v in (*cursors, page.target)) > 1
+                or (after is not None and (after < 0 or page != Page()))
+                or (page.index and any((*cursors, page.target)))
+                or (page.path and (page.target or page.around or page.topic))
+                or any(v == "" for v in (page.topic, page.path, page.target))):
+            raise HTTPException(422, "对话分页参数冲突。")
         app.state.main.note_web_poll()
         if request.headers.get("x-konden-typing") == "1":
             app.state.main.note_typing()
         signal = changed
-        snapshot = await app.state.main.conversation(space=space, after=after)
-        if "messages" not in snapshot:
+        snapshot = await app.state.main.conversation(space=space, after=after, page=page)
+        if not page.index and "messages" not in snapshot:
             with suppress(TimeoutError):
                 await asyncio.wait_for(signal.wait(), timeout=0.45 if snapshot["busy"] else 2)
             snapshot = await app.state.main.conversation(space=space, after=after)

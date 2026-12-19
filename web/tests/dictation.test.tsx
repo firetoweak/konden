@@ -1,3 +1,4 @@
+import {conversationResponse} from "./conversationFixture";
 import {mockViewport} from "./mockViewport";
 import {act, cleanup, fireEvent, render, screen, waitFor, within} from "@testing-library/react";
 import {afterEach, expect, test, vi} from "vitest";
@@ -15,7 +16,7 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
 });
 
-async function setup(withQuestion = false) {
+async function setup(withQuestion = false, historicalWindow = false) {
   vi.stubGlobal("matchMedia", (media: string) => Object.assign(new EventTarget(), {
     media, matches: false, addListener() {}, removeListener() {},
   }));
@@ -24,15 +25,23 @@ async function setup(withQuestion = false) {
   const writes: unknown[] = [];
   const question = {owner:"main", id:"q"};
   const base = {parent: null, user: true, updates: [], branch: false, at: "2026-12-16T06:00:00Z"};
-  vi.stubGlobal("fetch", async (_: string, options: RequestInit) => {
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
     if (options.body) writes.push(options.body);
-    return Response.json({space: "main", revision: 3, head: "c", marks: ["a", "c"],
+    if (url.includes("index=speech")) {
+      expect(new URL(url,location.href).searchParams.get("topic")).toBe("a");
+      return Response.json({space:"main",turns:[{speaker:"bot",text:"话题最新进展"}]});
+    }
+    const response = conversationResponse({space: "main", revision: 3, head: "c", marks: ["a", "c"],
       questions: withQuestion ? [{...question, question:"选哪个？", options:["第一个"], deadline:null}] : [],
       messages: {
       b: {...base, id: "b", topic: "b", sequence: 1, text: "其他话题"},
       a: {...base, id: "a", topic: "a", sequence: 2, text: "原话题"},
       c: {...base, id: "c", topic: "a", sequence: 3, text: "最新消息", parent: "a", user: !withQuestion, question: withQuestion ? question : undefined},
-    }});
+    }},url);
+    if (!historicalWindow) return response;
+    const page = await response.json();
+    page.window.newer = true;
+    return Response.json(page);
   });
   const track = {stop: vi.fn()};
   const stream = {getTracks: () => [track], getAudioTracks: () => [track]};
@@ -66,6 +75,16 @@ async function setup(withQuestion = false) {
   };
   return {input, start, socket, emit, track, stream, getUserMedia, closeAudio, writes, unmount};
 }
+
+test("定位旧消息不改变听写背景，取话题末尾并保留光标前的草稿",async()=>{
+  const {start,socket} = await setup(false,true);
+  localStorage.setItem("konden.dictation.context.main","1");
+  localStorage.setItem("konden.dictation.context.main.draft","1");
+  start();
+  await waitFor(()=>expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog:[
+    {speaker:"bot",text:"话题最新进展"},{speaker:"user",text:"前"},
+  ]})));
+});
 
 test("非安全页面提示使用 HTTPS，不请求录音", async () => {
   const {getUserMedia} = await setup();
@@ -160,6 +179,7 @@ test.each(["其他话题", "旧书签"])("当前末条书签只定位，转到%s
   emit("final", "迟到");
   expect(input).toHaveValue("");
   socket.send.mockClear();
+  await waitFor(()=>expect(screen.getByLabelText("开始听写")).toBeEnabled());
   start();
   const expected = target === "旧书签" ? "原话题" : "其他话题";
   await waitFor(() => expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog:[{speaker:"user",text:expected}]})));

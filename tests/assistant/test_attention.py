@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from konden.assistant.conversation import Page
 from konden.assistant.inputs import InputConflict
 from konden.assistant.main import open_main_session
 from konden.config import AssistantConfig
@@ -47,7 +48,7 @@ def test_note_survives_restart_without_becoming_a_reply_or_bookmark(tmp_path):
             await main.wait_idle()
             after = await main.conversation(**cursor)
             assert after["note"] is None
-            assert len(after["messages"]) == 3
+            assert [m["text"] for m in after["messages"].values()] == ["清空"]
             assert llm.chat.await_count == 3
 
     asyncio.run(run())
@@ -78,6 +79,7 @@ def test_revisit_keeps_one_topic_anchor_and_quotes_without_rewinding_history(tmp
             assert first["parent"] is None and not first["branch"]
             assert first["text"] == "复测笔记同步"
             assert fresh["marks"] == [c]
+            fresh = await main.conversation(page=Page(target=changed))
             trip = fresh["messages"][changed]["topic"]
             assert fresh["messages"][trip]["topicAnchor"] == changed
             request = llm.chat.await_args.args[0]
@@ -97,16 +99,16 @@ def test_revisit_keeps_one_topic_anchor_and_quotes_without_rewinding_history(tmp
             data = await main.conversation()
             assert data["marks"] == [c]
             assert data["messages"][h]["topic"] == trip
-            assert data["messages"][first["id"]]["topicAnchor"] == f
+            assert (await main.conversation(page=Page(topic=first["id"])))["messages"][first["id"]]["topicAnchor"] == f
             # Switching back and forth must not create fresh pins or rename either topic.
             retest = await say("结果呢", "again", f)
             latest = await say("还带什么", "back", h)
             data = await main.conversation()
             assert data["marks"] == [c]
             assert data["messages"][latest]["topic"] == trip
-            assert data["messages"][retest]["topic"] == first["id"]
+            assert (await main.conversation(page=Page(target=retest)))["messages"][retest]["topic"] == first["id"]
             assert data["messages"][trip]["topicAnchor"] == changed
-            assert data["messages"][first["id"]]["topicAnchor"] == f
+            assert (await main.conversation(page=Page(topic=first["id"])))["messages"][first["id"]]["topicAnchor"] == f
             path = []
             while h:
                 item = data["messages"][h]

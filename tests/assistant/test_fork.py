@@ -85,16 +85,19 @@ def test_fork_copies_only_request_while_main_remains_available(tmp_path):
             await main.wait_idle()
             assert interrupted.is_set()
             assert sink.call_args.args[2] == "先回答人"
-            snapshot = await main.conversation()
-            assert not snapshot["busy"]
-            child, = snapshot["agents"]
+            before = await main.conversation()
+            assert not before["busy"]
+            child, = before["agents"]
             assert child["task"] == "研究青柠" and child["state"] == "running"
             release.set()
             await reported.wait()
             await main.wait_idle()
             view = await main.conversation()
             assert view["messages"][view["head"]]["text"] == "先回答人"
-            original = next(iter(view["messages"].values()))
+            delta = await main.conversation(space=before["space"], after=before["revision"])
+            original, = delta["messages"].values()
+            assert original["sourceOnly"] and not original["text"]
+            assert original["id"] not in view["messages"]
             update, = original["updates"]
             assert update["text"] == "回收" and not update["attachments"]
             current = view["messages"][view["head"]]
