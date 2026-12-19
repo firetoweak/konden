@@ -1,4 +1,12 @@
-# 子任务协作
+# 分身协作
+
+## 单主线
+
+按[并行委派](../../../../docs/主线与分身.md#并行委派)，让主线一次派两个分身后休眠。一位用 `cwd=.` 只读验证项目里的 `note.txt`，另一位省略 `cwd` 在独立目录做心算。两者各用 `send` 向 `main` 普通回报后休眠。对照轨迹里的两次 `fork`、目录和结果，确认种子仓库没有自动切换分支或提交。
+
+趁两者都在执行时，点页头的分身图标。对照 `GET /api/conversation` 的 `agents`，核对同类图标的数量、两项任务、状态、已用时间和最近活动。正常结束后核对图标消失。主线休眠时分身仍可继续，回报与用户收到回复分别按[待看收件箱](inbox.md)核对。见 `web/src/AgentActivity.tsx`。
+
+## 旧版记录
 
 父用 `start_subtask` 委派、`instruct_subtask` 交流或调整、`list_subtasks` 看实际运行状态、`stop_subtask` 提前结束协作。子用 `finish_subtask(result)` 自行交回结果并请求结束。子用 `send_message` 显式选择 `user`（当前子窗口）或 `main`（主线），发送后继续执行；等待用 `rest`，只写正文既不发送也不停机。
 
