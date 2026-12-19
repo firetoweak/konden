@@ -1,4 +1,4 @@
-.shell header .agent-indicators{gap:8px;padding:6px;min-height:36px;min-width:36px;color:var(--green);flex-wrap:wrap;max-width:130px}
+.shell header .agent-indicators{gap:8px;padding:6px;min-height:36px;min-width:36px;color:var(--accent);flex-wrap:wrap;max-width:130px}
 .agent-icon{position:relative;display:flex;align-items:center}
 .codex-icon{color-scheme:light}
 :root[data-mantine-color-scheme=dark] .codex-icon{color-scheme:dark}
@@ -8,7 +8,7 @@
 .agent-icon[data-signal=active]::after{background:#23b85c}
 .agent-icon[data-signal=waiting]::after,.agent-icon[data-signal=quiet]::after{background:#f3bb16}
 .agent-icon[data-signal=error]::after{background:#ef4949}
-.agent-icon small{bottom:-4px;min-width:13px;line-height:13px;font-size:10px;background:var(--green);color:var(--paper)}
+.agent-icon small{bottom:-4px;min-width:13px;line-height:13px;font-size:10px;background:var(--accent);color:var(--paper)}
 @media(prefers-reduced-motion:no-preference){
   .agent-icon[data-signal=active]::after{animation:agent-breathe 2.2s ease-in-out infinite}
   .agent-icon[data-signal=quiet]::after{animation:agent-blink 3s ease-in-out infinite}
@@ -17,7 +17,7 @@
 @keyframes agent-blink{0%,65%,100%{opacity:1}82%{opacity:.25}}
 .agent-details{max-height:60dvh;overflow:auto;overflow-wrap:anywhere;font-size:14px;line-height:1.55}
 .agent-details section+section{margin-top:10px;border-top:1px solid var(--line);padding-top:10px}
-.agent-details strong{display:flex;align-items:center;gap:6px;color:var(--green);margin-bottom:4px}
+.agent-details strong{display:flex;align-items:center;gap:6px;color:var(--accent);margin-bottom:4px}
 .agent-details small,.agent-progress{color:var(--muted)}
 @media(max-width:600px){
   .shell header:has(.agent-indicators){padding-inline:8px;gap:2px;flex-wrap:wrap}

@@ -450,7 +450,7 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
   const landingIndex = targetIndex>=0 ? {index:targetIndex,offset:0} : restored ??
     (opened.current!==viewKey && fresh>=0 ? {index:fresh,offset:0} : undefined);
   const greetingPending = !head && !data.failure && (data.busy || (canGreet && !offline && !error));
-  return <MantineProvider forceColorScheme={dark?"dark":"light"} theme={{primaryColor:"teal",defaultRadius:"md"}}>
+  return <MantineProvider forceColorScheme={dark?"dark":"light"} theme={{primaryColor:"dark",defaultRadius:"md"}}>
   <div className={"shell"+(start?" landing":"")}>
     <header>{!start && <button type="button" className="brand" disabled={!head} aria-label="主页" onClick={()=>{
       if (position) navigate(null);

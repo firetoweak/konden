@@ -10,7 +10,7 @@
 .markdown h2{font-size:1.1em}
 .markdown :first-child{margin-top:0}
 .markdown :last-child{margin-bottom:0}
-.markdown a{color:var(--green);text-underline-offset:.2em}
+.markdown a{color:var(--accent);text-underline-offset:.2em}
 .markdown blockquote{border-left:3px solid var(--muted);padding-left:1em;color:var(--muted)}
 .markdown hr{border:0;border-top:1px solid var(--line);margin:1em 0}
 .markdown .table-scroll{overflow-x:auto}
@@ -30,5 +30,5 @@
 .markdown .hljs-comment{color:var(--muted);font-style:italic}
 .markdown :is(.hljs-keyword,.hljs-selector-tag,.hljs-literal){color:var(--keyword)}
 .markdown :is(.hljs-title,.hljs-built_in,.hljs-name,.hljs-attr){color:var(--symbol)}
-.markdown :is(.hljs-string,.hljs-regexp,.hljs-addition){color:var(--green)}
+.markdown :is(.hljs-string,.hljs-regexp,.hljs-addition){color:var(--accent)}
 .markdown :is(.hljs-number,.hljs-type,.hljs-deletion){color:var(--number)}

@@ -1,6 +1,6 @@
 import { Button, Group, Menu, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
-import { IconCheck, IconChevronDown } from "@tabler/icons-react";
+import { IconCheck, IconChevronDown, IconCpu } from "@tabler/icons-react";
 import { useState } from "react";
 import { effortName, providerName, type CatalogModel, type Preferences } from "./modelUi";
 
@@ -34,15 +34,20 @@ export function ModelPicker({ onOpen, models, preferences, selection, onSelect, 
   const visible = models.filter((item) => preferences.favorites[item.id]);
   const effort = selected && selection ? effortName(selected, selection.effort) : null;
 
+  const desktop = useMediaQuery("(min-width: 601px)");
+  const label = selected ? `模型设置：${providerName(selected.provider)} ${selected.name}${selected.efforts.length ? `，推理强度：${effort}` : ""}` : "选择模型";
+
   return <div className="composer-model-controls">
     <Menu onOpen={onOpen} position="top-end" width={280} withinPortal shadow="md" onClose={() => { setModelOpened(false); setEffortOpened(false); }}>
       <Menu.Target><Button variant="subtle" color="gray" size="compact-sm" radius="sm"
         disabled={disabled}
-        className="model-picker-trigger" aria-label={selected ? `模型设置：${providerName(selected.provider)} ${selected.name}${selected.efforts.length ? `，推理强度：${effort}` : ""}` : "选择模型"}
-        rightSection={<IconChevronDown size={13} />}>
-        {selected ? <ModelLabel model={selected} labelClass="current-model-label" nameClass="current-model-name" providerClass="current-model-provider" />
-          : <span className="current-model-name">选择模型</span>}
-        {selected?.efforts.length ? <span className="current-model-effort">· {effort}</span> : null}
+        className="model-picker-trigger" aria-label={label} title={label}
+        rightSection={desktop ? null : <IconChevronDown size={13} />}>
+        {desktop ? <IconCpu aria-hidden="true"/> : <>
+          {selected ? <ModelLabel model={selected} labelClass="current-model-label" nameClass="current-model-name" providerClass="current-model-provider" />
+            : <span className="current-model-name">选择模型</span>}
+          {selected?.efforts.length ? <span className="current-model-effort">· {effort}</span> : null}
+        </>}
       </Button></Menu.Target>
       <Menu.Dropdown className="model-picker-dropdown" p={6}>
         {selected && selection && selected.efforts.length ? <Menu.Sub width={240} position={submenuPosition} opened={effortOpened} onChange={setEffortOpened}>
