@@ -1,10 +1,13 @@
 import asyncio
 from unittest.mock import AsyncMock, Mock
 
+import pytest
+
 from konden.assistant.artifacts import FileArtifactGateway
 from konden.assistant.compact.core import (
     PURPOSE,
     load_document,
+    projected_tail,
     window_fact,
 )
 from konden.assistant.compact.store import CompactStore
@@ -18,11 +21,30 @@ from tests.assistant.test_fork import assignment, result
 from tests.assistant.test_session_commands_process import action
 
 
-def test_handoff_keeps_main_responsive_and_replays_tail_once_after_restart(tmp_path):
+def test_recent_suffix_counts_new_messages_and_never_splits_an_event(monkeypatch):
+    # Charge each message one token to pin exact boundaries without a tokenizer fixture.
+    monkeypatch.setattr("konden.assistant.compact.core.token_count", lambda text: 1)
+    records = [
+        {"sequence": seq, "message": {"role": role}}
+        for seq, role in [(0, "user"), (1, "system"), (1, "user"),
+                          (2, "assistant"), (2, "tool"), (2, "tool"),
+                          (3, "system"), (3, "user")]
+    ]
+    assert projected_tail(records, 2, 3, 0) == records[6:]
+    assert projected_tail(records, 2, 3, 1) == records[6:]
+    assert projected_tail(records, 2, 3, 4) == records[6:]
+    assert projected_tail(records, 2, 3, 5) == records[3:]
+    assert projected_tail(records, 3, 3, 6) == records[3:]
+    assert projected_tail(records, 3, 3, 100) == records[1:]
+    assert projected_tail(records, 3, 3, 1) == []
+
+
+@pytest.mark.parametrize("threshold", [100, 20000])
+def test_handoff_keeps_main_responsive_and_replays_tail_once_after_restart(tmp_path, threshold):
     async def run():
         home = KondenHome(tmp_path)
         llm, sink = AsyncMock(), Mock()
-        config = AssistantConfig("openai/gpt-6.1-sol", 100, llm)
+        config = AssistantConfig("openai/gpt-6.1-sol", threshold, llm)
         started, release = asyncio.Event(), asyncio.Event()
         requests = []
 
@@ -33,7 +55,10 @@ def test_handoff_keeps_main_responsive_and_replays_tail_once_after_restart(tmp_p
                 await release.wait()
                 return LLMCallResult(LLMResponse(content="HANDOVER"), LLMUsage(input_tokens=120, output_tokens=8))
             requests.append(messages)
-            return result("send_message", recipient="user", text=f"reply-{len(requests)}")
+            reply = result("send_message", recipient="user", text=f"reply-{len(requests)}")
+            if len(requests) == 1:
+                return LLMCallResult(reply.response, LLMUsage(input_tokens=threshold, output_tokens=20))
+            return reply
 
         llm.chat.side_effect = chat
         async with open_main_session(home, config, sink) as main:
@@ -52,12 +77,50 @@ def test_handoff_keeps_main_responsive_and_replays_tail_once_after_restart(tmp_p
             await main.send("CONTINUE", delivery_id="c")
             await main.wait_idle()
             view = str(requests[-1])
-            assert "HANDOVER" in view and "ORIGINAL" not in view
+            assert "HANDOVER" in view
+            assert view.count("ORIGINAL") == int(threshold == 20000)
+            if threshold == 20000:
+                original = requests[0][-2:]
+                start = requests[-1].index(original[0])
+                assert requests[-1][start:start + 2] == original
+                assert view.index("HANDOVER") < view.index("ORIGINAL") < view.index("TAIL_KEEP")
             assert view.count("TAIL_KEEP") == 1
             assert view.index("HANDOVER") < view.index("TAIL_KEEP") < view.index("CONTINUE")
             assert sink.call_count == 3
 
     asyncio.run(asyncio.wait_for(run(), 20))
+
+
+def test_repeated_rollover_keeps_recent_originals_once_without_old_summaries(tmp_path):
+    async def run():
+        home = KondenHome(tmp_path)
+        llm = AsyncMock()
+        config = AssistantConfig("openai/gpt-6.1-sol", 20000, llm)
+        usage = LLMUsage(input_tokens=20000, output_tokens=10)
+        llm.chat.side_effect = [
+            LLMCallResult(action("rest").response, usage),
+            LLMCallResult(LLMResponse(content="FIRST_SUMMARY"), usage),
+            LLMCallResult(action("rest").response, usage),
+            LLMCallResult(LLMResponse(content="SECOND_SUMMARY"), usage),
+            action("rest"),
+        ]
+        async with open_main_session(home, config, None) as main:
+            store = CompactStore(home.runtime_sessions_root)
+            for index, text in enumerate(("FIRST_RAW", "SECOND_RAW"), 1):
+                await main.send(text, delivery_id=text)
+                await main.wait_idle()
+                while store.status("main").compact_count < index:
+                    await asyncio.sleep(.02)
+        async with open_main_session(home, config, None) as main:
+            await main.send("CONTINUE", delivery_id="c")
+            await main.wait_idle()
+            view = str(llm.chat.await_args.args[0])
+            assert "FIRST_SUMMARY" not in view
+            assert view.count("FIRST_RAW") == view.count("SECOND_RAW") == 1
+            assert view.index("SECOND_SUMMARY") < view.index("FIRST_RAW") < view.index("SECOND_RAW")
+            assert llm.chat.await_count == 5
+
+    asyncio.run(asyncio.wait_for(run(), 30))
 
 
 def test_prepared_window_survives_shutdown_without_repeating_summary(tmp_path, monkeypatch):
@@ -121,7 +184,7 @@ def test_child_reader_inherits_parent_prefix_without_replaying_fork(tmp_path):
     async def run():
         home = KondenHome(tmp_path)
         llm = AsyncMock()
-        config = AssistantConfig("openai/gpt-6.1-sol", 200, llm)
+        config = AssistantConfig("openai/gpt-6.1-sol", 20000, llm)
         requests = []
         inherited = []
 
@@ -131,7 +194,7 @@ def test_child_reader_inherits_parent_prefix_without_replaying_fork(tmp_path):
                 return LLMCallResult(LLMResponse(content="child summary"), LLMUsage(input_tokens=301, output_tokens=5))
             if assignment(messages):
                 requests.append(messages)
-                return LLMCallResult(action("rest").response, LLMUsage(input_tokens=300, output_tokens=5))
+                return LLMCallResult(action("rest").response, LLMUsage(input_tokens=20000, output_tokens=5))
             if llm.chat.await_count == 1:
                 return result("fork", task="check")
             return action("rest")
@@ -149,6 +212,9 @@ def test_child_reader_inherits_parent_prefix_without_replaying_fork(tmp_path):
             window = window_fact(await sessions.journal(child).snapshot(child))
             context = load_document(FileArtifactGateway(sessions.root), child, window["context"])
             assert assignment(context["messages"]) == assignment(requests[0])
+            assert str(context["messages"]).count("session.fork") == 1
+            assert "PARENT_CONTEXT" not in str(context["messages"])
+            assert any(m["role"] == "tool" for m in context["messages"])
             assert len(requests) == 1
             assert inherited[0][:len(requests[0])] == requests[0]
             assert "PARENT_CONTEXT" in str(inherited[0])

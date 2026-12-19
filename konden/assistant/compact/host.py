@@ -87,19 +87,19 @@ class CompactHost:
                 snapshot = await self.host.workers.request(source, "compact_snapshot")
                 if not snapshot["safe"]:
                     return "continue"
-                self.prepare_window(job, snapshot)
+                await self.prepare_window(job, snapshot)
                 job = self.store.reader_job(job["reader"])
             await self.host.workers.request(source, "compact_publish", **json.loads(job["prepared"]))
             self.store.publish(job["reader"])
             return "continue"
 
-    def prepare_window(self, job, snapshot):
+    async def prepare_window(self, job, snapshot):
         if snapshot["window"] != job["window"]:
             raise ValueError("stale handoff")
         source = job["source"]
         material = json.loads(job["bundle"])
         bundle = load_document(self.gateway, source, snapshot["bundle"])
-        # Restate P's observations, then replay (P,Q] in its original order.
+        # Restate P observations and size the entire recent suffix at Q.
         frozen = load_document(self.gateway, source, material["bundle"])
         p, q = job["upto"], snapshot["position"]
         provenance = {
@@ -108,13 +108,15 @@ class CompactHost:
             "upto": p,
             "request": material["inherited"],
         }
+        tail = await asyncio.to_thread(projected_tail, bundle["records"], p, q, snapshot["tail_target"])
         before = window_preamble(
             job["summary"], p, snapshot["catalog"], snapshot["assignment"], frozen["memories"],
-            frozen["controls"], frozen.get("proactive"),
+            frozen["controls"], frozen.get("proactive"), tail=tail,
         )
-        after = projected_tail(bundle["records"], p, q)
-        messages = [*before, *after]
-        context = save_document(self.gateway, source, {"messages": messages})
+        context = save_document(self.gateway, source, {
+            "messages": [*before, *(r["message"] for r in tail)],
+            "tail_sequences": [r["sequence"] for r in tail],
+        })
         handoff = save_document(
             self.gateway, source, {"text": job["summary"], **provenance}
         )
