@@ -44,7 +44,7 @@
   display: inline-flex;
   align-items: center;
   align-self: center;
-  color: var(--green);
+  color: var(--accent);
   min-height: 36px;
   padding-inline: 6px;
   white-space: nowrap;
