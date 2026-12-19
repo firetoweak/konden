@@ -1,6 +1,6 @@
 """Host-side deferred inbox and main-session quiet-window wake gate.
 
-Ownership rule:
+External facts remain searchable independently of their notification.
 - Before release, a deferred normal delivery is owned solely by PendingInboxStore.
 - On release, a batch is atomically sealed with a stable batch_id, committed to the
   target Session Journal via DeliveryIdentity, and then marked delivered.
@@ -318,16 +318,15 @@ class PendingInboxStore:
             return SealedBatch(batch_id, target_session_id, tuple(self._from_row(r) for r in sealed))
 
     def external_items(self, target: str, batch_id: str):
-        """Resolve the original members of a committed external summary, in publication order."""
+        """Search accepted facts independently of notification progress."""
         with closing(self._connect()) as db:
             rows = db.execute(
-                "SELECT * FROM inbox_items WHERE target_session_id = ? AND batch_id = ? ORDER BY created_at, rowid",
-                (target, batch_id),
+                "SELECT data_json FROM inbox_items WHERE target_session_id = ? AND status != 'dismissed' "
+                "AND fact_type = 'event.received' AND (? = '' OR batch_id = ?) ORDER BY rowid",
+                (target, batch_id, batch_id),
             )
             for row in rows:
-                item = self._from_row(row)
-                if _is_foldable(item):
-                    yield item.data
+                yield json.loads(row["data_json"])
 
     def mark_delivered(self, batch_id: str) -> None:
         now = _now_iso()

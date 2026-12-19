@@ -160,10 +160,9 @@ def read_page(h, q, previous=None):
         sequences, window = _window(h, q)
         view = {"window": window}
     else:
-        sequence, answers = previous
+        sequence = previous
         changed = set(takewhile(lambda s: s > sequence, reversed(h.rows)))
         changed.update(s for s, edit in h.edits.items() if edit > sequence)
-        changed.update(h.forwarded[k] for k in answers if k in h.forwarded)
         sequences = sorted(changed)
         if len(sequences) > PAGE:
             return read_page(h, q)

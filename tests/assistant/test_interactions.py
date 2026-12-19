@@ -132,13 +132,14 @@ def test_extension_approval_survives_restart_and_chat_cannot_approve_it(tmp_path
     asyncio.run(asyncio.wait_for(run(), 40))
 
 
-def test_child_question_routes_back_after_retirement_and_answer_is_visible_after_reopen(tmp_path):
+def test_main_asks_for_child_and_answer_is_visible_after_reopen(tmp_path):
     async def run():
         home, llm = KondenHome(tmp_path), AsyncMock()
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
         asked, received = asyncio.Event(), asyncio.Event()
         llm.chat.side_effect = [
             result("fork", task="核实偏好"),
+            result("send", target="main", text="请确认日期", urgent=True),
             result("ask_user", question="选哪天？", options=["周六", "周日"]),
             result("send_message", recipient="user", text="收到"),
         ]
@@ -149,10 +150,7 @@ def test_child_question_routes_back_after_retirement_and_answer_is_visible_after
             before = await main.conversation()
             card, = before["questions"]
             owner = card["owner"]
-            while owner in main._host.workers.live:
-                await asyncio.sleep(.02)
-            with pytest.raises(InputConflict):
-                await main.interactions.answer("main", card["id"], "周日")
+            assert owner == "main"
             await main.interactions.answer(owner, card["id"], "周日")
             await received.wait()
             assert "针对你的提问" in str(llm.chat.await_args.args[0])

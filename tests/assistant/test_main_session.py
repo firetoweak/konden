@@ -4,12 +4,14 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from konden.assistant.conversation import Page
 from konden.assistant.host.data_root import DataRootInUse
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.main import MAIN_SESSION_ID, open_main_session
 from konden.config import AssistantConfig
 from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
 from konden.paths import KondenHome
+from tests.assistant.test_fork import assignment, result
 
 
 def reply(text):
@@ -292,3 +294,45 @@ def test_urgent_delivery_fences_old_commit_even_before_worker_gets_cancel_signal
         assert len(model.decide.await_args.args[0].trigger_events) == 2
 
     asyncio.run(asyncio.wait_for(run(), timeout=10))
+
+
+def test_urgent_report_does_not_steal_new_user_topic(tmp_path):
+    async def run():
+        started = asyncio.Event()
+        unblock = asyncio.Event()
+        llm = AsyncMock()
+
+        async def chat(messages, *a, **kw):
+            if assignment(messages):
+                started.set()
+                await unblock.wait()
+                return result("send", target="main", text="FROM_A", urgent=True)
+            if "USER_B" not in str(messages):
+                return result("fork", task="watch_A")
+            if not unblock.is_set():
+                unblock.set()
+                await asyncio.Future()
+            assert "FROM_A" in str(messages)
+            return reply("REPLY_B")
+
+        llm.chat.side_effect = chat
+        async with open_main_session(
+            KondenHome(tmp_path),
+            AssistantConfig("openai/gpt-6.1-sol", 200000, llm),
+            Mock(),
+        ) as main:
+            await main.send("USER_A", delivery_id="a")
+            await started.wait()
+            await main.wait_idle()
+            topic = (await main.conversation())["active"]
+            await main.send("USER_B", delivery_id="b", new_conversation=True)
+            await main.wait_idle()
+            previous = await main.conversation(page=Page(topic=topic))
+            assert [m["text"] for m in previous["messages"].values()] == ["USER_A"]
+            current = await main.conversation()
+            assert [m["text"] for m in current["messages"].values()] == [
+                "USER_B",
+                "REPLY_B",
+            ]
+
+    asyncio.run(asyncio.wait_for(run(), 30))

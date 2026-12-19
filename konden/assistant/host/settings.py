@@ -36,7 +36,7 @@ class SessionSettings:
                     key: item.get(key)
                     for key in (
                         "subscription_id", "note", "source", "filters", "status",
-                        "delivery_target", "urgency", "last_error", "error_kind",
+                        "owner_session_id", "last_error", "error_kind",
                     )
                 }
                 for item in web["subscriptions"]

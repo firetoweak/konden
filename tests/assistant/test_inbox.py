@@ -159,9 +159,6 @@ def test_main_quiet_window_defers_normal_allows_urgent_dismiss_and_external_isol
 
         llm.chat.side_effect = chat
         async with open_main_session(home, config, Mock(), enable_external_events=False) as main:
-            # 关闭外部事件后，不创建事件分身数据库。
-            assert not (home.state_root / "event_workers.sqlite").exists()
-            assert main._host.event_workers is None
 
             # 模拟 Web 打开且正在讨论架构。
             main.note_web_poll()
@@ -292,7 +289,7 @@ def test_plain_text_send_recovery_never_duplicates_or_resurrects_dismissed_inbox
     asyncio.run(asyncio.wait_for(run(), timeout=35))
 
 
-def test_main_can_search_omitted_events_without_opening_pending_or_dismissed_mail(tmp_path):
+def test_main_search_includes_pending_and_omitted_events_but_excludes_dismissed(tmp_path):
     async def run():
         home = KondenHome(tmp_path)
         llm = AsyncMock()
@@ -302,11 +299,11 @@ def test_main_can_search_omitted_events_without_opening_pending_or_dismissed_mai
             host = main._host
             main.note_typing()
 
-            async def deliver(source, key, urgency="normal"):
+            async def deliver(source, key):
                 await host.deliver("main", "event.received", {
                     "source": source, "event_id": key, "payload": {"subject": "Contract " + key},
                     "subscriptions": [],
-                }, source="events", delivery_id=key, urgency=urgency)
+                }, source="events", delivery_id=key)
 
             await deliver("mail", "early")
             for i in range(MAX_INLINE_ITEMS_PER_SOURCE):
@@ -327,7 +324,8 @@ def test_main_can_search_omitted_events_without_opening_pending_or_dismissed_mai
             host = main._host
             main.note_typing()
             await deliver("mail", "pending")
-            await deliver("mail", "direct", urgency="urgent")
+            await deliver("mail", "direct")
+            await host.flush_inbox("main", delivery_ids=("direct",))
             await main.wait_idle()
 
             async def search(**args):
@@ -337,7 +335,7 @@ def test_main_can_search_omitted_events_without_opening_pending_or_dismissed_mai
             assert [item["event_id"] for item in page["items"]] == ["early"]
             assert page["next_offset"] == 1
             final = (await search(source="mail", offset=page["next_offset"]))["data"]
-            assert [item["event_id"] for item in final["items"]] == ["direct"]
+            assert [item["event_id"] for item in final["items"]] == ["pending", "direct"]
             assert final["next_offset"] is None
             scoped = await search(batch_id=batch, source="mail")
             assert scoped["data"]["items"] == page["items"]
@@ -385,6 +383,17 @@ def test_fork_owns_multiple_subscriptions_and_search_is_session_scoped(tmp_path)
                     "kind": "change", "occurred_at": datetime.now(UTC).isoformat(),
                     "fields": {}, "payload": {"text": "待核实"},
                 })
+            plans = await main.settings.plans()
+            assert [s["owner_session_id"] for s in plans["subscriptions"]] == [child, child]
+            sid = saved["data"]["subscription_id"]
+            await main.settings.change("subscription", sid, "pause")
+            assert host.subscriptions.ingress.store.get(sid)["status"] == "paused_by_user"
+            await main.settings.change("subscription", sid, "resume")
+            assert host.subscriptions.ingress.store.get(sid)["status"] == "active"
+            pending = await host.route("search_events", child, {"query": "待核实"})
+            assert len(pending["data"]["items"]) == 2
+            assert not received.is_set()
+            assert (await host.route("search_events", "main", {}))["data"]["items"] == []
             assert len(host.inbox.list_pending(child)) == 2
             assert not host.inbox.list_pending("main")
             release.set()

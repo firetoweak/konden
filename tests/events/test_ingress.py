@@ -77,7 +77,7 @@ class RoutingTest(unittest.IsolatedAsyncioTestCase):
                              at or datetime.now(UTC) + timedelta(seconds=1),
                              {"sender": sender, "subject": "test", "message_id": identity}, {"body": "body"})
 
-    async def test_all_reasons_merge_once_per_mainline_and_exact_sender_filter(self):
+    async def test_reasons_merge_only_within_receiving_session(self):
         await self.subscribe(note="概览")
         await self.subscribe("child", "c2", note="修复", sender="@example.test")
         await self.subscribe("b", "c3", sender="SENDER@EXAMPLE.TEST")
@@ -85,12 +85,14 @@ class RoutingTest(unittest.IsolatedAsyncioTestCase):
         await self.ingress.accept(event)
         await self.ingress.accept(event)
         await self.ingress.deliver_pending()
-        self.assertCountEqual([sid for sid, _ in self.delivered], ["a", "b"])
+        self.assertCountEqual([sid for sid, _ in self.delivered], ["a", "child", "b"])
         reasons = dict(self.delivered)["a"]["data"]["subscriptions"]
-        self.assertCountEqual([(r["owner"], r["note"]) for r in reasons], [("main", "概览"), ("child", "修复")])
+        self.assertEqual([(r["owner"], r["note"]) for r in reasons], [("main", "概览")])
+        child = dict(self.delivered)["child"]["data"]["subscriptions"]
+        self.assertEqual([(r["owner"], r["note"]) for r in child], [("child", "修复")])
         await self.ingress.accept(event)
         await self.ingress.deliver_pending()
-        self.assertEqual(len(self.delivered), 2)
+        self.assertEqual(len(self.delivered), 3)
         self.assertEqual(len(self.ingress.store.recent("a")), 1)
 
     async def test_main_manages_child_human_pause_is_protected_and_commands_idempotent(self):
@@ -169,7 +171,7 @@ class RoutingTest(unittest.IsolatedAsyncioTestCase):
         await restarted.recover()
         self.assertEqual(restarted.store.subscriptions()[0]["status"], "expired")
         await restarted.deliver_pending()
-        self.assertEqual(self.delivered, [("a", json.loads(row["fact_json"]))])
+        self.assertEqual(self.delivered, [("child", json.loads(row["fact_json"]))])
 
     async def test_pause_resume_and_new_subscription_never_advance_unconfirmed_progress(self):
         identity = await self.subscribe()

@@ -13,7 +13,6 @@ from konden.assistant.artifacts import FileArtifactGateway
 from konden.assistant.assembly import build_assistant_assembly
 from konden.assistant.compact.core import compact_seed, load_document
 from konden.assistant.experience import is_dream
-from konden.assistant.host.event_workers import is_event_worker
 from konden.assistant.host.ipc import PipePeer, ProcessFailure
 from konden.assistant.host.llm_port import WorkerLlmPort
 from konden.assistant.host.session_store import SessionStore
@@ -36,7 +35,7 @@ async def session_tools(store, identity, deliver):
     toolsets = {}
     domains = set()
     current = identity
-    while current != MAIN_SESSION_ID and not is_dream(current) and not is_event_worker(current):
+    while current != MAIN_SESSION_ID and not is_dream(current):
         parent, command_id = current.rsplit("/", 1)
         events = await store.journal(parent).snapshot(parent)
         origin = next(event for event in events if isinstance(event.payload, StepCommitted)
@@ -107,7 +106,6 @@ async def assemble(home, config, identity, peer, command_environment, *, enable_
         external_transport=peer.request, automation_transport=peer.request,
         event_transport=peer.request if enable_external_events else None,
         command_transport=peer.request,
-        archive_transport=peer.request if enable_external_events else None,
         command_environment=command_environment, session_failed_sink=failed,
     )
 

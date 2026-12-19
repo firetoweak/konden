@@ -34,8 +34,15 @@ def _work_result(fact_type):
     return fact_type in (COMMAND_FINISHED, TIME_REACHED, DEADLINE_REACHED, ROUTINE_DUE) or fact_type.startswith(EXTERNAL + ".")
 
 
+def _primary_trigger(step, users):
+    # An urgent report can interrupt a user turn without taking its topic.
+    ids = step.trigger_event_ids
+    return next((key for key in reversed(ids) if key in users), ids[-1])
+
+
 def originating_command(events, command_id):
     """Follow a worker's actual trigger, including later mail to a sleeping worker."""
+    users = set()
     sources = {}
     issued = {}
     for event in events:
@@ -44,12 +51,14 @@ def originating_command(events, command_id):
             sources[event.event_id] = event.causation_id or event.delivery.delivery_id
         elif isinstance(payload, DomainFactCommitted) and _work_result(payload.fact_type):
             sources[event.event_id] = issued.get(event.causation_id)
-        elif isinstance(payload, UserMessageReceived) and event.delivery and event.delivery.source == ANSWER_SOURCE:
-            sources[event.event_id] = issued.get(event.delivery.delivery_id)
+        elif isinstance(payload, UserMessageReceived):
+            users.add(event.event_id)
+            if event.delivery and event.delivery.source == ANSWER_SOURCE:
+                sources[event.event_id] = issued.get(event.delivery.delivery_id)
         elif isinstance(payload, CommandOutcomeReceived):
             sources[event.event_id] = issued.get(payload.command_id)
         elif isinstance(payload, StepCommitted):
-            source = sources.get(payload.step.trigger_event_ids[-1])
+            source = sources.get(_primary_trigger(payload.step, users))
             for command in payload.step.commands:
                 if command.command_id == command_id:
                     return source
@@ -62,23 +71,21 @@ class ConversationProjection:
 
     def __init__(self):
         self.events = ()
-        self.answers = {}
         self.history = _History()
 
-    def update(self, events, answers):
-        if events is self.events and answers == self.answers:
+    def update(self, events):
+        if events is self.events:
             return
         history = self.history
-        if answers != self.answers or events[:len(self.events)] != self.events:
+        if events[:len(self.events)] != self.events:
             history = _History()
             self.events = ()
         additions = events[len(self.events):]
         # Do not retain a partial update if projecting a malformed event fails.
         self.events = ()
         self.history = _History()
-        history.apply(additions, answers)
+        history.apply(additions)
         self.events = events
-        self.answers = dict(answers)
         self.history = history
 
 
@@ -91,11 +98,11 @@ class _History:
         self.topic_tails = {}
         self.last_reply = {}
         self.has_user = False
-        self.forwarded = {}
 
         self.messages = {}
         self.marks = {}
         self.title_sources = {}
+        self.users = set()
         self.owners = {}
         self.commands = {}
         self.subscriptions = {}
@@ -113,10 +120,8 @@ class _History:
         self.by_topic[topic] = sequences
         if not message["user"]:
             self.last_reply[topic] = message["id"]
-        if card := message.get("question"):
-            self.forwarded[card["owner"], card["id"]] = sequence
 
-    def apply(self, events, child_answers=None):
+    def apply(self, events):
         questions = self.questions
         messages = self.messages
         marks = self.marks
@@ -130,8 +135,7 @@ class _History:
             payload = event.payload
             key = event.event_id
             if isinstance(payload, StepCommitted):
-                # The newest input of a preempted batch owns the new reply.
-                owner = owners.get(payload.step.trigger_event_ids[-1], head)
+                owner = owners.get(_primary_trigger(payload.step, self.users), head)
                 for command in payload.step.commands:
                     commands[command.command_id] = owner
                     if command.effect.name == SUBSCRIBE:
@@ -144,6 +148,7 @@ class _History:
             question = {}
             keep_tail = False
             if isinstance(payload, UserMessageReceived):
+                self.users.add(key)
                 if event.delivery and event.delivery.source == ANSWER_SOURCE:
                     # A late answer belongs with the card even when the user has changed topics.
                     card, owners[key], sequence = questions[event.delivery.delivery_id]
@@ -206,14 +211,10 @@ class _History:
                 owner = commands.get(command, head)
                 parent = tails.get(owner, owner)
                 text = question_text(event) if payload.fact_type == QUESTION_SENT else data["text"]
-                if payload.fact_type == QUESTION_SENT or "question" in data:
-                    sender = event.session_id if payload.fact_type == QUESTION_SENT else event.delivery.source
+                if payload.fact_type == QUESTION_SENT:
                     ref = event.delivery.delivery_id
-                    card = {"owner": sender, "id": ref}
-                    if sender == event.session_id:
-                        questions[ref] = card, owner, event.sequence
-                    elif child_answers and (sender, ref) in child_answers:
-                        card["answer"] = child_answers[sender, ref]
+                    card = {"owner": event.session_id, "id": ref}
+                    questions[ref] = card, owner, event.sequence
                     question = {"question": card}
                 if payload.fact_type == USER_MESSAGE_SENT and "attachment" in data:
                     attachments.append(dict(data["attachment"]))

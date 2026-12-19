@@ -31,11 +31,7 @@ class EventStore:
                     source TEXT NOT NULL, source_key TEXT NOT NULL, filters_json TEXT NOT NULL,
                     note TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN
                         ('active','paused_by_user','paused_for_absence','expired','cancelled')),
-                    effective_after TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-                    delivery_target TEXT NOT NULL DEFAULT 'main' CHECK(delivery_target IN ('main','worker')),
-                    urgency TEXT NOT NULL DEFAULT 'normal' CHECK(urgency IN ('normal','urgent')),
-                    worker_cwd TEXT,
-                    group_mode TEXT NOT NULL DEFAULT 'auto' CHECK(group_mode IN ('auto','single','per_event')));
+                    effective_after TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS source_cursors (
                     source_key TEXT PRIMARY KEY, cursor_json TEXT,
                     last_error TEXT, error_kind TEXT, error_at TEXT, updated_at TEXT NOT NULL);
@@ -58,21 +54,24 @@ class EventStore:
                     PRIMARY KEY(session_id, command_id));
                 CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             """)
-            self._ensure_subscription_columns(db)
+            self._retire_routes(db)
         self._migrate(state_root / "event_ingress.json")
 
     @staticmethod
-    def _ensure_subscription_columns(db: sqlite3.Connection) -> None:
-        existing = {row["name"] for row in db.execute("PRAGMA table_info(subscriptions)").fetchall()}
-        additions = (
-            ("delivery_target", "TEXT NOT NULL DEFAULT 'main' CHECK(delivery_target IN ('main','worker'))"),
-            ("urgency", "TEXT NOT NULL DEFAULT 'normal' CHECK(urgency IN ('normal','urgent'))"),
-            ("worker_cwd", "TEXT"),
-            ("group_mode", "TEXT NOT NULL DEFAULT 'auto' CHECK(group_mode IN ('auto','single','per_event'))"),
-        )
-        for name, ddl in additions:
-            if name not in existing:
-                db.execute(f"ALTER TABLE subscriptions ADD COLUMN {name} {ddl}")
+    def _retire_routes(db: sqlite3.Connection) -> None:
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(subscriptions)")}
+        if "delivery_target" not in columns:
+            return
+        db.execute("UPDATE subscriptions SET status='expired' WHERE delivery_target='worker' "
+                   "AND status!='cancelled'")
+        db.execute("UPDATE subscriptions SET bot_session_id='main' WHERE owner_session_id LIKE 'main/%'")
+        # An undelivered autonomous assignment must never be redirected to the user.
+        skipped = db.execute("DELETE FROM pending_deliveries WHERE "
+                             "json_extract(fact_json,'$.delivery_target')='worker' RETURNING source_key")
+        for key in {row[0] for row in skipped}:
+            EventStore._advance(db, key)
+        for name in ("delivery_target", "urgency", "worker_cwd", "group_mode"):
+            db.execute(f"ALTER TABLE subscriptions DROP COLUMN {name}")
 
     def _connect(self):
         db = sqlite3.connect(self.path)
@@ -152,24 +151,15 @@ class EventStore:
         return None if row is None else json.loads(row[0])
 
     def create(self, item: dict, *, command: tuple[str, str] | None = None) -> dict:
-        item = {
-            "delivery_target": "main",
-            "urgency": "normal",
-            "worker_cwd": None,
-            "group_mode": "auto",
-            **item,
-        }
         result = {"ok": True, "code": "SUBSCRIBED", "data": item}
         with closing(self._connect()) as db, db:
             db.execute(
                 "INSERT INTO subscriptions (subscription_id, bot_session_id, owner_session_id, created_by, "
-                "source, source_key, filters_json, note, status, effective_after, created_at, updated_at, "
-                "delivery_target, urgency, worker_cwd, group_mode) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+                "source, source_key, filters_json, note, status, effective_after, created_at, updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (
                     item["subscription_id"], item["bot_session_id"], item["owner_session_id"], item["created_by"],
                     item["source"], item["source_key"], encode(item["filters"]), item["note"], item["status"],
                     item["effective_after"], item["created_at"], item["updated_at"],
-                    item["delivery_target"], item["urgency"], item["worker_cwd"], item["group_mode"],
                 ))
             if command is not None:
                 db.execute("INSERT INTO tool_results VALUES (?,?,?)", (*command, encode(result)))

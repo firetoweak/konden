@@ -1,15 +1,15 @@
 import asyncio
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from konden.assistant.experience import REVIEW
+from konden.assistant.experience import REVIEW, ExperienceQuery, read_experience
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.main import open_main_session
 from konden.assistant.personal_memory import personal_memory_store
 from konden.config import AssistantConfig
 from konden.paths import KondenHome
-from konden.runtime import DomainFactCommitted
+from konden.runtime import CommandOutcomeReceived, DomainFactCommitted
 from tests.assistant.test_session_commands_process import action
 
 
@@ -89,3 +89,43 @@ def test_daily_review_is_opt_in_and_manual_request_goes_to_self(tmp_path):
             assert set(await SessionStore(home.runtime_sessions_root).identities()) == {"main", "self"}
 
     asyncio.run(run())
+
+
+def test_review_sources_only_include_evidence_from_current_review(tmp_path):
+    async def run():
+        llm = AsyncMock()
+        llm.chat.side_effect = [
+            action("rest"),
+            action("read_experience", query="zero_hit_w987"),
+            action("read_experience", session="main", query="APPLE"),
+            action("update_personal_memory", version=0, content="apple"),
+            action("rest"),
+            action("rest"),
+            action("read_experience", session="main", query="BANANA"),
+            action("update_personal_memory", version=1, content="banana"),
+            action("rest"),
+        ]
+        async with open_main_session(
+            KondenHome(tmp_path),
+            AssistantConfig("openai/gpt-6.1-sol", 200000, llm),
+            Mock(),
+        ) as main:
+            for word in ["APPLE", "BANANA"]:
+                await main.send(word, delivery_id=word)
+                await main.wait_idle()
+                await main.dreams.request(word)
+                await main._host.workers.wait_idle("self")
+            events = await main._host.store.journal("self").snapshot("self")
+            first = next(
+                e.payload.outcome.value
+                for e in events
+                if isinstance(e.payload, CommandOutcomeReceived)
+                and e.payload.outcome.value.get("code") == "EXPERIENCE"
+            )
+            assert not first["data"]["records"]
+            revision = await main.dreams.source("D2")
+            assert [item["text"] for item in revision["excerpts"]] == ["BANANA"]
+            source = await read_experience(main._host.store, main.dreams.memory, ExperienceQuery(ref="D2"))
+            assert "BANANA" in str(source) and "APPLE" not in str(source)
+
+    asyncio.run(asyncio.wait_for(run(), 25))

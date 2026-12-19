@@ -6,7 +6,6 @@ from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError
 
 from konden.assistant.attention import ConversationProjection, conversation_id
 from konden.assistant.builtin_tools import current_command_id
-from konden.assistant.clarification import ANSWER_SOURCE
 from konden.assistant.commands import COMMAND_FINISHED
 from konden.assistant.context.projection import (
     outcome_text,
@@ -18,7 +17,7 @@ from konden.assistant.external_execution import SOURCE as EXTERNAL
 from konden.assistant.file_attachments import is_file_attachment_id
 from konden.assistant.session_tools import MAIN_SESSION_ID
 from konden.assistant.toolsets import LoadedTool
-from konden.runtime import DomainFactCommitted, UserMessageReceived
+from konden.runtime import DomainFactCommitted
 from konden.runtime.model import InvokeTool
 from konden.tools.spec import PydanticParameters
 
@@ -131,14 +130,8 @@ async def _query(store, attachments, q):
     if current:
         events = events[:command_cutoff(events, current_command_id())]
     projection = ConversationProjection()
-    projection.update(events, {})
+    projection.update(events)
     h = projection.history
-    for sender in {sender for sender, _ in h.forwarded if sender != MAIN_SESSION_ID}:
-        for e in await store.journal(sender).snapshot(sender):
-            if (isinstance(e.payload, UserMessageReceived) and e.delivery
-                    and e.delivery.source == ANSWER_SOURCE
-                    and (n := h.forwarded.get((sender, e.delivery.delivery_id)))):
-                h.rows[n]["question"]["answer"] = e.payload.content
 
     def render(n):
         return _message(h, events, attachments, n)

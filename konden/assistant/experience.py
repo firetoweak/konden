@@ -8,14 +8,12 @@ from konden.assistant.context.memory import MEMORY_FACTS
 from konden.assistant.context.projection import visible_fact
 from konden.assistant.control import project_control
 from konden.assistant.delivery import USER_MESSAGE_SENT
-from konden.assistant.host.event_workers import is_event_worker
 from konden.assistant.host.inbox import INBOX_BATCH_FACT
 from konden.assistant.host.session_store import SessionStore
 from konden.runtime import (
     CommandOutcomeReceived,
     DomainFactCommitted,
     StepCommitted,
-    ToolBinding,
     UserMessageReceived,
 )
 from konden.runtime.json_values import thaw_value
@@ -23,39 +21,10 @@ from konden.runtime.json_values import thaw_value
 DREAM = "dream/"
 REVIEW = "dream.review"
 READ = "read_experience"
-ARCHIVE_SESSION = "archive_session"
-
-ARCHIVE_SESSION_SCHEMA = {"type": "function", "function": {
-    "name": ARCHIVE_SESSION,
-    "description": (
-        "归档已经了结的事件工作分身（main/evt-*）。归档后该分身不再参与日常启动扫描与事件复用，"
-        "后续新事件会另起干净分身；原历史记录仍可用 read_experience 回查。"
-    ),
-    "parameters": {
-        "type": "object",
-        "additionalProperties": False,
-        "required": ["session", "reason"],
-        "properties": {
-            "session": {"type": "string", "minLength": 1, "description": "要归档的事件分身地址（如 main/evt-...）。"},
-            "reason": {"type": "string", "minLength": 1, "description": "简要说明为何已了结并适合归档。"},
-        },
-    },
-}}
 
 
-def archive_session_binding(transport):
-    async def handle(context, arguments):
-        session = arguments.get("session")
-        reason = arguments.get("reason")
-        if (set(arguments) != {"session", "reason"}
-                or type(session) is not str or not session.strip()
-                or type(reason) is not str or not reason.strip()):
-            return {"ok": False, "code": "INVALID_ARGUMENT", "error": "请填写非空的 session 和 reason。"}
-        return await transport(ARCHIVE_SESSION, context.session_id, {
-            "session": session.strip(), "reason": reason.strip(),
-        })
-
-    return ToolBinding(handle)
+def active_session(identity):
+    return identity in ("main", "self") or (identity.startswith("main/") and not identity.startswith("main/evt-"))
 
 
 class ExperienceQuery(BaseModel):
@@ -70,17 +39,39 @@ class ExperienceQuery(BaseModel):
 
 
 def is_dream(identity):
-    return identity == "self" or identity.startswith(DREAM)
+    return identity == "self"
 
 
-def _record(event, questions, controls, inbox):
+def revision_window(events, command_id):
+    """Bound both user and model views by the inputs consumed before this revision."""
+    starts = {}
+    first = 1
+    for event in events:
+        payload = event.payload
+        if isinstance(payload, UserMessageReceived) or (
+            isinstance(payload, DomainFactCommitted)
+            and payload.fact_type in (REVIEW, "session.message", "session.fork")
+        ):
+            starts[event.event_id] = event.sequence
+        elif isinstance(payload, StepCommitted):
+            for key in payload.step.trigger_event_ids:
+                first = starts.get(key, first)
+            if any(c.command_id == command_id for c in payload.step.commands):
+                return first, event.sequence
+    raise ValueError("memory source missing from session")
+
+
+def _record(event, questions, controls, inbox, lookups):
     p = event.payload
     if isinstance(p, UserMessageReceived):
         return "用户", p.content
     if isinstance(p, StepCommitted):
-        calls = [{"tool": c.effect.name, "arguments": c.effect.argument_dict()} for c in p.step.commands]
+        calls = [{"tool": c.effect.name, "arguments": c.effect.argument_dict()} for c in p.step.commands
+                 if c.command_id not in lookups]
         return "助手", json.dumps([p.step.decision.content, *calls], ensure_ascii=False)
     if isinstance(p, CommandOutcomeReceived):
+        if p.command_id in lookups:
+            return None
         return "工具", json.dumps(thaw_value(p.outcome.value), ensure_ascii=False)
     if isinstance(p, DomainFactCommitted):
         if p.fact_type in MEMORY_FACTS or p.fact_type in ("assistant.catalog", "bot.proactive_records"):
@@ -132,20 +123,20 @@ async def read_experience(sessions, memory, request, *, inbox=None):
     events = await sessions.journal(identity).snapshot(identity)
     first, last = 1, events[-1].sequence
     if request.ref:
-        last = next(e.sequence for e in events if isinstance(e.payload, StepCommitted)
-                    and any(c.command_id == command_id for c in e.payload.step.commands))
-        first = max((e.sequence for e in events if e.sequence <= last and isinstance(e.payload, UserMessageReceived)),
-                    default=1)
+        first, last = revision_window(events, command_id)
     first, last = max(first, request.start or first), min(last, request.end or last)
     questions = questions_by_id(events)
     controls = {state.request.id: state for state in project_control(events).states}
     records = []
+    # Keyword hits must come from original evidence, not the query or its copies.
+    lookups = {c.command_id for e in events if isinstance(e.payload, StepCommitted)
+               for c in e.payload.step.commands if c.effect.name in (READ, "search_events")} if request.query else set()
     remaining = 6000
     more = None
     for event in events:
         if not first <= event.sequence <= last:
             continue
-        record = _record(event, questions, controls, inbox)
+        record = _record(event, questions, controls, inbox, lookups)
         if not record or (request.query and request.query.casefold() not in record[1].casefold()):
             continue
         kind, text = record
@@ -164,14 +155,7 @@ async def read_experience(sessions, memory, request, *, inbox=None):
     }}
 
 
-def completed(events):
-    rests = {c.command_id for e in events if isinstance(e.payload, StepCommitted)
-             for c in e.payload.step.commands if c.effect.name == "rest" and not c.effect.argument_dict()}
-    return any(isinstance(e.payload, CommandOutcomeReceived) and e.payload.command_id in rests
-               and e.payload.outcome.value and e.payload.outcome.value.get("code") == "RESTING" for e in events)
-
-
-async def directory(sessions: SessionStore, *, archived: frozenset[str] = frozenset()):
+async def directory(sessions: SessionStore):
     starts = {}
     async for _, events in sessions.scan(is_dream):
         for event in events:
@@ -182,10 +166,10 @@ async def directory(sessions: SessionStore, *, archived: frozenset[str] = frozen
                 starts[key] = max(starts.get(key, 1), item["end"] + 1)
     items = []
     async for identity, events in sessions.scan(
-        lambda sid: (sid == "main" or sid.startswith("main/")) and sid not in archived
+        lambda sid: active_session(sid) and sid != "self"
     ):
         start = starts.get(identity, 1)
-        if start > events[-1].sequence and not is_event_worker(identity):
+        if start > events[-1].sequence:
             continue
         hints = []
         for e in events:
@@ -197,7 +181,5 @@ async def directory(sessions: SessionStore, *, archived: frozenset[str] = frozen
                 hints.append(e.payload.data["task"][:120])
         entry = {"session": identity, "start": min(start, events[-1].sequence), "end": events[-1].sequence,
                  "through": events[-1].occurred_at.isoformat(), "topics": hints}
-        if is_event_worker(identity):
-            entry["event_worker"] = True
         items.append(entry)
     return sorted(items, key=lambda item: item["session"])

@@ -61,9 +61,6 @@ from konden.assistant.delivery import (
     PreviewEmitter,
 )
 from konden.assistant.experience import (
-    ARCHIVE_SESSION,
-    ARCHIVE_SESSION_SCHEMA,
-    archive_session_binding,
     is_dream,
 )
 from konden.assistant.host.command_port import WorkerCommandPort
@@ -192,7 +189,6 @@ async def build_assistant_assembly(
     event_transport=None,
     command_transport=None,
     external_transport=None,
-    archive_transport=None,
     session_tools: SessionTools | None = None,
     history_store=None,
     model_selection_source=None,
@@ -302,6 +298,7 @@ async def build_assistant_assembly(
             ToolsetDescriptor(history_tools.TOOLSET, "查当前或指定对话的最近交流、跨对话搜索消息、从消息追溯工具执行和分身回报。"),
             [tool.schema() for tool in history],
         ))
+    user_contact = session_tools is None or session_id == MAIN_SESSION_ID
     surface = ToolSurface(
         bound_toolsets=groups,
         inherited=session_tools.toolsets if session_tools else (),
@@ -312,10 +309,8 @@ async def build_assistant_assembly(
         },
         base_schemas=[
             *(schema for schema in builtin_tools.schemas if schema["function"]["name"] == "read_file"),
-            ask_user_schema(question_model),
-            *MESSAGE_SCHEMAS,
-            *((FILE_SCHEMA,) if session_tools else ()),
-            *([ARCHIVE_SESSION_SCHEMA] if archive_transport and session_id == MAIN_SESSION_ID else []),
+            *([ask_user_schema(question_model), *MESSAGE_SCHEMAS] if user_contact else []),
+            *((FILE_SCHEMA,) if user_contact and session_tools else ()),
             *(session_tools.schemas if session_tools else [REST_SCHEMA]),
             READ_CONTENT_SCHEMA,
             READ_IMAGE_SCHEMA,
@@ -355,11 +350,10 @@ async def build_assistant_assembly(
         compact_transport,
     )
     bindings = {
-        ASK_USER: clarification_binding(journal, question_model, automation_transport, sink),
-        **message_bindings(journal, sink),
-        **({SEND_FILE: file_binding(journal, sink, attachments, workspace.task_root)} if session_tools else {}),
-        **({ARCHIVE_SESSION: archive_session_binding(archive_transport)}
-           if archive_transport and session_id == MAIN_SESSION_ID else {}),
+        **({ASK_USER: clarification_binding(journal, question_model, automation_transport, sink),
+            **message_bindings(journal, sink)} if user_contact else {}),
+        **({SEND_FILE: file_binding(journal, sink, attachments, workspace.task_root)}
+           if user_contact and session_tools else {}),
         **(session_tools.bindings() if session_tools else rest_binding()),
         **bind_executor_tools(
             builtin_tools,

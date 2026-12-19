@@ -5,23 +5,19 @@ from itertools import islice
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from konden.assistant.host.event_workers import EventWorkerCapacityError
-from konden.assistant.host.inbox import INBOX_BATCH_FACT
 from konden.assistant.session_tools import MAIN_SESSION_ID
 from konden.events.ingress import EventIngress, SessionInfo
 from konden.events.push import PushTokenStore
 from konden.events.tool import LIST, SEARCH, SUBSCRIBE, TOOLS, UNSUBSCRIBE
-from konden.events.types import EVENT_FACT, DeliveryUnavailable, TargetDeleted
+from konden.events.types import TargetDeleted
 from konden.runtime import (
     CommandOutcome,
     CommandOutcomeReceived,
     CommandPhase,
-    DomainFactCommitted,
     EventDraft,
     OutcomeStatus,
     replay,
 )
-from konden.runtime.json_values import thaw_value
 
 
 class EventSearch(BaseModel):
@@ -33,20 +29,6 @@ class EventSearch(BaseModel):
     offset: int = Field(default=0, ge=0, le=2**53 - 1)
 
 
-def _received(events, inbox, batch_id):
-    # Only a published summary grants access to its members, even before the receipt is recorded.
-    for event in events:
-        fact = event.payload
-        if not isinstance(fact, DomainFactCommitted):
-            continue
-        if fact.fact_type == EVENT_FACT and not batch_id:
-            yield thaw_value(fact.data)
-        elif fact.fact_type == INBOX_BATCH_FACT and fact.data["has_external"]:
-            ref = fact.data["batch_id"]
-            if not batch_id or ref == batch_id:
-                yield from inbox.external_items(event.session_id, ref)
-
-
 def _contains(value, needle):
     if isinstance(value, dict):
         return any(_contains(item, needle) for item in value.values())
@@ -55,10 +37,10 @@ def _contains(value, needle):
     return needle in str(value).casefold()
 
 
-def _search(events, inbox, request: EventSearch):
+def _search(identity, inbox, request: EventSearch):
     needle = request.query.casefold()
     matches = (
-        data for data in _received(events, inbox, request.batch_id)
+        data for data in inbox.external_items(identity, request.batch_id)
         if (not request.source or data["source"] == request.source)
         and (not needle or any(_contains(value, needle) for key, value in data.items() if key != "subscriptions"))
     )
@@ -78,41 +60,23 @@ class Subscriptions:
 
     async def _describe(self, identity):
         if identity == MAIN_SESSION_ID or (identity.startswith("main/") and self.host.address(identity)):
-            return SessionInfo(identity, finished=False)
+            return SessionInfo(MAIN_SESSION_ID, finished=False)
         return None
 
     async def _deliver(self, identity, fact):
         if await self._describe(identity) is None:
             raise TargetDeleted()
-        if fact.get("delivery_target") == "worker":
-            try:
-                await self.host.deliver_to_event_worker(
-                    fact["subscription_id"],
-                    fact["group_key"],
-                    task=fact.get("worker_task", ""),
-                    cwd=fact.get("worker_cwd"),
-                    fact_type=fact["fact_type"],
-                    data=fact["data"],
-                    source=fact["source"],
-                    delivery_id=fact["delivery_id"],
-                )
-            except EventWorkerCapacityError as error:
-                raise DeliveryUnavailable(str(error)) from error
-            return
         await self.host.deliver(
             identity,
             fact["fact_type"],
             fact["data"],
             source=fact["source"],
             delivery_id=fact["delivery_id"],
-            urgency=fact.get("urgency", "normal"),
         )
 
     async def route(self, operation, identity, arguments):
         if await self._describe(identity) is None:
             return {"ok": False, "code": "UNKNOWN_SESSION", "error": "当前会话不能接收外部事件。"}
-        if identity != MAIN_SESSION_ID and arguments.get("target") == "worker":
-            return {"ok": False, "code": "INVALID_TARGET", "error": "分身的订阅由自己接收，省略 target。"}
         request = dict(arguments)
         command = request.pop("command_id", None)
         if operation == SEARCH:
@@ -120,8 +84,7 @@ class Subscriptions:
                 search = EventSearch.model_validate(request)
             except ValidationError as error:
                 return {"ok": False, "code": "INVALID_ARGUMENT", "error": str(error)}
-            events = await self.host.store.journal(identity).snapshot(identity)
-            return await asyncio.to_thread(_search, events, self.host.inbox, search)
+            return await asyncio.to_thread(_search, identity, self.host.inbox, search)
         if operation == SUBSCRIBE:
             return await self.ingress.subscribe(command, identity, request)
         if operation == LIST and not request:

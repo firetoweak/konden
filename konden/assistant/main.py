@@ -56,11 +56,9 @@ class MainSession:
         worker = host.workers.live.get(MAIN_SESSION_ID)
         failure = host.failures.get(MAIN_SESSION_ID)
         interactions = await self.interactions.view(events)
-        # Child answers change a forwarded card without appending another main input.
-        answers = self.interactions.child_answers
         approvals = await self._external.approvals()
         status = {
-            "space": events[0].event_id, "revision": len(events) + len(answers),
+            "space": events[0].event_id, "revision": len(events),
             "busy": worker is not None and worker.busy, "failure": failure,
             "approvals": approvals,
             "inbox": [item.for_web() for item in host.inbox.list_pending(MAIN_SESSION_ID)],
@@ -70,14 +68,10 @@ class MainSession:
             return status
         if space and space != status["space"]:
             page = Page()
-        self._conversation.update(events, answers)
+        self._conversation.update(events)
         previous = self._cursors.get(after) if space == status["space"] else None
-        if previous is not None:
-            length, count = previous
-            # Child answers accumulate in observation order for this host's lifetime.
-            previous = length, tuple(answers)[count:] if count != len(answers) else ()
         # A disconnected client beyond this cache (or a restart) gets one fresh page.
-        self._cursors[status["revision"]] = len(events), len(answers)
+        self._cursors[status["revision"]] = len(events)
         if len(self._cursors) > 64:
             del self._cursors[next(iter(self._cursors))]
         view = read_page(self._conversation.history, page, previous)
@@ -116,7 +110,7 @@ class MainSession:
 
     async def _require_message(self, key: str):
         events = await self._host.store.journal(MAIN_SESSION_ID).snapshot(MAIN_SESSION_ID)
-        self._conversation.update(events, self.interactions.child_answers)
+        self._conversation.update(events)
         if key not in self._conversation.history.messages:
             raise InputConflict("找不到这个对话位置，请刷新后重试。")
 

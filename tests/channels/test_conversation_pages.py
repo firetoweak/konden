@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock, Mock
 from fastapi.testclient import TestClient
 
 from konden.assistant.attention import BOOKMARK, BOOKMARK_TITLE
+from konden.assistant.clarification import ANSWER_SOURCE, QUESTION_SENT
 from konden.assistant.conversation import PAGE
-from konden.assistant.delivery import USER_MESSAGE_SENT
 from konden.assistant.main import MainSession
 from konden.channels.web import create_app
 from konden.paths import KondenHome
@@ -28,17 +28,16 @@ def test_page_cursors_and_revisions_do_not_resend_history(tmp_path):
     host.inbox.list_pending.return_value = []
     host.external.approvals = AsyncMock(return_value=[])
     host.interactions.view = AsyncMock(return_value={})
-    host.interactions.child_answers = {}
     host.store.journal.return_value.snapshot = AsyncMock(side_effect=lambda _: tuple(events))
     app = create_app(None, None, tmp_path)
     app.state.main = MainSession(host)
     client = TestClient(app, base_url="http://localhost", headers={"X-Konden": "1"})
 
-    def add(payload, parent=None):
+    def add(payload, parent=None, delivery=None):
         seq = len(events)+1
         key = f"m{seq:05}"
         events.append(Event(key, "main", seq, payload, datetime(2026, 1, 1, tzinfo=UTC),
-                            parent, None, EVENT_SCHEMA_VERSION, (), DeliveryIdentity("child", key)))
+                            parent, None, EVENT_SCHEMA_VERSION, (), delivery or DeliveryIdentity("main", key)))
         return key
 
     def read(**params):
@@ -90,14 +89,14 @@ def test_page_cursors_and_revisions_do_not_resend_history(tmp_path):
     assert sum(len(turn["text"]) for turn in context) == 500
     assert context[-1] == {"speaker": "user", "text": "接续"}
     assert not any("第二话题" in turn["text"] for turn in context)
-    # The worker's question arrives after its originating turn has left the page.
-    fork = InvokeTool("fork")
-    add(StepCommitted(Step("delegate", (branch,), len(events), "v1", len(events),
-                           ModelDecision(command_requests=(fork,)), (Command("worker", fork),))))
+    # The main session's question arrives after its originating turn has left the page.
+    ask = InvokeTool("ask_user")
+    add(StepCommitted(Step("ask", (branch,), len(events), "v1", len(events),
+                           ModelDecision(command_requests=(ask,)), (Command("question", ask),))))
     for i in range(48):
         head = add(UserMessageReceived(f"追问{i}"))
     cursor, _ = read()
-    card = add(DomainFactCommitted(USER_MESSAGE_SENT, {"text": "选择？", "question": True}), "worker")
+    card = add(DomainFactCommitted(QUESTION_SENT, {"question": "选择？", "options": []}), "question")
     delta, _ = read(space=cursor["space"], after=cursor["revision"])
     assert delta["delta"] and list(delta["messages"]) == [card]
     assert delta["messages"][card]["parent"] == branch
@@ -118,7 +117,7 @@ def test_page_cursors_and_revisions_do_not_resend_history(tmp_path):
         {"speaker": "user", "text": "追问47"}, speech[-1],
     ]
     before, _ = read()
-    host.interactions.child_answers["child", card] = "周日"
+    add(UserMessageReceived("周日"), delivery=DeliveryIdentity(ANSWER_SOURCE, card))
     answer, _ = read(space=before["space"], after=before["revision"])
     assert list(answer["messages"]) == [card]
     assert answer["messages"][card]["question"]["answer"] == "周日"

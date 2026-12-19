@@ -267,7 +267,7 @@ def _conversation_switches(events, visible):
                and (e.causation_id or e.payload.new_conversation) for e in events):
         return {}
     projection = ConversationProjection()
-    projection.update(events, {})
+    projection.update(events)
     # Compare user turns only. Late deliveries update the clue, never the active topic.
     previous = None
     latest = {}
