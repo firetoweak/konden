@@ -1,6 +1,6 @@
 """Host-side deferred inbox and main-session quiet-window wake gate.
 
-Ownership rule:
+External facts remain searchable independently of their notification.
 - Before release, a deferred normal delivery is owned solely by PendingInboxStore.
 - On release, a batch is atomically sealed with a stable batch_id, committed to the
   target Session Journal via DeliveryIdentity, and then marked delivered.
@@ -135,6 +135,7 @@ class PendingInboxStore:
                 "CREATE INDEX IF NOT EXISTS idx_inbox_target_status "
                 "ON inbox_items (target_session_id, status, created_at)"
             )
+            db.execute("CREATE INDEX IF NOT EXISTS idx_inbox_batch ON inbox_items (batch_id, created_at)")
             db.execute("PRAGMA user_version = 1")
             db.commit()
 
@@ -219,6 +220,13 @@ class PendingInboxStore:
                 ).fetchone()
         return row is not None
 
+    def pending_forks(self) -> list[str]:
+        with closing(self._connect()) as db:
+            return [row[0] for row in db.execute(
+                "SELECT DISTINCT target_session_id FROM inbox_items "
+                "WHERE target_session_id != ? AND status IN ('pending','sealed')", (MAIN_SESSION_ID,),
+            )]
+
     def has_pending(self, target_session_id: str = MAIN_SESSION_ID) -> bool:
         with closing(self._connect()) as db:
             row = db.execute(
@@ -245,8 +253,8 @@ class PendingInboxStore:
             db.execute("BEGIN IMMEDIATE")
             cursor = db.execute(
                 "UPDATE inbox_items SET status = 'dismissed', updated_at = ? "
-                "WHERE delivery_id = ? AND status = 'pending'",
-                (now, delivery_id),
+                "WHERE delivery_id = ? AND target_session_id = ? AND status = 'pending'",
+                (now, delivery_id, MAIN_SESSION_ID),
             )
             return cursor.rowcount == 1
 
@@ -308,6 +316,17 @@ class PendingInboxStore:
                 (batch_id,),
             ).fetchall()
             return SealedBatch(batch_id, target_session_id, tuple(self._from_row(r) for r in sealed))
+
+    def external_items(self, target: str, batch_id: str):
+        """Search accepted facts independently of notification progress."""
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT data_json FROM inbox_items WHERE target_session_id = ? AND status != 'dismissed' "
+                "AND fact_type = 'event.received' AND (? = '' OR batch_id = ?) ORDER BY rowid",
+                (target, batch_id, batch_id),
+            )
+            for row in rows:
+                yield json.loads(row["data_json"])
 
     def mark_delivered(self, batch_id: str) -> None:
         now = _now_iso()

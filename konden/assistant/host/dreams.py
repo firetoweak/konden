@@ -3,15 +3,18 @@ import asyncio
 from collections.abc import Mapping
 from uuid import uuid4
 
-from konden.assistant.experience import is_dream
+from konden.assistant.experience import is_dream, revision_window
 from konden.assistant.memory import LIMIT, token_count
 from konden.assistant.personal_memory import personal_memory_store
 from konden.assistant.session_tools import MAIN_SESSION_ID
 from konden.automation.routines import ACTIVE, PAUSED_BY_USER
-from konden.runtime import CommandOutcomeReceived, StepCommitted, UserMessageReceived
+from konden.runtime import (
+    CommandOutcomeReceived,
+    UserMessageReceived,
+)
 
 DAILY = "daily-dream"
-INTENT = "请回顾近期经历，按需调用 start_dream 发起一次独立梦游。无需向用户报告例行状态。"
+INTENT = "请回顾近期经历。无需向用户报告例行状态。"
 
 
 class DreamSettings:
@@ -38,10 +41,7 @@ class DreamSettings:
         clock.changed.set()
 
     async def request(self, delivery_id):
-        await self.host.fact(
-            MAIN_SESSION_ID, "dream.request", {"request": "用户请求现在梦游，请调用 start_dream。"},
-            source="user.dream", delivery_id=delivery_id, requests_decision=True,
-        )
+        await self.host.review("user.dream", delivery_id)
 
     async def view(self):
         current = self.memory.read()
@@ -51,7 +51,7 @@ class DreamSettings:
             minute, hour = daily.schedule.split()[:2]
             time = f"{int(hour):02}:{int(minute):02}"
         return {
-            "content": current.content, "tokens": await asyncio.to_thread(token_count, current.content),
+            "content": current.content, "ref": current.ref, "tokens": await asyncio.to_thread(token_count, current.content),
             "limit": LIMIT, "time": time, "enabled": bool(daily and daily.state == ACTIVE),
             "running": any(is_dream(s) and a.busy for s, a in self.host.workers.live.items()),
         }
@@ -62,17 +62,24 @@ class DreamSettings:
             return None
         identity, command_id = origin
         events = await self.host.store.journal(identity).snapshot(identity)
+        first, last = revision_window(events, command_id)
         request = None
         excerpts = []
         for event in events:
-            if isinstance(event.payload, UserMessageReceived):
+            if event.sequence < first:
+                continue
+            if event.sequence == last:
+                return {"session": identity, "sequence": last, "at": event.occurred_at.isoformat(),
+                        "request": request, "excerpts": excerpts}
+            if event.sequence == first and isinstance(event.payload, UserMessageReceived):
                 request = event.payload.content
-                excerpts.clear()
             if isinstance(event.payload, CommandOutcomeReceived):
                 value = event.payload.outcome.value
                 if isinstance(value, Mapping) and value.get("code") == "EXPERIENCE":
                     source = value["data"]["session"]
                     records = {r["sequence"] for r in value["data"]["records"]}
+                    if not records:
+                        continue
                     for entry in await self.host.store.journal(source).snapshot(source):
                         if entry.sequence not in records:
                             continue
@@ -87,9 +94,4 @@ class DreamSettings:
                         else:
                             continue
                         excerpts.append({"session": source, "sequence": entry.sequence, "text": text[:400]})
-            if isinstance(event.payload, StepCommitted) and any(
-                c.command_id == command_id for c in event.payload.step.commands
-            ):
-                return {"session": identity, "sequence": event.sequence, "at": event.occurred_at.isoformat(),
-                        "request": request, "excerpts": excerpts}
         raise ValueError("memory source missing from session")

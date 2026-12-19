@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from konden.assistant.experience import ExperienceQuery, read_experience
 from konden.assistant.host.inbox import (
     INBOX_BATCH_FACT,
     MAX_INLINE_ITEMS_PER_SOURCE,
@@ -158,9 +159,6 @@ def test_main_quiet_window_defers_normal_allows_urgent_dismiss_and_external_isol
 
         llm.chat.side_effect = chat
         async with open_main_session(home, config, Mock(), enable_external_events=False) as main:
-            # 关闭外部事件后，不创建事件分身数据库。
-            assert not (home.state_root / "event_workers.sqlite").exists()
-            assert main._host.event_workers is None
 
             # 模拟 Web 打开且正在讨论架构。
             main.note_web_poll()
@@ -289,3 +287,123 @@ def test_plain_text_send_recovery_never_duplicates_or_resurrects_dismissed_inbox
         assert delivered_texts == ["first-deferred"]
 
     asyncio.run(asyncio.wait_for(run(), timeout=35))
+
+
+def test_main_search_includes_pending_and_omitted_events_but_excludes_dismissed(tmp_path):
+    async def run():
+        home = KondenHome(tmp_path)
+        llm = AsyncMock()
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        llm.chat.side_effect = [action("search_events", source="mail", query="contract"), action("rest")]
+        async with open_main_session(home, config, Mock()) as main:
+            host = main._host
+            main.note_typing()
+
+            async def deliver(source, key):
+                await host.deliver("main", "event.received", {
+                    "source": source, "event_id": key, "payload": {"subject": "Contract " + key},
+                    "subscriptions": [],
+                }, source="events", delivery_id=key)
+
+            await deliver("mail", "early")
+            for i in range(MAX_INLINE_ITEMS_PER_SOURCE):
+                await deliver("github", f"ci-{i}")
+            await deliver("mail", "ignored")
+            assert main.dismiss_inbox("ignored")
+            await main.flush_inbox()
+            await main.wait_idle()
+            first, second = llm.chat.await_args_list
+            assert "search_events" in {s["function"]["name"] for s in first.kwargs["tools"]}
+            assert "Contract early" not in str(first.args[0])
+            assert "Contract early" in str(second.args[0]) and "Contract ignored" not in str(second.args[0])
+            batch = next(e.payload.data["batch_id"] for e in await host.store.journal("main").snapshot("main")
+                         if isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == INBOX_BATCH_FACT)
+
+        llm.chat.side_effect = [action("rest")]
+        async with open_main_session(home, config, Mock()) as main:
+            host = main._host
+            main.note_typing()
+            await deliver("mail", "pending")
+            await deliver("mail", "direct")
+            await host.flush_inbox("main", delivery_ids=("direct",))
+            await main.wait_idle()
+
+            async def search(**args):
+                return await host.route("search_events", "main", args)
+
+            page = (await search(source="mail", limit=1))["data"]
+            assert [item["event_id"] for item in page["items"]] == ["early"]
+            assert page["next_offset"] == 1
+            final = (await search(source="mail", offset=page["next_offset"]))["data"]
+            assert [item["event_id"] for item in final["items"]] == ["pending", "direct"]
+            assert final["next_offset"] is None
+            scoped = await search(batch_id=batch, source="mail")
+            assert scoped["data"]["items"] == page["items"]
+            recalled = await read_experience(host.store, None, ExperienceQuery(query="contract EARLY"), inbox=host.inbox)
+            assert recalled["data"]["records"][0]["kind"] == INBOX_BATCH_FACT
+            assert "Contract ignored" not in str(recalled)
+            assert (await search(batch_id=batch, query="no-such-subject"))["data"]["items"] == []
+            assert (await search(limit=True))["code"] == "INVALID_ARGUMENT"
+            assert (await host.route("search_events", "main/child", {}))["code"] == "UNKNOWN_SESSION"
+
+    asyncio.run(asyncio.wait_for(run(), timeout=60))
+
+
+def test_fork_owns_multiple_subscriptions_and_search_is_session_scoped(tmp_path):
+    async def run():
+        home = KondenHome(tmp_path)
+        llm = AsyncMock()
+        created = asyncio.Event()
+        release = asyncio.Event()
+        received = asyncio.Event()
+
+        async def chat(messages, *args, **kwargs):
+            if assignment(messages):
+                if created.is_set():
+                    received.set()
+                else:
+                    created.set()
+                    await release.wait()
+            elif llm.chat.await_count == 1:
+                return action("fork", task="关注两个来源")
+            return action("rest")
+
+        llm.chat.side_effect = chat
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        async with open_main_session(home, config, Mock()) as main:
+            host = main._host
+            await main.send("订阅", delivery_id="go")
+            await created.wait()
+            child, = [sid for sid in await host.store.identities() if sid.startswith("main/")]
+            for source in ("crm", "tickets"):
+                saved = await host.route("subscribe_events", child, {"source": source, "command_id": source})
+                assert saved["ok"], saved
+                await main.push_external_event({
+                    "source": source, "source_key": source + ":prod", "event_id": "new",
+                    "kind": "change", "occurred_at": datetime.now(UTC).isoformat(),
+                    "fields": {}, "payload": {"text": "待核实"},
+                })
+            plans = await main.settings.plans()
+            assert [s["owner_session_id"] for s in plans["subscriptions"]] == [child, child]
+            sid = saved["data"]["subscription_id"]
+            await main.settings.change("subscription", sid, "pause")
+            assert host.subscriptions.ingress.store.get(sid)["status"] == "paused_by_user"
+            await main.settings.change("subscription", sid, "resume")
+            assert host.subscriptions.ingress.store.get(sid)["status"] == "active"
+            pending = await host.route("search_events", child, {"query": "待核实"})
+            assert len(pending["data"]["items"]) == 2
+            assert not received.is_set()
+            assert (await host.route("search_events", "main", {}))["data"]["items"] == []
+            assert len(host.inbox.list_pending(child)) == 2
+            assert not host.inbox.list_pending("main")
+            release.set()
+            await received.wait()
+            await host.workers.wait_idle(child)
+            events = await host.store.journal(child).snapshot(child)
+            assert sum(isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == INBOX_BATCH_FACT
+                       for e in events) == 1
+            found = await host.route("search_events", child, {"query": "待核实"})
+            assert {item["source"] for item in found["data"]["items"]} == {"crm", "tickets"}
+            assert (await host.route("search_events", "main", {}))["data"]["items"] == []
+
+    asyncio.run(asyncio.wait_for(run(), timeout=40))

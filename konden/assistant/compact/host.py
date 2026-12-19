@@ -111,7 +111,7 @@ class CompactHost:
         tail = await asyncio.to_thread(projected_tail, bundle["records"], p, q, snapshot["tail_target"])
         before = window_preamble(
             job["summary"], p, snapshot["catalog"], snapshot["assignment"], frozen["memories"],
-            frozen["controls"], frozen.get("proactive"), tail=tail,
+            frozen["controls"], tail=tail,
         )
         context = save_document(self.gateway, source, {
             "messages": [*before, *(r["message"] for r in tail)],

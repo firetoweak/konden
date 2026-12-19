@@ -1,76 +1,74 @@
 import asyncio
-import json
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
-from konden.assistant.experience import REVIEW, completed
+import pytest
+
+from konden.assistant.experience import REVIEW, ExperienceQuery, read_experience
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.main import open_main_session
 from konden.assistant.personal_memory import personal_memory_store
 from konden.config import AssistantConfig
 from konden.paths import KondenHome
-from konden.runtime import DomainFactCommitted
+from konden.runtime import CommandOutcomeReceived, DomainFactCommitted
 from tests.assistant.test_session_commands_process import action
 
 
-def test_fresh_dreams_trace_sources_and_resume_from_last_completed_review(tmp_path):
+def test_inner_self_keeps_history_can_answer_and_has_no_external_tools(tmp_path):
     async def run():
         home = KondenHome(tmp_path)
         llm = AsyncMock()
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
         sessions = SessionStore(home.runtime_sessions_root)
         store = personal_memory_store(home)
-        reviews, dreams = [], []
-        main_calls = []
+        dreams, main_calls = [], []
 
         async def chat(messages, model, tools, **kwargs):
-            review = next((json.loads(m["content"])["data"] for m in messages
-                           if str(m["content"]).startswith('{"fact": "dream.review"')), None)
-            if review is not None:
+            if "内我 self" in messages[0]["content"] and "你是 konden 的内我" in messages[0]["content"]:
                 dreams.append(messages)
                 assert {t["function"]["name"] for t in tools} == {
-                    "rest", "read_experience", "read_personal_memory", "update_personal_memory", "archive_session"}
+                    "rest", "read_experience", "read_personal_memory", "update_personal_memory", "send"}
                 if len(dreams) == 1:
-                    reviews.append(review)
-                    return action("read_experience", session="main", query="violet")
+                    return action("read_experience", query="violet")
                 if len(dreams) == 2:
-                    assert "violet" in str(messages)
-                    return action("update_personal_memory", version=0, content="violet")
+                    assert "violet" in str(messages) and "EXPERIENCE" in str(messages)
+                    return action("update_personal_memory", document="USER", version=0, content="violet")
                 if len(dreams) == 4:
-                    reviews.append(review)
-                    assert "EXPERIENCE" not in str(messages)
+                    assert "EXPERIENCE" in str(messages)
+                    return action("send", target="main", text="查证回复")
                 return action("rest")
             main_calls.append(messages)
-            if len(main_calls) in (1, 5):
-                return action("start_dream")
-            if len(main_calls) == 3:
-                assert "[M1.1] violet" in str(messages)
-                return action("load_toolset", toolset_id="builtin:memory")
-            if len(main_calls) == 4:
-                return action("read_experience", ref="M1.1")
+            if len(main_calls) == 1:
+                return action("send", target="self", text="核对颜色")
             return action("rest")
 
         llm.chat.side_effect = chat
-        for i in range(2):
-            async with open_main_session(home, config, None) as main:
-                await main.send("violet" if not i else "trace", delivery_id=str(i))
-                await main.wait_idle()
-                while True:
-                    ids = [s for s in await sessions.identities() if s.startswith("dream/")]
-                    if len(ids) == i + 1 and all([completed(await sessions.journal(s).snapshot(s)) for s in ids]):
-                        break
-                    await asyncio.sleep(.05)
-        assert len(dreams) == 4
+        async with open_main_session(home, config, None) as main:
+            await main.send("violet", delivery_id="1")
+            await main.wait_idle()
+            await main._host.workers.wait_idle("self")
+            assert store.read("USER").content == "violet"
+            with pytest.raises(ValueError, match="内我"):
+                await main._host.route("output", "self", {"command_id": "blocked", "text": "不可外发"})
+            rejected = await main._host.route("deliver", "self", {
+                "command_id": "blocked", "name": "send", "arguments": {"target": "main", "path": "private"},
+            })
+            assert rejected["code"] == "INTERNAL_ONLY"
+        async with open_main_session(home, config, None) as main:
+            await main.dreams.request("review")
+            await main._host.workers.wait_idle("self")
+            await main.wait_idle()
+            await main.dreams.request("review")
+        assert len(dreams) == 5
         assert all("<capability_catalog>" not in str(messages) for messages in dreams)
-        assert store.origin("M1.1")[0] in ids
-        assert "EXPERIENCE" in str(main_calls[4])
-        assert reviews[1]["sessions"][0]["start"] == reviews[0]["sessions"][0]["end"] + 1
-        events = await sessions.journal("main").snapshot("main")
-        assert not any(isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == REVIEW for e in events)
+        assert store.origin("D1")[0] == "self"
+        assert "查证回复" in str(main_calls[-1])
+        events = await sessions.journal("self").snapshot("self")
+        assert sum(isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == REVIEW for e in events) == 1
 
     asyncio.run(asyncio.wait_for(run(), 30))
 
 
-def test_daily_review_is_opt_in_and_manual_request_goes_to_main(tmp_path):
+def test_daily_review_is_opt_in_and_manual_request_goes_to_self(tmp_path):
     async def run():
         home = KondenHome(tmp_path)
         llm = AsyncMock()
@@ -86,8 +84,48 @@ def test_daily_review_is_opt_in_and_manual_request_goes_to_main(tmp_path):
             view = await main.dreams.view()
             assert view["time"] == "04:23" and not view["enabled"]
             await main.dreams.request("manual")
-            await main.wait_idle()
-            assert "dream.request" in str(llm.chat.await_args.args[0])
-            assert await SessionStore(home.runtime_sessions_root).identities() == ("main",)
+            await main._host.workers.wait_idle("self")
+            assert REVIEW in str(llm.chat.await_args.args[0])
+            assert set(await SessionStore(home.runtime_sessions_root).identities()) == {"main", "self"}
 
     asyncio.run(run())
+
+
+def test_review_sources_only_include_evidence_from_current_review(tmp_path):
+    async def run():
+        llm = AsyncMock()
+        llm.chat.side_effect = [
+            action("rest"),
+            action("read_experience", query="zero_hit_w987"),
+            action("read_experience", session="main", query="APPLE"),
+            action("update_personal_memory", version=0, content="apple"),
+            action("rest"),
+            action("rest"),
+            action("read_experience", session="main", query="BANANA"),
+            action("update_personal_memory", version=1, content="banana"),
+            action("rest"),
+        ]
+        async with open_main_session(
+            KondenHome(tmp_path),
+            AssistantConfig("openai/gpt-6.1-sol", 200000, llm),
+            Mock(),
+        ) as main:
+            for word in ["APPLE", "BANANA"]:
+                await main.send(word, delivery_id=word)
+                await main.wait_idle()
+                await main.dreams.request(word)
+                await main._host.workers.wait_idle("self")
+            events = await main._host.store.journal("self").snapshot("self")
+            first = next(
+                e.payload.outcome.value
+                for e in events
+                if isinstance(e.payload, CommandOutcomeReceived)
+                and e.payload.outcome.value.get("code") == "EXPERIENCE"
+            )
+            assert not first["data"]["records"]
+            revision = await main.dreams.source("D2")
+            assert [item["text"] for item in revision["excerpts"]] == ["BANANA"]
+            source = await read_experience(main._host.store, main.dreams.memory, ExperienceQuery(ref="D2"))
+            assert "BANANA" in str(source) and "APPLE" not in str(source)
+
+    asyncio.run(asyncio.wait_for(run(), 25))

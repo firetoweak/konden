@@ -123,7 +123,7 @@ class AgentRuntime:
         return await self._journal.session_exists(session_id)
 
     def _preempts(self, payload) -> bool:
-        return stops_turn(payload) or (
+        return stops_turn(payload) or (isinstance(payload, DomainFactCommitted) and payload.urgent) or (
             self._preempt_on_user_message and isinstance(payload, UserMessageReceived)
         )
 
@@ -150,10 +150,14 @@ class AgentRuntime:
             preempt=preempt,
         )
         if preempt and result.inserted:
-            active = self._active_decisions.get(session_id)
-            if active and active.position < result.event.sequence:
-                active.cancel_requested.set()
+            self.cancel_before(session_id, result.event.sequence)
         return result.event
+
+    def cancel_before(self, session_id, sequence):
+        """A committed priority input also invalidates a decision in another process."""
+        active = self._active_decisions.get(session_id)
+        if active and active.position < sequence:
+            active.cancel_requested.set()
 
     async def stop_turn(self, session_id: str, data: object, *, source: str, delivery_id: str) -> None:
         """Fence old decisions and wait for previously issued commands to register."""
@@ -172,6 +176,7 @@ class AgentRuntime:
         delivery_id: str,
         source: str,
         requests_decision: bool = False,
+        urgent: bool = False,
         causation_id: str | None = None,
         artifact_refs: tuple[str, ...] = (),
     ) -> Event:
@@ -182,7 +187,7 @@ class AgentRuntime:
             DomainFactCommitted(
                 fact_type,
                 data,
-                requests_decision=requests_decision,
+                requests_decision=requests_decision, urgent=urgent,
             ),
             DeliveryIdentity(source, delivery_id),
             causation_id=causation_id,

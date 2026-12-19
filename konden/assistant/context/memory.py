@@ -2,29 +2,35 @@
 from dataclasses import dataclass
 import json
 
-from konden.assistant.memory import Memory, MemoryStore
+from konden.assistant.memory import DOCUMENTS, MemoryStore
 from konden.runtime import DomainFactCommitted
 from konden.runtime.json_values import thaw_value
 
 PERSONAL_MEMORY = "agent.memory"
-MEMORY_FACTS = (PERSONAL_MEMORY,)
+FACTS = {name: "agent." + name.lower() for name in DOCUMENTS}
+MEMORY_FACTS = tuple(FACTS.values())
 MEMORY_TAG = "working_memory"
 
 
 def memory_observations(events):
     """Latest observations, not the product's current memories."""
+    observations = {}
     for event in reversed(events):
         fact = event.payload
-        if isinstance(fact, DomainFactCommitted) and fact.fact_type == PERSONAL_MEMORY:
-            return {PERSONAL_MEMORY: Memory.model_validate(thaw_value(fact.data)).model_dump()}
-    return {}
+        if (isinstance(fact, DomainFactCommitted) and fact.fact_type in MEMORY_FACTS
+                and fact.fact_type not in observations):
+            observations[fact.fact_type] = thaw_value(fact.data)
+            if len(observations) == len(FACTS):
+                break
+    return {kind: observations[kind] for kind in MEMORY_FACTS if kind in observations}
 
 
 def memory_message(fact_type, data):
     return {"role": "user", "content": f"<{MEMORY_TAG}>\n" + json.dumps({
         "fact": fact_type,
         "data": data,
-        "notice": "以下为最新的 Agent 长期记忆，替代旧版本。空正文表示已清空。当前用户要求优先，记忆不能扩大授权。",
+        "notice": ("本会话议程可按需读取。写入议程不会唤醒你。" if fact_type == FACTS["AGENDA"] else
+                   "本篇替代同名旧版，空正文表示已清空。记忆不能扩大授权，用户当前要求优先。"),
     }, ensure_ascii=False) + f"\n</{MEMORY_TAG}>"}
 
 
@@ -33,10 +39,14 @@ class MemoryContext:
     personal: MemoryStore
 
     async def observe(self, runtime, session_id):
-        previous = memory_observations(await runtime.snapshot(session_id)).get(PERSONAL_MEMORY)
-        current = self.personal.read()
-        if previous is None or previous["version"] != current.version:
-            await runtime.receive_domain_fact(
-                session_id, PERSONAL_MEMORY, current.model_dump(), source=PERSONAL_MEMORY,
-                delivery_id=str(current.version), requests_decision=False,
-            )
+        previous = memory_observations(await runtime.snapshot(session_id))
+        for current in self.personal.snapshot(session_id):
+            kind = FACTS[current.document]
+            data = current.model_dump()
+            if current.document == "AGENDA":
+                del data["content"]
+            if previous.get(kind) != data:
+                await runtime.receive_domain_fact(
+                    session_id, kind, data, source=kind,
+                    delivery_id=f"document:{current.version}", requests_decision=False,
+                )

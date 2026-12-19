@@ -19,7 +19,6 @@ description: 按要保护的保证选择 konden 现有 TLA+ 检查，运行统�
 | 事实重放一致，旧响应不能覆盖新投影，缓存不能反写当前值；否则会展示倒退或从旧观察恢复错误状态。 | [08 事实与投影](../../../formal/08-FactProjection/README.md) | `python scripts/ci.py formal --model 8` |
 | MCP 句柄有唯一所有者，失效后不复用，启动与清理错误都保留；否则会泄漏连接或掩盖故障。 | [09 MCP 生命周期](../../../formal/09-McpLifecycle/README.md) | `python scripts/ci.py formal --model 9` |
 | Push 和后台重试不能重复接纳同一投递，崩溃补投沿用冻结身份。 | [10 收件箱投递](../../../formal/10-InboxDelivery/README.md) | `python scripts/ci.py formal --model 10` |
-| 归档后拒绝新信，归档前已接纳的回执仍可找回。 | [11 归档与发信](../../../formal/11-ArchiveSend/README.md) | `python scripts/ci.py formal --model 11` |
 
 这些 README 是本技能的检查条目：各自唯一保存覆盖的文件／函数、模型动作对应、有限范围、公平性假设、指定变异、源码同步提交和日落条件。按链接读取实际记录，不在入口复制同步提交或另建状态表。
 

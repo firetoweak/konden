@@ -120,7 +120,7 @@ type PlansView={
   routines:{routine_id:string;name:string;intent:string;state:string;schedule:string;next_run:string|null;last_run:string|null}[];
   subscriptions:{
     subscription_id:string;source:string;filters:Record<string,unknown>;note:string;status:string;
-    delivery_target?:"main"|"worker";urgency?:"normal"|"urgent";last_error?:string|null;error_kind?:string|null;
+    owner_session_id:string;last_error?:string|null;error_kind?:string|null;
   }[];
   sources?:{source:string;label?:string;ready:boolean;status?:string;message?:string|null}[];
 };
@@ -158,7 +158,7 @@ function Plans(){
       {r.last_run && " · 上次触发 "+date(r.last_run)}</small></div>{controls("routine",r.routine_id,r.state==="active")}</div>),
     value.subscriptions.map(s=><div className="setting-row" key={s.subscription_id}>
       <div><b>{s.note||s.source}</b>
-      <small>{s.source} · {s.delivery_target==="worker"?"独立分身":"主线"}{s.urgency==="urgent"?" · 紧急唤醒":""} · {s.status==="active"?"订阅中":"已暂停"}</small>
+      <small>{s.source} · {s.owner_session_id==="main"?"主线":s.owner_session_id} · {s.status==="active"?"订阅中":"已暂停"}</small>
       <small>{Object.entries(s.filters).map(([k,v])=>k+" · "+String(v)).join(" / ")}</small>
       {s.last_error && <small role="alert">{s.last_error}</small>}</div>
       {controls("subscription",s.subscription_id,s.status==="active")}</div>)];

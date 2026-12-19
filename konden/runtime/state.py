@@ -31,6 +31,12 @@ from konden.runtime.model import (
 TURN_STOPPED = "runtime.turn_stopped"
 
 
+def priority_input(payload) -> bool:
+    return isinstance(payload, UserMessageReceived) or (
+        isinstance(payload, DomainFactCommitted) and payload.urgent
+    )
+
+
 def stops_turn(payload) -> bool:
     return isinstance(payload, DomainFactCommitted) and payload.fact_type == TURN_STOPPED
 
@@ -388,7 +394,7 @@ class StateProjector:
         pending = tuple(
             event for event in events
             if event.sequence > cutoff and event.event_id not in consumed_ids
-            and isinstance(event.payload, UserMessageReceived)
+            and priority_input(event.payload)
         )
         if not pending:
             pending = next((
@@ -399,10 +405,10 @@ class StateProjector:
                     issuing_observed, continuation_cancellations, handled_at, cutoff,
                 )
             ), ())
-        # 人的输入成批进入，不等待旧工具；其他外部事实仍保持原来的等待顺序。
+        # 用户与紧急输入成批进入，不等待旧工具；其他外部事实仍保持原来的等待顺序。
         if any(
             _is_external_decision_fact(event.payload)
-            and not isinstance(event.payload, UserMessageReceived)
+            and not priority_input(event.payload)
             and self._blocked_by_in_flight(event, operational, issuing_observed, cutoff)
             for event in pending
         ):
@@ -515,8 +521,8 @@ class StateProjector:
                 if not previous_sequence < trigger.sequence < event.sequence:
                     raise ValueError(f"decision input order mismatch: {event.event_id}")
                 previous_sequence = trigger.sequence
-                if len(input_ids) > 1 and not isinstance(trigger.payload, UserMessageReceived):
-                    raise ValueError("only user inputs may be batched")
+                if len(input_ids) > 1 and not priority_input(trigger.payload):
+                    raise ValueError("only priority inputs may be batched")
                 if input_id in consumed:
                     raise ValueError(f"decision event consumed twice: {input_id}")
                 consumed.add(input_id)
@@ -610,7 +616,7 @@ class StateProjector:
             handled = handled_at.get(item.event_id)
             # 人的插话若已在结果到达之前处理，仍须接续后来才有的真实结果。
             # 尚未处理或已经看见结果的输入仍接手本次续步，避免重复交付。
-            if isinstance(item.payload, UserMessageReceived) and handled is not None and handled < event.sequence:
+            if priority_input(item.payload) and handled is not None and handled < event.sequence:
                 continue
             return False
         return True

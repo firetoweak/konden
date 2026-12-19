@@ -1,4 +1,4 @@
-"""Route explicit subscriptions to main or isolated event workers; retry only durable deliveries."""
+"""Deliver each event once per subscribing session and retry durable deliveries."""
 from __future__ import annotations
 
 import asyncio
@@ -59,18 +59,6 @@ def event_delivery_id(source_key: str, event_id: str, scope: str) -> str:
     return "evd-" + hashlib.sha256(encoded).hexdigest()[:24]
 
 
-def _resolve_group_key(event: ExternalEvent, group_mode: str) -> str:
-    if group_mode == "single":
-        return "default"
-    if group_mode == "per_event":
-        return event_delivery_id(event.source_key, event.event_id, "per_event")
-    if event.group_key:
-        return event.group_key
-    if event.source == "github" and "pr" in event.fields and event.fields["pr"] is not None:
-        return f"pr:{event.source_key}#{event.fields['pr']}"
-    return event.source_key
-
-
 class EventIngress:
     def __init__(
         self,
@@ -120,32 +108,7 @@ class EventIngress:
         return info if bot is not None and not bot.finished else None
 
     @staticmethod
-    def _parse_routing(arguments: dict) -> dict[str, object]:
-        target = arguments.get("target", "main")
-        if target not in ("main", "worker"):
-            raise ValueError("target 只能为 main 或 worker。")
-        urgency = arguments.get("urgency", "normal")
-        if urgency not in ("normal", "urgent"):
-            raise ValueError("urgency 只能为 normal 或 urgent。")
-        cwd = arguments.get("cwd")
-        if cwd is not None:
-            if target != "worker":
-                raise ValueError("仅当 target 为 worker 时可指定 cwd。")
-            if type(cwd) is not str or not cwd.strip():
-                raise ValueError("cwd 必须是非空路径字符串。")
-            cwd = cwd.strip()
-        group_mode = arguments.get("group_mode", "auto")
-        if group_mode not in ("auto", "single", "per_event"):
-            raise ValueError("group_mode 只能为 auto、single 或 per_event。")
-        return {
-            "delivery_target": target,
-            "urgency": urgency,
-            "worker_cwd": cwd,
-            "group_mode": group_mode,
-        }
-
-    @classmethod
-    def _validate(cls, arguments: dict) -> tuple[str, dict, dict[str, object]]:
+    def _validate(arguments: dict) -> tuple[str, dict]:
         from .github import KINDS
 
         if not isinstance(arguments, dict):
@@ -153,21 +116,19 @@ class EventIngress:
         note = arguments.get("note", "")
         if type(note) is not str or len(note) > 2000:
             raise ValueError("关注说明最多 2000 字。")
-        routing = cls._parse_routing(arguments)
         source = arguments.get("source")
         if type(source) is not str or not source.strip():
             raise ValueError("请提供有效的事件来源 source。")
         source = source.strip().lower()
-        routing_keys = {"target", "urgency", "cwd", "group_mode", "note"}
         if source == "mail":
-            if set(arguments) - ({"source", "sender"} | routing_keys):
+            if set(arguments) - ({"source", "sender", "note"}):
                 raise ValueError("邮箱订阅只接受发件人筛选与关注说明。")
             sender = arguments.get("sender", "")
             if type(sender) is not str or len(sender) > 254 or (sender.strip() and not SENDER.fullmatch(sender.strip())):
                 raise ValueError("发件人须为完整邮箱或 @example.com 域名。留空接收全部。")
-            return MAIL_KEY, ({"sender": sender.strip().lower()} if sender.strip() else {}), routing
+            return MAIL_KEY, ({"sender": sender.strip().lower()} if sender.strip() else {})
         if source == "github":
-            if set(arguments) - ({"source", "repo", "pr", "author", "kinds"} | routing_keys):
+            if set(arguments) - ({"source", "repo", "pr", "author", "kinds", "note"}):
                 raise ValueError("请选择邮箱或 GitHub，并提供该来源支持的参数。")
             repo = arguments.get("repo")
             if type(repo) is not str or not REPO.fullmatch(repo.strip()) or repo.strip().split("/")[1] in {".", ".."}:
@@ -189,11 +150,11 @@ class EventIngress:
                 if type(kinds) is not list or any(type(kind) is not str or kind not in KINDS for kind in kinds):
                     raise ValueError("请选择支持的 GitHub 事件类型。")
                 filters["kinds"] = sorted(set(kinds))
-            return f"github:{repo}", filters, routing
+            return f"github:{repo}", filters
         if not SOURCE_NAME.fullmatch(source):
             raise ValueError("source 须为小写字母开头的短标识（如 mail、github、feishu、crm）。")
-        if set(arguments) - ({"source", "source_key", "kinds", "filters"} | routing_keys):
-            raise ValueError("通用外部来源只支持 source、source_key、kinds、filters、note 与路由参数。")
+        if set(arguments) - ({"source", "source_key", "kinds", "filters", "note"}):
+            raise ValueError("通用外部来源只支持 source、source_key、kinds、filters、note。")
         raw_key = arguments.get("source_key")
         if raw_key is not None:
             if type(raw_key) is not str or not raw_key.strip() or not raw_key.strip().startswith(source + ":"):
@@ -219,7 +180,7 @@ class EventIngress:
                 if isinstance(v, list) and any(type(item) not in (str, int, float, bool) for item in v):
                     raise ValueError(f"filters.{k} 列表元素只支持标量值。")
                 filters[k.strip()] = v
-        return source_key, filters, routing
+        return source_key, filters
 
     async def _readiness(self, key: str | None, *, refresh: bool) -> dict:
         if key == MAIL_KEY:
@@ -284,7 +245,7 @@ class EventIngress:
 
     async def _create(self, session: str, arguments: dict, identity: str, *, command=None) -> dict:
         try:
-            key, filters, routing = self._validate(arguments)
+            key, filters = self._validate(arguments)
         except ValueError as error:
             return _failure("INVALID_ARGUMENT", str(error))
         info = await self._owner(session)
@@ -315,7 +276,6 @@ class EventIngress:
             "created_by": "bot" if command else "user", "source": source, "source_key": key,
             "filters": filters, "note": arguments.get("note", ""), "status": "active",
             "effective_after": now, "created_at": now, "updated_at": now,
-            **routing,
         }, command=command)
         self.store.error(key, None)
         self._blocked.discard(key)
@@ -450,9 +410,7 @@ class EventIngress:
         return matches_filters(event, filters)
 
     def _deliveries(self, event: ExternalEvent, subscriptions: list[dict]) -> list[tuple[str, dict]]:
-        by_bot_main: dict[str, list[dict]] = {}
-        by_bot_urgency: dict[str, str] = {}
-        worker_deliveries: list[tuple[str, dict]] = []
+        by_owner: dict[str, list[dict]] = {}
         base_data = {
             "source": event.source,
             "source_key": event.source_key,
@@ -476,47 +434,21 @@ class EventIngress:
                 "owner": item["owner"],
                 "note": item["note"],
             }
-            if item.get("delivery_target") == "worker":
-                group_key = _resolve_group_key(event, item.get("group_mode", "auto"))
-                worker_deliveries.append((
-                    item["bot_session_id"],
-                    {
-                        "fact_type": EVENT_FACT,
-                        "source": SOURCE,
-                        "requests_decision": True,
-                        "delivery_target": "worker",
-                        "urgency": item.get("urgency", "normal"),
-                        "subscription_id": item["subscription_id"],
-                        "group_key": group_key,
-                        "worker_task": item["note"],
-                        "worker_cwd": item.get("worker_cwd"),
-                        "delivery_id": event_delivery_id(event.source_key, event.event_id, f"worker:{item['subscription_id']}"),
-                        "data": {**base_data, "subscriptions": [sub_ref]},
-                    },
-                ))
-            else:
-                bot = item["bot_session_id"]
-                by_bot_main.setdefault(bot, []).append(sub_ref)
-                if item.get("urgency") == "urgent":
-                    by_bot_urgency[bot] = "urgent"
-                else:
-                    by_bot_urgency.setdefault(bot, "normal")
+            by_owner.setdefault(item["owner_session_id"], []).append(sub_ref)
 
-        main_deliveries = [
+        return [
             (
-                bot,
+                owner,
                 {
                     "fact_type": EVENT_FACT,
                     "source": SOURCE,
                     "requests_decision": True,
-                    "urgency": by_bot_urgency[bot],
-                    "delivery_id": event_delivery_id(event.source_key, event.event_id, f"main:{bot}"),
+                    "delivery_id": event_delivery_id(event.source_key, event.event_id, f"main:{owner}"),
                     "data": {**base_data, "subscriptions": subs},
                 },
             )
-            for bot, subs in by_bot_main.items()
+            for owner, subs in by_owner.items()
         ]
-        return [*main_deliveries, *worker_deliveries]
 
     def _active_subscriptions_for(self, event: ExternalEvent) -> list[dict]:
         exact = self.store.subscriptions(status="active", source_key=event.source_key)

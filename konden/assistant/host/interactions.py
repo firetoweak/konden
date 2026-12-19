@@ -25,6 +25,8 @@ def pending(events):
         request = state.request
         if state.phase == "proposed":
             controls.append({"owner": owner, "request": request.id, "summary": request.summary, "risk": request.risk})
+    if owner != MAIN_SESSION_ID:
+        return controls, []
     answered = {e.delivery.delivery_id for e in events if isinstance(e.payload, UserMessageReceived)
                 and e.delivery is not None and e.delivery.source == ANSWER_SOURCE}
     reached = {e.payload.data["question_id"] for e in events if isinstance(e.payload, DomainFactCommitted)
@@ -49,7 +51,6 @@ class Interactions:
         self.host = host
         self._watch = {MAIN_SESSION_ID}
         self._cache = {}
-        self.child_answers = {}
         self._answers = WeakValueDictionary()
 
     def track(self, owner):
@@ -67,11 +68,6 @@ class Interactions:
             cached = self._cache.get(owner)
             if cached is None or cached[0] is not events:
                 cached = self._cache[owner] = (events, pending(events), activity_facts(events))
-                if owner != MAIN_SESSION_ID:
-                    self.child_answers.update({
-                        (owner, e.delivery.delivery_id): e.payload.content for e in events
-                        if isinstance(e.payload, UserMessageReceived) and e.delivery and e.delivery.source == ANSWER_SOURCE
-                    })
             proposals, asks = cached[1]
             controls.extend(proposals)
             questions.extend(asks)

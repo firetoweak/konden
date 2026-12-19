@@ -8,7 +8,7 @@
 
 ## 旧版记录
 
-父用 `start_subtask` 委派、`instruct_subtask` 交流或调整、`list_subtasks` 看实际运行状态、`stop_subtask` 提前结束协作。子用 `finish_subtask(result)` 自行交回结果并请求结束。子用 `send_message` 显式选择 `user`（当前子窗口）或 `main`（主线），发送后继续执行；等待用 `rest`，只写正文既不发送也不停机。
+用 `fork` 委派，分身用 `send` 向主线汇报。检查分身工具中没有 `send_message`、`send_file` 和 `ask_user`，主线收到汇报后自行决定是否联系用户。
 
 来源：`assistant/subtasks.py`、`host/supervisor.py`、`host/worker.py`、`assembly.py`、`conversations.py`、`SubtaskPanel.tsx`、`SubtaskList.tsx`、`SubtaskCallCard.tsx`、`Conversation.tsx`。
 
@@ -40,7 +40,7 @@
 - 第一批之后：观察 `GET /api/sessions/<父 id>/subtasks/<start_subtask command id>` 的 `result=null`，无在途命令或外部任务时，子空闲页面为 `等待中`。父的 `has_open_subtasks=true`；父可显示中性的「有未结束的子任务协作」，不能据此显示父仍在干活。
 - 只用普通语言追加修改和第二批要求：父向原 child id 发 `instruct_subtask`，子保留第一批历史并显式发送第二批。没有重派、自动结束或把输入伪装成子会话用户消息。
 - 父可以根据收到的内容主动要求修正，显式消息仍能多轮往返。向 user 发送只出现在子窗口，不唤醒主线；未调用 rest 时自动续步，调用后等待新的用户消息、主线指示或后台通知。刷新后两类消息标记保持且不重复。
-- 子消息送达后确认丢失：原 `send_message` 以同一身份恢复，父只收到一条消息，不因未知发送误判失败。此项由进程测试注入退出验证。
+- 子消息送达后确认丢失时，原 `send` 以同一身份恢复，接收方只收到一条消息。
 - 父已空闲、子仍在处理时重启 Web：不重新选中父，子也要继续并按原身份回传；父只在新消息到达后再决策。等待消息的协作不自动结束，再次重启不凭空增加父子模型决策或重复回复；已停止执行的父不自动恢复子任务。
 
 ### 状态与结束

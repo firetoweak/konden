@@ -1,32 +1,20 @@
-"""Protect external CLI daemon supervision, namespace isolation, event workers, and dream archiving."""
+"""Protect external CLI daemon supervision, namespace isolation, and push delivery."""
 import asyncio
 from datetime import UTC, datetime, timedelta
 import json
 import sys
-import threading
 from unittest.mock import AsyncMock, Mock
 
 from fastapi.testclient import TestClient
 import pytest
 
-from konden.assistant.attachments import AttachmentStore
-from konden.assistant.experience import ExperienceQuery, completed, read_experience
-from konden.assistant.host.event_workers import (
-    EventWorkerCapacityError,
-    EventWorkerStore,
-    is_event_worker,
-)
-from konden.assistant.host.session_store import SessionStore
-from konden.assistant.main import open_main_session
-from konden.assistant.personal_memory import personal_memory_store
 from konden.channels.web import create_app
 from konden.config import AssistantConfig
 from konden.events.ingress import EventIngress, SessionInfo
 from konden.events.supervisor import AdapterSpec, ManagedCliAdapter, load_adapter_specs
 from konden.events.types import PollResult, SourceUnavailable, parse_external_event
 from konden.paths import KondenHome
-from tests.assistant.test_fork import assignment, result
-from tests.assistant.test_session_commands_process import action
+from tests.assistant.test_fork import result
 
 
 def test_parse_external_event_enforces_namespace_and_rejects_privilege_fields():
@@ -55,11 +43,6 @@ def test_parse_external_event_enforces_namespace_and_rejects_privilege_fields():
         with pytest.raises(ValueError):
             parse_external_event({**valid, "fields": {**valid["fields"], bad_key: bad_val}})
 
-    # P2-1: 只有直属 main/evt-* 才是冷启动事件分身，其下级子分身不是。
-    assert is_event_worker("main/evt-abc123")
-    assert not is_event_worker("main/evt-")
-    assert not is_event_worker("main/evt-abc123/cmd_child")
-    assert not is_event_worker("main/cmd_normal")
 
 
 def test_same_event_id_from_different_sources_and_builtin_cursor_isolation(tmp_path):
@@ -291,170 +274,6 @@ def test_localhost_push_crm_and_web_inbox_controls(tmp_path):
         assert flushed.status_code == 200 and flushed.json()["released"] == 1
 
 
-def test_event_worker_creation_interruption_reuses_reserved_identity(tmp_path):
-    """P1-4: 路由预占后建 Session 前中断，或建 Session 后投递重试，均沿原分身身份幂等收口。"""
-    async def run():
-        home = KondenHome(tmp_path)
-        llm = AsyncMock()
-        llm.chat.return_value = action("rest")
-        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
-        async with open_main_session(home, config, Mock()) as main:
-            host = main._host
-            # 方向 1：已预占 worker_routes 但 Session 尚未创建时中断，重试必须沿用同一 session_id。
-            reserved_id, created = host.event_workers.reserve_or_get(
-                route_key="sub-1:acct:7", subscription_id="sub-1", group_key="acct:7", max_active=4,
-            )
-            assert created and not host.store.path(reserved_id).parent.exists()
-            actual_id = await host.deliver_to_event_worker(
-                "sub-1", "acct:7", task="评估", cwd=None,
-                fact_type="event.received", data={"source": "crm", "fields": {"id": 7}},
-                source="events", delivery_id="evd-7",
-            )
-            assert actual_id == reserved_id
-            assert host.store.path(reserved_id).parent.is_dir()
-
-            # 方向 2：Session 已创建并提交首条事件，若投递回执丢失后重放同一 delivery_id，仍沿用原分身不重复建。
-            replayed_id = await host.deliver_to_event_worker(
-                "sub-1", "acct:7", task="评估", cwd=None,
-                fact_type="event.received", data={"source": "crm", "fields": {"id": 7}},
-                source="events", delivery_id="evd-7",
-            )
-            assert replayed_id == reserved_id
-            assert len(host.event_workers.active_workers()) == 1
-            await host.workers.wait_idle(reserved_id)
-
-        # 验证整个数据根下只创建了一个事件分身，没有幽灵副本。
-        identities = await SessionStore(home.runtime_sessions_root).identities()
-        assert [s for s in identities if is_event_worker(s)] == [reserved_id]
-
-    asyncio.run(asyncio.wait_for(run(), timeout=30))
-
-
-def test_event_worker_cold_start_reuse_cap_dream_archive_restart_and_experience_lookup(tmp_path, monkeypatch):
-    """完整验证冷启动、group_key 复用、并发上限、梦游归档、重启跳过扫描、归档拒信与 read_experience 回查。"""
-    monkeypatch.setenv("KONDEN_MAX_EVENT_WORKERS", "1")
-
-    async def run():
-        home = KondenHome(tmp_path)
-        llm = AsyncMock()
-        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
-        worker_prompts: list[str] = []
-        worker_turns = asyncio.Event()
-        second_turn = asyncio.Event()
-        third_turn = asyncio.Event()
-        dream_archived = asyncio.Event()
-
-        async def chat(messages, model, tools, **kwargs):
-            text = str(messages)
-            if '{"fact": "dream.review"' in text:
-                review = next(
-                    json.loads(m["content"])["data"] for m in messages
-                    if isinstance(m.get("content"), str) and m["content"].startswith('{"fact": "dream.review"')
-                )
-                evt = next(s["session"] for s in review["sessions"] if s.get("event_worker"))
-                if "SESSION_ARCHIVED" not in text:
-                    return action("archive_session", session=evt, reason="线索评估已完结")
-                dream_archived.set()
-                return action("rest")
-            if assignment(messages):
-                worker_prompts.append(text)
-                if len(worker_prompts) == 1:
-                    worker_turns.set()
-                elif len(worker_prompts) == 2:
-                    second_turn.set()
-                elif len(worker_prompts) == 3:
-                    third_turn.set()
-                return action("rest")
-            if "现在梦游" in text:
-                return result("start_dream")
-            return result("send_message", recipient="user", text="架构讨论回复")
-
-        llm.chat.side_effect = chat
-        async with open_main_session(home, config, Mock()) as main:
-            await main.send("主线机密架构代号-OMEGA", delivery_id="m1")
-            await main.wait_idle()
-
-            sub = await main._host.subscriptions.ingress.create_by_user("main", {
-                "source": "crm", "target": "worker", "note": "独立评估新线索",
-            })
-            assert sub["ok"]
-
-            await main.push_external_event({
-                "source": "crm", "source_key": "crm:prod", "event_id": "ev-1",
-                "kind": "lead.created", "occurred_at": (datetime.now(UTC) + timedelta(seconds=1)).isoformat(),
-                "group_key": "account:42", "fields": {"company": "Alpha"}, "payload": {"note": "first"},
-            })
-            await asyncio.wait_for(worker_turns.wait(), timeout=20)
-
-            active = main._host.event_workers.active_workers()
-            assert len(active) == 1
-            worker_id = active[0]["session_id"]
-            assert is_event_worker(worker_id)
-            assert "主线机密架构代号-OMEGA" not in worker_prompts[0]
-            assert "Alpha" in worker_prompts[0]
-
-            await main.push_external_event({
-                "source": "crm", "source_key": "crm:prod", "event_id": "ev-2",
-                "kind": "lead.updated", "occurred_at": (datetime.now(UTC) + timedelta(seconds=2)).isoformat(),
-                "group_key": "account:42", "fields": {"company": "Alpha"}, "payload": {"note": "second"},
-            })
-            await asyncio.wait_for(second_turn.wait(), timeout=20)
-            assert len(main._host.event_workers.active_workers()) == 1
-
-            with pytest.raises(EventWorkerCapacityError):
-                await main._host.deliver_to_event_worker(
-                    sub["data"]["subscription_id"], "account:99",
-                    task="overflow", cwd=None, fact_type="event.received",
-                    data={"source": "crm"}, source="events", delivery_id="ev-overflow",
-                )
-
-            await main._host.workers.wait_idle(worker_id)
-            await main.dreams.request("dream-clean")
-            await asyncio.wait_for(dream_archived.wait(), timeout=20)
-            for sid in list(main._host.workers.live):
-                if sid.startswith("dream/"):
-                    await main._host.workers.wait_idle(sid)
-
-            assert main._host.event_workers.is_archived(worker_id)
-            assert main._host.event_workers.active_workers() == []
-            # P2-2: 归档后 address() 不再允许普通 send 唤醒该分身。
-            assert not main._host.address(worker_id)
-
-        # 真正重启 Host：已归档分身不被恢复唤醒；原 Journal 可通过 read_experience 回查；
-        # 同 group_key 新事件会派生全新分身。
-        async with open_main_session(home, config, Mock()) as main:
-            await main.wait_idle()
-            assert worker_id not in main._host.workers.live
-            assert main._host.is_archived(worker_id)
-
-            store = SessionStore(home.runtime_sessions_root)
-            history = await read_experience(
-                store, personal_memory_store(home), ExperienceQuery(session=worker_id, query="Alpha"),
-            )
-            assert history["ok"] and history["data"]["records"]
-            assert any("Alpha" in rec["text"] for rec in history["data"]["records"])
-
-            await main.push_external_event({
-                "source": "crm", "source_key": "crm:prod", "event_id": "ev-3",
-                "kind": "lead.reopened", "occurred_at": (datetime.now(UTC) + timedelta(seconds=3)).isoformat(),
-                "group_key": "account:42", "fields": {"company": "Alpha-v2"}, "payload": {"note": "reopened"},
-            })
-            await asyncio.wait_for(third_turn.wait(), timeout=20)
-            new_active = main._host.event_workers.active_workers()
-            assert len(new_active) == 1
-            new_worker_id = new_active[0]["session_id"]
-            assert new_worker_id != worker_id
-            assert "first" not in worker_prompts[2] and "Alpha-v2" in worker_prompts[2]
-            await main._host.workers.wait_idle(new_worker_id)
-
-        store = SessionStore(home.runtime_sessions_root)
-        dreams = [s for s in await store.identities() if s.startswith("dream/")]
-        assert dreams and completed(await store.journal(dreams[0]).snapshot(dreams[0]))
-        assert EventWorkerStore(home.state_root / "event_workers.sqlite").is_archived(worker_id)
-
-    asyncio.run(asyncio.wait_for(run(), timeout=50))
-
-
 def test_concurrent_push_does_not_redeliver_while_waiting_for_receipt(tmp_path):
     async def run():
         received = []
@@ -485,12 +304,12 @@ def test_concurrent_push_does_not_redeliver_while_waiting_for_receipt(tmp_path):
     [("crm:a", "b:c"), ("crm:a:b", "c")],
     [("crm:a", "42"), ("crm:b", "42")],
 ])
-def test_distinct_events_keep_separate_pending_batches_and_worker_groups(tmp_path, pairs):
+def test_distinct_events_keep_separate_pending_batches(tmp_path, pairs):
     async def run():
         deliver = AsyncMock()
         ingress = EventIngress(tmp_path, deliver, AsyncMock(return_value=SessionInfo("main", False)))
         assert (await ingress.subscribe("s", "main", {
-            "source": "crm", "target": "worker", "group_mode": "per_event",
+            "source": "crm",
         }))["ok"]
         for key, identity in pairs:
             event = parse_external_event({
@@ -500,7 +319,7 @@ def test_distinct_events_keep_separate_pending_batches_and_worker_groups(tmp_pat
             assert await ingress.accept(event)
             assert not await ingress.accept(event)
         await ingress.deliver_pending()
-        assert len({call.args[1]["group_key"] for call in deliver.await_args_list}) == 2
+        assert len({call.args[1]["delivery_id"] for call in deliver.await_args_list}) == 2
 
     asyncio.run(run())
 
@@ -510,47 +329,3 @@ def test_cli_oversized_line_is_a_source_protocol_error():
     with pytest.raises(SourceUnavailable) as error:
         asyncio.run(adapter.stream(AsyncMock()))
     assert error.value.kind == "protocol" and not error.value.retry
-
-
-def test_archive_rejects_inflight_send_but_preserves_prior_receipt(tmp_path, monkeypatch):
-    async def run():
-        llm = AsyncMock()
-        llm.chat.return_value = action("rest")
-        home = KondenHome(tmp_path)
-        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
-        async with open_main_session(home, config, Mock(), workspace=tmp_path) as main:
-            host = main._host
-            target = await host.deliver_to_event_worker(
-                "sub", "lead", task="review", cwd=None, fact_type="event.received",
-                data={"source": "crm"}, source="events", delivery_id="lead-1",
-            )
-            await host.workers.wait_idle(target)
-            args = {"target": target, "text": "report"}
-            assert (await host._deliver("main", "sent", "send", args))["ok"]
-            await host.workers.wait_idle(target)
-
-            (tmp_path / "file.txt").write_text("report")
-            loop = asyncio.get_running_loop()
-            copied = asyncio.Event()
-            resume = threading.Event()
-            snapshot = AttachmentStore.snapshot_output
-
-            def pause_after_copy(store, root, path):
-                result = snapshot(store, root, path)
-                loop.call_soon_threadsafe(copied.set)
-                assert resume.wait(10)
-                return result
-
-            monkeypatch.setattr(AttachmentStore, "snapshot_output", pause_after_copy)
-            late = asyncio.create_task(host._deliver("main", "late", "send", dict(args, path="file.txt")))
-            try:
-                await asyncio.wait_for(copied.wait(), timeout=5)
-                assert (await host.archive_session(target, reason="done", actor="main"))["ok"]
-            finally:
-                resume.set()
-            assert (await late)["code"] == "INVALID_TARGET"
-            assert (await host._deliver("main", "sent", "send", args, recovering=True))["ok"]
-            events = await host.store.journal(target).snapshot(target)
-            assert all(not e.delivery or e.delivery.delivery_id != "late" for e in events)
-
-    asyncio.run(asyncio.wait_for(run(), timeout=30))

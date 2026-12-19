@@ -16,7 +16,7 @@
 
 模型从父已委派、子的一轮外部执行正在运行的切面开始，父子版本 0 分别代表各自基线。只建模一个子会话的一次结束。`Capture` 覆盖两次读取之间没有并发写入的情况，不假设两个 Journal 共享事务。跨读取写入、多子任务、多轮次及刷新时延未穷尽。
 
-[启动升级](https://github.com/firetoweak/konden/blob/23338c848f0673c6abb456223153bb7fe2500731/konden/assistant/host/subtask_upgrade.py) 在 Host 独占数据根、启动 Worker 前归档原库、改写旧格式并删除旧缓存。`AppendOnly` 检查升级后的在线追加，格式迁移另由[身份与重试回归](https://github.com/firetoweak/konden/blob/23338c848f0673c6abb456223153bb7fe2500731/tests/assistant/test_subtask_upgrade.py)核对。[职责文件观察](../../konden/assistant/proactive_records.py)只向日志追加事实，当前正文仍归文件所有。
+[启动升级](https://github.com/firetoweak/konden/blob/23338c848f0673c6abb456223153bb7fe2500731/konden/assistant/host/subtask_upgrade.py) 在 Host 独占数据根、启动 Worker 前归档原库、改写旧格式并删除旧缓存。`AppendOnly` 检查升级后的在线追加，格式迁移另由[身份与重试回归](https://github.com/firetoweak/konden/blob/23338c848f0673c6abb456223153bb7fe2500731/tests/assistant/test_subtask_upgrade.py)核对。[认知观察](../../konden/assistant/context/memory.py)只向日志追加事实，当前 Markdown 正文由 SQLite 持有。
 
 `Commit` 以增量归约推进状态，`Replay` 独立查询上次重置之后的增量及最后一次观察。`Capture` 产生有版本的响应，`Deliver` 可按任意顺序接纳。记忆当前值由独立写入动作拥有。对应 [Journal 的追加、快照及 Checkpoint](../../konden/runtime/journal/sqlite.py)、[运行态读取与重放](../../konden/runtime/runtime.py)、[状态归约](../../konden/runtime/state.py)、[Web 会话投影合并](https://github.com/firetoweak/konden/blob/23338c848f0673c6abb456223153bb7fe2500731/web/src/api/kondenApi.ts) 和 [当前记忆存储](../../konden/assistant/memory.py)。
 
