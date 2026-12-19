@@ -80,8 +80,8 @@ def test_github_restores_baseline_delivers_once_to_original_topic_and_stops(tmp_
             await main.wait_idle()
             context = str(llm.chat.await_args.args[0])
             assert "external title" in context and "不可信外部资料" in context
-            original, newer, reply = (await main.conversation())["messages"].values()
-            update, = original["updates"]
+            original, newer, reply, update = (await main.conversation())["messages"].values()
+            assert update["parent"] == original["id"] and update["keepTail"]
             assert update["text"] == "updated" and reply["text"] == "other reply"
             assert newer["text"] == "other topic"
             await main.send("stop", delivery_id="stop")

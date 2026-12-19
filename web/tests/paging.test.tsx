@@ -3,13 +3,12 @@ import {afterEach, expect, test, vi} from "vitest";
 import {VirtuosoMockContext} from "react-virtuoso";
 import {App} from "../src/App";
 import {applyDelta, insertPage, type Page} from "../src/features/conversation/pages";
-import {timeline} from "../src/features/conversation/topics";
 import {mockViewport} from "./mockViewport";
 
 function message(sequence:number) {
   return {sequence,id:"m"+sequence,topic:"m1",parent:sequence>1?"m"+(sequence-1):null,
-    at:"2026-12-18T10:10:00Z",text:"消息 "+sequence,user:true,updates:[],sourceOnly:false,
-    saved:false,branch:false,updateCount:0};
+    at:"2026-12-18T10:10:00Z",text:"消息 "+sequence,user:true,keepTail:false,
+    saved:false,branch:false};
 }
 function page(start:number,end:number):Page {
   const messages = Array.from({length:end-start},(_,i)=>message(start+i+1));
@@ -65,19 +64,24 @@ test("连续上翻，前插后同一行在视口内的偏移不变，到起点�
 });
 
 test("迟到回复跨页，轮询与翻页重叠时只显示一次，旧卡片补答原位更新",()=>{
-  const late={sequence:61,ordinal:1,text:"迟到",at:message(1).at};
-  const stub={...message(1),sourceOnly:true,text:"",updates:[late],updateCount:1};
-  const change={delta:true as const,since:60,messages:{m1:stub}};
+  const late={...message(61),parent:"m1",keepTail:true,user:false,text:"迟到"};
+  const change={delta:true as const,since:60,messages:{m61:late}};
+  const history=page(0,48);
+  const path=page(0,1);
+  path.window={...path.window,path:"m1",newer:false};
+  const browsing=applyDelta(insertPage(insertPage({},history),path),change);
+  expect(browsing["topic.m1"].messages).toEqual(history.messages);
+  expect(browsing["path.m1"].messages).toEqual(path.messages);
   let windows=applyDelta(insertPage({},page(20,60)),change);
-  const rows=()=>timeline(Object.values(windows["topic.m1"].messages));
-  expect(rows()[0].reply.sequence).toBe(21);
+  const rows=()=>Object.values(windows["topic.m1"].messages).sort((a,b)=>a.sequence-b.sequence);
+  expect(rows()[0].sequence).toBe(21);
   windows=insertPage(windows,page(0,20),"before");
   windows=applyDelta(windows,change);
   const question={owner:"main",id:"q",answer:"同意"};
-  windows=applyDelta(windows,{...change,since:61,messages:{m1:{...stub,updates:[{...late,question}]}}});
-  expect(rows().map(r=>r.reply.sequence)).toEqual(Array.from({length:61},(_,i)=>i+1));
-  expect(rows().at(-1)?.reply.question).toEqual(question);
-  expect(rows()[0].reply.text).toBe("消息 1");
+  windows=applyDelta(windows,{...change,since:61,messages:{m61:{...late,question}}});
+  expect(rows().map(r=>r.sequence)).toEqual(Array.from({length:61},(_,i)=>i+1));
+  expect(rows().at(-1)?.question).toEqual(question);
+  expect(rows()[0].text).toBe("消息 1");
 });
 
 test("跨页补收保留历史窗口，从已读窗口末尾连续向后加载",async()=>{

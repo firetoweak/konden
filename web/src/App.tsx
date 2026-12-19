@@ -6,8 +6,8 @@ import type { ReactNode } from "react";
 import { Material, restoreFiles, saveFiles, upload, type Attachment } from "./Attachments";
 import { IconMessageCircle, IconActivity, IconPlayerStopFilled, IconChevronUp, IconNote, IconInbox, IconPlus, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconGitBranch, IconX, IconSun, IconMoon, IconAdjustments } from "@tabler/icons-react";
 import { createClientId, formatMessageTime, restoreComposerText, saveComposerText } from "./index";
-import { ConversationRail, useUnreadUpdates, type TimedReply } from "./ConversationRail";
-import {title, recentTranscript, timeline, type Topic} from "./features/conversation/topics";
+import { ConversationRail, useUnreadMessages, type TimedReply } from "./ConversationRail";
+import {title, recentTranscript, type Topic} from "./features/conversation/topics";
 import {windowKey} from "./features/conversation/pages";
 import {useConversation, type Snapshot, type Load} from "./features/conversation/useConversation";
 import {MessageBody, QuoteBar} from "./features/conversation/MessageBody";
@@ -219,7 +219,6 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
     setFollowing(bottom);
   }
   const path = useMemo(()=>start ? [] : Object.values(messages ?? {}).sort((a,b)=>a.sequence-b.sequence),[start,messages]);
-  const rows = useMemo(()=>timeline(path),[path]);
   const [generation,remount] = useState(0);
   const pending = useRef<AbortController|null>(null);
   const [pageError,setPageError] = useState("");
@@ -247,9 +246,9 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
     }
   },[viewKey,!!view,start,fetchPage,retryPage]);
   function extend(direction:"before"|"newer") {
-    if (!view?.topic || !rows.length || (direction==="before" ? !view.start : !view.newer)) return;
-    const edge = direction==="before" ? rows[0] : rows.at(-1)!;
-    void fetchPage({...peek ? {path:peek} : {topic:view.topic},[direction]:String(edge.reply.sequence)},direction);
+    if (!view?.topic || !path.length || (direction==="before" ? !view.start : !view.newer)) return;
+    const edge = direction==="before" ? path[0] : path.at(-1)!;
+    void fetchPage({...peek ? {path:peek} : {topic:view.topic},[direction]:String(edge.sequence)},direction);
   }
   const speechContextKey = "konden.dictation.context." + space;
   const [micBusy, setMicBusy] = useState(false);
@@ -265,12 +264,12 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
           return recentTranscript(page.turns,undefined,draft);
         });
       }
-      return recentTranscript(rows,peek ? messages?.[peek]?.sequence : undefined,draft);
+      return recentTranscript(path,peek ? messages?.[peek]?.sequence : undefined,draft);
     },
   };
   const voice = useDictation(draft, text, input, changeText, sending, mic);
-  const unread = useUnreadUpdates(space, viewport, path, data.sequence);
-  const fresh = useMemo(()=>rows.findIndex(({message,count})=>count===message.updateCount && unread(message)),[rows,unread]);
+  const unread = useUnreadMessages(space, viewport, path, data.sequence);
+  const fresh = useMemo(()=>path.findIndex(unread),[path,unread]);
   const hasUpdates = useMemo(()=>data.topics.some(t=>unread(t.source)) || path.some(unread),[data.topics,path,unread]);
   useLayoutEffect(() => {
     const field = input.current!;
@@ -299,7 +298,7 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
   function openTopic(next: Topic) {
     if (sending || uploading) return;
     if (!position && next === topic && view) {
-      if (fresh >= 0) locate(rows[fresh].message.id,rows[fresh].reply.sequence);
+      if (fresh >= 0) locate(path[fresh].id);
       else scrollToBottom();
       if (window.innerWidth <= 1100) setSide(false);
       return;
@@ -333,7 +332,7 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
   }
   function locate(id:string, sequence=messages?.[id]?.sequence) {
     if (window.innerWidth <= 1100) setSide(false);
-    const index = rows.findIndex(row=>row.reply.sequence===sequence);
+    const index = path.findIndex(row=>row.sequence===sequence);
     if (index<0) {
       void fetchPage(sequence===undefined ? {target:id} : {around:String(sequence)}).then(page=>{
         if (!page?.window.info) return;
@@ -349,7 +348,7 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
     }
     setSection(null);
     popup.current?.close();
-    const rowId = rows[index].count ? "update-"+sequence : "msg-"+id;
+    const rowId = "msg-"+path[index].id;
     requestAnimationFrame(()=>{
       const highlight = () => {
         const row = document.getElementById(rowId);
@@ -361,9 +360,9 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
     });
   }
   function jumpToQuote(sequence: number, from?: number) {
-    const row = rows.find(row => row.reply.sequence === sequence);
+    const row = path.find(row => row.sequence === sequence);
     setReturnTo(from);
-    locate(row?.message.id ?? "", sequence);
+    locate(row?.id ?? "", sequence);
   }
   function messageBody(reply: TimedReply, user = false) {
     const {body, quote} = user ? splitQuote(reply.text) : {body: reply.text};
@@ -433,7 +432,7 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
   }
   const links = {data,navigate,locate,unread};
   const peekTitle = peek && (messages?.[peek] ?? data.links[peek]);
-  const targetIndex = landing?.key===viewKey ? rows.findIndex(r=>r.reply.sequence===landing.sequence) : -1;
+  const targetIndex = landing?.key===viewKey ? path.findIndex(r=>r.sequence===landing.sequence) : -1;
   // Virtuoso anchors existing rows when this decreases by the number prepended.
   const first = (view?.start ?? 0)+1;
   const restored = readings.current.get(draft);
@@ -505,7 +504,7 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
         <button aria-label="收起便签" title="收起便签" onClick={() => setNoteOpen(false)}><IconChevronUp/></button></div>
       <div className="note-body">{note.text}</div>
     </section>}
-    <Virtuoso key={draft+":"+generation+":"+view?.initialStart} className="viewport" ref={list} data={rows}
+    <Virtuoso key={draft+":"+generation+":"+view?.initialStart} className="viewport" ref={list} data={path}
       firstItemIndex={first}
       onScroll={event=>{
         const el=event.currentTarget;
@@ -513,12 +512,12 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
         else if (el.scrollHeight-el.scrollTop-el.clientHeight<320) extend("newer");
       }}
       scrollerRef={setViewportElement}
-      initialItemCount={Math.min(rows.length, 10)}
+      initialItemCount={Math.min(path.length, 10)}
       initialTopMostItemIndex={landingIndex === undefined ? {index:"LAST",align:"end"} : {...landingIndex,align:"start"}}
       atBottomThreshold={24} atBottomStateChange={trackBottom}
       // Initial measurement must not pull a restored reading position to the end.
       followOutput={!view?.newer && restored === undefined && targetIndex<0}
-      computeItemKey={(_, row) => row.reply.sequence}
+      computeItemKey={(_, row) => row.sequence}
       components={{Footer: ThreadFooter}}
       context={<>
         {live && (head ? data.busy : greetingPending) && <>
@@ -529,38 +528,21 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
           </article>
         </>}
       </>}
-      itemContent={(absolute, {message:m, reply, count, pathIndex}) => {
+      itemContent={(absolute, m) => {
         const i = absolute-first;
-        const time = formatMessageTime(reply.at);
-        const date = new Date(reply.at);
-        const previousDay = i ? new Date(rows[i-1].reply.at) : new Date();
+        const time = formatMessageTime(m.at);
+        const date = new Date(m.at);
+        const previousDay = i ? new Date(path[i-1].at) : new Date();
         const divider = previousDay.toDateString() !== date.toDateString() &&
           <div className="date">{date.toLocaleDateString("zh-CN",{month:"short",day:"numeric",weekday:"short"})}</div>;
-        if (count) return <div className="thread" id={"update-"+reply.sequence} data-row={i} data-index-in-path={pathIndex}>
+        return <div className="thread" id={"msg-" + m.id} data-row={i}>
           {divider}
-          <article className="agent"><Logo/>
-            <div className="body">
-              <div className="update">
-                <button className="update-source" onClick={()=>locate(m.id)}
-                  data-unread={count === m.updateCount && unread(m) ? m.id : undefined}
-                  data-count={count} title={`回看 ${formatMessageTime(m.at).full} 的消息`}>
-                  <IconArrowBackUp/>后续回复 · 查看原消息
-                </button>
-                {reply.attachments?.map(file => <Material key={file.id} file={file}/>)}
-                {reply.text && messageBody(reply)}
-              </div>
-              <div className="meta"><time title={time.full}>{time.short}</time></div>
-            </div>
-          </article>
-        </div>;
-        return <div className="thread" id={"msg-" + m.id} data-row={i} data-index-in-path={pathIndex}>
-          {divider}
-          {m.branch && m.parent && m.parent !== path[pathIndex-1]?.id &&
+          {m.branch && m.parent && m.parent !== path[i-1]?.id &&
             <button className="branch" onClick={()=>locate(m.parent!)}><IconGitBranch/>接续「{m.parentText?.slice(0,24)}」</button>}
           <article className={m.user ? "user" : "agent"}>
             {!m.user && <Logo/>}
             <div className="body">
-              {!m.user && !m.updateCount && unread(m) && <i data-unread={m.id} aria-hidden="true"/>}
+              {!m.user && unread(m) && <i data-unread={m.id} aria-hidden="true"/>}
               {!!m.attachments?.length && <div className="materials">
                 {m.attachments.map((file, i) => <Material key={file.id+i} file={file}/>)}
               </div>}
@@ -624,7 +606,7 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
         <div className="composer-actions">
           <button type="button" className="attach" title="添加附件" aria-label="添加附件" disabled={sending || uploading}
             onClick={() => picker.current?.click()}><IconPaperclip/></button>
-          {!position && fresh >= 0 && <button type="button" className="return has-update" title="查看新回复" aria-label="查看新回复" onClick={()=>locate(rows[fresh].message.id,rows[fresh].reply.sequence)}><IconMessageCircle/></button>}
+          {!position && fresh >= 0 && <button type="button" className="return has-update" title="查看新回复" aria-label="查看新回复" onClick={()=>locate(path[fresh].id)}><IconMessageCircle/></button>}
           {returnTo !== undefined ? <button type="button" className="bottom" title="返回引用处" aria-label="返回引用处" onClick={()=>jumpToQuote(returnTo)}><IconArrowBackUp/></button>
             : head && !start && (!following || view?.newer) && <button type="button" className="bottom" title="回到底部" aria-label="回到底部" onClick={scrollToBottom}><IconArrowDown/></button>}
         </div>

@@ -74,7 +74,8 @@ def test_deadline_can_prompt_after_topic_change_and_answer_remains_bound_to_the_
             reached = await main.conversation()
             assert reached["questions"][0]["deadline"]["reached"]
             assert reached["messages"][reached["head"]]["text"] == "新话题"
-            assert reached["messages"][view["head"]]["updates"][-1]["text"] == "图表暂放附录"
+            late = next(reversed(reached["messages"].values()))
+            assert late["parent"] == view["head"] and late["text"] == "图表暂放附录"
         async with open_main_session(home, config, None) as main:
             await main.interactions.answer("main", card["id"], "放正文")
             await main.wait_idle()

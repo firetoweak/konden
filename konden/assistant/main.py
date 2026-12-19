@@ -86,7 +86,7 @@ class MainSession:
                 isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == FIRST_VISIT for e in events
             )
         for message in view.get("messages", {}).values():
-            if not message["user"] or message["sourceOnly"]:
+            if not message["user"]:
                 continue
             event = events[message["sequence"] - 1]
             if event.artifact_refs:

@@ -10,7 +10,7 @@ header,.brand,.panelTitle,aside,.shell form{display:flex;align-items:center}
 header{padding:14px clamp(18px,4.2vw,68px);border-bottom:1px solid var(--line);gap:10px}
 .brand{font:bold 29px Georgia,serif;letter-spacing:-1px;color:#153e37;gap:8px;margin-right:auto}
 .logo{width:32px;height:32px;color:var(--green);flex-shrink:0}
-aside,.update{background:var(--pale);color:#155c51}
+aside{background:var(--pale);color:#155c51}
 .viewport{flex:1;overflow:auto;scrollbar-gutter:stable both-edges}
 .thread,footer{width:min(calc(100% - 40px),var(--max));margin:0 auto}
 .thread{display:flow-root}
@@ -30,8 +30,7 @@ article .logo{width:26px;height:31px}
 .message{width:fit-content;max-width:100%;text-align:left;user-select:text}
 .message:focus-visible{outline:2px solid var(--green);outline-offset:3px}
 .body>.message{padding:12px 19px;background:var(--surface);border-radius:16px 16px 16px 4px}
-.message,.update{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.85;font-size:17px}
-.update{margin-top:10px;padding:12px 16px;border-radius:12px}
+.message{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.85;font-size:17px}
 .user{justify-content:flex-end}
 .user .body{max-width:min(87%,41rem)}
 .user .message{margin-left:auto;border-radius:16px 16px 4px 16px}
@@ -87,13 +86,11 @@ h2{margin:0;font-size:19px}
 @media(max-width:600px){
  header{padding:12px 14px;gap:4px}.brand{font-size:24px}.brand .logo{width:26px}
  header button{padding:8px}.viewport{scrollbar-gutter:auto}.thread,footer{width:calc(100% - 28px)}
- article{gap:9px}article>.logo{display:none}.message,.update{font-size:15px;line-height:1.55}.viewport .body{max-width:90%}
+ article{gap:9px}article>.logo{display:none}.message{font-size:15px;line-height:1.55}.viewport .body{max-width:90%}
  .body>.message{padding:10px 14px}.pin{padding:9px}
  footer{padding-bottom:max(12px,env(safe-area-inset-bottom))}
  dialog{top:64px}.panel{padding:15px}
 }
-.update-source{display:flex;padding:0 0 6px;color:var(--green);font-size:13px;font-weight:600}
-.update-source:hover{text-decoration:underline}
 
 .note-tab{background:#fff2cb;color:#765c21}
 .note-tab[aria-expanded=true]{background:#f3e3af}
@@ -147,7 +144,6 @@ h2{margin:0;font-size:19px}
 @media(hover:hover) and (pointer:fine){
  .photo:not(:hover,:focus-within) .download{opacity:0}
 }
-.update .material{margin:5px 0}
 
 .approvals p{white-space:pre-wrap;line-height:1.6;margin:8px 0 12px}
 .retry{display:flex;gap:12px;align-items:center;justify-content:space-between;overflow-wrap:anywhere}

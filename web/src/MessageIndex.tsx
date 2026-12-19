@@ -11,7 +11,7 @@ import {formatMessageTime} from "./index";
 type Links = {
   data:Directory & {revision:number;space:string};
   navigate(id:string, compose?:boolean):void;
-  locate(id:string, sequence?:number):void;
+  locate(id:string):void;
   unread(m:Summary):boolean;
 };
 
@@ -75,7 +75,7 @@ export function QuickLinks({data,navigate,locate,unread,close,all,topics,current
   </div>;
 }
 
-type Entry = Summary & {updates:TimedReply[];replies:TimedReply[]};
+type Entry = Summary & {replies:TimedReply[]};
 
 export function MessageIndex({data,navigate,locate,unread,history=false,bookmark}:Links & {
   history?:boolean;bookmark(id:string,saved:boolean):ReactNode;
@@ -122,12 +122,9 @@ export function MessageIndex({data,navigate,locate,unread,history=false,bookmark
             </div>
             <small>{formatMessageTime(m.at).full}{!history && (m.user?" · 你":" · Konden")}</small>
             {!history && !m.user && m.parentText && title(m) !== m.parentText &&
-              <div><small>你的提问</small>{m.parentText}</div>}
+              <div><small>接续自</small>{m.parentText}</div>}
             {(history || title(m)!==excerpt(m)) && <div>{excerpt(m)}</div>}
             {m.replies.map(reply=><div key={reply.sequence}><small>Konden 的回复</small>{excerpt(reply)}</div>)}
-            {m.updates.map(u=><div key={u.sequence}>
-              <button onClick={()=>locate(id,u.sequence)}>后续回复 · {formatMessageTime(u.at).short}</button>{excerpt(u)}
-            </div>)}
           </div>;
         }}/>
     }

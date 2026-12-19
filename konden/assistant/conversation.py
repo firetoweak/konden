@@ -44,13 +44,13 @@ def _summary(h, key):
     parent = h.messages.get(m["parent"])
     return {**_preview(m), "id": key, "user": m["user"], "topic": m["topic"],
             "bookmarkTitle": m.get("bookmarkTitle"), "saved": key in h.marks,
-            "parentText": _body(parent)[:160] if parent else "", "updateCount": len(m["updates"])}
+            "parentText": _body(parent)[:160] if parent else ""}
 
 
 def _topic(h, root):
     m = h.messages[root]
     anchor = h.messages.get(m.get("topicAnchor"))
-    _, latest = h.rows[h.by_topic[root][-1]]
+    latest = h.rows[h.by_topic[root][-1]]
     return {"id": root, "title": (anchor and anchor.get("bookmarkTitle")) or _preview(m)["text"],
             "user": m["user"], "tail": h.topic_tails[root], "latest": _preview(latest),
             "source": _summary(h, h.last_reply.get(root, root))}
@@ -78,12 +78,12 @@ def _speech(h, q):
     turns = []
     remaining = 500
     for sequence in reversed(h.by_topic.get(topic, [])):
-        m, reply = h.rows[sequence]
-        if path and (m["id"] not in path or sequence > h.messages[q.path]["sequence"]):
+        m = h.rows[sequence]
+        if path and m["id"] not in path:
             continue
-        text = _body(reply)[-remaining:]
+        text = _body(m)[-remaining:]
         if text:
-            turns.append({"speaker": "user" if m["user"] and m is reply else "bot", "text": text})
+            turns.append({"speaker": "user" if m["user"] else "bot", "text": text})
             remaining -= len(text)
             if not remaining:
                 break
@@ -112,7 +112,7 @@ def _index(h, q):
         related = replies.get(key, [])
         parent = h.messages.get(m["parent"]) if bookmarks and not m["user"] else None
         if term and term not in m.get("bookmarkTitle", "").casefold() and not any(
-            term in _body(row).casefold() for row in chain([m], m["updates"], related, [parent] if parent else [])
+            term in _body(row).casefold() for row in chain([m], related, [parent] if parent else [])
         ):
             continue
         if skip:
@@ -120,12 +120,7 @@ def _index(h, q):
             continue
         if len(entries) == PAGE:
             return {"entries": entries, "more": True}
-        updates = m["updates"]
-        if term:
-            matches = [r for r in updates if term in _body(r).casefold()]
-            updates = matches or updates
-        entries.append({**_summary(h, key), "replies": [_preview(r) for r in related[:3]],
-                        "updates": [_preview(r) for r in updates[-3:]]})
+        entries.append({**_summary(h, key), "replies": [_preview(r) for r in related[:3]]})
     return {"entries": entries, "more": False}
 
 
@@ -134,7 +129,7 @@ def _window(h, q):
     if q.around is not None:
         if q.around not in h.rows:
             raise InputConflict("找不到这条消息。")
-        target = h.rows[q.around][0]["id"]
+        target = h.rows[q.around]["id"]
     if target and target not in h.messages:
         raise InputConflict("找不到这个对话位置。")
     topic = h.messages[target]["topic"] if target else q.topic or (h.head and h.messages[h.head]["topic"])
@@ -143,7 +138,7 @@ def _window(h, q):
     rows = h.by_topic.get(topic, [])
     if q.path:
         path = _path(h, q.path)
-        rows = [s for s in rows if h.rows[s][0]["id"] in path]
+        rows = [s for s in rows if h.rows[s]["id"] in path]
     end = len(rows)
     if q.before is not None:
         end = bisect_left(rows, q.before)
@@ -160,22 +155,11 @@ def _window(h, q):
 def _messages(h, sequences):
     result = {}
     for seq in sequences:
-        m, row = h.rows[seq]
+        m = h.rows[seq]
         key = m["id"]
-        if key not in result:
-            result[key] = {**m, "updates": [], "sourceOnly": True, "saved": key in h.marks,
-                           "updateCount": len(m["updates"])}
-            if m["parent"] and (m["branch"] or not m["user"]):
-                result[key]["parentText"] = _body(h.messages[m["parent"]])[:160]
-        item = result[key]
-        if row is m:
-            item["sourceOnly"] = False
-        else:
-            item["updates"].append({**row, "ordinal": bisect_left(m["updates"], seq, key=lambda r: r["sequence"])+1})
-    for item in result.values():
-        if item["sourceOnly"]:
-            item.update(text="", attachments=[])
-            item.pop("question", None)
+        result[key] = {**m, "saved": key in h.marks}
+        if m["parent"] and (m["branch"] or not m["user"]):
+            result[key]["parentText"] = _body(h.messages[m["parent"]])[:160]
     return result
 
 

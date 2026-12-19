@@ -42,6 +42,7 @@ def test_late_command_returns_to_original_message_once_across_restart(tmp_path):
             action("send_file", path="release", text="old result"),
             action("rest"),
             action("rest"),
+            action("rest"),
         ]
         async with open_main_session(home, config, sink) as main:
             await main.send("run", delivery_id="old")
@@ -64,9 +65,9 @@ def test_late_command_returns_to_original_message_once_across_restart(tmp_path):
             assert completion["state"] == "completed" and completion["stdout"]["content"].strip() == "finished"
         async with open_main_session(home, config, sink) as main:
             await main.wait_idle()
-            original, newer, reply, early = (await main.conversation())["messages"].values()
+            original, newer, reply, early, update = (await main.conversation())["messages"].values()
             assert early["parent"] == anchor
-            update, = original["updates"]
+            assert update["parent"] == original["id"] and update["keepTail"]
             assert update["text"] == "old result"
             assert update["attachments"][0]["name"] == "release"
             assert not reply["attachments"]
@@ -80,6 +81,16 @@ def test_late_command_returns_to_original_message_once_across_restart(tmp_path):
                              if m["role"] == "user" and "【历史引用】" in m["content"]]
             assert "before completion" in before and "old result" not in before
             assert "after completion" in after and "old result release" in after
+            # An explicit continuation and a bookmark must address the actual delivery.
+            await main.bookmark(update["id"], True, delivery_id="save-result")
+            await main.send("inspect file", delivery_id="inspect", reply_to=update["id"])
+            await main.wait_idle()
+            view = await main.conversation()
+            assert view["marks"] == [update["id"]]
+            assert view["messages"][view["head"]]["parent"] == update["id"]
+            quote = next(m["content"] for m in llm.chat.await_args.args[0]
+                         if m["role"] == "user" and "inspect file" in str(m["content"]))
+            assert quote.count("old result release") == 1
 
     asyncio.run(asyncio.wait_for(run(), 40))
 

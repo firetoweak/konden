@@ -1,7 +1,7 @@
 import type {Message, TimedReply} from "../../ConversationRail";
 import {splitQuote} from "./quote";
 
-export type Summary = Pick<Message, "id" | "topic" | "sequence" | "at" | "text" | "user" | "bookmarkTitle" | "saved" | "parentText" | "updateCount">;
+export type Summary = Pick<Message, "id" | "topic" | "sequence" | "at" | "text" | "user" | "bookmarkTitle" | "saved" | "parentText">;
 
 export type Topic = {
   id: string;
@@ -20,19 +20,9 @@ export function title(m: Summary) {
   return chars.length > 10 ? chars.slice(0, 9).join("") + "…" : chars.join("");
 }
 
-// Display order is independent of both the originating turn and the next reply target.
-export function timeline(path: Message[]) {
-  const rows: {message: Message; pathIndex: number; reply: TimedReply; count: number}[] = [];
-  path.forEach((message,pathIndex)=>{
-    if (!message.sourceOnly) rows.push({message,pathIndex,reply:message,count:0});
-    message.updates.forEach((reply,i)=>rows.push({message,pathIndex,reply,count:reply.ordinal ?? i+1}));
-  });
-  return rows.sort((a,b)=>a.reply.sequence-b.reply.sequence);
-}
-
 export type SpeechTurn = {speaker: "user" | "bot"; text: string};
 
-export function recentTranscript(rows: ReturnType<typeof timeline> | SpeechTurn[], through?: number, draft = "") {
+export function recentTranscript(rows: Message[] | SpeechTurn[], through?: number, draft = "") {
   const turns: SpeechTurn[] = [];
   let remaining = 500;
   function append(speaker: SpeechTurn["speaker"], text: string, limit: number) {
@@ -47,10 +37,9 @@ export function recentTranscript(rows: ReturnType<typeof timeline> | SpeechTurn[
       append(row.speaker,row.text,remaining);
       continue;
     }
-    const {message,reply,count} = row;
-    if ((through !== undefined && reply.sequence > through) || !reply.text) continue;
-    const user = message.user && !count;
-    append(user ? "user" : "bot", user ? splitQuote(reply.text).body : reply.text, remaining);
+    if ((through !== undefined && row.sequence > through) || !row.text) continue;
+    const user = row.user;
+    append(user ? "user" : "bot", user ? splitQuote(row.text).body : row.text, remaining);
   }
   return turns.reverse();
 }

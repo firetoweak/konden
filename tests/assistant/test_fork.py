@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from konden.assistant.conversation import Page
 from konden.assistant.host.session_host import SessionHost
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.supervisor import Worker
@@ -95,10 +96,13 @@ def test_fork_copies_only_request_while_main_remains_available(tmp_path):
             view = await main.conversation()
             assert view["messages"][view["head"]]["text"] == "先回答人"
             delta = await main.conversation(space=before["space"], after=before["revision"])
-            original, = delta["messages"].values()
-            assert original["sourceOnly"] and not original["text"]
-            assert original["id"] not in view["messages"]
-            update, = original["updates"]
+            update, = delta["messages"].values()
+            assert update["id"] not in view["messages"] and update["keepTail"]
+            prior = await main.conversation(page=Page(topic=update["topic"]))
+            original = next(iter(prior["messages"].values()))
+            assert update["parent"] == original["id"] and prior["messages"][update["id"]] == update
+            info = prior["window"]["info"]
+            assert info["tail"] != update["id"] and info["source"]["id"] == update["id"]
             assert update["text"] == "回收" and not update["attachments"]
             current = view["messages"][view["head"]]
             assert original["topic"] != current["topic"]

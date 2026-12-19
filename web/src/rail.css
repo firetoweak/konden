@@ -18,7 +18,6 @@
 .rail-info small{margin-left:auto;color:#74857e;font-size:12px}
 .rail-card b,.rail-card p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .rail-card p{color:#52655e;margin:5px 0}
-.rail-card .rail-later{background:#f5f0e7;color:#835222;border-radius:8px;padding:7px}
 .rail-actions{justify-content:space-between;border-top:1px solid #e5ebe6;margin-top:11px;padding-top:6px}
 .rail-actions button{font-size:13px;padding:5px;color:#12675c}
 @media(600px < width <= 980px){

@@ -9,11 +9,10 @@ export function conversationResponse(value:unknown,url="") {
   const params = new URL(url,"http://localhost").searchParams;
   const links = Object.fromEntries(Object.values(messages).map(m=>{
     const root = messages[m.topic];
-    const source = {...m,saved:marks.includes(m.id),updateCount:m.updates.length,parentText:m.parent && messages[m.parent]?.text};
-    const latest = m.updates.at(-1) ?? m;
+    const source = {...m,saved:marks.includes(m.id),parentText:m.parent && messages[m.parent]?.text};
     const old = topics.get(m.topic);
     topics.set(m.topic,{id:m.topic,title:root.topicAnchor && messages[root.topicAnchor].bookmarkTitle || root.text,
-      user:root.user,tail:m.id,...old && old.latest.sequence>latest.sequence ? {latest:old.latest,source:old.source} : {latest,source}});
+      user:root.user,tail:m.keepTail ? old!.tail : m.id,latest:m,source:m.user && old ? old.source : source});
     return [m.id,source];
   }));
   if (params.get("index")) {
@@ -24,9 +23,11 @@ export function conversationResponse(value:unknown,url="") {
   const active = messages[head]?.topic ?? null;
   const path = params.get("path");
   const topic = params.get("topic") ?? messages[path ?? ""]?.topic ?? active;
+  const ancestors = new Set<string>();
+  for (let id=path; id; id=messages[id].parent) ancestors.add(id);
   const turns = Object.keys(links).filter(k=>links[k].user).reverse();
-  return Response.json({...value,sequence:messages[head]?.sequence ?? 0,active,topics:[...topics.values()],topicCount:topics.size,links,turns,
+  return Response.json({...value,sequence:Object.values(messages).at(-1)?.sequence ?? 0,active,topics:[...topics.values()],topicCount:topics.size,links,turns,
     userCount:turns.length,markCount:marks.length,
-    messages:Object.fromEntries(Object.entries(links).filter(([,m])=>m.topic===topic && (!path || m.sequence<=links[path].sequence))),
+    messages:Object.fromEntries(Object.entries(links).filter(([,m])=>m.topic===topic && (!path || ancestors.has(m.id)))),
     window:{topic,path,start:0,newer:false,info:topics.get(topic)}});
 }

@@ -86,8 +86,8 @@ def test_overdue_routine_runs_once_in_original_topic_and_main_can_pause_it(tmp_p
             await main.wait_idle()
             context = str(llm.chat.await_args.args[0])
             assert all(token in context for token in (routines.ROUTINE_DUE, "ROUTINES_READ", "ROUTINE_UPDATED"))
-            original, newer, reply = (await main.conversation())["messages"].values()
-            update, = original["updates"]
+            original, newer, reply, update = (await main.conversation())["messages"].values()
+            assert update["parent"] == original["id"] and update["keepTail"]
             assert update["text"] == "verified"
             assert newer["text"] == "other" and reply["text"] == "new topic"
         fire, = store.fires("main", routine.routine_id)
@@ -125,8 +125,8 @@ def test_overdue_reminder_returns_to_original_topic_once(tmp_path, monkeypatch):
             assert once.TIME_REACHED in str(llm.chat.await_args.args[0])
         async with open_main_session(home, config, sink) as main:
             await main.wait_idle()
-            original, newer, reply = (await main.conversation())["messages"].values()
-            update, = original["updates"]
+            original, newer, reply, update = (await main.conversation())["messages"].values()
+            assert update["parent"] == original["id"] and update["keepTail"]
             assert update["text"] == "checked"
             assert newer["text"] == "other" and reply["text"] == "new"
             assert llm.chat.await_count == 5
