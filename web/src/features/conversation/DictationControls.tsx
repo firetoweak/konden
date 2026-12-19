@@ -16,6 +16,7 @@ export function useDictation(draft: string, text: string, input: RefObject<HTMLT
   const commit = useRef(change);
   useLayoutEffect(() => { commit.current = change; }, [change]);
   const session = useRef<ReturnType<typeof startDictation> | null>(null);
+  const pendingSend = useRef<((body?: string) => void) | null>(null);
   const [phase, setPhase] = useState<Phase>();
   const [preview, setPreview] = useState("");
   const at = useRef(0);
@@ -63,7 +64,7 @@ export function useDictation(draft: string, text: string, input: RefObject<HTMLT
   }
 
   function select(field: HTMLTextAreaElement) {
-    if (!phase || composing.current) return;
+    if (!phase || pendingSend.current || composing.current) return;
     const moved = field.selectionEnd !== at.current + preview.length;
     if (moved || deferred.current || field.selectionStart !== field.selectionEnd) edit(field);
   }
@@ -112,7 +113,10 @@ export function useDictation(draft: string, text: string, input: RefObject<HTMLT
       session.current = null;
       mic.setBusy(false);
       setError(problem);
-      display(result, true);
+      display(result ?? "", true);
+      // An empty continuation can mean the user already edited the whole transcript.
+      pendingSend.current?.(problem || result === undefined ? undefined : insert(base.current, result));
+      pendingSend.current = null;
     });
   }
 
@@ -136,6 +140,15 @@ export function useDictation(draft: string, text: string, input: RefObject<HTMLT
   };
   return {
     active: !!phase,
+    recording,
+    finishForSend() {
+      const current = session.current;
+      if (!current || composing.current || pendingSend.current) return;
+      return new Promise<string | undefined>(resolve => {
+        pendingSend.current = resolve;
+        current.stop();
+      });
+    },
     field,
     panel: error && <div role="alert">{error}</div>,
     controls: <div className="dictation">

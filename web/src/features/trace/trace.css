@@ -7,7 +7,7 @@
   --mantine-color-text: var(--ink);
   --trace-muted: var(--muted);
   color-scheme: light;
-  --trace-accent: var(--green);
+  --trace-accent: var(--accent);
   --trace-selected: var(--pale);
   --trace-line: var(--konden-border);
   --trace-input: light-dark(#587a9b, #94aec8);
@@ -219,7 +219,7 @@
 .trace-workspace .trace-detail-content h3 { margin-block:4px; }
 .trace-workspace .trace-detail-content h4 { margin-block:10px 4px; }
 .trace-workspace .trace-mark.fact { --mark-color:var(--trace-muted); }
-.trace-workspace .trace-record[aria-pressed=true] { box-shadow:inset 3px 0 var(--green); }
+.trace-workspace .trace-record[aria-pressed=true] { box-shadow:inset 3px 0 var(--accent); }
 @media(max-width: 768px){
   .settings-grid:has(.trace-workspace) { width:100%; gap:8px; }
   .trace-workspace { padding:0;gap:5px; }

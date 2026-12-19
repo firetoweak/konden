@@ -125,6 +125,40 @@ test("中间结果整段替换，停止后仅插入一次原文，光标跟随�
   expect(input).toHaveValue("前 Konden！ 后");
 });
 
+test("纯语音点击发送先停录，只发一次修订后的终稿", async () => {
+  const {input, start, emit, track, writes} = await setup();
+  fireEvent.change(input, {target:{value:""}});
+  await act(async () => start());
+  emit("ready");
+  emit("partial", "明天");
+  const send = screen.getByLabelText("发送");
+  fireEvent.click(send);
+  expect(track.stop).toHaveBeenCalledOnce();
+  expect(send).toBeDisabled();
+  expect(input.readOnly).toBe(true);
+  emit("partial", "明天见");
+  expect(writes).toEqual([]);
+  await act(async () => emit("final", "明天见！"));
+  expect(writes.map(body => JSON.parse(String(body)))).toEqual([expect.objectContaining({text:"明天见！"})]);
+  expect(input).toHaveValue("");
+});
+
+test.each(["取消", "断线"])("发送等待终稿时%s不发送已有草稿，迟到终稿无效", async reason => {
+  const {input, start, emit, socket, writes} = await setup();
+  await act(async () => start());
+  emit("ready");
+  emit("partial", "预览");
+  fireEvent.click(screen.getByLabelText("发送"));
+  await act(async () => {
+    if (reason === "取消") fireEvent.click(screen.getByLabelText("取消听写"));
+    else socket.onmessage({data:JSON.stringify({type:"error",message:"连接中断"})});
+  });
+  emit("final", "迟到");
+  expect(input).toHaveValue("前后");
+  expect(input.readOnly).toBe(false);
+  expect(writes).toEqual([]);
+});
+
 test("持续收到修订也要在服务端断开前收尾，只插入终稿", async () => {
   const {input, start, emit, track, writes} = await setup();
   vi.useFakeTimers();
