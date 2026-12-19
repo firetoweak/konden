@@ -6,7 +6,7 @@
 
 - 首次进入和换设备时，查[启动](setup-and-launch.md)、[模型配置](model-settings.md)和[布局](layout-appearance.md)。
 - 在[对话与提问](web-session-chat.md)里核对话题、草稿、引用和实际交付。另查[附件](composer-attachments.md)、[多页刷新](realtime-events.md)、[运行控制](run-control.md)和[异常恢复](crash-recovery.md)。
-- 委派时查[分身与工作目录](subtasks.md)、[待看收件箱](inbox.md)和[外部执行](external-execution.md)。从[执行轨迹](execution-trace.md)回查模型决策与工具结果。
+- 委派时查[分身与工作目录](subtasks.md)、[待看收件箱](inbox.md)和[外部执行](external-execution.md)。从[执行轨迹](execution-trace.md)回查模型决策与工具结果。 认知与回顾查[认知文档与内我](proactive-records.md)。
 - 在设置里核对[能力与扩展](extensions.md)、[一次性提醒](scheduling.md)、[例行任务](routines.md)和[事件订阅](external-events.md)。
 
 没有「单主线」段的文件仅供追溯。名册、同事私信、群聊、自动落地与同步、独立子任务计划卡依赖旧版 Bot，见[仓库说明](../../../../README.md)。分身回报不计作旧版私信通过。
@@ -131,7 +131,7 @@ Bot 可不挂项目独立使用，外派按 cwd 选择目录，省略时沿用�
 | subtasks-parallel | [subtasks-parallel.md](./subtasks-parallel.md) | 并行委派、共享文件、选择性回收与父会话控制 | 两子并行写各自文件、执行 20 秒命令；父停止后均结束。选择性回收与失败分支未重验。 | 同轮两子任务并行写不同文件、各自交回，父核对共享文件通过。双外部 Agent 工作树及选择性停止未重验。 |
 | crash-recovery | [crash-recovery.md](./crash-recovery.md) | 进程、网络与模型故障恢复、重试与去重 | 无效 Key 触发回合失败，刷新保留；恢复连接再试成功，原输入一条。杀进程、429、断流和未知恢复未重验。 | 同 home 重启后历史、已结束子任务、个人记忆和暂停任务保持；旧进程退出。杀 Worker 和在途副作用未知未重验。 |
 | setup-and-launch | [setup-and-launch.md](./setup-and-launch.md) | `setup.sh`/`setup.ps1` 四步准备、模型向导、`start.sh`/`dev.sh` | Windows setup 四步、--check、Doctor、空首页通过；三项旧 Codex 配置升级路径实跑。交互向导和其他平台未验。 | 隔离启动、Doctor、setup --check、前端构建、外部执行依赖准备及空会话检测通过。完整首次安装与其他平台未重验。 |
-| proactive-records | [proactive-records.md](./proactive-records.md) | 职责和议程的查看、纠正与生效 | 本轮新增地图 | 职责纠正保存、用户原文留痕及模型读取后确认范围通过。议程和冲突未重验。 |
+| proactive-records | [proactive-records.md](./proactive-records.md) | 认知文档、内我通信与梦游 | 单主线 | 按场景分别取证 |
 | external-events | [external-events.md](./external-events.md) | 邮箱与 GitHub 订阅、主线投递、暂停恢复 | 本轮新增地图 | 真实本地 master 提交触发主线报告，后续采样无重复；取消订阅通过。GitHub、跨投递中断和路由分歧未实跑。 |
 
 ## 入口 → 地图条目 覆盖表
@@ -209,7 +209,7 @@ Bot 可不挂项目独立使用，外派按 cwd 选择目录，省略时沿用�
 | `send_message` 发给 `user`、`send_file`、`rest` | `konden/assistant/agent_messages.py`、`konden/assistant/rest.py` | reply-delivery |
 | `load_management_tools` `load_toolset` `list_mcp_servers` `test_mcp_server` `propose_mcp_*` `load_skill` `read_skill_resource` `list_installed_skills` `test_installed_skill` `propose_skill_*` `load_cli` `list_installed_clis` `inspect_cli` `test_cli` `propose_cli_*` | `konden/mcp/`、`konden/skills/`、`konden/cli/`、`konden/assistant/management.py` | extensions |
 | `subscribe_events` `list_subscriptions` `unsubscribe_events`（`builtin:events`） | `konden/events/tool.py` | external-events |
-| `read_proactive_records` `update_proactive_record`（主线常驻，子任务按需加载 `builtin:proactive`） | `konden/assistant/proactive_tools.py` | proactive-records |
+| `read_personal_memory` `update_personal_memory` `read_experience`（`builtin:memory`） | `konden/assistant/personal_memory.py` | proactive-records |
 | `read_content` | `konden/assistant/content.py` | tool-coding-round（读取或检索工具结果/历史返回的真实引用） |
 
 ### 命令行与脚本

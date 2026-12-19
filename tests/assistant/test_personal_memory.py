@@ -1,12 +1,15 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import json
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 
 from konden.assistant.assembly import build_assistant_assembly
 from konden.assistant.context.memory import (
+    MEMORY_FACTS,
     PERSONAL_MEMORY,
     MemoryContext,
     memory_observations,
@@ -44,7 +47,7 @@ class PersonalMemoryTest(unittest.IsolatedAsyncioTestCase):
         return await self.tools[UPDATE_PERSONAL_MEMORY].handler(context, {"version": version, "content": content})
 
     async def test_length_limit_rejects_instead_of_truncating_and_empty_clears(self):
-        content = " a" * (LIMIT - token_count("[M1.1] a")) + " a"
+        content = " a" * LIMIT
         saved = await self.update(content)
         self.assertTrue(saved["ok"])
         self.assertEqual(token_count(saved["data"]["content"]), LIMIT)
@@ -75,7 +78,7 @@ class PersonalMemoryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.update("服务归属不明时先找同事确认。"), saved)
         read = await personal_memory_bindings(MemoryStore(self.path), "main", None)[READ_PERSONAL_MEMORY].handler(None, {})
         self.assertEqual(read["data"], {
-            "version": 2, "content": "[M2.1] 共享资源先协调。", "updated_by": "main",
+            "document": "MEMORY", "ref": "D2", "version": 2, "content": "共享资源先协调。", "updated_by": "main",
         })
 
     async def test_observations_are_passive_append_only_and_never_own_current_memory(self):
@@ -84,7 +87,7 @@ class PersonalMemoryTest(unittest.IsolatedAsyncioTestCase):
         await runtime.create_session("ada")
         await observer.observe(runtime, "ada")
         initial = await runtime.snapshot("ada")
-        self.assertEqual(set(memory_observations(initial)), {PERSONAL_MEMORY, PERSONAL_MEMORY})
+        self.assertEqual(set(memory_observations(initial)), set(MEMORY_FACTS))
         self.assertTrue(all(not e.payload.requests_decision for e in initial
                             if isinstance(e.payload, DomainFactCommitted)))
         await observer.observe(runtime, "ada")
@@ -105,20 +108,34 @@ class PersonalMemoryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.read().model_dump(), saved["data"])
         self.assertEqual(memory_observations(observed)[PERSONAL_MEMORY], saved["data"])
 
-    async def test_reordering_preserves_sources_and_rewriting_records_a_new_source(self):
-        await self.update("one\ntwo")
-        dream = personal_memory_bindings(self.store, "dream/second", None)
-        saved = await dream[UPDATE_PERSONAL_MEMORY].handler(
-            SimpleNamespace(command_id="revise"), {"version": 1, "content": "two\nnew"},
-        )
-        self.assertEqual(saved["data"]["content"], "[M1.2] two\n[M2.2] new")
-        self.assertEqual(self.store.origin("M1.2"), ("main", "write"))
-        self.assertEqual(self.store.origin("M2.2"), ("dream/second", "revise"))
-        self.assertIsNone(self.store.origin("M2.1"))
+    def test_upgrade_preserves_old_sources_without_rewriting_new_markdown(self):
+        path = self.path.with_name("legacy.sqlite")
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("CREATE TABLE memory(version,content,updated_by,source,operation_id,based_on)")
+            db.execute("INSERT INTO memory VALUES (1,'[M1.1] old','main','main','first',0)")
+        store = MemoryStore(path)
+        self.assertEqual(store.read().content, "old")
+        store.update(UpdateMemory(version=1, content="[M1.1] literal"), author="main",
+                     source="main", operation_id="second")
+        reopened = MemoryStore(path)
+        self.assertEqual(reopened.read().content, "[M1.1] literal")
+        self.assertEqual(reopened.origin("M1.1"), ("main", "first"))
+        self.assertEqual(reopened.origin("D2"), ("main", "second"))
+
+    async def test_markdown_is_exact_and_revision_source_is_separate(self):
+        body = "# 示例\n\n    a\n    a\n"
+        saved = await self.update(body)
+        self.assertEqual(saved["data"]["content"], body)
+        self.assertEqual(self.store.origin(saved["data"]["ref"]), ("main", "write"))
         fork = personal_memory_bindings(self.store, "main/child", None)
-        denied = await fork[UPDATE_PERSONAL_MEMORY].handler(None, {"version": 2, "content": ""})
-        self.assertEqual(denied["code"], "READ_ONLY")
-        self.assertEqual((await fork[READ_PERSONAL_MEMORY].handler(None, {}))["data"], saved["data"])
+        for doc in ("USER", "SOUL"):
+            denied = await fork[UPDATE_PERSONAL_MEMORY].handler(
+                SimpleNamespace(command_id=doc), {"document": doc, "version": 0, "content": body})
+            self.assertEqual(denied["code"], "READ_ONLY")
+        result = await fork[UPDATE_PERSONAL_MEMORY].handler(
+            SimpleNamespace(command_id="write"), {"version": 1, "content": "shared"})
+        self.assertEqual(self.store.read().content, "shared")
+        self.assertEqual(self.store.origin(result["data"]["ref"]), ("main/child", "write"))
 
     async def test_consecutive_decisions_keep_prefix_through_memory_updates_and_clear(self):
         home = KondenHome(Path(self.directory.name))
@@ -182,7 +199,7 @@ class PersonalMemoryTest(unittest.IsolatedAsyncioTestCase):
             third = await turn("third")
             assert_prefix(second, first)
             assert_prefix(third, second)
-            self.assertEqual(len(memories(third)), 1)
+            self.assertEqual(len(memories(third)), 5)
             before_update = await journal.snapshot("ada")
             own.update(UpdateMemory(version=1, content="Conclude before explaining."),
                           author="user", source="user", operation_id="second")
@@ -192,14 +209,14 @@ class PersonalMemoryTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(requests[-1], third)
             changed = await turn("changed")
             assert_prefix(changed, third)
-            self.assertEqual(len(memories(changed)), 2)
+            self.assertEqual(len(memories(changed)), 6)
             self.assertIn("Conclude before explaining.", memories(changed)[-1]["content"])
             self.assertIn("Explain before concluding.", str(changed))
             own.update(UpdateMemory(version=2, content=""),
                        author="user", source="user", operation_id="clear")
             cleared = await turn("cleared")
             assert_prefix(cleared, changed)
-            self.assertEqual(len(memories(cleared)), 3)
+            self.assertEqual(len(memories(cleared)), 7)
             self.assertIn('"content": ""', memories(cleared)[-1]["content"])
             unchanged = await turn("unchanged")
             assert_prefix(unchanged, cleared)

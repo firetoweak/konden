@@ -135,6 +135,7 @@ class PendingInboxStore:
                 "CREATE INDEX IF NOT EXISTS idx_inbox_target_status "
                 "ON inbox_items (target_session_id, status, created_at)"
             )
+            db.execute("CREATE INDEX IF NOT EXISTS idx_inbox_batch ON inbox_items (batch_id, created_at)")
             db.execute("PRAGMA user_version = 1")
             db.commit()
 
@@ -219,6 +220,13 @@ class PendingInboxStore:
                 ).fetchone()
         return row is not None
 
+    def pending_forks(self) -> list[str]:
+        with closing(self._connect()) as db:
+            return [row[0] for row in db.execute(
+                "SELECT DISTINCT target_session_id FROM inbox_items "
+                "WHERE target_session_id != ? AND status IN ('pending','sealed')", (MAIN_SESSION_ID,),
+            )]
+
     def has_pending(self, target_session_id: str = MAIN_SESSION_ID) -> bool:
         with closing(self._connect()) as db:
             row = db.execute(
@@ -245,8 +253,8 @@ class PendingInboxStore:
             db.execute("BEGIN IMMEDIATE")
             cursor = db.execute(
                 "UPDATE inbox_items SET status = 'dismissed', updated_at = ? "
-                "WHERE delivery_id = ? AND status = 'pending'",
-                (now, delivery_id),
+                "WHERE delivery_id = ? AND target_session_id = ? AND status = 'pending'",
+                (now, delivery_id, MAIN_SESSION_ID),
             )
             return cursor.rowcount == 1
 
@@ -308,6 +316,18 @@ class PendingInboxStore:
                 (batch_id,),
             ).fetchall()
             return SealedBatch(batch_id, target_session_id, tuple(self._from_row(r) for r in sealed))
+
+    def external_items(self, target: str, batch_id: str):
+        """Resolve the original members of a committed external summary, in publication order."""
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT * FROM inbox_items WHERE target_session_id = ? AND batch_id = ? ORDER BY created_at, rowid",
+                (target, batch_id),
+            )
+            for row in rows:
+                item = self._from_row(row)
+                if _is_foldable(item):
+                    yield item.data
 
     def mark_delivered(self, batch_id: str) -> None:
         now = _now_iso()

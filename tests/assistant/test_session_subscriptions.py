@@ -143,7 +143,7 @@ def test_mail_recovers_registration_receipt_without_recreating_subscription(tmp_
     asyncio.run(asyncio.wait_for(run(), RECOVERY_TIMEOUT))
 
 
-def test_fork_cannot_start_an_external_subscription(tmp_path, monkeypatch):
+def test_fork_cannot_spawn_event_workers_by_subscription(tmp_path, monkeypatch):
     async def run():
         home = KondenHome(tmp_path)
         llm = AsyncMock()
@@ -160,7 +160,7 @@ def test_fork_cannot_start_an_external_subscription(tmp_path, monkeypatch):
             if len(calls) == 1:
                 return action("load_toolset", toolset_id="builtin:events")
             if len(calls) == 2:
-                return action("subscribe_events", source="github", repo="org/project")
+                return action("subscribe_events", source="github", repo="org/project", target="worker")
             refused.set()
             return action("rest")
 
@@ -168,7 +168,7 @@ def test_fork_cannot_start_an_external_subscription(tmp_path, monkeypatch):
         async with open_main_session(home, config, None) as main:
             await main.send("assess", delivery_id="start")
             await refused.wait()
-        assert "MAIN_ONLY" in str(calls[-1])
+        assert "INVALID_TARGET" in str(calls[-1])
         probe.assert_not_awaited()
         assert not EventStore(home.state_root).subscriptions()
 

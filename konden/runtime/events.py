@@ -201,9 +201,12 @@ class DomainFactCommitted:
     fact_type: str
     data: object
     requests_decision: bool = False
+    urgent: bool = False
 
     def __post_init__(self) -> None:
         _require_str(self.fact_type, "domain fact type")
+        if type(self.urgent) is not bool or (self.urgent and not self.requests_decision):
+            raise ValueError("urgent facts must request a decision")
         if type(self.requests_decision) is not bool:
             raise TypeError("requests_decision must be bool")
         object.__setattr__(self, "data", freeze_value(self.data))

@@ -31,7 +31,6 @@ from konden.assistant.control import project_control, recover_control_attempts
 from konden.assistant.delivery import USER_MESSAGE_SENT, emit_delivery
 from konden.assistant.experience import (
     ARCHIVE_SESSION,
-    DREAM,
     REVIEW,
     completed,
     is_dream,
@@ -61,7 +60,6 @@ from konden.assistant.session_tools import (
     FORK_FACT,
     MAIN_SESSION_ID,
     SEND,
-    START_DREAM,
     WRITE_NOTE,
     SessionTools,
 )
@@ -83,6 +81,7 @@ from konden.automation.routine_tool import (
 )
 from konden.automation.routines import ROUTINE_DUE, RoutineClock, RoutineStore
 from konden.automation.tool import CANCEL_SCHEDULE, SCHEDULE_ONCE
+from konden.events.ingress import EVENT_FACT
 from konden.events.tool import TOOLS as EVENT_TOOLS
 from konden.filesystem.workspace import FileWorkspace
 from konden.model_settings import ModelConfigurationError, ModelSettings
@@ -190,7 +189,7 @@ class SessionHost:
         pending = []
         restored = []
         for identity, (events, state) in sorted(snapshots.items()):
-            if is_dream(identity) and completed(events):
+            if identity != "self" and is_dream(identity) and completed(events):
                 continue
             controls = project_control(events).states
             if any(c.phase == "proposed" for c in controls) or questions_by_id(events):
@@ -222,7 +221,7 @@ class SessionHost:
 
     def address(self, identity):
         return (
-            (identity == MAIN_SESSION_ID or identity.startswith(MAIN_SESSION_ID + "/"))
+            (identity in (MAIN_SESSION_ID, "self") or identity.startswith(MAIN_SESSION_ID + "/"))
             and not self.is_archived(identity)
             and self.store.path(identity).parent.is_dir()
         )
@@ -268,20 +267,20 @@ class SessionHost:
             await self.recover_deliveries(identity)
         await self.commands.restore(identity, await self.store.journal(identity).snapshot(identity))
 
-    async def wake(self, identity):
+    async def wake(self, identity, *, cancel_before=0):
         if self.ready:
             self.interactions.track(identity)
             self.failures.pop(identity, None)
-            await self.workers.wake(identity)
+            await self.workers.wake(identity, cancel_before=cancel_before)
 
-    async def fact(self, identity, fact_type, data, *, requests_decision=False, **kwargs):
+    async def fact(self, identity, fact_type, data, *, requests_decision=False, wake=True, **kwargs):
         # Delivery is complete at commit, regardless of current residency.
         journal = self.store.journal(identity)
-        await AgentRuntime(journal, None, {}).receive_domain_fact(
+        event = await AgentRuntime(journal, None, {}).receive_domain_fact(
             identity, fact_type, data, requests_decision=requests_decision, **kwargs,
         )
-        if requests_decision:
-            await self.wake(identity)
+        if requests_decision and wake:
+            await self.wake(identity, cancel_before=event.sequence if event.payload.urgent else 0)
 
     def _main_worker_busy(self) -> bool:
         worker = self.workers.live.get(MAIN_SESSION_ID)
@@ -313,14 +312,16 @@ class SessionHost:
         """
         if urgency not in ("normal", "urgent"):
             raise ValueError(f"invalid urgency: {urgency}")
-        if target == MAIN_SESSION_ID and self.inbox.has_delivery(delivery_id, source=source):
+        fork_event = target.startswith("main/") and fact_type == EVENT_FACT
+        if (target == MAIN_SESSION_ID or fork_event) and self.inbox.has_delivery(delivery_id, source=source):
             # Already accepted by PendingInbox (pending, sealed, delivered, or user-dismissed).
             # Never bypass the inbox on replay/recovery to create a duplicate or resurrect dismissed items.
             return False
-        if (
-            urgency == "normal"
-            and target == MAIN_SESSION_ID
-            and self.wake_gate.should_defer(target, worker_busy=self._main_worker_busy())
+        worker = self.workers.live.get(target)
+        busy = worker is not None and worker.busy
+        if urgency == "normal" and (
+            self.wake_gate.should_defer(target, worker_busy=busy)
+            or (fork_event and (busy or self.inbox.has_pending(target)))
         ):
             # A retry can arrive after a direct commit, with the quiet window now closed.
             if await self.store.journal(target).has_delivery(target, source, delivery_id):
@@ -348,11 +349,11 @@ class SessionHost:
             delivery_id=delivery_id,
             causation_id=causation_id,
             artifact_refs=artifact_refs,
-            requests_decision=True,
+            requests_decision=True, urgent=urgency == "urgent",
         )
         return True
 
-    async def _commit_sealed_batch(self, batch) -> None:
+    async def _commit_sealed_batch(self, batch, *, wake=True) -> None:
         for payload in batch_to_facts(batch):
             await self.fact(
                 batch.target_session_id,
@@ -362,7 +363,7 @@ class SessionHost:
                 delivery_id=payload["delivery_id"],
                 causation_id=payload["causation_id"],
                 artifact_refs=payload["artifact_refs"],
-                requests_decision=True,
+                requests_decision=True, wake=wake,
             )
         self.inbox.mark_delivered(batch.batch_id)
         self._notify_inbox_changed()
@@ -408,6 +409,10 @@ class SessionHost:
     async def _run_inbox_flusher(self) -> None:
         while True:
             self.wake_gate.changed.clear()
+            for target in self.inbox.pending_forks():
+                worker = self.workers.live.get(target)
+                if worker is None or not worker.busy:
+                    await self.flush_inbox(target)
             if not self.inbox.has_pending(MAIN_SESSION_ID):
                 await self.wake_gate.changed.wait()
                 continue
@@ -431,6 +436,10 @@ class SessionHost:
                 await asyncio.wait_for(self.wake_gate.changed.wait(), timeout=timeout)
 
     async def route(self, operation, identity, arguments):
+        if is_dream(identity) and operation not in (
+            "model_settings", "model_failure", "deliver", "compact_boundary", "compact_complete",
+        ):
+            raise ValueError("内我仅能处理内部经历和通信。")
         if operation == "model_settings":
             self.models.initialize_session(identity)
             try:
@@ -478,7 +487,7 @@ class SessionHost:
         if sender == MAIN_SESSION_ID:
             return command_id
         events = await self.store.journal(sender).snapshot(sender)
-        return originating_command(events, command_id) or sender.split("/")[1]
+        return originating_command(events, command_id) or (command_id if sender == "self" else sender.split("/")[1])
 
     async def _forward(self, sender, command_id, text):
         # A direct user delivery from a descendant must also reach the main transcript.
@@ -564,6 +573,9 @@ class SessionHost:
         return {"schedule_id": schedule.schedule_id, "planned_at": schedule.due_at.astimezone().isoformat()}
 
     async def _routine_due(self, fire):
+        if fire.routine_id == DAILY:
+            await self.review(REMINDER_SOURCE, fire.fire_id)
+            return
         if fire.session_id != MAIN_SESSION_ID:
             raise ValueError("routine owner must be main")
         await self.deliver(
@@ -611,6 +623,8 @@ class SessionHost:
     async def _deliver(self, sender, command_id, name, arguments, *, recovering=False):
         attachment = None
         target = arguments.get("target")
+        if (is_dream(sender) and name != SEND) or ((is_dream(sender) or target == "self") and "path" in arguments):
+            return {"ok": False, "code": "INTERNAL_ONLY", "error": "内我仅可进行内部文字通信。"}
         if name == SEND and recovering and self.store.path(target).parent.is_dir():
             # Archiving prevents new sends, but cannot revoke a receipt.
             source_id = f"session.message:{sender}"
@@ -632,6 +646,8 @@ class SessionHost:
                 return {"ok": False, "code": "FILE_UNAVAILABLE", "error": str(error)}
         # Recheck admission after attachment I/O, serialized with archive and subtree stop.
         async with self._delivery_lock:
+            if name == SEND and target == "self" and sender != target:
+                await self._ensure_self()
             if name in (SEND, REST) and (target == sender or not self.address(target)):
                 return invalid_target
             if sender != MAIN_SESSION_ID and await self._stopped(sender, command_id):
@@ -639,8 +655,6 @@ class SessionHost:
             return await self._deliver_current(sender, command_id, name, arguments, attachment)
 
     async def _deliver_current(self, sender, command_id, name, arguments, attachment):
-        if name == START_DREAM:
-            return await self._dream(command_id)
         if name == WRITE_NOTE:
             text = arguments.get("text")
             await self.fact(
@@ -670,6 +684,10 @@ class SessionHost:
         if any(e.delivery and e.delivery.source == TURN_STOPPED
                and e.delivery.delivery_id == command_id for e in events):
             return
+        # A sealed batch may already be committed. Preserve its identity across recovery.
+        async with self._inbox_flush_lock:
+            while batch := self.inbox.seal_batch(identity):
+                await self._commit_sealed_batch(batch, wake=False)
         assignment = next(e.payload.data for e in events if isinstance(e.payload, DomainFactCommitted)
                           and e.payload.fact_type == FORK_FACT)
         data = {
@@ -717,7 +735,7 @@ class SessionHost:
             if self.store.path(identity).parent.is_dir():
                 await self.deliver(
                     identity, fact_type, data, source=source, delivery_id=delivery_id,
-                    urgency="urgent", causation_id=causation_id,
+                    urgency="normal", causation_id=causation_id,
                 )
                 return identity
             try:
@@ -785,15 +803,15 @@ class SessionHost:
     async def archive_session(self, session_id: str, *, reason: str, actor: str) -> dict:
         if self.event_workers is None:
             return {"ok": False, "code": "EVENTS_DISABLED", "error": "外部事件接入组件未启用。"}
-        if actor != MAIN_SESSION_ID and not is_dream(actor):
-            return {"ok": False, "code": "MAIN_OR_DREAM_ONLY", "error": "只有主线或梦游可以归档事件分身。"}
+        if actor != MAIN_SESSION_ID:
+            return {"ok": False, "code": "MAIN_ONLY", "error": "只有主线可以归档事件分身。"}
         async with self._delivery_lock:
             if not is_event_worker(session_id) or not self.store.path(session_id).parent.is_dir():
                 return {"ok": False, "code": "INVALID_SESSION", "error": "只能归档已存在的事件工作分身（main/evt-*）。"}
             if self.event_workers.is_archived(session_id):
                 return {"ok": True, "code": "ALREADY_ARCHIVED", "data": {"session": session_id}}
             worker = self.workers.live.get(session_id)
-            if worker is not None and worker.busy:
+            if (worker is not None and worker.busy) or self.inbox.has_pending(session_id):
                 return {"ok": False, "code": "SESSION_BUSY", "error": "该事件分身正在执行中，请等它空闲后再归档。"}
             _, state = await self.store.projected(session_id)
             if session_view(state).should_wake:
@@ -801,25 +819,22 @@ class SessionHost:
             self.event_workers.archive(session_id, reason=reason, archived_by=actor)
             return {"ok": True, "code": "SESSION_ARCHIVED", "data": {"session": session_id}}
 
-    async def _dream(self, command_id):
-        identity = DREAM + command_id
-        if not self.store.path(identity).exists():
-            workspace = self._fork_directory(identity)
+    async def _ensure_self(self):
+        if not self.store.path("self").exists():
+            workspace = self._fork_directory("self")
             workspace.mkdir(parents=True, exist_ok=True)
             if self.models is not None:
-                self.models.initialize_session(identity, parent=MAIN_SESSION_ID)
-            memory = personal_memory_store(self.home).read()
-            archived = self.archived_ids()
-            await self.store.create(identity, directory=workspace, initial_fact={
-                "fact_type": PERSONAL_MEMORY, "source": PERSONAL_MEMORY, "delivery_id": str(memory.version),
-                "data": memory.model_dump(), "requests_decision": False,
-            }, additional_facts=({
-                "fact_type": REVIEW, "source": START_DREAM, "delivery_id": command_id,
-                "data": {"sessions": await review_directory(self.store, archived=archived)},
-                "requests_decision": True,
-            },))
-            await self.wake(identity)
-        return {"ok": True, "code": "DREAM_STARTED", "data": {"session": identity}}
+                self.models.initialize_session("self", parent=MAIN_SESSION_ID)
+            await self.store.create("self", directory=workspace)
+
+    async def review(self, source, delivery_id):
+        async with self._delivery_lock:
+            await self._ensure_self()
+            if await self.store.journal("self").has_delivery("self", source, delivery_id):
+                return
+            sessions = await review_directory(self.store, archived=self.archived_ids())
+            await self.fact("self", REVIEW, {"sessions": sessions}, source=source,
+                            delivery_id=delivery_id, requests_decision=True)
 
     async def _fork(self, parent, command_id, task, cwd, refs):
         if parent.count("/") >= 2:
@@ -847,7 +862,8 @@ class SessionHost:
                         "你现在是分身，只执行本次委派。之前的对话供你了解来龙去脉，只用这次交给你的材料，"
                         "在本次指定的目录里工作。进度、结果、阻碍和待确认问题都只用 send 发给 main，"
                         "由主线联系用户。交付时说清依据和仍未核实的部分，可用 path 附上成果文件。"
-                        "需要长期跟进也给 main 提建议。你能读取长期记忆，更新交给主线。"
+                        "按职责订阅多个来源，结束职责时取消相关订阅与提醒。可直接更新 MEMORY 和自己的 ROLE、AGENDA。"
+                        "继承的职责与议程仅供参考。SOUL、USER 只读，可联系内我 self 核实过往经历。"
                         "无事再做时调用 rest，休息不会替你汇报。"
                     ),
                 },

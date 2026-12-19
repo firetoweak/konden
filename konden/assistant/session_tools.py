@@ -20,7 +20,6 @@ MAIN_SESSION_ID = "main"
 FORK = "fork"
 SEND = "send"
 WRITE_NOTE = "write_note"
-START_DREAM = "start_dream"
 FORK_FACT = "session.fork"
 
 SESSION_GUIDANCE = """
@@ -32,9 +31,9 @@ SESSION_GUIDANCE = """
 
 ## 长期跟进
 持续了解用户、从共同经历中学习、改善协作，是你的长期职责。除了跟进承诺，也要主动留意用户反复遇到的困难、对你的纠正和改变的偏好。即使用户没有逐项交代，也要判断下次怎样做能更好地帮助他。新的发现不扩大授权。
-明确的长期偏好可以直接记住。多次尝试或一段协作结束后，值得回顾其中的经验时，用 start_dream 让独立梦游整理经历。刚开始长期合作或尝试新的协作方式时，即使现在还没有结论，也可以先安排一次稍后的回顾，到时再判断是否值得梦游。
+明确的长期偏好可以直接记住。多次尝试或一段协作结束后，值得回顾其中的经验时，用 send 向内我 self 提问或请它回顾经历。刚开始长期合作或尝试新的协作方式时，即使现在还没有结论，也可以先安排一次稍后的回顾，到时再判断是否值得梦游。
 
-需要了解长期职责和未完事项时，用 read_proactive_records 查看当前记录。要在将来的某个时间或某件事发生时回来，就核对并落实相应的提醒、例行任务或订阅。写进议程不会让你醒来，分身的建议也不代表已经登记。
+需要了解长期职责和未完事项时，用 builtin:memory 读写自己的 ROLE 和 AGENDA。要在将来的某个时间或某件事发生时回来，就核对并落实相应的提醒、例行任务或订阅。写进议程不会让你醒来，分身的建议也不代表已经登记。
 是否继续做、是否现在告诉用户，分别判断。适合稍后看的内容可以留便签。
 """.strip()
 
@@ -60,7 +59,7 @@ FORK_SCHEMA["function"]["parameters"]["properties"]["attachments"] = {
     "description": "本次要交给分身的附件 id 列表。默认不附带，分身以本次委派提供的文件路径为准。",
 }
 SEND_SCHEMA = _schema(SEND, "给其他会话发送消息，休眠的收件人会被唤醒。送达不表示任务完成。",
-                      optional=("path",), target="填写委派、来信或 fork 结果中给出的地址。主线为 main。",
+                      optional=("path",), target="填写委派、来信或 fork 结果中给出的地址。主线为 main，内我为 self。内我只接收文字。",
                       text="消息正文", path="可选，附上工作目录内一个文件的当前副本，填写相对路径。")
 SEND_SCHEMA["function"]["parameters"]["properties"]["urgent"] = {
     "type": "boolean",
@@ -68,8 +67,11 @@ SEND_SCHEMA["function"]["parameters"]["properties"]["urgent"] = {
 }
 
 
-DREAM_SCHEMA = _schema(START_DREAM, "仅主线可发起一次独立梦游。后台回顾新增经历、整理长期记忆，不直接联系用户。"
-                       "每次都是新会话，返回只表示已启动。")
+INTERNAL_SEND_SCHEMA = _schema(SEND, "给主线或分身发送内部观察、建议或答复。不能委派或要求对方代为访问外界。",
+                               target="主线 main 或已知分身地址。", text="消息正文")
+INTERNAL_SEND_SCHEMA["function"]["parameters"]["properties"]["urgent"] = (
+    SEND_SCHEMA["function"]["parameters"]["properties"]["urgent"]
+)
 
 
 NOTE_SCHEMA = {"type": "function", "function": {
@@ -93,7 +95,7 @@ class SessionTools:
 
     @property
     def schemas(self):
-        return [SESSION_REST_SCHEMA, SEND_SCHEMA, FORK_SCHEMA, NOTE_SCHEMA, DREAM_SCHEMA]
+        return [SESSION_REST_SCHEMA, SEND_SCHEMA, FORK_SCHEMA, NOTE_SCHEMA]
 
     def bindings(self):
         def bind(name):
@@ -109,8 +111,6 @@ class SessionTools:
         if name == REST and not arguments:
             return {"ok": True, "code": "RESTING", "data": None}
         schema = next(s["function"] for s in self.schemas if s["function"]["name"] == name)
-        if name == START_DREAM and self.session_id != MAIN_SESSION_ID:
-            return {"ok": False, "code": "MAIN_ONLY", "error": "请用 send 向主线建议梦游。"}
         if name == WRITE_NOTE:
             if self.session_id != MAIN_SESSION_ID:
                 return {"ok": False, "code": "MAIN_ONLY", "error": "只有主线能改写便签，请用 send 告知 main。"}
@@ -141,7 +141,7 @@ class SessionTools:
         events = await journal.snapshot(self.session_id)
         for item in replay(self.session_id, events).state.commands:
             command = item.command
-            if item.phase is not CommandPhase.UNKNOWN or command.effect.name not in (FORK, SEND, REST, WRITE_NOTE, START_DREAM):
+            if item.phase is not CommandPhase.UNKNOWN or command.effect.name not in (FORK, SEND, REST, WRITE_NOTE):
                 continue
             (attempt,) = item.attempts
             result = argument_rejection(command.effect) or await self.execute(

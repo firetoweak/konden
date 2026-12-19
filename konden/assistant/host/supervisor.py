@@ -112,8 +112,7 @@ class Worker:
         if kind == "idle":
             self.idle_revision, = values
             self.changed.set()
-            if self.identity == MAIN_SESSION_ID:
-                self.owner.host.wake_gate.changed.set()
+            self.owner.host.wake_gate.changed.set()
             await self.retire()
         elif kind == "failure":
             self.failure = WorkerFailed(self.identity, values[0])
@@ -222,13 +221,13 @@ class SessionWorkers:
         worker = await self._get(identity)
         return await worker.request(operation, arguments)
 
-    async def wake(self, identity):
+    async def wake(self, identity, *, cancel_before=0):
         # Admission happened in the Journal. A cold start must not delay the sender.
         worker = await self._get(identity)
         if not worker.busy:
             worker.started = worker.updated = datetime.now(UTC)
         worker.revision += 1
-        await worker.peer.send(("wake", worker.revision))
+        await worker.peer.send(("wake", worker.revision, cancel_before))
 
     async def wait_idle(self, identity):
         while True:

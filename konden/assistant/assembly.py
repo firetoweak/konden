@@ -10,7 +10,6 @@ from konden.assistant import (
     event_tools,
     external_execution,
     history_tools,
-    proactive_tools,
 )
 from konden.assistant.agent_messages import (
     FILE_SCHEMA,
@@ -63,10 +62,12 @@ from konden.assistant.delivery import (
 )
 from konden.assistant.experience import (
     ARCHIVE_SESSION,
+    ARCHIVE_SESSION_SCHEMA,
     archive_session_binding,
     is_dream,
 )
 from konden.assistant.host.command_port import WorkerCommandPort
+from konden.assistant.host.inbox import PendingInboxStore
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.loop_guard import LoopGuard
 from konden.assistant.management import (
@@ -80,7 +81,6 @@ from konden.assistant.personal_memory import (
     personal_memory_bindings,
     personal_memory_store,
 )
-from konden.assistant.proactive_records import ProactiveRecords
 from konden.assistant.rest import REST, REST_SCHEMA, rest_binding
 from konden.assistant.runner import SessionScheduler
 from konden.assistant.session_tools import (
@@ -145,7 +145,7 @@ class AssistantAssembly:
 
 
 def _builtin_toolsets(
-    builtin_tools, records, *, automation: bool,
+    builtin_tools, *, automation: bool,
 ) -> list[BoundToolset]:
     files = {schema["function"]["name"]: schema for schema in builtin_tools.schemas}
     groups = [
@@ -153,10 +153,8 @@ def _builtin_toolsets(
                      [files["glob"], files["grep"]]),
         BoundToolset(ToolsetDescriptor("builtin:edit", "创建、覆盖文件，局部或批量替换文本。"),
                      [files[name] for name in ("write_file", "apply_patch", "replace_all")]),
-        BoundToolset(ToolsetDescriptor("builtin:memory", "查阅 Agent 长期记忆、逐条溯源或更新。分身只读。"),
+        BoundToolset(ToolsetDescriptor("builtin:memory", "直接读写 SOUL、USER、MEMORY、ROLE、AGENDA，按需回查经历。"),
                      PERSONAL_MEMORY_SCHEMAS),
-        BoundToolset(ToolsetDescriptor(proactive_tools.TOOLSET, "读取或更新职责与议程。"),
-                     [tool.schema() for tool in records], resident=True),
     ]
     if "execute_command" in files:
         groups.append(BoundToolset(
@@ -202,8 +200,6 @@ async def build_assistant_assembly(
 ) -> AssistantAssembly:
     sessions_root = runtime_data_root() if home is None else home.runtime_sessions_root
     home = KondenHome.default() if home is None else home
-    proactive = ProactiveRecords(personal_directory)
-    await asyncio.to_thread(proactive.initialize)
     attachment_gateway = AttachmentGateway(sessions_root)
     attachments = attachment_gateway.for_session(session_id)
     commands = (WorkerCommandPort(command_transport, session_id)
@@ -226,10 +222,13 @@ async def build_assistant_assembly(
     )
     home.initialize()
     personal_memory = personal_memory_store(home)
+    await asyncio.to_thread(personal_memory.import_records, session_id, personal_directory)
     memory = MemoryContext(personal_memory)
-    memory_tools = {
-        **personal_memory_bindings(personal_memory, session_id, SessionStore(sessions_root)),
-    }
+    memory_tools = personal_memory_bindings(
+        personal_memory, session_id, SessionStore(sessions_root),
+        inbox=PendingInboxStore(home.state_root / "inbox.sqlite")
+        if session_id == MAIN_SESSION_ID or is_dream(session_id) else None,
+    )
     mcp = build_mcp(home, task_root=workspace.task_root)
     skills = build_skills(
         home,
@@ -292,9 +291,8 @@ async def build_assistant_assembly(
             await observed
 
     question_model = TimedQuestion if automation_transport is not None else Question
-    records = proactive_tools.tools(proactive)
     groups = _builtin_toolsets(
-        builtin_tools, records,
+        builtin_tools,
         automation=automation_transport is not None,
     )
     history = ()
@@ -317,6 +315,7 @@ async def build_assistant_assembly(
             ask_user_schema(question_model),
             *MESSAGE_SCHEMAS,
             *((FILE_SCHEMA,) if session_tools else ()),
+            *([ARCHIVE_SESSION_SCHEMA] if archive_transport and session_id == MAIN_SESSION_ID else []),
             *(session_tools.schemas if session_tools else [REST_SCHEMA]),
             READ_CONTENT_SCHEMA,
             READ_IMAGE_SCHEMA,
@@ -359,6 +358,8 @@ async def build_assistant_assembly(
         ASK_USER: clarification_binding(journal, question_model, automation_transport, sink),
         **message_bindings(journal, sink),
         **({SEND_FILE: file_binding(journal, sink, attachments, workspace.task_root)} if session_tools else {}),
+        **({ARCHIVE_SESSION: archive_session_binding(archive_transport)}
+           if archive_transport and session_id == MAIN_SESSION_ID else {}),
         **(session_tools.bindings() if session_tools else rest_binding()),
         **bind_executor_tools(
             builtin_tools,
@@ -367,7 +368,7 @@ async def build_assistant_assembly(
         ),
         **(external_execution.bindings(external_transport, builtin_tools.files) if external_transport is not None else {}),
         **memory_tools,
-        **{tool.name: ToolBinding(loaded_handler(tool, gateway, settings)) for tool in (*records, *history)},
+        **{tool.name: ToolBinding(loaded_handler(tool, gateway, settings)) for tool in history},
         **(routine_bindings(automation_transport) if automation_transport is not None else {}),
         **(event_bindings(event_transport) if event_transport is not None else {}),
         **(
@@ -387,7 +388,7 @@ async def build_assistant_assembly(
     if is_dream(session_id):
         bindings = {
             **memory_tools,
-            **({ARCHIVE_SESSION: archive_session_binding(archive_transport)} if archive_transport is not None else {}),
+            SEND: bindings[SEND],
             **rest_binding(),
         }
     if "execute_command" in bindings:
@@ -421,7 +422,6 @@ async def build_assistant_assembly(
         context_usage_sink=context_usage_sink,
         compact=compact_context,
         external_execution=external_transport is not None, event_subscriptions=event_transport is not None,
-        archive_sessions=archive_transport is not None,
         loop_guard=LoopGuard(),
         preview=preview,
     )
@@ -466,7 +466,7 @@ async def build_assistant_assembly(
                 decision.set_model(profile["model"], profile["compact_threshold_tokens"],
                                    profile.get("reasoning_effort"))
             await memory.observe(runtime, session_id)
-            return True
+            return True if compact is None else await compact.before_advance()
         if (not compact_context.is_reader
                 and not (await runtime.state(session_id)).waiting_command_ids):
             await catalog.sync(runtime, session_id)
@@ -474,7 +474,6 @@ async def build_assistant_assembly(
                 await external_execution.observe_catalog(runtime, session_id,
                     ExternalAgentRegistry(home.state_root / "external_agents.json"))
             await memory.observe(runtime, session_id)
-            await proactive.observe(runtime, session_id)
         return True if compact is None else await compact.before_advance()
 
     scheduler.before_advance = before_advance

@@ -21,11 +21,6 @@ from konden.assistant.context.projection import (
 )
 from konden.assistant.control import project_control
 from konden.assistant.memory import token_count
-from konden.assistant.proactive_records import (
-    RECORDS_FACT,
-    latest_observation,
-    records_message,
-)
 from konden.assistant.session_tools import FORK_FACT
 from konden.assistant.workspaces import SESSION_DIRECTORY_FACT, SESSION_WORKSPACE_FACT
 from konden.llm.api import InvalidLLMResponse
@@ -499,8 +494,7 @@ def frozen_bundle(projector, events, session_id, context, prepared=None):
     controls = [state.for_model() for state in project_control(events).states
                 if state.phase in {"proposed", "approved", "execution_started"}]
     return {"records": records, **bundle, "artifacts": sorted(artifacts),
-            "memories": memory_observations(events), "controls": controls,
-            "proactive": latest_observation(events)}
+            "memories": memory_observations(events), "controls": controls}
 
 
 def content_references(value):
@@ -545,7 +539,7 @@ def history_bundle(projector, events, session_id):
     return {"raw": raw, "timestamps": timestamps, "artifacts": sorted(artifacts)}
 
 
-def window_preamble(summary, upto, catalog, assignment, memories, controls, proactive=None, *, tail=()):
+def window_preamble(summary, upto, catalog, assignment, memories, controls, *, tail=()):
     """Restate observations only when the original is outside the retained suffix."""
     retained = {r["fact"] for r in tail if r["sequence"] <= upto and "fact" in r}
     before = []
@@ -565,8 +559,6 @@ def window_preamble(summary, upto, catalog, assignment, memories, controls, proa
             + "\n</capability_catalog>",
         })
     before.extend(memory_message(kind, data) for kind, data in memories.items() if kind not in retained)
-    if proactive is not None and RECORDS_FACT not in retained:
-        before.append(records_message(proactive))
     if controls:
         before.append({"role": "user", "content": json.dumps(
             {"fact": "assistant.control.outstanding", "data": controls}, ensure_ascii=False)})

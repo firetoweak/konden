@@ -187,6 +187,7 @@ def encode_payload(payload: EventPayload) -> tuple[str, str]:
             "fact_type": payload.fact_type,
             "data": thaw_value(payload.data),
             "requests_decision": payload.requests_decision,
+            **({"urgent": True} if payload.urgent else {}),
         }
     else:
         raise TypeError(type(payload).__name__)
@@ -226,7 +227,7 @@ def decode_payload(
         return DomainFactCommitted(
             fact_type=data["fact_type"],
             data=data["data"],
-            requests_decision=data["requests_decision"],
+            requests_decision=data["requests_decision"], urgent=data.get("urgent", False),
         )
     raise ValueError(f"unsupported event type: {kind}")
 

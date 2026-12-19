@@ -331,7 +331,7 @@ def test_event_worker_creation_interruption_reuses_reserved_identity(tmp_path):
 
 
 def test_event_worker_cold_start_reuse_cap_dream_archive_restart_and_experience_lookup(tmp_path, monkeypatch):
-    """完整验证冷启动、group_key 复用、并发上限、梦游归档、重启跳过扫描、归档拒信与 read_experience 回查。"""
+    """完整验证冷启动、group_key 复用、并发上限、内我建议主线归档、重启跳过扫描、归档拒信与 read_experience 回查。"""
     monkeypatch.setenv("KONDEN_MAX_EVENT_WORKERS", "1")
 
     async def run():
@@ -352,8 +352,8 @@ def test_event_worker_cold_start_reuse_cap_dream_archive_restart_and_experience_
                     if isinstance(m.get("content"), str) and m["content"].startswith('{"fact": "dream.review"')
                 )
                 evt = next(s["session"] for s in review["sessions"] if s.get("event_worker"))
-                if "SESSION_ARCHIVED" not in text:
-                    return action("archive_session", session=evt, reason="线索评估已完结")
+                if "MESSAGE_ACCEPTED" not in text:
+                    return action("send", target="main", text=f"建议归档 {evt}")
                 dream_archived.set()
                 return action("rest")
             if assignment(messages):
@@ -365,8 +365,10 @@ def test_event_worker_cold_start_reuse_cap_dream_archive_restart_and_experience_
                 elif len(worker_prompts) == 3:
                     third_turn.set()
                 return action("rest")
-            if "现在梦游" in text:
-                return result("start_dream")
+            if "建议归档" in text:
+                if "SESSION_ARCHIVED" not in text:
+                    return action("archive_session", session=worker_id, reason="线索评估已完结")
+                return action("rest")
             return result("send_message", recipient="user", text="架构讨论回复")
 
         llm.chat.side_effect = chat
@@ -412,9 +414,10 @@ def test_event_worker_cold_start_reuse_cap_dream_archive_restart_and_experience_
             await main.dreams.request("dream-clean")
             await asyncio.wait_for(dream_archived.wait(), timeout=20)
             for sid in list(main._host.workers.live):
-                if sid.startswith("dream/"):
+                if sid == "self":
                     await main._host.workers.wait_idle(sid)
 
+            await main.wait_idle()
             assert main._host.event_workers.is_archived(worker_id)
             assert main._host.event_workers.active_workers() == []
             # P2-2: 归档后 address() 不再允许普通 send 唤醒该分身。
@@ -448,7 +451,7 @@ def test_event_worker_cold_start_reuse_cap_dream_archive_restart_and_experience_
             await main._host.workers.wait_idle(new_worker_id)
 
         store = SessionStore(home.runtime_sessions_root)
-        dreams = [s for s in await store.identities() if s.startswith("dream/")]
+        dreams = [s for s in await store.identities() if s == "self"]
         assert dreams and completed(await store.journal(dreams[0]).snapshot(dreams[0]))
         assert EventWorkerStore(home.state_root / "event_workers.sqlite").is_archived(worker_id)
 

@@ -9,8 +9,8 @@ from konden.assistant.context.projection import visible_fact
 from konden.assistant.control import project_control
 from konden.assistant.delivery import USER_MESSAGE_SENT
 from konden.assistant.host.event_workers import is_event_worker
+from konden.assistant.host.inbox import INBOX_BATCH_FACT
 from konden.assistant.host.session_store import SessionStore
-from konden.assistant.proactive_records import RECORDS_FACT
 from konden.runtime import (
     CommandOutcomeReceived,
     DomainFactCommitted,
@@ -60,19 +60,20 @@ def archive_session_binding(transport):
 
 class ExperienceQuery(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
-    ref: str | None = Field(default=None, description="记忆正文前的短引用，如 M2.1。定位到形成这条记忆的交流。")
+    ref: str | None = Field(default=None, description="文档的 ref，如 D2。定位到此次修订的交流。")
     session: str | None = Field(default=None, description="目录或回查结果中的会话地址。与 ref 二选一。")
     start: int | None = Field(default=None, ge=1, description="从哪个序号开始，省略时从本次范围的开头读取。")
     end: int | None = Field(default=None, ge=1, description="截至哪个序号，包含该条。")
+    resume: str | None = Field(default=None, description="全局关键词查询续读时使用 next 中的 resume。")
     query: str = Field(default="", description="可选的原文字面关键词。")
     offset: int = Field(default=0, ge=0, description="续读一条长记录时使用返回的 offset。")
 
 
 def is_dream(identity):
-    return identity.startswith(DREAM)
+    return identity == "self" or identity.startswith(DREAM)
 
 
-def _record(event, questions, controls):
+def _record(event, questions, controls, inbox):
     p = event.payload
     if isinstance(p, UserMessageReceived):
         return "用户", p.content
@@ -82,19 +83,42 @@ def _record(event, questions, controls):
     if isinstance(p, CommandOutcomeReceived):
         return "工具", json.dumps(thaw_value(p.outcome.value), ensure_ascii=False)
     if isinstance(p, DomainFactCommitted):
-        if p.fact_type in MEMORY_FACTS or p.fact_type in ("assistant.catalog", RECORDS_FACT):
+        if p.fact_type in MEMORY_FACTS or p.fact_type in ("assistant.catalog", "bot.proactive_records"):
             return None
         if p.fact_type == QUESTION_SENT:
             return "助手", question_text(event)
         if p.fact_type == USER_MESSAGE_SENT:
             return "助手", p.data["text"]
+        if p.fact_type == INBOX_BATCH_FACT and p.data.get("has_external") and inbox is not None:
+            items = inbox.external_items(event.session_id, p.data["batch_id"])
+            return p.fact_type, json.dumps({"summary": thaw_value(p.data), "events": list(items)}, ensure_ascii=False)
         shown = visible_fact(p, questions, controls)
         if shown is not None:
             return p.fact_type, json.dumps(shown, ensure_ascii=False)
     return None
 
 
-async def read_experience(sessions, memory, request):
+async def read_experience(sessions, memory, request, *, inbox=None):
+    if request.session is None and request.ref is None:
+        if not request.query.strip():
+            return {"ok": False, "code": "INVALID_ARGUMENT", "error": "请提供会话、引用或全局关键词。"}
+        identities = sorted(s for s in await sessions.identities()
+                            if s in ("main", "self") or s.startswith(("main/", DREAM)))
+        for identity in identities:
+            if request.resume and identity < request.resume:
+                continue
+            params = {"session": identity}
+            if identity != request.resume:
+                params.update(start=None, offset=0)
+            page = await read_experience(sessions, memory, request.model_copy(update=params), inbox=inbox)
+            data = page["data"]
+            if data["records"]:
+                if data["next"]:
+                    data["next"]["resume"] = identity
+                elif identity != identities[-1]:
+                    data["next"] = {"resume": identities[identities.index(identity) + 1]}
+                return page
+        return {"ok": True, "code": "EXPERIENCE", "data": {"session": None, "records": [], "next": None}}
     identity = request.session
     if bool(identity) == bool(request.ref):
         return {"ok": False, "code": "INVALID_ARGUMENT", "error": "请提供 ref 或 session 其中一项。"}
@@ -103,7 +127,7 @@ async def read_experience(sessions, memory, request):
         if not origin:
             return {"ok": False, "code": "UNKNOWN_REFERENCE", "error": "请核对记忆引用。"}
         identity, command_id = origin
-    elif not (identity == "main" or identity.startswith(("main/", DREAM))) or not sessions.path(identity).is_file():
+    elif not (identity in ("main", "self") or identity.startswith(("main/", DREAM))) or not sessions.path(identity).is_file():
         return {"ok": False, "code": "UNKNOWN_SESSION", "error": "请核对会话地址。"}
     events = await sessions.journal(identity).snapshot(identity)
     first, last = 1, events[-1].sequence
@@ -121,8 +145,8 @@ async def read_experience(sessions, memory, request):
     for event in events:
         if not first <= event.sequence <= last:
             continue
-        record = _record(event, questions, controls)
-        if not record or request.query not in record[1]:
+        record = _record(event, questions, controls, inbox)
+        if not record or (request.query and request.query.casefold() not in record[1].casefold()):
             continue
         kind, text = record
         offset = request.offset if event.sequence == first else 0
@@ -150,10 +174,10 @@ def completed(events):
 async def directory(sessions: SessionStore, *, archived: frozenset[str] = frozenset()):
     starts = {}
     async for _, events in sessions.scan(is_dream):
-        if completed(events):
-            review = next(e.payload.data for e in events if isinstance(e.payload, DomainFactCommitted)
-                          and e.payload.fact_type == REVIEW)
-            for item in review["sessions"]:
+        for event in events:
+            if not isinstance(event.payload, DomainFactCommitted) or event.payload.fact_type != REVIEW:
+                continue
+            for item in event.payload.data["sessions"]:
                 key = item["session"]
                 starts[key] = max(starts.get(key, 1), item["end"] + 1)
     items = []

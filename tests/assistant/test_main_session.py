@@ -196,6 +196,41 @@ def test_new_input_preempts_but_replay_and_late_reply_cannot_change_the_decision
     asyncio.run(asyncio.wait_for(run(), timeout=10))
 
 
+def test_repeated_urgent_facts_cancel_inflight_reasoning_without_becoming_user_input(tmp_path):
+    async def run():
+        started = asyncio.Queue()
+        sink = Mock()
+        llm = AsyncMock()
+
+        async def chat(messages, *args, **kwargs):
+            if llm.chat.await_count <= 2:
+                started.put_nowait(True)
+                try:
+                    await asyncio.Future()
+                except asyncio.CancelledError:
+                    return reply("过期")
+            assert all(text in str(messages) for text in ("原请求", "紧急一", "紧急二"))
+            return reply("已核对")
+
+        llm.chat.side_effect = chat
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        async with open_main_session(KondenHome(tmp_path), config, sink) as main:
+            await main.send("原请求", delivery_id="initial")
+            for text in ("紧急一", "紧急二"):
+                await started.get()
+                for _ in range(2):
+                    await main._host.deliver("main", "session.message", {"sender": "main/a", "text": text},
+                                             source="session.message:main/a", delivery_id=text, urgency="urgent")
+            await main.wait_idle()
+            assert llm.chat.await_count == 3
+            assert [call.args[2] for call in sink.call_args_list] == ["已核对"]
+            events = await main._host.store.journal("main").snapshot("main")
+            assert [e.payload.fact_type for e in events if getattr(e.payload, "urgent", False)] == [
+                "session.message", "session.message"]
+
+    asyncio.run(asyncio.wait_for(run(), timeout=30))
+
+
 def test_input_between_freeze_and_claim_rebuilds_before_calling_model(tmp_path, monkeypatch):
     from konden.runtime import AgentRuntime, ModelDecision, SqliteJournal
 
@@ -224,5 +259,36 @@ def test_input_between_freeze_and_claim_rebuilds_before_calling_model(tmp_path, 
         model.decide.assert_awaited_once()
         frame = model.decide.await_args.args[0]
         assert [e.payload.content for e in frame.trigger_events] == ["原始要求", "补充要求"]
+
+    asyncio.run(asyncio.wait_for(run(), timeout=10))
+
+
+def test_urgent_delivery_fences_old_commit_even_before_worker_gets_cancel_signal(tmp_path):
+    from konden.runtime import AgentRuntime, ModelDecision, SqliteJournal
+
+    async def run():
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def decide(frame):
+            entered.set()
+            await release.wait()
+            return ModelDecision("旧判断")
+
+        path = tmp_path / "shared.db"
+        model = AsyncMock()
+        model.decide.side_effect = decide
+        worker = AgentRuntime(SqliteJournal(path), model, {})
+        host = AgentRuntime(SqliteJournal(path), None, {})
+        await worker.create_session("main")
+        await worker.receive_user_message("main", "原问题", delivery_id="user")
+        advancing = asyncio.create_task(worker.advance("main"))
+        await entered.wait()
+        await host.receive_domain_fact("main", "session.message", {"text": "更新"},
+                                       source="self", delivery_id="urgent", urgent=True, requests_decision=True)
+        release.set()
+        assert (await advancing).step is None
+        await worker.advance("main")
+        assert len(model.decide.await_args.args[0].trigger_events) == 2
 
     asyncio.run(asyncio.wait_for(run(), timeout=10))

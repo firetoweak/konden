@@ -11,7 +11,7 @@ from konden.automation.routines import ACTIVE, PAUSED_BY_USER
 from konden.runtime import CommandOutcomeReceived, StepCommitted, UserMessageReceived
 
 DAILY = "daily-dream"
-INTENT = "请回顾近期经历，按需调用 start_dream 发起一次独立梦游。无需向用户报告例行状态。"
+INTENT = "请回顾近期经历。无需向用户报告例行状态。"
 
 
 class DreamSettings:
@@ -38,10 +38,7 @@ class DreamSettings:
         clock.changed.set()
 
     async def request(self, delivery_id):
-        await self.host.fact(
-            MAIN_SESSION_ID, "dream.request", {"request": "用户请求现在梦游，请调用 start_dream。"},
-            source="user.dream", delivery_id=delivery_id, requests_decision=True,
-        )
+        await self.host.review("user.dream", delivery_id)
 
     async def view(self):
         current = self.memory.read()
@@ -51,7 +48,7 @@ class DreamSettings:
             minute, hour = daily.schedule.split()[:2]
             time = f"{int(hour):02}:{int(minute):02}"
         return {
-            "content": current.content, "tokens": await asyncio.to_thread(token_count, current.content),
+            "content": current.content, "ref": current.ref, "tokens": await asyncio.to_thread(token_count, current.content),
             "limit": LIMIT, "time": time, "enabled": bool(daily and daily.state == ACTIVE),
             "running": any(is_dream(s) and a.busy for s, a in self.host.workers.live.items()),
         }

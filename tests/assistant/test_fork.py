@@ -6,12 +6,12 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from konden.assistant import history_tools
+from konden.assistant.context.memory import memory_observations
 from konden.assistant.conversation import Page
 from konden.assistant.host.session_host import SessionHost
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.supervisor import Worker
 from konden.assistant.main import open_main_session
-from konden.assistant.proactive_records import latest_observation
 from konden.config import AssistantConfig
 from konden.llm.api import (
     LLMCallResult,
@@ -122,7 +122,10 @@ def test_fork_copies_only_request_while_main_remains_available(tmp_path):
         assert "研究青柠" in str(inherited)
         assert {"ask_user", "send_message", "fork", "send", "rest"} <= names
         assert "都只用 send 发给 main" in assignment(inherited)["instruction"]
-        assert all(c.kwargs["tools"] == llm.chat.await_args_list[0].kwargs["tools"] for c in llm.chat.await_args_list)
+        def common_tools(call):
+            return [t for t in call.kwargs["tools"] if t["function"]["name"] != "archive_session"]
+        assert all(common_tools(c) == common_tools(llm.chat.await_args_list[0]) for c in llm.chat.await_args_list)
+        assert "archive_session" not in names
         assert len(await SessionStore(home.runtime_sessions_root).identities()) == 2
 
     asyncio.run(asyncio.wait_for(run(), timeout=30))
@@ -173,7 +176,7 @@ def test_three_levels_share_tools_but_fourth_is_rejected_and_sleeping_child_reop
         directories = {Path(item["directory"]) for item in assignments}
         assert len(directories) == 2
         assert all(path.is_dir() and not path.is_relative_to(home.root / "workspace") for path in directories)
-        assert observed[0] == observed[1] == observed[2]
+        assert observed[0] - {"archive_session"} == observed[1] == observed[2]
         assert "已核对" in str(llm.chat.await_args.args[0])
         _, state = await store.projected(assignments[1]["address"])
         rejected = next(c for c in state.commands if c.command.effect.name == "fork")
@@ -341,7 +344,7 @@ def test_fork_inherits_tool_activation_at_decision_and_can_reach_user(tmp_path):
             return {s["function"]["name"] for s in c.kwargs["tools"]}
 
         assert {"glob", "grep"} < names(parent) - names(first)
-        assert names(parent) - names(child) == {"read_conversation", "search_history", "read_trace"}
+        assert names(parent) - names(child) == {"read_conversation", "search_history", "read_trace", "archive_session"}
         assert [s for s in parent.kwargs["tools"] if s["function"]["name"] in names(child)] == child.kwargs["tools"]
         assert child.args[0][:len(parent.args[0])] == parent.args[0]
         sink.assert_called_once()
@@ -482,11 +485,9 @@ def test_explicit_project_is_pinned_and_fork_never_creates_or_escapes_it(tmp_pat
                     await asyncio.sleep(.02)
         assert children == [project.resolve(), module.resolve()]
         store = SessionStore(home.runtime_sessions_root)
-        agendas = []
         for identity in await store.identities():
-            observed = latest_observation(await store.journal(identity).snapshot(identity))
-            agendas.append(Path(observed["agenda"]["path"]))
-        assert len(set(agendas)) == 3 and all(p.is_file() for p in agendas)
+            observed = memory_observations(await store.journal(identity).snapshot(identity))
+            assert observed["agent.agenda"]["document"] == "AGENDA"
         async with open_main_session(home, config, Mock()):
             pass
         with pytest.raises(ValueError, match="已绑定"):

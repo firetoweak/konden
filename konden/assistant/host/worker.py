@@ -102,7 +102,7 @@ async def assemble(home, config, identity, peer, command_environment, *, enable_
         config, sink, journal, session_id=identity, home=home, workspace=workspace,
         history_store=store if identity == MAIN_SESSION_ID else None,
         session_tools=await session_tools(store, identity, deliver), personal_directory=personal,
-        compact_transport=None if is_dream(identity) else peer.request,
+        compact_transport=peer.request,
         model_selection_source=model_selection if config.use_model_settings else None,
         external_transport=peer.request, automation_transport=peer.request,
         event_transport=peer.request if enable_external_events else None,
@@ -157,6 +157,7 @@ async def run_worker(connection, identity, home, config, command_environment, en
             stop.set()
         elif kind == "wake":
             revision = max(revision, values[0])
+            assembly.runtime.cancel_before(identity, values[1])
             if ready.is_set():
                 await scheduler.wake(identity)
         else:
