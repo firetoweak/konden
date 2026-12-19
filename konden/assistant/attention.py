@@ -26,6 +26,10 @@ BOOKMARK_TITLE = "attention.bookmark_title"
 NOTE = "attention.note"
 
 
+def conversation_id(topic_sequence):
+    return f"C{topic_sequence}"
+
+
 def _work_result(fact_type):
     return fact_type in (COMMAND_FINISHED, TIME_REACHED, DEADLINE_REACHED, ROUTINE_DUE) or fact_type.startswith(EXTERNAL + ".")
 

@@ -14,7 +14,7 @@ from konden.assistant.artifacts import (
     is_valid_artifact_id,
 )
 from konden.assistant.attachments import AttachmentGateway, AttachmentStore
-from konden.assistant.attention import BOOKMARK, BOOKMARK_TITLE
+from konden.assistant.attention import BOOKMARK, BOOKMARK_TITLE, conversation_id
 from konden.assistant.clarification import (
     ANSWER_SOURCE,
     DEADLINE_REACHED,
@@ -58,7 +58,7 @@ from konden.runtime.model import (
     argument_rejection,
 )
 
-PROJECTOR_VERSION = 35
+PROJECTOR_VERSION = 36
 MESSAGE_EXTENSIONS = "message_extensions"
 DEFAULT_SIZE_EXTERNALIZE_CHARS = 32_000
 DEFAULT_PREVIEW_CHARS = 2_000
@@ -325,20 +325,15 @@ def _translate_visible_events(
     # Resolve addresses in arrival order, including inputs outside the current window.
     entry = None
     for event in ordered:
-        if isinstance(event.payload, UserMessageReceived) and not (
-            event.delivery and event.delivery.source == ANSWER_SOURCE
-        ):
-            if event.causation_id:
-                entry = sequences[event.causation_id]
-            elif event.payload.new_conversation or entry is None:
-                entry = event.sequence
+        if (isinstance(event.payload, UserMessageReceived)
+                and not (event.delivery and event.delivery.source == ANSWER_SOURCE)
+                and (event.causation_id or event.payload.new_conversation or entry is None)):
+            entry = sequences[event.causation_id or event.event_id]
         if event.event_id not in visible:
             continue
         payload = event.payload
         if isinstance(payload, UserMessageReceived):
             text = payload.content
-            if payload.new_conversation:
-                text = f"用户开启了新对话，主动转移了注意力。\n\n{text}"
             if event.delivery is not None and event.delivery.source == ANSWER_SOURCE:
                 question_id = event.delivery.delivery_id
                 if not is_retired_question_id(question_id):
@@ -399,7 +394,7 @@ def _received_at(event, entry=None) -> _Projected:
     if isinstance(event.payload, UserMessageReceived) and not (event.delivery and event.delivery.source == ANSWER_SOURCE):
         address = f" 用户发言编号 {event.sequence}"
         if entry is not None:
-            address += f"，所在对话起点 {entry}"
+            address += f"，对话 ID {conversation_id(entry)}"
     return _Projected(
         {
             "role": "system",

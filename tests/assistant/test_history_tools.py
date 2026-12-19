@@ -35,7 +35,7 @@ def test_return_after_compaction_can_recover_source_and_execution_without_memory
         llm.chat.side_effect = [
             result("send_message", recipient="user", text="已改周日"),
             action("load_toolset", toolset_id="builtin:history"),
-            action("read_conversation", bookmark=number),
+            action("read_conversation", conversation_id=f"C{number}"),
             action("read_trace", message=number),
             action("rest"),
         ]
@@ -46,7 +46,7 @@ def test_return_after_compaction_can_recover_source_and_execution_without_memory
             await main.wait_idle()
             initial, loaded, read, traced = [call.args[0] for call in llm.chat.await_args_list[-4:]]
             assert "核对西湖路线" not in str(initial) and "更正为周日" in str(initial)
-            assert f"所在对话起点 {number}" in str(initial[-2])
+            assert f"对话 ID C{number}" in str(initial[-2])
             assert loaded[:len(initial)] == initial
             messages = json.loads(read[-1]["content"])["data"]["items"]
             assert [m["text"] for m in messages] == ["核对西湖路线", "那个事情怎么样了？"]
@@ -63,7 +63,7 @@ def test_history_pages_distinguish_bookmark_from_source_and_search_removed_marks
     async def run():
         home = KondenHome(tmp_path)
         llm = AsyncMock()
-        llm.chat.side_effect = [result("send_message", recipient="user", text=t) for t in ("Alpha", "原后文", "新后文")]
+        llm.chat.side_effect = [result("send_message", recipient="user", text=t) for t in ("Alpha", "原后文", "新后文", "最新进展")]
         async with open_main_session(home, AssistantConfig("openai/gpt-6.1-sol", 200000, llm), None) as main:
             file = main.attachments.save_file_stream(BytesIO(b"draft"), "plan.txt")
             await main.send("开始", delivery_id="a", artifact_refs=(file.attachment_id,))
@@ -74,22 +74,51 @@ def test_history_pages_distinguish_bookmark_from_source_and_search_removed_marks
             await main.wait_idle()
             await main.send("新问题", reply_to=anchor, delivery_id="c")
             await main.wait_idle()
+            await main.send("继续", delivery_id="d")
+            await main.wait_idle()
             await main.bookmark(anchor, False, delivery_id="remove")
             read, search, trace = tools(SessionStore(home.runtime_sessions_root), main.attachments)
             hit, = (await search.execute({"query": "alpha"}))["data"]["items"]
-            assert not hit["saved"]
+            assert "saved" not in hit and "bookmark" not in hit
             n = hit["message"]
-            source = (await read.execute({"message": n}))["data"]
+            source = (await read.execute({"conversation_id": hit["conversation_id"]}))["data"]
             assert source["items"][-1]["text"] == "原后文"
-            last = (await read.execute({"bookmark": n, "limit": 2}))["data"]
-            assert [m["text"] for m in last["items"]] == ["新问题", "新后文"]
-            first = (await read.execute({"bookmark": n, "before": last["before"]}))["data"]
-            assert first["items"][-1] == hit
-            assert first["items"][0]["attachments"] == [{"id": file.attachment_id, "name": "plan.txt", "type": "file"}]
-            assert (await read.execute({"bookmark": n, "after": first["after"]}))["data"] == last
+            assert source["items"][0]["attachments"] == [{"id": file.attachment_id, "name": "plan.txt", "type": "file"}]
+            new, = (await search.execute({"query": "新问题"}))["data"]["items"]
+            cid = new["conversation_id"]
+            assert cid != hit["conversation_id"] and f"对话 ID {cid}" in str(llm.chat.await_args.args[0][-2])
+            last = (await read.execute({"conversation_id": cid, "limit": 2}))["data"]
+            assert [m["text"] for m in last["items"]] == ["继续", "最新进展"]
+            assert "origin" not in last
+            first = (await read.execute({"conversation_id": cid, "before": last["before"]}))["data"]
+            assert first["origin"] == hit
+            assert [m["text"] for m in first["items"]] == ["新问题", "新后文"]
+            assert (await read.execute({"conversation_id": cid, "after": first["after"]}))["data"] == last
             assert (await trace.execute({"message": n}))["data"]["request"]["text"] == "开始"
-            assert not (await read.execute({"bookmark": n, "message": source["items"][-1]["message"]}))["ok"]
+            assert not (await read.execute({"bookmark": n}))["ok"]
+            assert not (await read.execute({"conversation_id": "C999999"}))["ok"]
             assert not (await search.execute({"query": " "}))["ok"]
             assert not (await trace.execute({"message": True}))["ok"]
+
+    asyncio.run(asyncio.wait_for(run(), 40))
+
+
+def test_conversation_id_from_assistant_greeting_matches_later_user_input(tmp_path):
+    async def run():
+        home = KondenHome(tmp_path)
+        llm = AsyncMock()
+        llm.chat.side_effect = [result("send_message", recipient="user", text=t) for t in ("你好", "好呀")]
+        async with open_main_session(home, AssistantConfig("openai/gpt-6.1-sol", 200000, llm), None) as main:
+            await main.greet((await main.conversation())["space"])
+            await main.wait_idle()
+            view = await main.conversation()
+            await main.send("聊聊旅行", delivery_id="trip", reply_to=view["head"])
+            await main.wait_idle()
+            read, search, _ = tools(SessionStore(home.runtime_sessions_root), main.attachments)
+            hit, = (await search.execute({"query": "你好"}))["data"]["items"]
+            cid = hit["conversation_id"]
+            assert f"对话 ID {cid}" in str(llm.chat.await_args.args[0][-2])
+            page = (await read.execute({"conversation_id": cid}))["data"]
+            assert [m["text"] for m in page["items"]] == ["你好", "聊聊旅行", "好呀"]
 
     asyncio.run(asyncio.wait_for(run(), 40))

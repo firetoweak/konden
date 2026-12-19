@@ -4,7 +4,7 @@ import json
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError
 
-from konden.assistant.attention import ConversationProjection
+from konden.assistant.attention import ConversationProjection, conversation_id
 from konden.assistant.clarification import ANSWER_SOURCE
 from konden.assistant.commands import COMMAND_FINISHED
 from konden.assistant.context.projection import (
@@ -12,7 +12,6 @@ from konden.assistant.context.projection import (
     shown_arguments,
     visible_fact,
 )
-from konden.assistant.conversation import conversation_sequences
 from konden.assistant.external_execution import SOURCE as EXTERNAL
 from konden.assistant.file_attachments import is_file_attachment_id
 from konden.assistant.session_tools import MAIN_SESSION_ID
@@ -32,8 +31,7 @@ class Page(BaseModel):
 
 
 class Conversation(Page):
-    bookmark: PositiveInt | None = Field(default=None, description="对话起点编号，或作为新书签打开的消息编号。")
-    message: PositiveInt | None = Field(default=None, description="定位到这条消息附近，省略 bookmark 时读取它原属的对话。")
+    conversation_id: str = Field(pattern=r"^C[1-9][0-9]*$", description="发言或检索结果中的对话 ID。")
 
 
 class Search(Page):
@@ -44,7 +42,7 @@ class Trace(Page):
     message: PositiveInt
 
 
-def _page(keys, q, render, around=None):
+def _page(keys, q, render):
     size = q.limit
     if q.after:
         start = bisect_right(keys, q.after)
@@ -52,8 +50,6 @@ def _page(keys, q, render, around=None):
         end = bisect_left(keys, q.before)
         start = max(0, end - size)
         size = end - start
-    elif around:
-        start = max(0, min(bisect_left(keys, around) - size // 2, len(keys) - size))
     else:
         start = max(0, len(keys) - size)
     selected = keys[start:start + size]
@@ -67,8 +63,8 @@ def _page(keys, q, render, around=None):
 
 def _message(h, events, attachments, number):
     row = h.rows[number]
-    item = {"message": number, "bookmark": h.messages[row["topic"]]["sequence"],
-            "saved": row["id"] in h.marks, "role": "user" if row["user"] else "assistant",
+    item = {"message": number, "conversation_id": conversation_id(h.messages[row["topic"]]["sequence"]),
+            "role": "user" if row["user"] else "assistant",
             "at": row["at"], "text": row["text"]}
     if card := row.get("question"):
         item["answer"] = card.get("answer")
@@ -152,15 +148,15 @@ async def _query(store, attachments, q):
             return _invalid("找不到这条消息，请先用 search_history 查消息编号。")
         data = _trace(h, events, store.project(MAIN_SESSION_ID, events), q, render)
     else:
-        if (q.bookmark or q.message) not in h.rows:
-            return _invalid("请提供有效的对话起点 bookmark 或消息编号 message。")
-        topic = h.rows[q.bookmark]["id"] if q.bookmark else h.rows[q.message]["topic"]
-        keys = conversation_sequences(h, topic)
-        if q.message and q.message not in keys:
-            return _invalid("该消息不在指定对话中。")
-        data = {"bookmark": h.messages[topic]["sequence"], **_page(keys, q, render, q.message)}
+        keys = next((rows for topic, rows in h.by_topic.items()
+                     if conversation_id(h.messages[topic]["sequence"]) == q.conversation_id), None)
+        if keys is None:
+            return _invalid("找不到该对话，请使用发言或 search_history 返回的对话 ID。")
+        data = _page(keys, q, render)
+        # Keep the source separate from this conversation, even on a short first page.
+        if data["items"] and "before" not in data and (parent := h.rows[keys[0]]["parent"]):
+            data["origin"] = render(h.messages[parent]["sequence"])
     return {"ok": True, "code": "HISTORY_READ", "data": data}
-
 
 
 def tools(store, attachments):
@@ -178,7 +174,7 @@ def tools(store, attachments):
                           PydanticParameters(model).schema(), execute)
 
     return (
-        tool("read_conversation", "按 bookmark 或 message 查对话原文。包含起点上文和本对话后续。message 为消息编号，用户发言编号可用于 reply_to。", Conversation),
-        tool("search_history", "用非空关键词跨全部对话查正文和提问答复，不区分大小写，含已取消书签的消息。", Search),
+        tool("read_conversation", "按对话 ID 查最近交流。最早一页若有来源消息，另列为 origin，可用其对话 ID 和消息编号 before 查更早背景。message 为消息编号，用户发言编号可用于 reply_to。", Conversation),
+        tool("search_history", "用非空关键词跨全部对话查正文和提问答复，不区分大小写。", Search),
         tool("read_trace", "按用户发言或助手回复编号查关联请求、工具调用与结果、后台完成、分身来信及回复。按请求归集，关联不代表成功，空结果表示尚无记录。省略历史查询和休息。", Trace),
     )
