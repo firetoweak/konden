@@ -94,7 +94,7 @@ class _History:
         self.by_topic = {}
         self.topic_tails = {}
         self.last_reply = {}
-        self.users = []
+        self.has_user = False
         self.forwarded = {}
 
         self.messages = {}
@@ -156,18 +156,19 @@ class _History:
                     card["answer"] = payload.content
                     self.edits[sequence] = event.sequence
                     continue
-                if event.causation_id and key in visible:
-                    # Freeze the text now. Later replies must not enter this quote.
-                    quotes[key] = _continuation_text(messages, event, followups)
-                parent = None if payload.new_conversation else event.causation_id or head
-                branch = parent is not None and parent != head
-                if head and (not parent or messages[parent]["topic"] != messages[head]["topic"]):
-                    # Name a topic once, from its first departure. Its tail can keep moving.
-                    root = messages[messages[head]["topic"]]
-                    if "topicAnchor" not in root:
-                        root["topicAnchor"] = head
-                        self.edits[root["sequence"]] = event.sequence
-                        self.title_sources.setdefault(head, event.sequence)
+                anchor = event.causation_id
+                if payload.new_conversation or (not self.has_user and not anchor):
+                    topic = key
+                    parent = None if payload.new_conversation else head
+                    marks[key] = event.sequence
+                else:
+                    topic = anchor or messages[head]["topic"]
+                    parent = self.topic_tails.get(topic, topic)
+                if anchor and key in visible:
+                    text = payload.content
+                    if not head or messages[head]["topic"] != anchor:
+                        text = _continuation_text(messages, parent, text, followups)
+                    quotes[key] = messages[anchor]["sequence"], text
                 owners[key] = key
                 tails[key] = head = key
                 text = payload.content
@@ -195,9 +196,8 @@ class _History:
                         self.title_sources.setdefault(target, event.sequence)
                     else:
                         marks.pop(target, None)
-                        if messages[messages[target]["topic"]].get("topicAnchor") != target:
-                            self.title_sources.pop(target, None)
-                            messages[target].pop("bookmarkTitle", None)
+                        self.title_sources.pop(target, None)
+                        messages[target].pop("bookmarkTitle", None)
                     continue
                 if payload.fact_type == BOOKMARK_TITLE:
                     target = data["message"]
@@ -211,7 +211,10 @@ class _History:
                     continue
                 if payload.fact_type not in (USER_MESSAGE_SENT, QUESTION_SENT):
                     continue
-                owner = commands.get(event.causation_id or event.delivery.delivery_id, head)
+                command = event.causation_id or event.delivery.delivery_id
+                if "reply_to" in data:
+                    commands[command] = self.rows[data["reply_to"]]["id"]
+                owner = commands.get(command, head)
                 parent = tails.get(owner, owner)
                 text = question_text(event) if payload.fact_type == QUESTION_SENT else data["text"]
                 if payload.fact_type == QUESTION_SENT or "question" in data:
@@ -234,22 +237,23 @@ class _History:
                 else:
                     tails[owner] = head = key
                 owners[key] = owner
-                user = branch = False
+                topic = messages[parent]["topic"] if parent else key
+                user = False
                 if data.get("bookmark"):
                     marks.setdefault(key, event.sequence)
                     self.title_sources.setdefault(key, event.sequence)
             else:
                 continue
             messages[key] = {
-                "topic": messages[parent]["topic"] if parent else key, "sequence": event.sequence,
-                "id": key, "parent": parent, "text": text, "user": user, "branch": branch,
+                "topic": topic, "sequence": event.sequence,
+                "id": key, "parent": parent, "text": text, "user": user,
                 "at": event.occurred_at.isoformat(), "keepTail": keep_tail, "attachments": attachments, **question,
             }
             self._row(messages[key])
             if not keep_tail:
                 self.topic_tails[messages[key]["topic"]] = key
             if user:
-                self.users.append(key)
+                self.has_user = True
         self.head = head
         self.note = note
         return quotes
@@ -262,8 +266,7 @@ def _excerpt(entry):
     return " ".join(filter(None, [text, *(a["name"] for a in entry["attachments"])]))
 
 
-def _continuation_text(history, message, followups):
-    cursor = message.causation_id
+def _continuation_text(history, cursor, content, followups):
     child = None
     lines = []
     while cursor and len(lines) < 3:
@@ -277,4 +280,4 @@ def _continuation_text(history, message, followups):
         lines.append(f"{role}：{_excerpt(entry)}")
         child, cursor = cursor, entry["parent"]
     quote = "\n".join(reversed(lines))
-    return f"用户从以下历史位置接着聊。引用只表明话题，后来已确认的更改和撤销仍然有效。\n【历史引用】\n{quote}\n【本次发言】\n{message.payload.content}"
+    return f"用户从以下历史位置接着聊。引用只表明话题，后来已确认的更改和撤销仍然有效。\n【历史引用】\n{quote}\n【本次发言】\n{content}"

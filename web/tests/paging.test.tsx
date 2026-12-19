@@ -12,7 +12,7 @@ function message(sequence:number) {
 }
 function page(start:number,end:number):Page {
   const messages = Array.from({length:end-start},(_,i)=>message(start+i+1));
-  return {space:"paging",revision:60,window:{start,topic:"m1",path:null,newer:end<60,info:null},
+  return {space:"paging",revision:60,window:{start,topic:"m1",newer:end<60,info:null},
     messages:Object.fromEntries(messages.map(m=>[m.id,m]))};
 }
 
@@ -67,11 +67,15 @@ test("迟到回复跨页，轮询与翻页重叠时只显示一次，旧卡片�
   const late={...message(61),parent:"m1",keepTail:true,user:false,text:"迟到"};
   const change={delta:true as const,since:60,messages:{m61:late}};
   const history=page(0,48);
-  const path=page(0,1);
-  path.window={...path.window,path:"m1",newer:false};
+  const path=page(0,2);
+  path.window={...path.window,topic:"m2",newer:false};
   const browsing=applyDelta(insertPage(insertPage({},history),path),change);
   expect(browsing["topic.m1"].messages).toEqual(history.messages);
-  expect(browsing["path.m1"].messages).toEqual(path.messages);
+  expect(browsing["topic.m2"].messages).toEqual(path.messages);
+  const edit={...message(2),saved:true};
+  const updated=applyDelta(browsing,{delta:true,since:61,messages:{m2:edit}});
+  expect(updated["topic.m2"].messages.m2.saved).toBe(true);
+  expect(updated["topic.m1"].messages.m2.saved).toBe(true);
   let windows=applyDelta(insertPage({},page(20,60)),change);
   const rows=()=>Object.values(windows["topic.m1"].messages).sort((a,b)=>a.sequence-b.sequence);
   expect(rows()[0].sequence).toBe(21);

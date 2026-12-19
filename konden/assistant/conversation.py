@@ -15,12 +15,11 @@ QUOTE = re.compile(r"^> \[(?:我|Konden)\]\(#message-\d+\)\n(?:> [^\n]*\n)+\n")
 @dataclass(frozen=True)
 class Page:
     topic: str | None = None
-    path: str | None = None
     before: int | None = None
     newer: int | None = None
     around: int | None = None
     target: str | None = None
-    index: Literal["history", "marks", "topics", "speech"] | None = None
+    index: Literal["history", "marks", "speech"] | None = None
     query: str = ""
     author: Literal["user", "agent", ""] = ""
     oldest: bool = False
@@ -49,38 +48,36 @@ def _summary(h, key):
 
 def _topic(h, root):
     m = h.messages[root]
-    anchor = h.messages.get(m.get("topicAnchor"))
-    latest = h.rows[h.by_topic[root][-1]]
-    return {"id": root, "title": (anchor and anchor.get("bookmarkTitle")) or _preview(m)["text"],
-            "user": m["user"], "tail": h.topic_tails[root], "latest": _preview(latest),
+    rows = h.by_topic.get(root)
+    latest = h.rows[rows[-1]] if rows else m
+    return {"id": root, "title": m.get("bookmarkTitle") or _preview(m)["text"],
+            "user": m["user"], "tail": h.topic_tails.get(root, root), "latest": _preview(latest),
             "source": _summary(h, h.last_reply.get(root, root))}
 
 
-def _directory(h, offset=0):
-    roots = islice(reversed(h.by_topic), offset, offset + PAGE)
-    return {"topics": [_topic(h, k) for k in roots], "topicCount": len(h.by_topic)}
-
-
-def _path(h, key):
-    if key not in h.messages:
+def _sequences(h, topic):
+    if not topic:
+        return []
+    if topic not in h.messages:
         raise InputConflict("找不到这个对话位置。")
-    path = set()
+    # A saved position inherits only its ancestors, then accumulates its own turns.
+    rows = h.by_topic.get(topic, [])
+    key = h.messages[topic]["parent"] if h.messages[topic]["topic"] == topic else topic
+    if not key:
+        return rows
+    prefix = []
     while key:
-        path.add(key)
-        key = h.messages[key]["parent"]
-    return path
+        entry = h.messages[key]
+        prefix.append(entry["sequence"])
+        key = entry["parent"]
+    return prefix[::-1] + rows
 
 
 def _speech(h, q):
-    # A bookmark may be many pages away from the current composer.
-    path = _path(h, q.path) if q.path else None
-    topic = h.messages[q.path]["topic"] if path else q.topic
     turns = []
     remaining = 500
-    for sequence in reversed(h.by_topic.get(topic, [])):
+    for sequence in reversed(_sequences(h, q.topic)):
         m = h.rows[sequence]
-        if path and m["id"] not in path:
-            continue
         text = _body(m)[-remaining:]
         if text:
             turns.append({"speaker": "user" if m["user"] else "bot", "text": text})
@@ -93,8 +90,6 @@ def _speech(h, q):
 def _index(h, q):
     if q.index == "speech":
         return _speech(h, q)
-    if q.index == "topics":
-        return _directory(h, q.offset)
     bookmarks = q.index == "marks"
     replies = {}
     if bookmarks:
@@ -125,7 +120,7 @@ def _index(h, q):
 
 
 def _window(h, q):
-    target = q.path or q.target
+    target = q.target
     if q.around is not None:
         if q.around not in h.rows:
             raise InputConflict("找不到这条消息。")
@@ -133,12 +128,7 @@ def _window(h, q):
     if target and target not in h.messages:
         raise InputConflict("找不到这个对话位置。")
     topic = h.messages[target]["topic"] if target else q.topic or (h.head and h.messages[h.head]["topic"])
-    if topic and topic not in h.by_topic:
-        raise InputConflict("找不到这个话题。")
-    rows = h.by_topic.get(topic, [])
-    if q.path:
-        path = _path(h, q.path)
-        rows = [s for s in rows if h.rows[s]["id"] in path]
+    rows = _sequences(h, topic)
     end = len(rows)
     if q.before is not None:
         end = bisect_left(rows, q.before)
@@ -148,7 +138,7 @@ def _window(h, q):
         center = q.around or h.messages[q.target]["sequence"]
         end = min(len(rows), max(PAGE, bisect_left(rows, center) + PAGE//2))
     start = bisect_right(rows, q.newer) if q.newer is not None else max(0, end-PAGE)
-    return rows[start:end], {"topic": topic, "path": q.path, "start": start, "newer": end < len(rows),
+    return rows[start:end], {"topic": topic, "start": start, "newer": end < len(rows),
                              "info": _topic(h, topic) if topic else None}
 
 
@@ -158,7 +148,7 @@ def _messages(h, sequences):
         m = h.rows[seq]
         key = m["id"]
         result[key] = {**m, "saved": key in h.marks}
-        if m["parent"] and (m["branch"] or not m["user"]):
+        if m["parent"] and not m["user"]:
             result[key]["parentText"] = _body(h.messages[m["parent"]])[:160]
     return result
 
@@ -184,12 +174,11 @@ def read_page(h, q, previous=None):
         return deepcopy({**view, "messages": messages})
     # Directory membership is bounded. Polls only need previews for touched topics.
     if previous is None:
-        directory = _directory(h)
+        directory = {"topics": [_topic(h, k) for k in islice(reversed(h.by_topic), PAGE)]}
     else:
         touched = dict.fromkeys(m["topic"] for m in messages.values())
-        directory = {"topics": [_topic(h, k) for k in touched], "topicCount": len(h.by_topic)}
+        directory = {"topics": [_topic(h, k) for k in touched]}
     return deepcopy({**view, **directory, "messages": messages, "sequence": next(reversed(h.rows), 0),
                      "head": h.head, "active": h.head and h.messages[h.head]["topic"], "note": h.note,
-                     "marks": marks, "markCount": len(h.marks), "userCount": len(h.users),
-                     "links": {k: _summary(h, k) for k in [*marks, *h.users[-6:]]},
-                     "turns": h.users[-6:][::-1]})
+                     "marks": marks, "markCount": len(h.marks),
+                     "links": {k: _summary(h, k) for k in marks}})

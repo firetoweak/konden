@@ -41,16 +41,14 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 .quick-links{position:fixed;right:22px;top:49%;transform:translateY(-50%);width:min(268px,calc(100vw - 32px));border-radius:16px;max-height:68dvh;overflow:auto;padding:6px 14px;z-index:3}
 .quick-head{border-bottom:1px solid var(--line);gap:1px;padding-block:6px;position:sticky;top:0;background:var(--surface);z-index:1}
 .quick-head button{padding:7px 6px;font-size:13px}
-.quick-links .quick-link.topic{padding:10px;border:0;border-radius:10px;margin:5px 0}
-.topic[aria-current=true]{background:var(--pale);box-shadow:inset 3px 0 var(--green)}
-.topic>span:first-child{display:flex;justify-content:space-between;gap:6px;align-items:center}
-.topic time{opacity:1;flex:none;font-size:11px;color:var(--muted)}
-.topic .preview{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;font-size:13px;line-height:1.55;color:var(--muted);margin-top:4px}
-.topic .has-update{display:inline-flex;align-items:center;gap:5px;color:var(--green)}
+.quick-row{display:flex;align-items:center;gap:4px;border-bottom:1px solid var(--line)}
+.quick-row[aria-current=true]{background:var(--pale);color:var(--green)}
+.quick-row .pin{flex:none;width:34px;height:34px}
+@media(hover:hover) and (pointer:fine){.quick-row:not(:hover):not(:focus-within) .pin{opacity:0}}
 .quick-head button:last-child,.settings-top button,.index-title .pin{margin-left:auto}
-.quick-head button[aria-pressed=true],.settings-grid nav button[aria-current]{background:var(--pale);color:var(--green);font-weight:600}
-.quick-links .quick-link{display:block;text-align:left;width:100%;padding:10px 1px;border-bottom:1px solid var(--line);border-radius:0}
-.quick-link strong{font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;display:block}
+.settings-grid nav button[aria-current]{background:var(--pale);color:var(--green);font-weight:600}
+.quick-links .quick-link{display:block;text-align:left;min-width:0;flex:1;padding:10px 4px;border-radius:0}
+.quick-link strong,.quick-link small{font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;display:block}
 .quick-link small{font-size:12px;margin-top:2px}.quick-links>small{padding:18px 4px}
 .quick-all{justify-content:space-between;color:var(--green);font-size:13px;width:100%;padding:9px 0}
 .side-shade{display:none}

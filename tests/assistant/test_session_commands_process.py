@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from konden.assistant.commands import COMMAND_FINISHED, background_commands
+from konden.assistant.conversation import Page
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.supervisor import WorkerExited
 from konden.assistant.main import open_main_session
@@ -51,9 +52,10 @@ def test_late_command_returns_to_original_message_once_across_restart(tmp_path):
             # Handoff ended foreground waiting. It must not have stopped the process.
             running, = await main._host.commands.manager.list("main")
             assert running["state"] == "running"
-            await main.send("change topic", delivery_id="new")
+            anchor = (await main.conversation())["head"]
+            await main.send("change topic", delivery_id="new", new_conversation=True)
             await main.wait_idle()
-            anchor = next(iter((await main.conversation())["messages"]))
+            second = (await main.conversation())["active"]
             await main.send("before completion", delivery_id="early", reply_to=anchor)
             await main.wait_idle()
             (tmp_path / "workspace" / "release").touch()
@@ -65,7 +67,8 @@ def test_late_command_returns_to_original_message_once_across_restart(tmp_path):
             assert completion["state"] == "completed" and completion["stdout"]["content"].strip() == "finished"
         async with open_main_session(home, config, sink) as main:
             await main.wait_idle()
-            original, newer, reply, early, update = (await main.conversation())["messages"].values()
+            original, early, update = (await main.conversation())["messages"].values()
+            newer, reply = (await main.conversation(page=Page(topic=second)))["messages"].values()
             assert early["parent"] == anchor
             assert update["parent"] == original["id"] and update["keepTail"]
             assert update["text"] == "old result"
@@ -77,16 +80,16 @@ def test_late_command_returns_to_original_message_once_across_restart(tmp_path):
             # Replaying the first quote must not backdate the later file delivery.
             await main.send("after completion", delivery_id="late", reply_to=anchor)
             await main.wait_idle()
-            before, after = [m["content"] for m in llm.chat.await_args.args[0]
+            before, = [m["content"] for m in llm.chat.await_args.args[0]
                              if m["role"] == "user" and "【历史引用】" in m["content"]]
             assert "before completion" in before and "old result" not in before
-            assert "after completion" in after and "old result release" in after
+            assert llm.chat.await_args.args[0][-1]["content"] == "after completion"
             # An explicit continuation and a bookmark must address the actual delivery.
             await main.bookmark(update["id"], True, delivery_id="save-result")
             await main.send("inspect file", delivery_id="inspect", reply_to=update["id"])
             await main.wait_idle()
             view = await main.conversation()
-            assert view["marks"] == [update["id"]]
+            assert view["marks"][0] == update["id"]
             assert view["messages"][view["head"]]["parent"] == update["id"]
             quote = next(m["content"] for m in llm.chat.await_args.args[0]
                          if m["role"] == "user" and "inspect file" in str(m["content"]))

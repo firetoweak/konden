@@ -16,9 +16,9 @@ export function excerpt(reply: Reply) {
 
 export type TimedReply = Reply & {at: string; sequence: number};
 export type Message = TimedReply & {
-  id: string; parent: string | null; user: boolean; topic: string; topicAnchor?: string;
+  id: string; parent: string | null; user: boolean; topic: string;
   keepTail: boolean; saved: boolean; parentText?: string;
-  branch: boolean; bookmarkTitle?: string | null;
+  bookmarkTitle?: string | null;
 };
 
 type Props = {
@@ -27,7 +27,6 @@ type Props = {
   viewport: RefObject<HTMLElement | null>;
   locateMessage(id: string): void;
   unread: (m: Message) => boolean;
-  navigate: (id: string) => void;
 };
 
 export function useUnreadMessages(space: string, viewport: Props["viewport"], path: Message[], initialSequence:number) {
@@ -70,7 +69,7 @@ export function useUnreadMessages(space: string, viewport: Props["viewport"], pa
   return unread;
 }
 
-export function ConversationRail({path, marks, viewport, locateMessage, unread, navigate}: Props) {
+export function ConversationRail({path, marks, viewport, locateMessage, unread}: Props) {
   const nav = useRef<VirtuosoHandle>(null);
   const timer = useRef<number | undefined>(undefined);
   const [preview, setPreview] = useState<{id: string; y: number}>();
@@ -167,8 +166,7 @@ export function ConversationRail({path, marks, viewport, locateMessage, unread, 
         {formatMessageTime(anchor.at).short}<small>第 {turns.indexOf(selected)+1} 轮</small></div>
       <b>{mark?.bookmarkTitle || excerpt(selected[0]).slice(0,150)}</b>
       {selected.length > 1 && <p>{excerpt(selected.at(-1)!).slice(0,180)}</p>}
-      <div className="rail-actions"><button onClick={() => locate(selected)}>定位</button>
-        <button onClick={() => {hide(); navigate(anchor.id);}}>从这里接着聊 ↗</button></div>
+      <div className="rail-actions"><button onClick={() => locate(selected)}>定位</button></div>
     </div>}
   </div>;
 }
