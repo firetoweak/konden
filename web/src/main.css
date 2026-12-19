@@ -52,7 +52,7 @@ time{font-size:12px}
 .quote-bar button+button{padding:6px}
 .message .quote-bar{max-width:min(26rem,60vw);border-left:2px solid var(--accent);padding-left:5px;margin-bottom:6px}
 .message .quote-bar button:hover span{text-decoration:underline}
-footer form>.quote-bar{grid-column:1/-1;grid-row:1;border-bottom:1px solid var(--line);padding-bottom:8px}
+footer form>.quote-bar{border-bottom:1px solid var(--line);padding-bottom:8px}
 aside{gap:12px;border-radius:12px;padding:6px 8px 6px 16px;margin-bottom:8px}
 aside strong{flex:1;min-width:0;font-size:14px;font-weight:500}
 small,.panel p{font-size:14px;color:var(--muted);display:block}
