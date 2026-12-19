@@ -8,6 +8,7 @@ from dataclasses import replace
 import multiprocessing
 import threading
 
+from konden.assistant import history_tools
 from konden.assistant.artifacts import FileArtifactGateway
 from konden.assistant.assembly import build_assistant_assembly
 from konden.assistant.compact.core import compact_seed, load_document
@@ -53,7 +54,8 @@ async def session_tools(store, identity, deliver):
         # The nearest activation wins. Parent commands never run in the child.
         seen = tuple(e for e in events if e.sequence <= origin.payload.step.observed_journal_position)
         for activation in project_toolset_activations(seen):
-            toolsets.setdefault(activation.toolset_id, activation)
+            if activation.toolset_id != history_tools.TOOLSET:
+                toolsets.setdefault(activation.toolset_id, activation)
         domains.update(a.domain for a in project_management_activations(seen))
         current = parent
     return SessionTools(identity, deliver, messages, tuple(toolsets.values()), frozenset(domains))
@@ -98,6 +100,7 @@ async def assemble(home, config, identity, peer, command_environment, *, enable_
     personal.mkdir(parents=True, exist_ok=True)
     return await build_assistant_assembly(
         config, sink, journal, session_id=identity, home=home, workspace=workspace,
+        history_store=store if identity == MAIN_SESSION_ID else None,
         session_tools=await session_tools(store, identity, deliver), personal_directory=personal,
         compact_transport=None if is_dream(identity) else peer.request,
         model_selection_source=model_selection if config.use_model_settings else None,

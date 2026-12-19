@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from konden.assistant import history_tools
 from konden.assistant.conversation import Page
 from konden.assistant.host.session_host import SessionHost
 from konden.assistant.host.session_store import SessionStore
@@ -107,6 +108,12 @@ def test_fork_copies_only_request_while_main_remains_available(tmp_path):
             current = view["messages"][view["head"]]
             assert original["topic"] != current["topic"]
             assert update["sequence"] > current["sequence"] and update["at"]
+            _, _, trace = history_tools.tools(SessionStore(home.runtime_sessions_root), main.attachments)
+            report = (await trace.execute({"message": update["sequence"]}))["data"]
+            assert report["request"]["message"] == original["sequence"]
+            mail, = [item for item in report["items"] if item.get("event") == "session.message"]
+            assert mail["data"]["text"] == "研究结果"
+            assert "先回答人" not in str(report)
         assert [call.args[0] for call in sink.call_args_list] == ["main", "main"]
         assert len(children) == 1
         inherited, names = children[0]
@@ -314,6 +321,7 @@ def test_fork_inherits_tool_activation_at_decision_and_can_reach_user(tmp_path):
         llm.chat.side_effect = [
             LLMCallResult(LLMResponse(calls=(
                 ToolCall("search", "load_toolset", '{"toolset_id":"builtin:search"}'),
+                ToolCall("history", "load_toolset", '{"toolset_id":"builtin:history"}'),
                 ToolCall("manage", "load_management_tools", '{"domain":"cli"}'),
             )), LLMUsage(input_tokens=100, output_tokens=20)),
             result("fork", task="搜索"),
@@ -333,7 +341,8 @@ def test_fork_inherits_tool_activation_at_decision_and_can_reach_user(tmp_path):
             return {s["function"]["name"] for s in c.kwargs["tools"]}
 
         assert {"glob", "grep"} < names(parent) - names(first)
-        assert parent.kwargs["tools"] == child.kwargs["tools"]
+        assert names(parent) - names(child) == {"read_conversation", "search_history", "read_trace"}
+        assert [s for s in parent.kwargs["tools"] if s["function"]["name"] in names(child)] == child.kwargs["tools"]
         assert child.args[0][:len(parent.args[0])] == parent.args[0]
         sink.assert_called_once()
         assert sink.call_args.args[0] == assignment(child.args[0])["address"]
