@@ -31,7 +31,7 @@ export function conversationResponse(value:unknown,url="") {
   for (let id=path; id; id=messages[id].parent) ancestors.add(id);
   const turns = Object.keys(links).filter(k=>links[k].user).reverse();
   return Response.json({...value,sequence:Object.values(messages).at(-1)?.sequence ?? 0,active,topics:[...topics.values()],topicCount:topics.size,links,turns,
-    userCount:turns.length,markCount:marks.length,
+    userCount:turns.length,marks:marks.slice(0,6),markCount:marks.length,
     messages:Object.fromEntries(Object.entries(links).filter(([,m])=>m.topic===topic || ancestors.has(m.id))),
     window:{topic,start:0,newer:false,info:topics.get(topic)}});
 }

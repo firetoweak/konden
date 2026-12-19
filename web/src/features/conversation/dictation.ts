@@ -28,7 +28,7 @@ function continuation(current: Hypothesis, accepted?: Hypothesis): string {
 }
 
 export function startDictation(input: SpeechTurn[] | Promise<SpeechTurn[]>, update: (phase: Phase, preview: string) => void,
-                               finish: (text: string, error: string) => void) {
+                               finish: (text: string | undefined, error: string) => void) {
   const url = new URL("/api/dictation", location.href);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   let socket: WebSocket;
@@ -36,7 +36,7 @@ export function startDictation(input: SpeechTurn[] | Promise<SpeechTurn[]>, upda
     socket = new WebSocket(url, "konden.dictation.v2");
   } catch (error) {
     if (!(error instanceof DOMException)) throw error;
-    finish("", "浏览器阻止了听写连接，请检查本站权限。");
+    finish(undefined, "浏览器阻止了听写连接，请检查本站权限。");
     return null;
   }
   let context: AudioContext | undefined;
@@ -57,7 +57,7 @@ export function startDictation(input: SpeechTurn[] | Promise<SpeechTurn[]>, upda
     void context?.close();
     context = undefined;
   }
-  function close(error = "", text = "") {
+  function close(error = "", text?: string) {
     if (closed) return;
     closed = true;
     clearTimeout(timer);

@@ -378,8 +378,20 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
     } catch { setError("未确认停止请求是否送达，请检查对话。"); }
     finally { setSending(false); }
   }
+  const empty = !voice.recording && !text.trim() && !files.length;
+  const sendDisabled = (!start && !view) || (voice.active && !voice.recording) || empty || models.saving || sending || uploading;
   async function send() {
-    if ((!start && !view) || voice.active || (!text.trim() && !files.length) || models.saving || sending || uploading) return;
+    if (sendDisabled) return;
+    setSending(true);
+    try {
+      const body = voice.recording ? await voice.finishForSend() : text;
+      if (body === undefined || (!body.trim() && !files.length)) return;
+      await deliver(voice.recording ? withQuote(body, quote) : content);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "未确认送达，请重试。");
+    } finally { setSending(false); }
+  }
+  async function deliver(content: string) {
     const old = retry.current;
     const refs = files.map(file => file.id);
     const sameInput = old?.text === content && old.reply_to === replyTo && !!old.new_conversation === start
@@ -390,23 +402,18 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
       ...(refs.length ? {artifact_refs: refs} : {}),
     };
     retry.current = payload;
-    setSending(true);
-    try {
-      await request("send", payload);
-      retry.current = null;
-      saveComposerText(draft, "");
-      saveFiles(draft, []);
-      setContent("");
-      setReturnTo(undefined);
-      setFiles([]);
-      if (start) choose(null);
-      readings.current.delete(draft);
-      followSent.current = true;
-      navigate(null);
-      requestAnimationFrame(() => input.current?.focus({preventScroll: true}));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "未确认送达，请重试。");
-    } finally { setSending(false); }
+    await request("send", payload);
+    retry.current = null;
+    saveComposerText(draft, "");
+    saveFiles(draft, []);
+    setContent("");
+    setReturnTo(undefined);
+    setFiles([]);
+    if (start) choose(null);
+    readings.current.delete(draft);
+    followSent.current = true;
+    navigate(null);
+    requestAnimationFrame(() => input.current?.focus({preventScroll: true}));
   }
   function openHistory(){
     setNoteOpen(false);
@@ -425,7 +432,7 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
   const landingIndex = targetIndex>=0 ? {index:targetIndex,offset:0} : restored ??
     (opened.current!==viewKey && fresh>=0 ? {index:fresh,offset:0} : undefined);
   const greetingPending = !head && !data.failure && (data.busy || (canGreet && !offline && !error));
-  return <MantineProvider forceColorScheme={dark?"dark":"light"} theme={{primaryColor:"teal",defaultRadius:"md"}}>
+  return <MantineProvider forceColorScheme={dark?"dark":"light"} theme={{primaryColor:"dark",defaultRadius:"md"}}>
   <div className={"shell"+(start?" landing":"")}>
     <header>{!start && <button type="button" className="brand" disabled={!head} aria-label="主页" onClick={()=>{
       if (head) navigate(NEW_CONVERSATION, true);
@@ -575,7 +582,8 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
           aria-description={start ? undefined : topic?.title}
           onKeyDown={e => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault(); void send();
+              e.preventDefault();
+              if (!voice.active) void send();
             }
           }}/>
         <div className="composer-actions">
@@ -587,7 +595,7 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
         </div>
         {data.modelSettings && !headerPicker && models.picker}
         {voice.controls}
-        <button className="send" hidden={mobile && !text.trim() && !files.length} title="发送" aria-label="发送" disabled={(!start && !view) || voice.active || (!text.trim() && !files.length) || uploading || sending || models.saving}><IconArrowUp/></button>
+        <button className="send" hidden={mobile && empty} title="发送" aria-label="发送" disabled={sendDisabled}><IconArrowUp/></button>
       </form>
     </footer>
     <dialog onClose={() => setHistory(false)} ref={popup} aria-label="历史" onClick={e => {

@@ -78,7 +78,7 @@ export function MessageIndex({data,openBookmark,locate,unread,history=false,book
       <Virtuoso key={query+author+reverse} data={entries} endReached={()=>{if(more)setOffset(entries.length);}} style={{flex:1}} initialItemCount={Math.min(8,entries.length)}
         computeItemKey={(_,m)=>m.id} itemContent={(_,m)=>{
           const id=m.id;
-          return <div className="index-row">
+          return <div className={history?"index-row":"index-row bookmark-row"}>
             <div className="index-title"><button className={unread(m)?"has-update":""} onClick={()=>history?locate(id):openBookmark(id)}>
               {history?(m.user?"你":"Konden"):title(m)}</button>{bookmark(id,m.saved)}
               <button title="定位原文" aria-label="定位原文" onClick={()=>locate(id)}><IconFocus2/></button>

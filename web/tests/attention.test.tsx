@@ -284,6 +284,30 @@ test("主线对话没变化时分身审批也能刷新，扩展和外部操作�
   await waitFor(() => expect(screen.getByRole("button", {name:"拒绝"})).toBeEnabled());
 });
 
+test("快捷书签移除指定消息，不进入回看或收起导航", async () => {
+  mockViewport();
+  const ids=Array.from({length:7},(_,i)=>String(i+1));
+  const messages=Object.fromEntries(ids.map((id,i)=>[id,{
+    id,topic:"1",sequence:i+1,parent:ids[i-1]??null,text:"消息"+id,user:true,at:"2026-12-17T08:00:00Z",
+  }]));
+  const writes:unknown[]=[];
+  vi.stubGlobal("fetch", async (url:string, init:RequestInit) => {
+    if (init.body) writes.push([url,JSON.parse(String(init.body))]);
+    const marks=ids.filter(id=>!writes.length || id!=="6").reverse();
+    return conversationResponse({space:"main",revision:7+writes.length,head:"7",messages,marks},url);
+  });
+  render(<App/>);
+  fireEvent.click(await screen.findByLabelText("打开书签"));
+  const panel=within(screen.getByLabelText("对话导航"));
+  expect(panel.queryByText("消息1")).toBeNull();
+  fireEvent.click(panel.getAllByRole("button",{name:"移除书签"})[1]);
+  expect(writes).toEqual([["/api/bookmark",expect.objectContaining({message:"6",saved:false})]]);
+  expect(await panel.findByText("消息1")).toBeVisible();
+  expect(panel.queryByText("消息6")).toBeNull();
+  expect(panel.getByRole("button",{name:/查看全部书签\s*6/})).toBeVisible();
+  expect(screen.queryByRole("button",{name:"返回原处"})).toBeNull();
+});
+
 test("从书签搜索对应回复，回看旧消息后返回保留当前草稿", async () => {
   mockViewport();
   const at = "2026-12-17T08:00:00Z";
