@@ -329,18 +329,19 @@ def _translate_visible_events(
         payload = event.payload
         if isinstance(payload, UserMessageReceived):
             text = payload.content
+            entry = event.sequence
             if payload.new_conversation:
                 text = f"用户开启了新对话，主动转移了注意力。\n\n{text}"
             elif event.causation_id:
                 if quotes is None:
                     quotes = continuation_texts(events, visible)
-                text = quotes[event.event_id]
+                entry, text = quotes[event.event_id]
             if event.delivery is not None and event.delivery.source == ANSWER_SOURCE:
                 question_id = event.delivery.delivery_id
                 if not is_retired_question_id(question_id):
                     asked = question_text(questions[question_id])
                     text = f"针对你的提问：\n{asked}\n\n我的回答：\n{text}"
-            items.append(_received_at(event))
+            items.append(_received_at(event, entry))
             items.append(
                 _Projected(
                     {
@@ -389,15 +390,20 @@ def _translate_visible_events(
     return _hoist_tool_images(items)
 
 
-def _received_at(event) -> _Projected:
+def _received_at(event, entry=None) -> _Projected:
     """Keep the original arrival time across long conversations."""
+    address = ""
+    if isinstance(event.payload, UserMessageReceived) and not (event.delivery and event.delivery.source == ANSWER_SOURCE):
+        address = f" 用户发言编号 {event.sequence}"
+        if event.causation_id or event.payload.new_conversation:
+            address += f"，所在对话起点 {entry}"
     return _Projected(
         {
             "role": "system",
             "content": (
                 "<message_received_at>"
                 f"{event.occurred_at.astimezone().isoformat(timespec='seconds')}"
-                "</message_received_at>"
+                f"</message_received_at>{address}"
             ),
         },
         "message_received_at",

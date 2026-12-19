@@ -14,7 +14,12 @@ from pydantic import (
     field_validator,
 )
 
-from konden.assistant.delivery import emit_delivery
+from konden.assistant.delivery import (
+    ANSWER_SOURCE,
+    REPLY_DESCRIPTION,
+    check_reply,
+    emit_delivery,
+)
 from konden.automation.once import MAX_DELAY_SECONDS
 from konden.runtime import (
     AgentRuntime,
@@ -33,7 +38,6 @@ from konden.tools.spec import PydanticParameters
 
 ASK_USER = "ask_user"
 QUESTION_SENT = "clarification.question_sent"
-ANSWER_SOURCE = "clarification_answer"
 DEADLINE_REACHED = "clarification.deadline_reached"
 SCHEDULE_PREFIX = "clarification:"
 Nonblank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -47,6 +51,7 @@ class Deadline(BaseModel):
 
 class Question(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
+    reply_to: int | None = Field(default=None, ge=1, description=REPLY_DESCRIPTION)
     question: Nonblank = Field(description="用户可以直接回答的一个具体问题，带上必要背景。")
     options: list[Nonblank] = Field(
         default_factory=list, description="可选择的答复。需要说明时，首行写短标题，换行写完整说明。开放式问题可省略。",
@@ -119,6 +124,8 @@ def clarification_binding(journal, model: type[Question], transport, sink):
             errors = [f"{'.'.join(map(str, item['loc']))}: {item['msg']}" for item in exc.errors(include_url=False)]
             return {"ok": False, "code": "VALIDATION_ERROR", "error": "；".join(errors),
                     "hint": "修正问题和选项后重新提问。"}
+        if error := await check_reply(journal, context.session_id, context.command_id, question.reply_to):
+            return error
         event = await runtime.receive_domain_fact(
             context.session_id, QUESTION_SENT, question.model_dump(exclude_none=True),
             source=ASK_USER, delivery_id=context.command_id,

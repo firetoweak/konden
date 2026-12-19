@@ -154,8 +154,7 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
                 or sum(v is not None for v in (*cursors, page.target)) > 1
                 or (after is not None and (after < 0 or page != Page()))
                 or (page.index and any((*cursors, page.target)))
-                or (page.path and (page.target or page.around or page.topic))
-                or any(v == "" for v in (page.topic, page.path, page.target))):
+                or any(v == "" for v in (page.topic, page.target))):
             raise HTTPException(422, "对话分页参数冲突。")
         app.state.main.note_web_poll()
         if request.headers.get("x-konden-typing") == "1":

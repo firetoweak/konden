@@ -6,7 +6,12 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from konden.assistant.attachments import AttachmentRejected
-from konden.assistant.delivery import USER_MESSAGE_SENT, emit_delivery
+from konden.assistant.delivery import (
+    REPLY_DESCRIPTION,
+    USER_MESSAGE_SENT,
+    check_reply,
+    emit_delivery,
+)
 from konden.assistant.session_tools import MAIN_SESSION_ID
 from konden.runtime import (
     AgentRuntime,
@@ -23,10 +28,13 @@ from konden.runtime import (
 SEND_MESSAGE = "send_message"
 SEND_FILE = "send_file"
 
+REPLY_TO = {"type": "integer", "minimum": 1, "description": REPLY_DESCRIPTION}
+
 FILE_SCHEMA = {"type": "function", "function": {
     "name": SEND_FILE,
     "description": "主线将一个文件交给用户。path 与 attachment_id 二选一。用户可下载原件，支持的图片可预览。分身请用 send 向主线汇报。",
     "parameters": {"type": "object", "additionalProperties": False, "required": [], "properties": {
+        "reply_to": REPLY_TO,
         "attachment_id": {"type": "string", "minLength": 1, "description": "其他会话通过 send 发来的文件 id，直接转交原件。"},
         "path": {"type": "string", "minLength": 1, "description": "当前工作目录内已有文件的相对路径。"},
         "text": {"type": "string", "description": "可选说明，无需重复文件名或确认已发送。"},
@@ -36,6 +44,7 @@ FILE_SCHEMA = {"type": "function", "function": {
 
 class FileArguments(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
+    reply_to: int | None = Field(default=None, ge=1)
     path: str | None = Field(default=None, min_length=1)
     attachment_id: str | None = Field(default=None, min_length=1)
     text: str = ""
@@ -55,6 +64,8 @@ def file_binding(journal, sink, attachments, root):
             message = FileArguments.model_validate(arguments)
         except ValidationError as error:
             return {"ok": False, "code": "INVALID_ARGUMENT", "error": str(error)}
+        if error := await check_reply(journal, context.session_id, context.command_id, message.reply_to):
+            return error
         if (message.path is None) == (message.attachment_id is None):
             return {"ok": False, "code": "INVALID_ARGUMENT", "error": "请只填写 path 或 attachment_id 其中之一。"}
         try:
@@ -72,6 +83,8 @@ def file_binding(journal, sink, attachments, root):
         except (AttachmentRejected, FileNotFoundError, PermissionError, IsADirectoryError) as error:
             return {"ok": False, "code": "FILE_UNAVAILABLE", "error": str(error)}
         data = {"text": message.text, "attachment": attachment}
+        if message.reply_to is not None:
+            data["reply_to"] = message.reply_to
         await AgentRuntime(journal, None, {}).receive_domain_fact(
             context.session_id, USER_MESSAGE_SENT, data, source=SEND_FILE,
             delivery_id=context.command_id, artifact_refs=(attachment["id"],),
@@ -83,6 +96,7 @@ def file_binding(journal, sink, attachments, root):
 
 class MessageArguments(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
+    reply_to: int | None = Field(default=None, ge=1)
     bookmark: bool = False
     recipient: Literal["user"]
     text: str = Field(min_length=1)
@@ -93,6 +107,7 @@ MESSAGE_SCHEMAS = [
         "name": SEND_MESSAGE,
         "description": "向用户发送消息。",
         "parameters": {"type": "object", "properties": {
+            "reply_to": REPLY_TO,
             "bookmark": {"type": "boolean", "description": "需要为用户保留这条回复的回看入口时设为 true。"},
             "recipient": {"type": "string", "enum": ["user"], "description": "用户的地址，固定填 user。"},
             "text": {"type": "string", "minLength": 1, "description": "要交给用户的消息正文。"},
@@ -113,6 +128,8 @@ async def _deliver(journal, sink, session_id, identity, arguments):
         message = MessageArguments.model_validate(arguments)
     except ValidationError as error:
         return {"ok": False, "code": "INVALID_ARGUMENT", "error": str(error)}
+    if error := await check_reply(journal, session_id, identity, message.reply_to):
+        return error
     if not message.text.strip():
         return {"ok": False, "code": "INVALID_ARGUMENT", "error": "消息不能为空。"}
     await AgentRuntime(journal, None, {}).receive_domain_fact(

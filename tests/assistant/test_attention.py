@@ -28,7 +28,7 @@ def test_note_survives_restart_without_becoming_a_reply_or_bookmark(tmp_path):
                 view = await main.conversation()
                 assert view["note"]["text"] == expected
                 assert view["messages"][view["head"]]["text"] == key
-                assert not view["marks"]
+                assert view["marks"] == [next(iter(view["messages"]))]
                 # A caller editing a returned snapshot must not change subsequent views.
                 view["messages"][view["head"]]["attachments"].append({"name": "forged"})
                 view["note"]["text"] = "forged"
@@ -54,7 +54,7 @@ def test_note_survives_restart_without_becoming_a_reply_or_bookmark(tmp_path):
     asyncio.run(run())
 
 
-def test_revisit_keeps_one_topic_anchor_and_quotes_without_rewinding_history(tmp_path):
+def test_nested_bookmark_isolates_later_turns_and_quotes_without_rewinding_history(tmp_path):
     async def run():
         home = KondenHome(tmp_path)
         llm = AsyncMock()
@@ -76,12 +76,12 @@ def test_revisit_keeps_one_topic_anchor_and_quotes_without_rewinding_history(tmp
             fresh = await main.conversation()
             f = fresh["head"]
             first = fresh["messages"][fresh["messages"][f]["parent"]]
-            assert first["parent"] is None and not first["branch"]
+            assert first["parent"] is None
             assert first["text"] == "复测笔记同步"
-            assert fresh["marks"] == [c]
             fresh = await main.conversation(page=Page(target=changed))
             trip = fresh["messages"][changed]["topic"]
-            assert fresh["messages"][trip]["topicAnchor"] == changed
+            assert (await main.conversation())["marks"] == [first["id"], c, trip]
+            assert list((await main.conversation(page=Page(topic=c)))["messages"]) == [trip, c]
             request = llm.chat.await_args.args[0]
             assert "改成周日吧" in str(request[:-1])
             assert "用户开启了新对话" in str(request[-1]) and "复测笔记同步" in str(request[-1])
@@ -93,22 +93,21 @@ def test_revisit_keeps_one_topic_anchor_and_quotes_without_rewinding_history(tmp
             assert await say("继续", "continue", c) == g
             assert llm.chat.await_count == 4
             request = llm.chat.await_args.args[0]
+            assert f'所在对话起点 {fresh["messages"][c]["sequence"]}' in str(request[-2])
             assert "杭州半日游" in str(request[-1]) and "继续" in str(request[-1])
             assert "改成周日吧" in str(request[:-1]) and "复测笔记同步" in str(request[:-1])
             h = await say("还有什么？", "more")
             data = await main.conversation()
-            assert data["marks"] == [c]
-            assert data["messages"][h]["topic"] == trip
-            assert (await main.conversation(page=Page(topic=first["id"])))["messages"][first["id"]]["topicAnchor"] == f
-            # Switching back and forth must not create fresh pins or rename either topic.
-            retest = await say("结果呢", "again", f)
-            latest = await say("还带什么", "back", h)
+            assert data["messages"][h]["topic"] == c
+            await main.bookmark(h, True, delivery_id="nested")
+            retest = await say("结果呢", "again", first["id"])
+            latest = await say("还带什么", "back", c)
             data = await main.conversation()
-            assert data["marks"] == [c]
-            assert data["messages"][latest]["topic"] == trip
-            assert (await main.conversation(page=Page(target=retest)))["messages"][retest]["topic"] == first["id"]
-            assert data["messages"][trip]["topicAnchor"] == changed
-            assert (await main.conversation(page=Page(topic=first["id"])))["messages"][first["id"]]["topicAnchor"] == f
+            assert data["marks"] == [h, first["id"], c, trip]
+            assert list(data["messages"])[-1] == latest
+            assert changed not in data["messages"] and retest not in data["messages"]
+            assert list((await main.conversation(page=Page(topic=h)))["messages"])[-1] == h
+            assert list((await main.conversation(page=Page(topic=trip)))["messages"])[-1] == changed
             path = []
             while h:
                 item = data["messages"][h]
@@ -119,8 +118,34 @@ def test_revisit_keeps_one_topic_anchor_and_quotes_without_rewinding_history(tmp
             assert (await main.conversation())["messages"] == data["messages"]
             await main.bookmark(c, False, delivery_id="remove")
             after = await main.conversation()
-            assert not after["marks"] and c in after["messages"]
-            assert after["messages"][trip]["topicAnchor"] == changed
+            assert c not in after["marks"] and c in after["messages"]
             assert llm.chat.await_count == 7
 
     asyncio.run(asyncio.wait_for(run(), 35))
+
+def test_explicit_delivery_reaches_the_original_bookmark_without_stealing_focus(tmp_path):
+    async def run():
+        llm = AsyncMock()
+        config = AssistantConfig("openai/test", 200000, llm)
+        async with open_main_session(KondenHome(tmp_path), config, None) as main:
+            llm.chat.return_value = reply("开始检查")
+            await main.send("检查布局", delivery_id="layout")
+            await main.wait_idle()
+            view = await main.conversation()
+            root, = view["marks"]
+            number = view["messages"][root]["sequence"]
+            assert f"用户发言编号 {number}" in str(llm.chat.await_args.args[0])
+            llm.chat.side_effect = [
+                result("send_message", recipient="user", text="错误地址", reply_to=view["messages"][view["head"]]["sequence"]),
+                result("send_message", recipient="user", text="检查通过", reply_to=number),
+            ]
+            await main.send("聊分身", delivery_id="fork", new_conversation=True)
+            await main.wait_idle()
+            await main.send("还有呢", delivery_id="more")
+            await main.wait_idle()
+            current = await main.conversation()
+            assert [m["text"] for m in current["messages"].values()] == ["聊分身", "还有呢"]
+            old = await main.conversation(page=Page(topic=root))
+            assert [m["text"] for m in old["messages"].values()] == ["检查布局", "开始检查", "检查通过"]
+
+    asyncio.run(run())

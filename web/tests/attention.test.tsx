@@ -42,8 +42,8 @@ test("浏览和草稿不分叉，发言后原草稿留在原来的位置", async
   const c = message("c", "杭州", null);
   const f = message("f", "复测", null);
   const g = message("g", "继续", "c");
-  const before = { space: "main", revision: 2, messages: {c, f}, head: "f", marks: [] };
-  const after = { ...before, revision: 3, messages: {c, f, g}, head: "g", marks: [] };
+  const before = { space: "main", revision: 2, messages: {c, f}, head: "f", marks: ["f","c"] };
+  const after = { ...before, revision: 3, messages: {c, f, g}, head: "g", marks: ["f","c"] };
   const posts: unknown[] = [];
   vi.stubGlobal("fetch", async (_url: string, options: RequestInit) => {
     if (options.body) {
@@ -53,7 +53,7 @@ test("浏览和草稿不分叉，发言后原草稿留在原来的位置", async
     return conversationResponse(posts.length ? after : before,_url);
   });
   const open = (name: string) => {
-    fireEvent.click(screen.getByText(/^话题 \d/));
+    fireEvent.click(screen.getByLabelText("打开书签"));
     fireEvent.click(screen.getByText(name, {selector: "strong"}));
   };
   render(<App/>);
@@ -75,7 +75,7 @@ test("浏览和草稿不分叉，发言后原草稿留在原来的位置", async
   expect(screen.getByLabelText("消息")).toHaveValue("");
 });
 
-test("旧话题迟到回复置顶但不抢窗口，接续仍指向最后一轮", async () => {
+test("书签迟到回复不抢窗口，发言始终指向所选入口", async () => {
   mockViewport();
   const base = {at:"2026-12-17T15:16:00Z", user:true, branch:false, keepTail:false};
   const a = {...base,id:"a",parent:null,topic:"a",sequence:1,text:"测试识别",topicAnchor:"b"};
@@ -84,33 +84,37 @@ test("旧话题迟到回复置顶但不抢窗口，接续仍指向最后一轮",
   const d = {...base,id:"d",parent:"b",topic:"a",sequence:4,text:"再问进度",branch:true};
   const f = {...base,id:"f",parent:null,topic:"f",sequence:5,text:"飞书"};
   const posts: unknown[]=[];
-  let view = {space:"topics",revision:5,messages:{a,b,c,d,f},head:"f",marks:[]};
+  let view = {space:"topics",revision:5,messages:{a,b,c,d,f},head:"f",marks:["f","a"]};
   vi.stubGlobal("fetch", async (_url:string, init:RequestInit)=>{
     if (init.body) posts.push(JSON.parse(String(init.body)));
     return conversationResponse(view, _url);
   });
   render(<VirtuosoMockContext.Provider value={{viewportHeight:600,itemHeight:100}}><App/></VirtuosoMockContext.Provider>);
-  fireEvent.click(await screen.findByText("话题 2"));
-  const cards=()=>screen.getByRole("region",{name:"对话导航"}).querySelectorAll(".topic");
+  fireEvent.click(await screen.findByLabelText("打开书签"));
+  const cards=()=>screen.getByRole("region",{name:"对话导航"}).querySelectorAll(".quick-row");
   expect(cards()[0]).toHaveTextContent("飞书");
   const late = {...b,id:"late",parent:"b",keepTail:true,text:"验证已通过",sequence:6,at:"2026-12-17T15:17:00Z"};
   view = {...view,revision:6,messages:{...view.messages,late}};
-  await waitFor(()=>expect(cards()[0]).toHaveTextContent(/听写.*验证已通过.*新回复/));
+  await waitFor(()=>expect(cards()[1].firstElementChild).toHaveClass("has-update"));
   expect(cards()).toHaveLength(2);
-  expect(cards()[1]).toHaveAttribute("aria-current","true");
-  fireEvent.click(cards()[0]);
+  expect(cards()[0]).toHaveAttribute("aria-current","true");
+  fireEvent.click(within(cards()[1] as HTMLElement).getByLabelText("移除书签"));
+  await waitFor(()=>expect(posts).toEqual([{message:"a",saved:false,delivery_id:expect.any(String)}]));
+  expect(screen.getByLabelText("消息")).toHaveAccessibleDescription("飞书");
+  posts.length=0;
+  fireEvent.click(cards()[1].firstElementChild!);
   await waitFor(()=>expect(screen.getByText("怎么样了？",{selector:".message p"})).toBeVisible());
   const later = screen.getByText("再问进度",{selector:".message p"});
   const update = screen.getByText("验证已通过",{selector:".message p"});
   expect(later.compareDocumentPosition(update) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   const actions = within(update.closest(".thread") as HTMLElement);
   expect(actions.getByRole("button",{name:"查看执行轨迹"})).toBeVisible();
-  expect(actions.getByRole("button",{name:"从这里接着聊"})).toBeVisible();
+  expect(actions.queryByRole("button",{name:"从这里接着聊"})).toBeNull();
   fireEvent.click(actions.getByRole("button",{name:"保存书签"}));
   await waitFor(()=>expect(posts).toEqual([{message:"late",saved:true,delivery_id:expect.any(String)}]));
   fireEvent.change(screen.getByLabelText("消息"),{target:{value:"继续"}});
   fireEvent.click(screen.getByLabelText("发送"));
-  await waitFor(()=>expect(posts[1]).toEqual({text:"继续",reply_to:"d",delivery_id:expect.any(String)}));
+  await waitFor(()=>expect(posts[1]).toEqual({text:"继续",reply_to:"a",delivery_id:expect.any(String)}));
 });
 
 test("刻度按问答分组，预览和定位不改变现场，从书签接续才切换", async () => {
@@ -136,11 +140,11 @@ test("刻度按问答分组，预览和定位不改变现场，从书签接续�
   fireEvent.click(screen.getByText("定位"));
   await waitFor(()=>expect(scroll).toHaveBeenCalledOnce());
   expect(screen.queryByRole("button",{name:"返回原处"})).toBeNull();
-  fireEvent.mouseEnter(tick);
-  fireEvent.click(screen.getByText(/从这里接着聊/));
-  expect(screen.getByRole("button",{name:"返回原处"})).toBeVisible();
+  fireEvent.click(screen.getByLabelText("打开书签"));
+  fireEvent.click(screen.getByRole("region",{name:"对话导航"}).querySelector(".quick-link")!);
+  expect(screen.queryByRole("button",{name:"返回原处"})).toBeNull();
   await waitFor(()=>expect(screen.queryByText("聊相册", {selector:".message p"})).toBeNull());
-  expect(localStorage.getItem("konden.location.rail")).toBe("b");
+  expect(localStorage.getItem("konden.topic.rail")).toBe("b");
 });
 
 test("便签收起和重看保留原草稿，不发送任何授权或消息", async () => {
@@ -293,9 +297,8 @@ test("快捷书签移除指定消息，不进入回看或收起导航", async ()
     return conversationResponse({space:"main",revision:7+writes.length,head:"7",messages,marks},url);
   });
   render(<App/>);
-  fireEvent.click(await screen.findByTitle("话题、发言与书签"));
+  fireEvent.click(await screen.findByLabelText("打开书签"));
   const panel=within(screen.getByLabelText("对话导航"));
-  fireEvent.click(panel.getByRole("button",{name:"书签"}));
   expect(panel.queryByText("消息1")).toBeNull();
   fireEvent.click(panel.getAllByRole("button",{name:"移除书签"})[1]);
   expect(writes).toEqual([["/api/bookmark",expect.objectContaining({message:"6",saved:false})]]);
@@ -311,7 +314,7 @@ test("从书签搜索对应回复，回看旧消息后返回保留当前草稿",
   const question = {topic:"a", sequence:1, id:"a", parent:null, text:"周六去哪", user:true, at, keepTail:false, branch:false};
   const reply = {...question, id:"b", sequence:2, parent:"a", user:false, text:"西湖", bookmarkTitle:"杭州周末出游"};
   const later = {...question, id:"c", sequence:3, parent:"b", text:"改到周日"};
-  const snapshot = {space:"main", revision:3, messages:{a:question,b:reply,c:later}, head:"c", marks:["b"]};
+  const snapshot = {space:"main", revision:3, messages:{a:question,b:reply,c:later}, head:"c", marks:["b","a"]};
   const writes:string[]=[];
   vi.stubGlobal("fetch", async (url:string, init:RequestInit) => {
     if (init.body) writes.push(url);
@@ -330,9 +333,10 @@ test("从书签搜索对应回复，回看旧消息后返回保留当前草稿",
     expect(await screen.findByRole("button",{name:"杭州周末出游"})).toBeVisible();
   }
   const settings = within(screen.getByRole("dialog"));
-  fireEvent.click(settings.getByRole("button",{name:"从这里接着聊"}));
+  fireEvent.click(settings.getByRole("button",{name:"杭州周末出游"}));
   fireEvent.change(screen.getByLabelText("消息"),{target:{value:"旧话题草稿"}});
-  fireEvent.click(screen.getByRole("button",{name:"返回原处"}));
+  fireEvent.click(screen.getByLabelText("打开书签"));
+  fireEvent.click(screen.getByText("周六去哪",{selector:"strong"}));
   expect(screen.getByLabelText("消息")).toHaveValue("当前草稿");
   expect(writes).toEqual([]);
 });

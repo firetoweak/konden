@@ -66,7 +66,7 @@ def test_page_cursors_and_revisions_do_not_resend_history(tmp_path):
     created = len(events)
     new = add(UserMessageReceived("第二话题", new_conversation=True))
     first, _ = read()
-    assert list(first["messages"]) == [new] and first["marks"] == [target]
+    assert list(first["messages"]) == [new] and first["marks"] == [new, target, root]
     add(DomainFactCommitted(BOOKMARK_TITLE, {"message": target, "created": created, "title": "行程"}))
     delta, _ = read(space=first["space"], after=first["revision"])
     assert list(delta["messages"]) == [target]
@@ -84,9 +84,9 @@ def test_page_cursors_and_revisions_do_not_resend_history(tmp_path):
     assert not read(topic=root, before=1)[0]["messages"]
     assert client.get("/api/conversation?before=2&newer=1").status_code == 422
     branch = add(UserMessageReceived("接续"), target)
-    path, _ = read(path=branch)
+    path, _ = read(topic=branch)
     assert list(path["messages"])[-2:] == [target, branch]
-    context = read(index="speech", path=branch)[0]["turns"]
+    context = read(index="speech", topic=branch)[0]["turns"]
     assert sum(len(turn["text"]) for turn in context) == 500
     assert context[-1] == {"speaker": "user", "text": "接续"}
     assert not any("第二话题" in turn["text"] for turn in context)
@@ -110,11 +110,11 @@ def test_page_cursors_and_revisions_do_not_resend_history(tmp_path):
     page, _ = read(target=card)
     assert len(page["messages"]) == 48 and branch not in page["messages"]
     assert page["messages"][card]["saved"]
-    assert list(read(path=card)[0]["messages"])[-2:] == [branch, card]
-    speech = read(index="speech", path=card)[0]["turns"]
+    assert list(read(topic=card)[0]["messages"])[-2:] == [branch, card]
+    speech = read(index="speech", topic=card)[0]["turns"]
     assert speech[-1] == {"speaker": "bot", "text": "选择？"}
     assert not any("追问" in turn["text"] for turn in speech)
-    assert read(index="speech", topic=root)[0]["turns"][-2:] == [
+    assert read(index="speech", topic=target)[0]["turns"][-2:] == [
         {"speaker": "user", "text": "追问47"}, speech[-1],
     ]
     before, _ = read()

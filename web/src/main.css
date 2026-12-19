@@ -4,13 +4,12 @@ button,textarea{font:inherit;color:inherit}
 button{display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:14px;background:none;border:0;cursor:pointer;border-radius:9px;padding:8px 12px;flex-shrink:0}
 button:not(:disabled):hover{background:var(--pale);color:var(--accent)}
 button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-button svg,aside>svg,.branch svg{width:18px;height:18px;flex-shrink:0;stroke-width:1.65}
+button svg{width:18px;height:18px;flex-shrink:0;stroke-width:1.65}
 .shell{display:flex;flex-direction:column;height:100dvh}
-header,.brand,.panelTitle,aside,.shell form{display:flex;align-items:center}
+header,.brand,.panelTitle,.shell form{display:flex;align-items:center}
 header{padding:14px clamp(18px,4.2vw,68px);border-bottom:1px solid var(--line);gap:10px}
 .brand{font:bold 29px Georgia,serif;letter-spacing:-1px;color:var(--ink);gap:8px;margin-right:auto}
 .logo{width:32px;height:32px;color:var(--accent);flex-shrink:0}
-aside{background:var(--pale);color:var(--ink)}
 .viewport{flex:1;overflow:auto;scrollbar-gutter:stable both-edges}
 .thread,footer{width:min(calc(100% - 40px),var(--max));margin:0 auto}
 .thread{display:flow-root}
@@ -18,10 +17,7 @@ aside{background:var(--pale);color:var(--ink)}
 .loading{text-align:center;color:var(--muted);margin-top:25vh}
 h1{font-weight:500;font-size:25px;color:var(--ink);margin-top:12px}
 .date{justify-content:center}
-.branch,.date{display:flex;align-items:center;gap:16px;margin:12px 0 20px;font-size:13px;color:var(--muted)}
-.branch:after{content:"";flex:1;border-top:1px solid var(--line)}
-.branch{gap:7px;color:var(--accent);margin-top:22px}
-.branch:after{border-top-style:dashed}
+.date{display:flex;align-items:center;gap:16px;margin:12px 0 20px;font-size:13px;color:var(--muted)}
 article{display:flex;gap:14px;align-items:flex-start;margin:8px 0 14px}
 article .logo{width:26px;height:31px}
 .body{position:relative;min-width:0;max-width:min(100%,43rem)}
@@ -53,11 +49,8 @@ time{font-size:12px}
 .message .quote-bar{max-width:min(26rem,60vw);border-left:2px solid var(--accent);padding-left:5px;margin-bottom:6px}
 .message .quote-bar button:hover span{text-decoration:underline}
 footer form>.quote-bar{border-bottom:1px solid var(--line);padding-bottom:8px}
-aside{gap:12px;border-radius:12px;padding:6px 8px 6px 16px;margin-bottom:8px}
-aside strong{flex:1;min-width:0;font-size:14px;font-weight:500}
 small,.panel p{font-size:14px;color:var(--muted);display:block}
 strong,small{overflow-wrap:anywhere}
-aside strong{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;max-width:100%}
 .typing{display:flex;align-items:center;height:31px;gap:5px;color:var(--accent)}
 .typing i{width:6px;height:6px;border-radius:50%;background:currentColor}
 .stop-reply{width:32px;height:32px;padding:0;color:var(--muted)}
