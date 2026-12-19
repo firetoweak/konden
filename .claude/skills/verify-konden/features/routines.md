@@ -1,5 +1,11 @@
 # 例行任务
 
+## 单主线
+
+请主线登记一项明天才首次触发的每日任务。在「设置」→「任务计划」→「例行任务」核对下次时间。点「暂停」后检查「已暂停」和「恢复」，恢复后核对下次时间重新出现。对照 `GET /api/plans` 的 `routines`，检查同一任务的状态变化并刷新复核。测试结束前暂停该任务。
+
+## 旧版记录
+
 长期 Agent 用 `save_routine` / `set_routine_state` / `list_routines` 管理自己的例行任务；人在该 Agent 的 `Agent 资料`（点 `显示 Bot 资料` 打开）的 `例行任务` 页签里查看、暂停、恢复与删除。来源：`konden/automation/routines.py`（`RoutineStore`、`RoutineClock`、状态 `active`/`paused`/`paused_by_user`/`paused_unwatched`/`deleted`、事实 `automation.routine_due`、表 `routine_fires`）、`konden/automation/routine_tool.py`、`konden/assistant/host/supervisor.py`（`list_routines`、`routine_fires`、`set_routine_state_by_user`、`schedule_changed`）、`konden/channels/web/channel.py`、`web/src/features/conversation/RoutineList.tsx`。存储 `$KONDEN_HOME/state/routines.sqlite`。
 
 需求依据：[自动化：例行任务、无人查看时的取舍](../../../../docs/架构/运行/自动化.md#例行任务)、[Web：设置与需要人介入的事项](../../../../docs/架构/入口/Web.md#设置与需要人介入的事项)。未来安排与过去触发分开，人暂停不能被模型恢复，停机不补跑全部欠账。

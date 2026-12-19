@@ -1,5 +1,4 @@
 """Read the user's path without moving the Session's decision cursor."""
-from copy import deepcopy
 
 from konden.assistant.clarification import (
     ANSWER_SOURCE,
@@ -62,11 +61,9 @@ class ConversationProjection:
         self.answers = {}
         self.history = _History()
 
-    def read(self, events, answers):
-        self.update(events, answers)
-        return deepcopy(self.history.view())
-
     def update(self, events, answers):
+        if events is self.events and answers == self.answers:
+            return
         history = self.history
         if answers != self.answers or events[:len(self.events)] != self.events:
             history = _History()
@@ -92,6 +89,14 @@ def continuation_texts(events, visible):
 class _History:
     def __init__(self):
         self.questions = {}
+        self.edits = {}
+        self.rows = {}
+        self.by_topic = {}
+        self.topic_tails = {}
+        self.last_reply = {}
+        self.users = []
+        self.forwarded = {}
+
         self.messages = {}
         self.marks = {}
         self.title_sources = {}
@@ -102,8 +107,18 @@ class _History:
         self.head = None
         self.note = None
 
-    def view(self):
-        return {"messages": self.messages, "head": self.head, "marks": list(reversed(self.marks)), "note": self.note}
+    def _row(self, message):
+        sequence = message["sequence"]
+        self.rows[sequence] = message
+        topic = message["topic"]
+        # Insertion order is the recent-topic directory, including late replies.
+        sequences = self.by_topic.pop(topic, [])
+        sequences.append(sequence)
+        self.by_topic[topic] = sequences
+        if not message["user"]:
+            self.last_reply[topic] = message["id"]
+        if card := message.get("question"):
+            self.forwarded[card["owner"], card["id"]] = sequence
 
     def apply(self, events, visible, child_answers=None):
         quotes = {}
@@ -137,11 +152,12 @@ class _History:
             if isinstance(payload, UserMessageReceived):
                 if event.delivery and event.delivery.source == ANSWER_SOURCE:
                     # A late answer belongs with the card even when the user has changed topics.
-                    card, owners[key] = questions[event.delivery.delivery_id]
+                    card, owners[key], sequence = questions[event.delivery.delivery_id]
                     card["answer"] = payload.content
+                    self.edits[sequence] = event.sequence
                     continue
                 if event.causation_id and key in visible:
-                    # Freeze the text now. A later reply can still update the same message.
+                    # Freeze the text now. Later replies must not enter this quote.
                     quotes[key] = _continuation_text(messages, event, followups)
                 parent = None if payload.new_conversation else event.causation_id or head
                 branch = parent is not None and parent != head
@@ -150,6 +166,7 @@ class _History:
                     root = messages[messages[head]["topic"]]
                     if "topicAnchor" not in root:
                         root["topicAnchor"] = head
+                        self.edits[root["sequence"]] = event.sequence
                         self.title_sources.setdefault(head, event.sequence)
                 owners[key] = key
                 tails[key] = head = key
@@ -172,6 +189,7 @@ class _History:
                     continue
                 if payload.fact_type == BOOKMARK:
                     target = data["message"]
+                    self.edits[messages[target]["sequence"]] = event.sequence
                     if data["saved"]:
                         marks.setdefault(target, event.sequence)
                         self.title_sources.setdefault(target, event.sequence)
@@ -184,6 +202,7 @@ class _History:
                 if payload.fact_type == BOOKMARK_TITLE:
                     target = data["message"]
                     if self.title_sources.get(target) == data["created"]:
+                        self.edits[messages[target]["sequence"]] = event.sequence
                         messages[target]["bookmarkTitle"] = data["title"]
                     continue
                 if payload.fact_type in ("session.message", "session.failure"):
@@ -200,7 +219,7 @@ class _History:
                     ref = event.delivery.delivery_id
                     card = {"owner": sender, "id": ref}
                     if sender == event.session_id:
-                        questions[ref] = card, owner
+                        questions[ref] = card, owner, event.sequence
                     elif child_answers and (sender, ref) in child_answers:
                         card["answer"] = child_answers[sender, ref]
                     question = {"question": card}
@@ -226,6 +245,11 @@ class _History:
                 "id": key, "parent": parent, "text": text, "user": user, "branch": branch,
                 "at": event.occurred_at.isoformat(), "keepTail": keep_tail, "attachments": attachments, **question,
             }
+            self._row(messages[key])
+            if not keep_tail:
+                self.topic_tails[messages[key]["topic"]] = key
+            if user:
+                self.users.append(key)
         self.head = head
         self.note = note
         return quotes

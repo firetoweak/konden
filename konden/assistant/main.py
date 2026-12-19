@@ -12,6 +12,7 @@ from konden.assistant.control import (
     pending_approval_views,
     project_control_message,
 )
+from konden.assistant.conversation import Page, read_page
 from konden.assistant.delivery import DeliverySink
 from konden.assistant.file_attachments import is_file_attachment_id
 from konden.assistant.host.data_root import hold_data_root
@@ -26,7 +27,6 @@ from konden.paths import KondenHome
 from konden.runtime import (
     DeliveryConflictError,
     DomainFactCommitted,
-    UserMessageReceived,
 )
 
 FIRST_VISIT = "first_visit"
@@ -44,10 +44,12 @@ class MainSession:
         self.attachments = host.attachments.for_session(MAIN_SESSION_ID)
         self._file_names = {}
         self._conversation = ConversationProjection()
+        self._cursors = {}
         self._input_lock = asyncio.Lock()
         self._external = host.external
 
-    async def conversation(self, *, space: str | None = None, after: int | None = None):
+    async def conversation(self, *, space: str | None = None, after: int | None = None, page: Page | None = None):
+        page = page or Page()
         host = self._host
         host.workers.require_open(MAIN_SESSION_ID)
         events = await host.store.journal(MAIN_SESSION_ID).snapshot(MAIN_SESSION_ID)
@@ -56,22 +58,38 @@ class MainSession:
         interactions = await self.interactions.view(events)
         # Child answers change a forwarded card without appending another main input.
         answers = self.interactions.child_answers
+        approvals = await self._external.approvals()
         status = {
             "space": events[0].event_id, "revision": len(events) + len(answers),
             "busy": worker is not None and worker.busy, "failure": failure,
-            "approvals": await self._external.approvals(),
+            "approvals": approvals,
             "inbox": [item.for_web() for item in host.inbox.list_pending(MAIN_SESSION_ID)],
             **interactions,
         }
         if space == status["space"] and after == status["revision"]:
             return status
-        view = self._conversation.read(events, answers)
-        if not view["head"]:
+        if space and space != status["space"]:
+            page = Page()
+        self._conversation.update(events, answers)
+        previous = self._cursors.get(after) if space == status["space"] else None
+        if previous is not None:
+            length, count = previous
+            # Child answers accumulate in observation order for this host's lifetime.
+            previous = length, tuple(answers)[count:] if count != len(answers) else ()
+        # A disconnected client beyond this cache (or a restart) gets one fresh page.
+        self._cursors[status["revision"]] = len(events), len(answers)
+        if len(self._cursors) > 64:
+            del self._cursors[next(iter(self._cursors))]
+        view = read_page(self._conversation.history, page, previous)
+        if "head" in view and not view["head"]:
             view["firstVisit"] = not any(
                 isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == FIRST_VISIT for e in events
             )
-        for event in events:
-            if isinstance(event.payload, UserMessageReceived) and event.artifact_refs:
+        for message in view.get("messages", {}).values():
+            if not message["user"]:
+                continue
+            event = events[message["sequence"] - 1]
+            if event.artifact_refs:
                 items = []
                 for ref in event.artifact_refs:
                     image = not is_file_attachment_id(ref)
@@ -79,7 +97,9 @@ class MainSession:
                         file = await asyncio.to_thread(self.attachments.files.describe, ref)
                         self._file_names[ref] = file.name
                     items.append({"id": ref, "name": "图片" if image else self._file_names[ref], "image": image})
-                view["messages"][event.event_id]["attachments"] = items
+                message["attachments"] = items
+        if "head" not in view:
+            return {**view, "space": status["space"], "revision": status["revision"]}
         return {**view, **status}
 
     def bookmark_titles(self, changed, notify):
@@ -95,7 +115,9 @@ class MainSession:
             raise InputConflict(result["error"])
 
     async def _require_message(self, key: str):
-        if key not in (await self.conversation())["messages"]:
+        events = await self._host.store.journal(MAIN_SESSION_ID).snapshot(MAIN_SESSION_ID)
+        self._conversation.update(events, self.interactions.child_answers)
+        if key not in self._conversation.history.messages:
             raise InputConflict("找不到这个对话位置，请刷新后重试。")
 
     async def bookmark(self, key: str, saved: bool, *, delivery_id: str):

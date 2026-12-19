@@ -1,5 +1,13 @@
 # 输入框附件
 
+## 单主线
+
+从「添加附件」打开浏览器文件选择器。先同时选两个正常文本文件，核对两项均可移除，刷新仍在待发区，`GET /api/conversation` 没有新增发言。按[对话地图](web-session-chat.md)另验图片预览。
+
+再按顺序一次选入正常文本、损坏的 PNG、另一份正常文本。对照 `/api/attachments` 的请求顺序、失败提示和刷新前后的待发文件名。逐项记录成功、拒收或未上传，检查能否重试、移除或仅发送部分文件。不能凭第一项成功判整批通过。入口见 `web/src/App.tsx` 的 `addFiles` 与 `konden/channels/web.py`。
+
+## 旧版记录
+
 在输入框添加图片或文件随消息发送。来源：`web/src/features/conversation/Composer.tsx`、`AttachmentTile.tsx`、`FileAttachmentTile.tsx`、`app.py` 的附件接口、`konden/channels/web/channel.py`、`konden/channels/web/directory_picker.py`、`konden/assistant/attachments.py`、`konden/assistant/file_attachments.py`。
 
 需求依据：[多模态附件：普通文件与工作副本、回读与请求边界](../../../../docs/架构/上下文/多模态附件.md#普通文件与工作副本)、[Web：对话与操作](../../../../docs/架构/入口/Web.md#对话与操作)。发送才形成材料，材料原件只读，引用按会话隔离，附件失败不能被悄悄略过。

@@ -4,6 +4,7 @@ import type { RefObject } from "react";
 import { IconBookmarkFilled } from "@tabler/icons-react";
 import { formatMessageTime } from "./index";
 import type { Attachment } from "./Attachments";
+import type {Summary} from "./features/conversation/topics";
 import {splitQuote} from "./features/conversation/quote";
 import "./rail.css";
 
@@ -16,7 +17,8 @@ export function excerpt(reply: Reply) {
 export type TimedReply = Reply & {at: string; sequence: number};
 export type Message = TimedReply & {
   id: string; parent: string | null; user: boolean; topic: string; topicAnchor?: string;
-  keepTail: boolean; branch: boolean; bookmarkTitle?: string | null;
+  keepTail: boolean; saved: boolean; parentText?: string;
+  branch: boolean; bookmarkTitle?: string | null;
 };
 
 type Props = {
@@ -28,20 +30,16 @@ type Props = {
   navigate: (id: string) => void;
 };
 
-export function useUnreadMessages(space: string, viewport: Props["viewport"], path: Message[], messages: Record<string,Message>) {
+export function useUnreadMessages(space: string, viewport: Props["viewport"], path: Message[], initialSequence:number) {
   const key = (id: string) => "konden.read." + space + "." + id;
-  // Only flag replies that arrived after the first visit.
+  // Existing conversations predate read receipts. Only flag new standalone replies.
   const baselineKey = "konden.firstVisit." + space;
-  const [baseline] = useState(()=>Number(localStorage.getItem(baselineKey) ?? Object.values(messages).at(-1)?.sequence ?? 0));
+  const [baseline] = useState(()=>Number(localStorage.getItem(baselineKey) ?? initialSequence));
   useEffect(()=>localStorage.setItem(baselineKey,String(baseline)),[baselineKey,baseline]);
   const [version, refresh] = useState(0);
   const unread = useMemo(()=>{
-    const pending = new Set<string>();
-    for (const m of Object.values(messages)) {
-      if (!m.user && m.sequence > baseline && localStorage.getItem(key(m.id)) === null) pending.add(m.id);
-    }
-    return (m: Message)=>pending.has(m.id);
-  },[space,baseline,version,messages]);
+    return (m: Summary) => !m.user && m.sequence > baseline && localStorage.getItem(key(m.id)) === null;
+  },[space,baseline,version]);
   useEffect(() => {
     const root = viewport.current;
     if (!root || !path.some(unread)) return;
@@ -79,7 +77,7 @@ export function ConversationRail({path, marks, viewport, locateMessage, unread, 
   const {turns, turnAt} = useMemo(() => {
     const turns: Message[][] = [];
     const turnAt = path.map(m => {
-      if (!turns.length || m.user) turns.push([]);
+      if (!turns.length || m.user || m.keepTail) turns.push([]);
       turns.at(-1)!.push(m);
       return turns.length - 1;
     });

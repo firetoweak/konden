@@ -17,7 +17,7 @@ def test_writes_wake_the_reader_without_requesting_another_snapshot(tmp_path):
         latest = {**status, "revision": 2, "messages": {"m": {"text": "继续", "attachments": []}},
                   "note": {"text": "明天？"}, "approvals": [{"options": [{"name": "允许"}]}]}
 
-        async def read(*, space, after):
+        async def read(*, space, after, page=None):
             assert (space, after) == ("main", 1)
             if not waiting.is_set():
                 waiting.set()

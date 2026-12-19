@@ -6,7 +6,7 @@ import {startDictation, type Phase} from "./dictation";
 export type Dictation = {
   busy: boolean;
   setBusy(active: boolean): void;
-  context(prefix: string): SpeechTurn[];
+  context(prefix: string): SpeechTurn[] | Promise<SpeechTurn[]>;
 };
 
 export function useDictation(draft: string, text: string, input: RefObject<HTMLTextAreaElement | null>,

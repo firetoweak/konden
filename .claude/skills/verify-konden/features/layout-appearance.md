@@ -1,5 +1,13 @@
 # 布局与外观
 
+## 单主线
+
+在已有对话中点「切换主题」并刷新，核对配色保持。将视口从桌面缩到 390 像素，从顶部「话题」打开「我的发言」，核对可以定位原文。展开导航时仍应能收起并继续打字。
+
+按 `web/src/App.tsx` 在 601 和 600 像素两侧对照。宽屏空输入时「发送」禁用。手机布局隐藏对话刻度，正文为空且无附件时隐藏「发送」。填写文字或添加一份[附件](composer-attachments.md)后按钮出现，清空两者后再次隐藏。另验[模型切换](model-settings.md)。
+
+## 旧版记录
+
 明暗主题、侧栏宽度、窄屏 Agent 名册、欢迎页与右侧内容页。来源：`web/src/app/App.tsx`、`web/src/main.tsx`、`ColorSchemeSwitcher.tsx`、`sidebarWidth.ts`、`ConversationWelcome.tsx`、`web/src/features/conversation/ContentPage.tsx`、`Conversation.tsx`。
 
 需求依据：[Web：界面设计原则、对话与操作](../../../../docs/架构/入口/Web.md#界面设计原则)。优先保证正文、输入与可接续阅读；操作需有文字身份、键盘焦点及触屏入口，并尊重减少动态效果偏好。

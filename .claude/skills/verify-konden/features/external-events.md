@@ -1,5 +1,13 @@
 # 外部事件订阅
 
+## 单主线
+
+在「设置」→「任务计划」→「事件订阅」核对来源提示和现有订阅。对照 `GET /api/plans` 的 `sources` 和 `subscriptions`，分别记录来源就绪与订阅是否存在。邮箱需要 Agently CLI 和邮箱授权。来源不可用时记录具体提示，不能把「暂无安排」当成投递成功。
+
+有隔离来源时请主线用 `builtin:events` 创建订阅，核对目标为主线还是独立分身、是否紧急，再分别验暂停、恢复、取消及真实事件投递。见 `web/src/Settings.tsx` 和 `konden/assistant/host/subscriptions.py`。
+
+## 旧版记录
+
 Bot 通过按需工具集 `builtin:events` 订阅 Agently 邮箱与 GitHub PR／主干 CI 变化，网页提供订阅控制。匹配的事件只投 Bot 主线，由主线判断是否处理或通知人。页面实时推送另见 [realtime-events](realtime-events.md)。
 
 需求依据：[事件入口](../../../../docs/架构/运行/事件入口.md)、[运行语义规约](../../../../docs/架构/运行语义规约.md#五条约束)、[#339 路由决定](https://github.com/firetoweak/konden/issues/339#issuecomment-7404766094)。协调者的派测与汇报规则见 [watch-pull-requests](../../watch-pull-requests/SKILL.md)。

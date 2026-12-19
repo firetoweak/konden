@@ -1,36 +1,28 @@
-import {excerpt, type Message, type TimedReply} from "../../ConversationRail";
+import type {Message, TimedReply} from "../../ConversationRail";
 import {splitQuote} from "./quote";
+
+export type Summary = Pick<Message, "id" | "topic" | "sequence" | "at" | "text" | "user" | "bookmarkTitle" | "saved" | "parentText">;
 
 export type Topic = {
   id: string;
   title: string;
-  messages: Message[];
-  latest: TimedReply;
+  user: boolean;
   tail: string;
+  source: Summary;
+  latest: TimedReply;
 };
 
-// A late reply changes the preview, never the parent of the next turn.
-export function collectTopics(messages: Record<string, Message>) {
-  const topics = new Map<string, Topic>();
-  for (const message of Object.values(messages)) {
-    const id = message.topic;
-    let topic = topics.get(id);
-    if (!topic) {
-      const root = messages[id];
-      const title = (root.topicAnchor && messages[root.topicAnchor].bookmarkTitle) || excerpt(root);
-      topic = {id, title, messages: [], latest: message, tail: id};
-      topics.set(id, topic);
-    }
-    topic.messages.push(message);
-    topic.latest = message;
-    if (!message.keepTail) topic.tail = message.id;
-  }
-  return topics;
+export function title(m: Summary) {
+  if (m.bookmarkTitle) return m.bookmarkTitle;
+  const original = (!m.user && m.parentText) || splitQuote(m.text).body;
+  if (!m.saved) return original.slice(0, 60);
+  const chars = Array.from(original.trim().slice(0, 22));
+  return chars.length > 10 ? chars.slice(0, 9).join("") + "…" : chars.join("");
 }
 
 export type SpeechTurn = {speaker: "user" | "bot"; text: string};
 
-export function recentTranscript(rows: Message[], through?: number, draft = "") {
+export function recentTranscript(rows: Message[] | SpeechTurn[], through?: number, draft = "") {
   const turns: SpeechTurn[] = [];
   let remaining = 500;
   function append(speaker: SpeechTurn["speaker"], text: string, limit: number) {
@@ -40,10 +32,14 @@ export function recentTranscript(rows: Message[], through?: number, draft = "") 
   }
   append("user", draft, 100);
   for (let i = rows.length - 1; i >= 0 && remaining > 0; i--) {
-    const reply = rows[i];
-    if ((through !== undefined && reply.sequence > through) || !reply.text) continue;
-    const user = reply.user;
-    append(user ? "user" : "bot", user ? splitQuote(reply.text).body : reply.text, remaining);
+    const row = rows[i];
+    if ("speaker" in row) {
+      append(row.speaker,row.text,remaining);
+      continue;
+    }
+    if ((through !== undefined && row.sequence > through) || !row.text) continue;
+    const user = row.user;
+    append(user ? "user" : "bot", user ? splitQuote(row.text).body : row.text, remaining);
   }
   return turns.reverse();
 }

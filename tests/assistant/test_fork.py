@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from konden.assistant.conversation import Page
 from konden.assistant.host.session_host import SessionHost
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.supervisor import Worker
@@ -85,18 +86,23 @@ def test_fork_copies_only_request_while_main_remains_available(tmp_path):
             await main.wait_idle()
             assert interrupted.is_set()
             assert sink.call_args.args[2] == "先回答人"
-            snapshot = await main.conversation()
-            assert not snapshot["busy"]
-            child, = snapshot["agents"]
+            before = await main.conversation()
+            assert not before["busy"]
+            child, = before["agents"]
             assert child["task"] == "研究青柠" and child["state"] == "running"
             release.set()
             await reported.wait()
             await main.wait_idle()
             view = await main.conversation()
             assert view["messages"][view["head"]]["text"] == "先回答人"
-            original = next(iter(view["messages"].values()))
-            update = next(reversed(view["messages"].values()))
-            assert update["parent"] == original["id"] and update["keepTail"]
+            delta = await main.conversation(space=before["space"], after=before["revision"])
+            update, = delta["messages"].values()
+            assert update["id"] not in view["messages"] and update["keepTail"]
+            prior = await main.conversation(page=Page(topic=update["topic"]))
+            original = next(iter(prior["messages"].values()))
+            assert update["parent"] == original["id"] and prior["messages"][update["id"]] == update
+            info = prior["window"]["info"]
+            assert info["tail"] != update["id"] and info["source"]["id"] == update["id"]
             assert update["text"] == "回收" and not update["attachments"]
             current = view["messages"][view["head"]]
             assert original["topic"] != current["topic"]
