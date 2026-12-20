@@ -21,7 +21,7 @@ def is_doc_path(path: str) -> bool:
         return False
     if normalized in ROOT_DOC_FILES:
         return True
-    if normalized.startswith(("docs/", ".github/ISSUE_TEMPLATE/")):
+    if normalized.startswith(".github/ISSUE_TEMPLATE/"):
         return True
     return normalized.startswith((".claude/skills/", "formal/")) and normalized.endswith(".md")
 
@@ -47,7 +47,7 @@ def _git(arguments: list[str], *, cwd: Path) -> subprocess.CompletedProcess[str]
 
 
 def _diff_paths(diff_range: list[str], *, cwd: Path) -> list[str] | None:
-    # --no-renames reports both old and new paths so moving code into docs/ still triggers full CI.
+    # --no-renames reports both old and new paths so moving code to a documentation path still triggers full CI.
     completed = _git(["diff", "--name-only", "-z", "--no-renames", *diff_range], cwd=cwd)
     if completed.returncode != 0:
         return None

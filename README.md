@@ -2,8 +2,6 @@
 
 konden 是一个在本机运行、长期陪你工作的个人 Agent。
 
-为什么保留同一个助手，又允许人随时切换关注的事情？见[产品定位与设计原则](docs/产品定位.md)。
-
 你可以在同一条对话里随时换话题，也可以从旧书签接着聊。konden 会保留后来发生的更正，能把工作交给分身并行处理，再把结果带回原来的交流。
 
 当前版本在 `main` 上开发。旧版 Bot 的代码和使用说明保留在 [legacy 标签](https://github.com/firetoweak/konden/tree/legacy)。
@@ -28,4 +26,4 @@ sh scripts/start.sh
 
 konden 可以读写文件、运行命令。请在受信任的环境中使用。
 
-[主线与分身](docs/主线与分身.md) · [模型、搜索与图片生成](docs/模型配置.md) · [文档索引](docs/README.md) · [MIT 许可](LICENSE)
+[MIT 许可](LICENSE)

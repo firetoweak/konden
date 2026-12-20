@@ -9,7 +9,6 @@ konden-env/
 /.worktrees/
 tests/.parallel_logs/
 tests/.live_workspace/
-docs/.obsidian/
 
 .codex-remote-attachments/
 
