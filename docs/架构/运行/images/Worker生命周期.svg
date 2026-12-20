@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="680" viewBox="0 0 1120 680" role="img" aria-labelledby="title desc">
+  <title id="title">什么时候需要一个会话进程？</title>
+  <desc id="desc">主线通常驻留。其他会话收到工作时启动，处理完后核对是否仍有新工作，清空后退出。后来收到消息时可以重新启动同一会话。</desc>
+  <defs>
+    <marker id="arrow" markerWidth="14" markerHeight="12" viewBox="0 0 14 12" refX="12" refY="6" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M1 1 L12 6 L1 11 Z" fill="#587188"/></marker>
+    <style>text{font-family:"Microsoft YaHei","Noto Sans CJK SC","PingFang SC",Arial,sans-serif}</style>
+  </defs>
+  <rect width="1120" height="680" fill="#fff"/>
+  <rect x="36" y="31" width="7" height="31" rx="3" fill="#247465"/>
+  <text x="56" y="58" font-size="32" font-weight="700" fill="#1d3649" text-anchor="start">什么时候需要一个会话进程？</text>
+  <text x="36" y="100" font-size="21" font-weight="400" fill="#4e6779" text-anchor="start">主线随时接话。分身和内我有事时启动，空闲后可以释放进程。</text>
+  <rect x="36" y="143" width="1048" height="94" rx="14" fill="#edf8f3" stroke="#7eb5a4" stroke-width="1.6"/>
+  <text x="62" y="198" font-size="25" font-weight="700" fill="#145e52" text-anchor="start">主线</text>
+  <path d="M192 190 H1039" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <circle cx="192" cy="190" r="6" fill="#587188"/>
+  <circle cx="483" cy="190" r="6" fill="#587188"/>
+  <circle cx="797" cy="190" r="6" fill="#587188"/>
+  <text x="306" y="178" font-size="20" font-weight="500" fill="#1d3649" text-anchor="middle">接住新发言</text>
+  <text x="619" y="178" font-size="20" font-weight="500" fill="#1d3649" text-anchor="middle">一次判断结束</text>
+  <text x="904" y="178" font-size="20" font-weight="500" fill="#1d3649" text-anchor="middle">继续驻留</text>
+  <text x="36" y="298" font-size="24" font-weight="700" fill="#1d3649" text-anchor="start">分身和内我</text>
+  <g aria-label="休息中">
+  <rect x="36" y="329" width="210" height="115" rx="14" fill="#f6f8fa" stroke="#cedae4" stroke-width="1.6"/>
+  <text x="141" y="378" font-size="24" font-weight="700" fill="#3c596e" text-anchor="middle">休息中</text>
+  <text x="141" y="413" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">经历仍然保留</text>
+  </g>
+  <g aria-label="启动进程">
+  <rect x="313" y="329" width="210" height="115" rx="14" fill="#eef5fd" stroke="#8daed1" stroke-width="1.6"/>
+  <text x="418" y="378" font-size="24" font-weight="700" fill="#244e7c" text-anchor="middle">启动进程</text>
+  <text x="418" y="413" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">接收新工作</text>
+  </g>
+  <g aria-label="处理工作">
+  <rect x="590" y="329" width="210" height="115" rx="14" fill="#edf8f3" stroke="#7eb5a4" stroke-width="1.6"/>
+  <text x="695" y="378" font-size="24" font-weight="700" fill="#145e52" text-anchor="middle">处理工作</text>
+  <text x="695" y="413" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">判断、行动、回信</text>
+  </g>
+  <g aria-label="准备退出">
+  <rect x="867" y="329" width="217" height="115" rx="14" fill="#fff6e7" stroke="#d7b674" stroke-width="1.6"/>
+  <text x="975.5" y="378" font-size="24" font-weight="700" fill="#82521e" text-anchor="middle">准备退出</text>
+  <text x="975.5" y="413" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">核对是否空闲</text>
+  </g>
+  <path d="M249 386 H310" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M526 386 H587" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M803 386 H864" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M975 326 V283 Q975 268 960 268 H709 Q695 268 695 282 V326" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <text x="835" y="301" font-size="20" font-weight="500" fill="#4e6779" text-anchor="middle">仍有请求，继续处理</text>
+  <path d="M975 447 V526 Q975 541 960 541 H156 Q141 541 141 526 V447" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <text x="558" y="518" font-size="22" font-weight="600" fill="#145e52" text-anchor="middle">确认没有待处理的工作后释放进程</text>
+  <text x="558" y="580" font-size="21" font-weight="400" fill="#4e6779" text-anchor="middle">下次收到来信，仍按原会话身份接续。</text>
+  <path d="M36 604 L1084 604" fill="none" stroke="#d6e0e8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="44" cy="642" r="5" fill="#247465"/>
+  <text x="62" y="649" font-size="21" font-weight="500" fill="#28564f" text-anchor="start">意外退出另行处理。再次行动前先核对原操作，不能假定先前的工作没有发生。</text>
+</svg>
