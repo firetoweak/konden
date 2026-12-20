@@ -1,6 +1,6 @@
 # 输入冻结、抢占与取消
 
-源码同步提交：`1b3da6c3d7a9ad65ae32788f92beaee3bb62b38f`，`updated`。从 `38a7dde9` 对照 `574bedcc`、`31ea4a8c` 和 `1b3da6c3`。抢占来源扩大，模型已有两种到达分支。
+源码同步提交：`64cdb073eb4cbe7c3fc626493d27a04d0848b359`，`in sync`。从 `1b3da6c3` 核对 `9d60e0ae` 和 `64cdb073`。休息后对明确拒绝的处理只改变已提交命令的续步条件。到达时撤销领取、冻结批次、消费和取消的事务边界未变。
 
 ## 范围与对应
 
@@ -14,6 +14,6 @@
 
 `python scripts/ci.py formal --model 2` 与 `$statechart` 检查通过，4,134 个不同状态。正例超过 500 状态绘图上限。
 
-分别保留旧领取、跳过预检位置比较、允许提交已取消的输入，触发 `NoPreemptedCommit`、`NoStaleDecision`、`CancelCommitExclusive`。隔离源码跳过插入时撤销领取，[跨进程通知前的抢占回归](../../tests/assistant/test_main_session.py) 捕获旧判断提交，还原后通过。另见[冻结边界](../../tests/runtime/test_boundary_slice.py)和[批次竞争](../../tests/runtime/test_user_input_batch.py)。
+分别保留旧领取、跳过预检位置比较、允许提交已取消的输入，触发 `NoPreemptedCommit`、`NoStaleDecision`、`CancelCommitExclusive` 与 `NoSwallowedInput`。隔离源码跳过插入时撤销领取，[跨进程通知前的抢占回归](../../tests/assistant/test_main_session.py) 捕获旧判断提交，还原后通过。另见[冻结边界](../../tests/runtime/test_boundary_slice.py)和[批次竞争](../../tests/runtime/test_user_input_batch.py)。
 
 不再争用冻结批次或下层完整覆盖消费与取消交错时删除。

@@ -1,6 +1,6 @@
 # 命令执行与接管
 
-源码同步提交：`1b3da6c3d7a9ad65ae32788f92beaee3bb62b38f`，`updated`。从 `60fd0cea` 核对 `23338c84`、`574bedcc`、`31ea4a8c`、`21b43855` 和 `1b3da6c3`。接管入口和恢复事务已经改变。
+源码同步提交：`64cdb073eb4cbe7c3fc626493d27a04d0848b359`，`in sync`。从 `1b3da6c3` 核对 `9d60e0ae` 和 `64cdb073`。接管仍按原尝试整批标为未知。明确拒绝交付是有证据的终局，与失联后的未知不同。是否继续判断由 [04](../04-ToolPairing/README.md) 检查。
 
 ## 范围与对应
 
@@ -14,6 +14,6 @@
 
 `python scripts/ci.py formal --model 1` 与 `$statechart` 检查通过，497 个不同状态。
 
-分别跳过整批标记、把未知写成失败、允许旧代提交、允许接管后重派一次，命中 `TakeoverSettlesBatch`、`UnknownStaysUnknown`、`SingleWriter`、`NoDuplicateAttempt`。隔离源码跳过 `prepare_recovery` 中未完成尝试的登记，[接管回归](../../tests/runtime/test_worker_recovery.py) 检出缺少失联事实，还原后通过。
+分别跳过整批标记、把未知写成失败、允许旧代提交、允许接管后重派一次，命中 `TakeoverSettlesBatch` 与 `EventuallyResolved`、`UnknownStaysUnknown`、`SingleWriter`、`NoDuplicateAttempt` 与 `NoBlindRetry`。隔离源码跳过 `prepare_recovery` 中未完成尝试的登记，[接管回归](../../tests/runtime/test_worker_recovery.py) 检出缺少失联事实，还原后通过。
 
 日落条件为命令尝试与接管机制移除，或同一层已可执行地覆盖接管、失权和未知结果。
