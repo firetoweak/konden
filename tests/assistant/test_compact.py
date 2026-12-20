@@ -1,4 +1,5 @@
 import asyncio
+import json
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -17,7 +18,7 @@ from konden.assistant.main import open_main_session
 from konden.config import AssistantConfig
 from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage
 from konden.paths import KondenHome
-from tests.assistant.test_fork import assignment, result
+from tests.assistant.test_fork import assignment, rest, result
 from tests.assistant.test_session_commands_process import action
 
 
@@ -89,6 +90,67 @@ def test_handoff_keeps_main_responsive_and_replays_tail_once_after_restart(tmp_p
             assert sink.call_count == 3
 
     asyncio.run(asyncio.wait_for(run(), 20))
+
+
+@pytest.mark.parametrize("source", ["main", "self"])
+def test_reader_can_look_up_originals_and_hands_off_a_usable_source(tmp_path, source):
+    async def run():
+        home = KondenHome(tmp_path)
+        llm = AsyncMock()
+        requests, lookups = [], []
+        record = {}
+
+        async def chat(messages, model, tools, **kwargs):
+            names = {item["function"]["name"] for item in tools}
+            if any(PURPOSE in str(m["content"]) for m in messages):
+                assert names == {"find_history", "read_content"}
+                lookups.append(messages)
+                if len(lookups) == 1:
+                    return action("find_history", query="ORIGINAL" if source == "main" else "dream.review")
+                data = json.loads(messages[-1]["content"])["data"]
+                if len(lookups) == 2:
+                    record.update(data["records"][0])
+                    return action("read_content", reference=record["reference"])
+                assert ("ORIGINAL" if source == "main" else "dream.review") in str(data["fragments"])
+                link = record["reference"] if source == "main" else str(record["sequence"])
+                return LLMCallResult(LLMResponse(content=f"<summary>证据 {link}</summary>"),
+                                     LLMUsage(input_tokens=50, output_tokens=8))
+            requests.append(messages)
+            if len(requests) == 1:
+                return LLMCallResult(rest().response, LLMUsage(input_tokens=500, output_tokens=8))
+            if len(requests) == 2:
+                handoff = next(m["content"] for m in messages if "<summary>证据" in str(m["content"]))
+                if source == "main":
+                    assert record["reference"] in handoff
+                    return action("read_content", reference=record["reference"])
+                assert "find_history" not in handoff and "read_content" not in handoff
+                assert "read_experience" in handoff and "read_experience" in names
+                return action("read_experience", session=source, start=record["sequence"], end=record["sequence"])
+            return rest()
+
+        llm.chat.side_effect = chat
+        async with open_main_session(home, AssistantConfig("openai/gpt-6.1-sol", 400, llm), None) as main:
+            store = CompactStore(home.runtime_sessions_root)
+            if source == "main":
+                await main.send("ORIGINAL", delivery_id="a")
+            else:
+                await main.dreams.request("first")
+            await main._host.workers.wait_idle(source)
+            while not store.status(source).compact_count:
+                job = store.job(source)
+                assert not (job and job["failure"]), job
+                await asyncio.sleep(.02)
+            if source == "main":
+                await main.send("核对", delivery_id="b")
+            else:
+                await main.dreams.request("second")
+            await main._host.workers.wait_idle(source)
+            assert len(lookups) == 3 and len(requests) == 3
+            result_data = json.loads(requests[-1][-1]["content"])
+            assert result_data["ok"]
+            assert ("ORIGINAL" if source == "main" else "dream.review") in str(result_data["data"])
+
+    asyncio.run(asyncio.wait_for(run(), 35))
 
 
 def test_repeated_rollover_keeps_recent_originals_once_without_old_summaries(tmp_path):
@@ -191,6 +253,7 @@ def test_child_reader_inherits_parent_prefix_without_replaying_fork(tmp_path):
         async def chat(messages, model, tools, **kwargs):
             if any(PURPOSE in m["content"] for m in messages if m["role"] == "user"):
                 inherited.append(messages)
+                assert {t["function"]["name"] for t in tools} == {"find_history", "read_content"}
                 return LLMCallResult(LLMResponse(content="child summary"), LLMUsage(input_tokens=301, output_tokens=5))
             if assignment(messages):
                 requests.append(messages)

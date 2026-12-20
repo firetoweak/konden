@@ -32,7 +32,7 @@ class Delegate(Arguments):
     attachments: list[str] = Field(default_factory=list, description="明确需要交给外部执行器的附件 id。文件副本会保留在启动目录下。")
     brief: str = Field(min_length=1, pattern=r"\S", description="任务目标、必要背景、约束和验收要求；需要独立分支或 worktree 时明确要求或先自行建立。")
     cwd: str | None = Field(default=None, description="已存在的启动目录，绝对路径或相对当前工作目录，须在当前可写范围内；省略时为当前工作目录。")
-    agent: str | None = Field(default=None, min_length=1, description="外部 Agent 目录中的 agent 标识；仅启用一个时可省略，多个时须明确选择。")
+    agent: str | None = Field(default=None, min_length=1)
 
 
 class Instruct(Arguments):
@@ -83,8 +83,21 @@ def schemas(events) -> list[dict]:
     names = [DELEGATE] if catalog else []
     if project_tasks(events):
         names.extend((INSTRUCT, STOP, DECIDE))
-    return [{"type": "function", "function": {"name": name, "description": _CONTRACTS[name][1],
-             "parameters": PydanticParameters(_CONTRACTS[name][0]).schema()}} for name in names]
+    tools = []
+    for name in names:
+        model, description = _CONTRACTS[name]
+        parameters = PydanticParameters(model).schema()
+        if name == DELEGATE:
+            parameters["properties"]["agent"] = {
+                "type": "string", "enum": [a["agent"] for a in catalog],
+                "description": "选择外部助手。" + "、".join(f"{a['agent']}（{a['name']}）" for a in catalog),
+            }
+            if len(catalog) > 1:
+                parameters["required"].append("agent")
+        tools.append({"type": "function", "function": {
+            "name": name, "description": description, "parameters": parameters,
+        }})
+    return tools
 
 
 async def observe_catalog(runtime, session_id, registry: ExternalAgentRegistry):
@@ -201,8 +214,6 @@ def project_tasks(events) -> dict[str, ExternalTask]:
 
 def fact_for_model(fact):
     data = thaw_value(fact.data)
-    if fact.fact_type == CATALOG:
-        return data
     action = fact.fact_type.removeprefix(SOURCE + ".")
     allowed = {"task", "agent_name", "directory", "brief", "round", "text", "actor", "request", "operation",
                "decision", "reason", "reply", "stop_reason", "files", "message"}

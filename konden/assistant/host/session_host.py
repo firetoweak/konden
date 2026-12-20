@@ -54,6 +54,7 @@ from konden.assistant.session_tools import (
     SEND,
     WRITE_NOTE,
     SessionTools,
+    can_delegate,
 )
 from konden.assistant.sessions import session_view
 from konden.assistant.workspaces import (
@@ -500,13 +501,13 @@ class SessionHost:
         if operation in ROUTINE_TOOLS:
             if identity != MAIN_SESSION_ID:
                 return {"ok": False, "code": "MAIN_ONLY",
-                        "error": "例行任务由主线管理。请用 send 向 main 说明背景、理由和建议，由主线决定是否采纳。"}
+                        "error": "例行任务由 main 管理。请用 send 向 main 说明理由和建议。"}
             store = self.routines.store
             if operation == LIST_ROUTINES:
                 return {"ok": True, "code": "ROUTINES_READ",
                         "data": {"routines": [r.for_model() for r in store.list(identity)]}}
             if arguments.get("routine_id") == DAILY:
-                return {"ok": False, "code": "USER_MANAGED", "error": "每日梦游时间由用户在记忆设置中管理。"}
+                return {"ok": False, "code": "USER_MANAGED", "error": "每日回顾时间由用户在记忆设置中管理。"}
             if operation == SAVE_ROUTINE:
                 result = store.save(session_id=identity, **arguments)
             elif operation == SET_ROUTINE_STATE:
@@ -580,7 +581,7 @@ class SessionHost:
         attachment = None
         target = arguments.get("target")
         if (is_dream(sender) and name != SEND) or ((is_dream(sender) or target == "self") and "path" in arguments):
-            return {"ok": False, "code": "INTERNAL_ONLY", "error": "内我仅可进行内部文字通信。"}
+            return {"ok": False, "code": "INTERNAL_ONLY", "error": "向 self 发信或从 self 回信时只能发送文字。"}
         if name == SEND and recovering and self.store.path(target).parent.is_dir():
             # Archiving prevents new sends, but cannot revoke a receipt.
             source_id = f"session.message:{sender}"
@@ -623,7 +624,7 @@ class SessionHost:
         target = arguments["target"]
         if name == REST:
             if target.rpartition("/")[0] != sender:
-                return {"ok": False, "code": "NOT_DIRECT_CHILD", "error": "只能叫停自己直接委派的分身。"}
+                return {"ok": False, "code": "NOT_DIRECT_CHILD", "error": "只能叫停自己直接委派的助手。"}
             affected = [s for s in await self.store.identities() if s == target or s.startswith(target + "/")]
             async with asyncio.TaskGroup() as group:
                 for identity in affected:
@@ -682,8 +683,8 @@ class SessionHost:
                             delivery_id=delivery_id, requests_decision=True)
 
     async def _fork(self, parent, command_id, task, cwd, refs):
-        if parent.count("/") >= 2:
-            return {"ok": False, "code": "FORK_DEPTH_LIMIT", "error": "已到第三级，请自行处理或向主线说明阻碍。"}
+        if not can_delegate(parent):
+            return {"ok": False, "code": "FORK_DEPTH_LIMIT", "error": "不能继续委派，请自行处理或用 send 向 main 说明阻碍。"}
         identity = f"{parent}/{command_id}"
         if not self.address(identity):
             if refs and not can_share(await self.store.journal(parent).snapshot(parent), refs):
@@ -704,12 +705,16 @@ class SessionHost:
                 "data": {
                     "parent": parent, "address": identity, "task": task, "directory": str(directory),
                     "instruction": (
-                        "你现在是分身，只执行本次委派。之前的对话供你了解来龙去脉，只用这次交给你的材料，"
-                        "在本次指定的目录里工作。进度、结果、阻碍和待确认问题都只用 send 发给 main，"
-                        "由主线联系用户。交付时说清依据和仍未核实的部分，可用 path 附上成果文件。"
-                        "按职责订阅多个来源，结束职责时取消相关订阅与提醒。可直接更新 MEMORY 和自己的 ROLE、AGENDA。"
-                        "继承的职责与议程仅供参考。SOUL、USER 只读，可联系内我 self 核实过往经历。"
-                        "无事再做时调用 rest，休息不会替你汇报。"
+                        "你现在是受托助手，地址为 address，只执行 task 中的任务。之前的对话只供参考。"
+                        "以本条 directory 为当前工作目录，所有相对路径从这里开始。"
+                        + ("这是为你新建的独立目录。" if cwd is None else "这是指定的已有目录，修改会直接生效。")
+                        + "仅本次随附的材料已转交。此前对话的附件路径与 read_content 引用不能在这里沿用，"
+                        "缺少原文时用 send 向 parent 地址索取。进展、结果、阻碍和待确认问题都只用 send 发给 main，"
+                        "由 main 联系用户。汇报时写明依据、未核实项，可用 path 附上文件。"
+                        "之前的 ROLE 和 AGENDA 属于委派方。你可更新共享 MEMORY 和自己的 ROLE、AGENDA，"
+                        "SOUL、USER 只读。需要核实过往经历时用 send 向 self 询问。"
+                        + ("可用 fork 进一步委派。" if can_delegate(identity) else "本次任务不能继续委派给其他内部助手。")
+                        + "无事再做时调用 rest，休息不会替你汇报。"
                     ),
                 },
                 "requests_decision": True,

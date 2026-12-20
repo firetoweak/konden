@@ -24,6 +24,7 @@ from konden.runtime.model import (
     CommandPhase,
     CommandState,
     DecisionState,
+    OutcomeStatus,
     RuntimeStatus,
     StepState,
 )
@@ -589,13 +590,13 @@ class StateProjector:
             return False
         command_state = state.commands[payload.command_id]
         if not (
-            command_state.command.decision_on_outcome
+            _requests_decision(command_state)
             and issuing_observed[command_state.issued_by_event_id] >= cutoff
             and command_state.issued_by_event_id not in continuation_cancellations
             and _parallel_decision_group_closed(state, command_state)
         ):
             return False
-        # 一组并行命令只有最后收齐的事实取得续步权，不能每个结果各续一次。
+        # 收齐后只用最后一条需要续步的结果，其后可能还有不触发续步的成功回执。
         for later in events:
             if later.sequence <= event.sequence:
                 continue
@@ -604,7 +605,7 @@ class StateProjector:
                 continue
             sibling = operational.commands[fact.command_id]
             if (sibling.issued_by_event_id == command_state.issued_by_event_id
-                    and sibling.command.decision_on_outcome
+                    and _requests_decision(sibling)
                     and (later.event_id == sibling.canonical_outcome_event_id
                          or (isinstance(fact, AttemptOrphaned)
                          and sibling.phase is CommandPhase.UNKNOWN))):
@@ -670,21 +671,27 @@ class StateProjector:
                 decision.apply_regular(event)
 
 
+def _requests_decision(state: CommandState) -> bool:
+    rule = state.command.decision_on_outcome
+    return rule is True or (
+        rule == "rejected" and state.outcome is not None and state.outcome.status is OutcomeStatus.REJECTED
+    )
+
+
 def _parallel_decision_group_closed(
     state: _StateBuilder,
     command_state: CommandState,
 ) -> bool:
     """Return whether an unordered parallel command group is terminal.
 
-    Commands issued by one Step with ``decision_on_outcome=True`` form a
-    set.  Their start and completion order is journal evidence only; it
-    must not create intermediate model decisions.
+    A rejection-only call belongs to the group even if it succeeds.
+    Unrelated silent commands never delay or trigger a continuation.
     """
     issued_by = command_state.issued_by_event_id
     for sibling in state.commands.values():
         if sibling.issued_by_event_id != issued_by:
             continue
-        if not sibling.command.decision_on_outcome:
+        if sibling.command.decision_on_outcome is False:
             continue
         if not _settled(sibling):
             return False

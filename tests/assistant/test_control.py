@@ -582,6 +582,20 @@ class ConversationalControlTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("执行结果未知", duplicate)
         self.assertEqual(len(handler.payloads), 1)
 
+    async def test_interruption_after_approval_never_replaces_missing_private_input(self):
+        handler = ApprovalHandler()
+        journal, runtime, control, request = await _build_pending(handler=handler)
+        sessions = _sessions(runtime, control)
+        await sessions._commit_control(SESSION_ID, control.decision_outcome(
+            request, approved=True, needs_credentials=True,
+        ))
+        await sessions.recover_control(SESSION_ID)
+        await sessions.recover_control(SESSION_ID)
+        self.assertEqual(handler.payloads, [])
+        state, = project_control(await journal.snapshot(SESSION_ID)).states
+        self.assertEqual(state.phase, "failed")
+        self.assertIn("未执行", state.message)
+
     async def test_approved_without_started_is_recovered_once(self):
         handler = ApprovalHandler()
         journal, runtime, _control, request = await _build_pending(handler=handler)

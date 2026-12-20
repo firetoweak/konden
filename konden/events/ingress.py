@@ -250,7 +250,7 @@ class EventIngress:
             return _failure("INVALID_ARGUMENT", str(error))
         info = await self._owner(session)
         if info is None:
-            return _failure("SESSION_FINISHED", "这条工作线已结束，无法创建订阅。")
+            return _failure("SESSION_FINISHED", "该会话已结束，无法创建订阅。")
         readiness = await self._readiness(key, refresh=True)
         if not readiness["ready"]:
             self.store.error(key, readiness["message"], readiness["status"])
@@ -292,7 +292,7 @@ class EventIngress:
     async def list(self, session_id: str) -> dict:
         info = await self._owner(session_id)
         if info is None:
-            return _failure("SESSION_FINISHED", "这条工作线已结束。")
+            return _failure("SESSION_FINISHED", "该会话已结束。")
         items = self.store.subscriptions(info.bot, owner=None if session_id == info.bot else session_id)
         sources = await self._sources_ready(items, subscribed_only=True)
         return {"ok": True, "code": "SUBSCRIPTIONS_READ", "data": {
@@ -340,7 +340,7 @@ class EventIngress:
                 info = await self._owner(item["owner_session_id"])
                 if info is None:
                     await self._expire(item["owner_session_id"])
-                    return _failure("SESSION_FINISHED", "这条工作线已结束。")
+                    return _failure("SESSION_FINISHED", "该会话已结束。")
                 key = item["source_key"]
                 readiness = await self._readiness(key, refresh=True)
                 if not readiness["ready"]:

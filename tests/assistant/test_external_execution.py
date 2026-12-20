@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from konden.assistant.builtin_tools import bind_files
+from konden.assistant.context.projection import visible_fact
 from konden.assistant.external_execution import (
     CATALOG,
     DELEGATE,
@@ -70,7 +71,23 @@ def test_model_surface_uses_committed_catalog_and_omits_launch_details(tmp_path)
         await runtime.receive_domain_fact("bot", CATALOG, {"agents": [{"agent": "codex", "name": "Codex"}]},
             source=SOURCE, delivery_id="catalog", requests_decision=False)
         events = await runtime.snapshot("bot")
-        assert [schema["function"]["name"] for schema in schemas(events)] == ["delegate_external"]
+        tool, = schemas(events)
+        assert visible_fact(events[-1].payload, None, None) is None
+        assert tool["function"]["name"] == "delegate_external"
+        params = tool["function"]["parameters"]
+        assert params["properties"]["agent"]["enum"] == ["codex"]
+        assert "agent" not in params["required"]
+        await runtime.receive_domain_fact("bot", CATALOG, {"agents": [
+            {"agent": "a", "name": "助手甲"}, {"agent": "b", "name": "助手乙"},
+        ]}, source=SOURCE, delivery_id="changed", requests_decision=False)
+        tool, = schemas(await runtime.snapshot("bot"))
+        params = tool["function"]["parameters"]
+        assert params["properties"]["agent"]["enum"] == ["a", "b"]
+        assert "agent" in params["required"]
+        assert "助手甲" in params["properties"]["agent"]["description"]
+        await runtime.receive_domain_fact("bot", CATALOG, {"agents": []}, source=SOURCE,
+                                          delivery_id="removed", requests_decision=False)
+        assert schemas(await runtime.snapshot("bot")) == []
         assert fact_for_model(DomainFactCommitted(f"{SOURCE}.started", {
             "task": "original", "round": 1, "session_id": "native", "resumable": True})) == {"task": "original", "round": 1}
     asyncio.run(scenario())

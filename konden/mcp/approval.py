@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 import json
 from pathlib import PurePath
+import re
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -11,6 +12,11 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from konden.mcp.application import McpApplicationService
 from konden.mcp.bundled import BUILTIN_SERVER_IDS
 from konden.mcp.errors import McpInputError, McpRecoveryPreconditionError
+from konden.mcp.models import (
+    QUERY_SECRET_KEY,
+    StreamableHttpTransportConfig,
+    validate_server_id,
+)
 from konden.tools.control import ControlApprovalExecution, ControlApprovalProposal
 from konden.tools.spec import PydanticParameters, ToolSpec
 
@@ -42,18 +48,15 @@ _SHELL_EXECUTABLES = {
 class McpInstallProposalInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    server_id: str
-    display_name: str
+    server_id: str = Field(description="1 到 64 个英文字母、数字、下划线或短横线，以字母或数字开头。")
+    display_name: str = Field(min_length=1, pattern=r"\S")
     description: str = ""
     read_only: bool = Field(default=False, description="仅当该 Server 的所有工具都只读时设为 true。")
     transport: Literal["stdio", "streamable_http"]
     command: str | None = None
     args: list[str] = Field(default_factory=list)
     cwd: str | None = Field(default=None, description="仅 stdio：Server 进程的工作目录；省略时使用该 Server 自己的默认目录。")
-    env: dict[str, str] = Field(default_factory=dict)
-    url: str | None = None
-    headers: dict[str, str] = Field(default_factory=dict)
-    bearer: str | None = None
+    url: str | None = Field(default=None, description="公开的 HTTP(S) 服务地址，不含用户信息、查询参数或片段。")
     timeout_seconds: float = Field(default=30.0, gt=0, allow_inf_nan=False,
                                   description="stdio 和 streamable_http：单次请求的超时秒数，默认 30 秒。超时后结果可能未知，重试前先核对。")
     source: Literal["user_input", "official_documentation", "registry"] = Field(
@@ -62,6 +65,7 @@ class McpInstallProposalInput(BaseModel):
 
     @model_validator(mode="after")
     def validate_transport(self) -> McpInstallProposalInput:
+        validate_server_id(self.server_id)
         if self.server_id in BUILTIN_SERVER_IDS:
             raise ValueError("此 ID 属于产品内置能力，请为外部 MCP 选择其他 ID。")
         if self.transport == "stdio":
@@ -69,10 +73,6 @@ class McpInstallProposalInput(BaseModel):
                 raise ValueError("stdio proposal 必须提供 command")
             if self.url is not None:
                 raise ValueError("stdio proposal 不能提供 url")
-            if self.headers or self.bearer is not None:
-                raise ValueError(
-                    "stdio 的密钥请填 env，不要填 headers/bearer"
-                )
             executable = PurePath(self.command).name.lower()
             if executable in _SHELL_EXECUTABLES:
                 raise ValueError("MCP stdio 不接受 Shell 解释器作为 command")
@@ -87,37 +87,20 @@ class McpInstallProposalInput(BaseModel):
                 raise ValueError(
                     "streamable_http proposal 不能提供 command/args/cwd"
                 )
-            if self.env:
-                raise ValueError(
-                    "streamable_http 的鉴权请填 headers 或 bearer，不要填 env"
-                )
-            parsed = urlsplit(self.url)
-            if parsed.username is not None or parsed.password is not None:
-                raise ValueError(
-                    "streamable_http URL 不能包含 userinfo 凭据"
-                )
+            StreamableHttpTransportConfig(url=self.url)
+            if public_url(self.url) != self.url or "?" in self.url or "#" in self.url:
+                raise ValueError("请提供不含凭据、查询参数或片段的 HTTP(S) 服务地址。")
         return self
 
     def transport_config(self) -> dict[str, Any]:
         if self.transport == "stdio":
-            config = {
+            return {
                 "command": self.command,
                 "args": list(self.args),
                 "cwd": self.cwd,
                 "timeout_seconds": self.timeout_seconds,
             }
-            if self.env:
-                config["env"] = self.env
-            return config
-        config = {
-            "url": self.url,
-            "timeout_seconds": self.timeout_seconds,
-        }
-        if self.headers:
-            config["headers"] = self.headers
-        if self.bearer is not None:
-            config["bearer"] = self.bearer
-        return config
+        return {"url": self.url, "timeout_seconds": self.timeout_seconds}
 
     def frozen_payload(self) -> dict[str, Any]:
         return {
@@ -143,32 +126,82 @@ class McpInstallProposalInput(BaseModel):
                 "参数：" + json.dumps(self.args, ensure_ascii=False),
                 f"工作目录：{self.cwd or '(未指定，使用该 Server 自己的默认目录)'}",
             ])
-            if self.env:
-                lines.append(
-                    "环境变量：" + json.dumps(
-                        dict.fromkeys(self.env, "***"),
-                        ensure_ascii=False,
-                    )
-                )
         else:
-            lines.append(f"URL：{self._display_url()}")
-            if self.headers:
-                lines.append(
-                    "请求头：" + json.dumps(
-                        dict.fromkeys(self.headers, "***"),
-                        ensure_ascii=False,
-                    )
-                )
-            if self.bearer is not None:
-                lines.append("Bearer：***")
+            lines.append(f"URL：{self.url}")
         lines.append(f"超时：{self.timeout_seconds}s")
         return "\n".join(lines)
 
-    def _display_url(self) -> str:
-        parsed = urlsplit(self.url or "")
-        if not parsed.query:
-            return self.url or ""
-        return f"{parsed.scheme}://{parsed.netloc}{parsed.path}?<redacted>"
+
+CONFIGURATION_TOOLS = frozenset({PROPOSE_MCP_INSTALL, PROPOSE_MCP_UPDATE})
+CREDENTIAL_GUIDANCE = (
+    "只提供公开配置。不要索取或传入密钥、环境变量、请求头或带查询参数的网址。"
+    "需要鉴权时，请用户在审批卡中填写，勿在聊天中发送。"
+)
+
+
+def public_url(url: str) -> str:
+    """Redact legacy addresses, including user info and query strings."""
+    try:
+        parsed = urlsplit(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return "***"
+    except ValueError:
+        return "***"
+    if not (parsed.username is not None or parsed.query or parsed.fragment):
+        return url
+    return f"{parsed.scheme}://{parsed.netloc.rsplit('@', 1)[-1]}{parsed.path}"
+
+
+def public_configuration(arguments):
+    """The same boundary applies to new proposals and replay of previous calls."""
+    result = {
+        key: value for key, value in arguments.items()
+        if key in McpInstallProposalInput.model_fields
+        and (not isinstance(value, (dict, list))
+             or (key == "args" and isinstance(value, list) and all(isinstance(v, str) for v in value)))
+    }
+    if isinstance(result.get("url"), str):
+        result["url"] = public_url(result["url"])
+    return result
+
+
+def with_user_credentials(payload, credentials):
+    """Merge only human-entered connection fields into an ephemeral execution copy."""
+    config = dict(payload["transport_config"])
+    stdio = payload["transport"] == "stdio"
+    field = "env" if stdio else "headers"
+    allowed = {"env"} if stdio else {"headers", "bearer", "query"}
+    if not isinstance(credentials, dict) or not credentials or credentials.keys() - allowed:
+        raise McpInputError("凭据字段与连接方式不符。")
+    # Replace any inline credentials in outstanding proposals from older versions.
+    if not stdio:
+        config["url"] = public_url(config["url"])
+        config.pop("bearer", None)
+    config.pop(field, None)
+    if field in credentials:
+        fields = credentials[field]
+        if not isinstance(fields, dict) or not fields:
+            raise McpInputError("请填写凭据名称和值。")
+        keys = set()
+        for key, value in fields.items():
+            if (not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", key) or key.casefold() in keys
+                    or key == QUERY_SECRET_KEY or not isinstance(value, str)
+                    or not value or any(c in value for c in "\r\n\0")):
+                raise McpInputError("请核对凭据名称和值，名称不可重复，值不可为空或含换行。")
+            keys.add(key.casefold())
+        config[field] = fields
+    if "bearer" in credentials:
+        token = credentials["bearer"]
+        if (not isinstance(token, str) or not token or any(c.isspace() or c == "\0" for c in token)
+                or any(k.lower() == "authorization" for k in config.get("headers", {}))):
+            raise McpInputError("请核对 Bearer 令牌，不要同时填写 Authorization 请求头。")
+        config["bearer"] = token
+    if "query" in credentials:
+        query = credentials["query"]
+        if not isinstance(query, str) or not query or any(c in query for c in "?#\r\n\0"):
+            raise McpInputError("请填写编码后的查询参数，省略开头的问号。")
+        config["url"] += "?" + query
+    return {**payload, "transport_config": config}
 
 
 def create_mcp_install_proposal_spec(
@@ -201,12 +234,8 @@ def create_mcp_install_proposal_spec(
     return ToolSpec(
         name=PROPOSE_MCP_INSTALL,
         description=(
-            "在用户要求安装 MCP Server 时，整理完整配置并提交待确认方案。"
-            "信息不足时先在普通对话中询问；不得猜测路径、URL、Secret 或未经验证的包名。"
-            "stdio：填 command/args/cwd，密钥填 env；"
-            "streamable_http：填 url，鉴权信息填 headers 或 bearer，"
-            "也可把密钥直接写在 url 的 query 里。"
-            "禁止用 user:pass@host 的形式在 url 里带凭据。"
+            "提交 MCP 服务安装提案。stdio 填 command、args 和可选的 cwd，streamable_http 填 url。"
+            "先核实包名和地址，等待用户批准后才会安装并测试连接。" + CREDENTIAL_GUIDANCE
         ),
         parameters=PydanticParameters(McpInstallProposalInput),
         handler=propose,
@@ -236,15 +265,19 @@ class McpInstallApprovalHandler:
                 "source",
             },
         )
-        record = await self._service.upsert_server(
-            server_id=data["server_id"],
-            display_name=data["display_name"],
-            description=data["description"],
-            transport=data["transport"],
-            transport_config=data["transport_config"],
-            enabled=False,
-            read_only=data["read_only"],
-        )
+        try:
+            record = await self._service.upsert_server(
+                server_id=data["server_id"],
+                display_name=data["display_name"],
+                description=data["description"],
+                transport=data["transport"],
+                transport_config=data["transport_config"],
+                enabled=False,
+                read_only=data["read_only"],
+                require_new=True,
+            )
+        except McpRecoveryPreconditionError as exc:
+            return ControlApprovalExecution(False, f"未执行：{exc}。用 list_mcp_servers 核对登记。")
         activation = await self._service.test_and_enable(
             record.id,
             expected_revision=record.revision,
@@ -305,7 +338,8 @@ def create_mcp_update_proposal_spec(
                 f"{input_data.approval_summary()}"
             ),
             risk=(
-                "批准后用新配置替换当前启动配置并真实连接测试；"
+                "批准后将替换配置并连接测试。目标不变且留空时沿用原凭据。"
+                "若变更了启动命令、参数、目录或网址，原有凭据不会转用，请重新填写全部所需凭据。"
                 "测试失败时新配置保持 disabled。"
             ),
         )
@@ -315,7 +349,7 @@ def create_mcp_update_proposal_spec(
         description=(
             "在诊断证明已登记 MCP Server 的配置需要变化时，"
             "提交新配置的更新审批。"
-            "不得用于单纯重连。"
+            "仅需重连时用 propose_mcp_recovery。" + CREDENTIAL_GUIDANCE
         ),
         parameters=PydanticParameters(McpInstallProposalInput),
         handler=propose,

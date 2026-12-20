@@ -5,10 +5,30 @@ from dataclasses import dataclass, field
 from inspect import isawaitable
 from typing import Literal
 
-from konden.runtime import StepCommitted, UserMessageReceived
+from konden.runtime import (
+    CommandOutcome,
+    OutcomeStatus,
+    StepCommitted,
+    ToolBinding,
+    ToolTerminal,
+    UserMessageReceived,
+)
 
 ANSWER_SOURCE = "clarification_answer"
 REPLY_DESCRIPTION = "要回复的用户发言编号。多段对话交错或补报进展时，分别指定对应请求的编号。省略时跟随本次来信。"
+
+
+def delivery_outcome(result):
+    # Only explicit refusals before delivery qualify. An interrupted attempt remains unknown.
+    return CommandOutcome(OutcomeStatus.SUCCEEDED if result["ok"] else OutcomeStatus.REJECTED, value=result)
+
+
+def delivery_binding(handler):
+    async def deliver(context, arguments):
+        result = await handler(context, arguments)
+        return ToolTerminal(delivery_outcome(result))
+
+    return ToolBinding(deliver)
 
 
 def command_cutoff(events, command_id):

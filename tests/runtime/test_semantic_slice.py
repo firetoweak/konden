@@ -5,13 +5,16 @@ import unittest
 
 from konden.runtime import (
     AgentRuntime,
+    CommandOutcome,
     CommandOutcomeReceived,
     CommandPhase,
     InvokeTool,
     ModelDecision,
+    OutcomeStatus,
     RuntimeStatus,
     StateProjector,
     ToolBinding,
+    ToolTerminal,
     UserMessageReceived,
 )
 from konden.runtime.model import rejected_tool_arguments
@@ -174,6 +177,46 @@ class RuntimeSemanticSliceTest(unittest.IsolatedAsyncioTestCase):
         await scheduler.join()
         self.assertEqual(len(model.frames), 2)
         await scheduler.close()
+
+    async def test_rejection_beside_rest_waits_for_the_last_result_before_one_correction(self):
+        for last in (OutcomeStatus.REJECTED, OutcomeStatus.SUCCEEDED):
+            with self.subTest(last=last):
+                await self._check_rejection_group(last)
+
+    async def _check_rejection_group(self, last):
+        release = asyncio.Event()
+
+        async def reject(_context, arguments):
+            if arguments["wait"]:
+                await release.wait()
+                return ToolTerminal(CommandOutcome(last, value="last"))
+            return ToolTerminal(CommandOutcome(OutcomeStatus.REJECTED, value="not delivered"))
+
+        async def rest(_context, _arguments):
+            return "resting"
+
+        model = ScriptedDecisionMaker((
+            lambda _frame: ModelDecision(command_requests=(
+                InvokeTool("deliver", (("wait", False),)), InvokeTool("deliver", (("wait", True),)), InvokeTool("rest"),
+            )),
+            lambda _frame: ModelDecision(content="correct"),
+        ))
+        runtime = AgentRuntime(MemoryJournal(), model, {
+            "deliver": ToolBinding(reject), "rest": ToolBinding(rest, decision_on_outcome=False, ends_step=True),
+        }, SequentialIds())
+        await runtime.create_session("session")
+        await runtime.receive_user_message("session", "go", delivery_id="u")
+        await runtime.advance("session")
+        async with asyncio.timeout(2):
+            while sum(c.phase is CommandPhase.TERMINAL for c in (await runtime.state("session")).commands) < 2:
+                await asyncio.sleep(0)
+        self.assertEqual((await runtime.state("session")).status, RuntimeStatus.WAITING)
+        release.set()
+        await _drain(runtime)
+        await runtime.advance("session")
+        self.assertEqual(len(model.frames), 2)
+        events = await runtime.snapshot("session")
+        self.assertIsNone(StateProjector().project("session", events).next_decision)
 
     async def test_rejected_arguments_still_reach_the_model_beside_an_ends_step_tool(self):
         async def rest(_context, _arguments):

@@ -72,6 +72,22 @@ class PersonalMemoryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(loser["data"], winner["data"])
         self.assertEqual(other.read().model_dump(), winner["data"])
 
+    async def test_agenda_read_gives_the_body_and_revision_for_merge_conflict_and_clear(self):
+        async def write(command, version, content):
+            context = SimpleNamespace(session_id="main", command_id=command)
+            return await self.tools[UPDATE_PERSONAL_MEMORY].handler(
+                context, {"document": "AGENDA", "content": content, "version": version}
+            )
+
+        await write("start", 0, "查进度")
+        agenda = (await self.tools[READ_PERSONAL_MEMORY].handler(None, {"document": "AGENDA"}))["data"]
+        await write("add", agenda["version"], agenda["content"] + "\n查发票")
+        conflict = await write("outdated", agenda["version"], "查合同")
+        self.assertEqual(conflict["code"], "PERSONAL_MEMORY_CHANGED")
+        self.assertEqual(conflict["data"]["content"], "查进度\n查发票")
+        cleared = await write("clear", conflict["data"]["version"], "")
+        self.assertEqual(cleared["data"]["content"], "")
+
     async def test_repeating_a_committed_update_keeps_its_result_and_provenance(self):
         saved = await self.update("服务归属不明时先找同事确认。")
         await self.update("共享资源先协调。", version=1, command="second")
@@ -156,9 +172,12 @@ class PersonalMemoryTest(unittest.IsolatedAsyncioTestCase):
                 for message in messages:
                     if str(message["content"]).startswith("<working_memory>"):
                         data = json.loads(message["content"].split("\n")[1])
-                        assert any(isinstance(e.payload, DomainFactCommitted)
-                                   and e.payload.fact_type == data["fact"]
-                                   and dict(e.payload.data) == data["data"] for e in events)
+                        observations = [dict(e.payload.data) for e in events if isinstance(e.payload, DomainFactCommitted)
+                                        and e.payload.fact_type == data["fact"]]
+                        if data["fact"] == "agent.agenda":
+                            assert observations and data["data"] == {"document": "AGENDA"}
+                        else:
+                            assert data["data"] in observations
                 requests.append(messages)
                 return LLMCallResult(LLMResponse(calls=(ToolCall(f"rest-{len(requests)}", REST, "{}"),)),
                                      LLMUsage(input_tokens=1, output_tokens=1))

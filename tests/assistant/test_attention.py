@@ -8,7 +8,7 @@ from konden.assistant.inputs import InputConflict
 from konden.assistant.main import open_main_session
 from konden.config import AssistantConfig
 from konden.paths import KondenHome
-from tests.assistant.test_fork import result
+from tests.assistant.test_fork import rest, result
 from tests.assistant.test_main_session import reply
 
 
@@ -142,9 +142,11 @@ def test_explicit_delivery_reaches_the_original_bookmark_without_stealing_focus(
             llm.chat.side_effect = [
                 result("send_message", recipient="user", text="错误地址", reply_to=view["messages"][view["head"]]["sequence"]),
                 result("send_message", recipient="user", text="检查通过", reply_to=number),
+                rest(),
             ]
             await main.send("聊分身", delivery_id="fork", new_conversation=True)
             await main.wait_idle()
+            assert "INVALID_ARGUMENT" in str(llm.chat.await_args.args[0])
             await main.send("还有呢", delivery_id="more")
             await main.wait_idle()
             current = await main.conversation()

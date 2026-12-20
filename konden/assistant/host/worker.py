@@ -12,6 +12,7 @@ from konden.assistant import history_tools
 from konden.assistant.artifacts import FileArtifactGateway
 from konden.assistant.assembly import build_assistant_assembly
 from konden.assistant.compact.core import compact_seed, load_document
+from konden.assistant.context.tool_view import restore_messages
 from konden.assistant.experience import is_dream
 from konden.assistant.host.ipc import PipePeer, ProcessFailure
 from konden.assistant.host.llm_port import WorkerLlmPort
@@ -43,6 +44,7 @@ async def session_tools(store, identity, deliver):
         if current == identity:
             (ref,) = origin.artifact_refs
             messages = load_document(FileArtifactGateway(store.root), parent, ref)["request"]["messages"]
+            restore_messages(messages)
             for message in messages:
                 if isinstance(message.get("content"), list):
                     message["content"] = [

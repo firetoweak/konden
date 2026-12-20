@@ -34,9 +34,8 @@ def test_worker_may_propose_but_cannot_register_a_routine(tmp_path):
                 child_calls.append(messages)
                 if len(child_calls) == 1:
                     return action("load_toolset", toolset_id="builtin:routines")
-                if len(child_calls) == 2:
-                    return action("save_routine", name="audit", schedule="@every 1h", intent="inspect")
-                assert "MAIN_ONLY" in str(messages)
+                assert "TOOLSET_NOT_FOUND" in str(messages)
+                assert not any("routine" in tool["function"]["name"] for tool in tools)
                 return result("send", target="main", text="files change often, suggest hourly audit")
             if llm.chat.await_count == 1:
                 return result("fork", task="assess")
@@ -48,8 +47,11 @@ def test_worker_may_propose_but_cannot_register_a_routine(tmp_path):
             await main.send("assess", delivery_id="start")
             await rejected.wait()
             await main.wait_idle()
+            address = assignment(child_calls[0])["address"]
+            denied = await main._host._schedule("save_routine", address, {})
+            assert denied["code"] == "MAIN_ONLY"
         assert not routines.RoutineStore(home.state_root / "routines.sqlite").list()
-        assert len(child_calls) == 3
+        assert len(child_calls) == 2
 
     asyncio.run(asyncio.wait_for(run(), 30))
 

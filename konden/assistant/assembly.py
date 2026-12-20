@@ -75,6 +75,7 @@ from konden.assistant.management import (
 from konden.assistant.mcp import McpToolsetAdapter
 from konden.assistant.personal_memory import (
     PERSONAL_MEMORY_SCHEMAS,
+    delegated_memory_schemas,
     personal_memory_bindings,
     personal_memory_store,
 )
@@ -120,7 +121,7 @@ from konden.filesystem.registry import WorkspaceRecord
 from konden.filesystem.workspace import FileWorkspace
 from konden.mcp.composition import McpAssembly, build_mcp
 from konden.paths import KondenHome, runtime_data_root
-from konden.runtime import AgentRuntime, ToolBinding
+from konden.runtime import AgentRuntime, ToolBinding, ToolTerminal
 from konden.skills.composition import SkillAssembly, build_skills
 from konden.skills.summarizer import LlmSkillDiffSummarizer
 
@@ -142,7 +143,7 @@ class AssistantAssembly:
 
 
 def _builtin_toolsets(
-    builtin_tools, *, automation: bool,
+    builtin_tools, *, automation: bool, delegated: bool,
 ) -> list[BoundToolset]:
     files = {schema["function"]["name"]: schema for schema in builtin_tools.schemas}
     groups = [
@@ -150,8 +151,10 @@ def _builtin_toolsets(
                      [files["glob"], files["grep"]]),
         BoundToolset(ToolsetDescriptor("builtin:edit", "创建、覆盖文件，局部或批量替换文本。"),
                      [files[name] for name in ("write_file", "apply_patch", "replace_all")]),
-        BoundToolset(ToolsetDescriptor("builtin:memory", "直接读写 SOUL、USER、MEMORY、ROLE、AGENDA，按需回查经历。"),
-                     PERSONAL_MEMORY_SCHEMAS),
+        BoundToolset(ToolsetDescriptor("builtin:memory", (
+            "读取记忆，更新共享 MEMORY 和自己的 ROLE、AGENDA。需要核实往事时用 send 向 self 询问。"
+            if delegated else "读写 SOUL、USER、MEMORY、ROLE、AGENDA，按需回查经历。"
+        )), delegated_memory_schemas() if delegated else PERSONAL_MEMORY_SCHEMAS),
     ]
     if "execute_command" in files:
         groups.append(BoundToolset(
@@ -164,8 +167,8 @@ def _builtin_toolsets(
             [SCHEDULE_ONCE_SCHEMA, CANCEL_SCHEDULE_SCHEMA],
         ))
         groups.append(BoundToolset(
-            ToolsetDescriptor("builtin:routines", "主线管理周期性例行任务。分身用 send 向 main 说明前因后果并提出建议。"),
-            ROUTINE_SCHEMAS,
+            ToolsetDescriptor("builtin:routines", "管理周期性例行任务。"),
+            () if delegated else ROUTINE_SCHEMAS,
         ))
     return groups
 
@@ -287,18 +290,18 @@ async def build_assistant_assembly(
             await observed
 
     question_model = TimedQuestion if automation_transport is not None else Question
+    user_contact = session_tools is None or session_id == MAIN_SESSION_ID
     groups = _builtin_toolsets(
         builtin_tools,
-        automation=automation_transport is not None,
+        automation=automation_transport is not None, delegated=not user_contact,
     )
     history = ()
     if history_store is not None:
         history = history_tools.tools(history_store, attachments)
         groups.append(BoundToolset(
-            ToolsetDescriptor(history_tools.TOOLSET, "查当前或指定对话的最近交流、跨对话搜索消息、从消息追溯工具执行和分身回报。"),
+            ToolsetDescriptor(history_tools.TOOLSET, "查当前或指定对话的最近交流、跨对话搜索消息、从消息追溯工具执行和其他助手的汇报。"),
             [tool.schema() for tool in history],
         ))
-    user_contact = session_tools is None or session_id == MAIN_SESSION_ID
     surface = ToolSurface(
         bound_toolsets=groups,
         inherited=session_tools.toolsets if session_tools else (),
@@ -508,7 +511,8 @@ def _with_tool_progress(bindings, sink):
             except BaseException:
                 sink(context.session_id, "fail", context.command_id, _name, None)
                 raise
-            sink(context.session_id, "finish", context.command_id, _name, result)
+            value = result.outcome.value if isinstance(result, ToolTerminal) else result
+            sink(context.session_id, "finish", context.command_id, _name, value)
             return result
 
         projected[name] = ToolBinding(

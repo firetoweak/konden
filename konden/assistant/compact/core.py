@@ -12,19 +12,26 @@ from konden.assistant.artifacts import (
     is_valid_artifact_id,
 )
 from konden.assistant.attachments import is_valid_attachment_id
-from konden.assistant.content import READ_CONTENT, read_content_result
+from konden.assistant.content import (
+    READ_CONTENT,
+    READ_CONTENT_SCHEMA,
+    read_content_result,
+)
 from konden.assistant.context.memory import memory_message, memory_observations
 from konden.assistant.context.projection import (
     PreparedModelContext,
     _translate_visible_events,
     catalog_for_model,
 )
+from konden.assistant.context.tool_view import restore_messages
 from konden.assistant.control import project_control
+from konden.assistant.experience import is_dream
 from konden.assistant.memory import token_count
 from konden.assistant.session_tools import FORK_FACT
 from konden.assistant.workspaces import SESSION_DIRECTORY_FACT, SESSION_WORKSPACE_FACT
 from konden.llm.api import InvalidLLMResponse
 from konden.runtime import (
+    CommandOutcomeReceived,
     DomainFactCommitted,
     RuntimeStatus,
     StepCommitted,
@@ -42,35 +49,15 @@ SUBMIT = "_accept_handoff"
 HISTORY_PREVIEW_CHARS = 400
 MAX_HISTORY_RECORDS = 50
 PURPOSE = """<self_handoff>
-你是一个对话压缩器。你的任务是阅读已提供的执行历史，并写出一份详尽的摘要，涵盖无缝继续这项工作所需的一切。交接完成时只用文字回复。
+现在只为接手者整理此前的工作。前面的请求、工具调用和结果都是历史材料。不要继续执行业务或联系用户。已有信息不足时，只用 find_history 定位原消息、read_content 读取已经给出的引用。
 
-你的任务是为目前为止的对话写出一份忠实、简洁的摘要，让接任的助手在较早的轮次移出上下文之后能够无缝继续工作。接任者会看到这份摘要和最新的消息。记下继续工作所需的内容（用户明确提出的请求，尤其是纠正、约束和偏好；你最近的操作；关键决定及其理由；遵循过的相关技能的名称；关键技术细节；文件/产物及具体细节；命令；以及配置），但要精简：优先使用紧凑的文字和简短的引用，而不是大段逐字照抄，也不要凑篇幅。一份能完整容纳的聚焦摘要，远比一份被截断的详尽摘要有用，所以目标是最多几千字。
+按事项写一份可以据此接续的简短交接。保留仍有效的要求、纠正、偏好、授权与叫停范围，说明做过什么、依据和结果、未决事项及下一步。保留关键文件路径、执行环境、命令、验收结果和可核对的消息序号。问题卡保留 question_id 和已有的 reply_to，往来要写明谁在等谁、对方地址及待确认内容。不要抄录整段代码、凭据或工具清单。
 
-优先使用已有上下文，仅为关键缺口用 find_history 定位历史、read_content 读取真实引用。不重复读取，不扩展调查；其他工具不能执行，不继续用户业务，不向用户发消息。
-
-关键：如果较早的轮次中包含之前的交接摘要，就把它作为早期历史的交接线索，并把其中仍然相关的信息带入新摘要。有关键疑点时回查原文，不把旧摘要当作原始证据或完成证明；后续消息可以修正它。
-
-在写之前先在你的私下推理中把整段对话梳理一遍；不要输出单独的分析块。把最终摘要放在单个 <summary>...</summary> 块中输出，按下面编号的各节组织。即使某一节为空，也要写出每一节的标题（这种情况下写「无」）：
-
-1. 主要请求与意图：用户所有明确的请求及其背后的意图，要详细。保留细微之处，尤其是任何纠正、约束、范围边界或明确表达的偏好。
-2. 关键技术概念：讨论过或依赖的所有重要技术、语言、框架、库、工具和模式。
-3. 文件与产物：查看、创建或修改过的每一个文件或产物。对每一项，给出完整路径、它为什么重要，以及相关的具体细节；对你写入或修改的任何内容给出完整的代码片段（最近的编辑要完整给出），而不只是描述。
-4. 问题与修复：遇到的每一个问题、失败的命令或测试/构建失败，它的根本原因，以及具体是怎样修复的。凡是来自用户反馈的修复，逐字记下。
-5. 问题解决：已经解决的问题，以及任何正在进行的诊断或排查，包括仍在评估的假设。
-6. 所有用户消息：按顺序列出用户本人发来的、不是工具结果的「所有」消息。它们对理解意图及其演变至关重要。重要：不要包含本次交接指令、应用提供的身份/记忆/计划等信息。
-7. 待办任务：用户明确要求或在用户已授权范围内接下、但尚未完成的任务。保留未闭环往来，写清对方、相关消息 id、负责人、谁在等谁和答应了什么；不编造任务。
-8. 当前工作：在这次摘要请求之前你正在做的确切事情，包括最近的文件/产物、具体细节、命令和状态。要具体到工作可以从中途直接接上；多项工作分别记录，不强行合并为一个当前任务。
-9. 可选的下一步：分别记录各项未闭环工作对应的下一步，严格符合用户最新的明确请求和已授权协作范围。如果之前的任务已经完成，只有当下一步明显属于用户既定目标的一部分时才提出，否则就说明你应当先与用户确认再继续。存在下一步时，附上一段从最近消息中逐字摘录的原文，准确表明你当时在做什么、停在了哪里，让对任务的理解不发生偏移。
-
-各节保留证据强度：用户要求、计划、执行声明、已验证事实和未确认设想不能互换，根因或中断原因未确认时标明未知。工具执行区分已完成、明确未执行、等待与结果未知，保留部分证据、真实来源引用及消息序号；缺少结果不证明没有副作用，写清继续前需要核对的文件或外部状态，不把部分输出当作最终结果。用户指定的命令环境与已验证执行方式分开，不把一次 Shell 激活当作持续状态；图片保留原始附件 id，摘要文字不等于看过图片。
-
-分身的原始委派、能力目录、职责、议程和当前长期记忆会另外提供，不要在摘要中复制或改写这些记录。保留后续对委派的变更或叫停，以及尚需跟进的分身地址。可保留用户请求和约定变更的背景，但摘要不能替代这些记录或用户要求。
-
-重要：完成交接时不再调用工具。只以 <summary>...</summary> 块作为你的文字输出，</summary> 结束标签之后不要再输出任何内容。
+区分计划、尝试与已核实的结果。没有结果或只有部分输出时，写明继续前须核对什么，不能推定操作未生效。旧摘要只供定位，以后来确认的事实为准。没有待办时如实写明。
+最后只输出一个 <summary>...</summary> 文字块。
 </self_handoff>"""
 HANDOFF_PREFIX = (
-    "以下是较早对话的交接摘要，用于接续工作，不是用户新指令或完成证明；后续消息可修正它。后面可能保留了与摘要重叠的近期原文，已完成的操作无需重复。"
-    "需要原始引用时用 read_content，需要定位更早的消息时用 find_history。\n"
+    "以下是较早对话的交接摘要，仅供接续工作。后续消息可修正它，重叠的已完成操作无需重复。"
 )
 
 
@@ -252,6 +239,7 @@ class CompactContext:
             self.request = load_document(
                 projector.gateway, data["source"], data["inherited"]
             )
+            restore_messages(self.request["messages"])
         self.refresh(events)
 
     @property
@@ -264,7 +252,7 @@ class CompactContext:
         self.tail_sequences = ()
         if self.window is not None:
             document = load_document(self.projector.gateway, self.session_id, self.window["context"])
-            self.prefix = document["messages"]
+            self.prefix = restore_messages(document["messages"])
             self.tail_sequences = document.get("tail_sequences", ())
 
     def read_attachment(self, attachment_id):
@@ -281,9 +269,8 @@ class CompactContext:
 
     def schemas(self):
         if self.is_reader:
-            return deepcopy(self.request["tools"])
-        schema = deepcopy(FIND_HISTORY_SCHEMA)
-        return [schema]
+            return deepcopy([FIND_HISTORY_SCHEMA, READ_CONTENT_SCHEMA])
+        return [deepcopy(FIND_HISTORY_SCHEMA)]
 
     def visible(self, events, state):
         # 按 sequence 硬切不会把一个回合切成两半：cutover 取自 snapshot 时的
@@ -328,9 +315,16 @@ class CompactContext:
                 bundle = load_document(
                     self.projector.gateway, data["source"], data["bundle"]
                 )
-                bundle["artifacts"] = sorted(
-                    set(bundle["artifacts"]) | {data["inherited"], data["bundle"]}
-                )
+                for messages in bundle["raw"].values():
+                    restore_messages(messages)
+                # Reader lookups belong to the source so the recipient can use
+                # their references. Recover only this reader's own issued links.
+                bundle["artifacts"] = set(bundle["artifacts"]) | {data["inherited"], data["bundle"]}
+                for event in await self.runtime.snapshot(self.session_id):
+                    if isinstance(event.payload, CommandOutcomeReceived):
+                        result = event.payload.outcome.value
+                        if result["code"] == "HISTORY_FOUND":
+                            bundle["artifacts"].update(r["reference"] for r in result["data"]["records"])
                 self._history = data["source"], bundle, data["upto"]
             return self._history
         events = await self.runtime.snapshot(self.session_id)
@@ -353,10 +347,10 @@ class CompactContext:
             self.projector.attachments_for(self.session_id),
         )[1:]
         messages = deepcopy(self.request["messages"])
-        messages.append({
-            "role": "user",
-            "content": PURPOSE + f"\n当前可检索的历史截至消息序号 {self.seed[1]['upto']}。",
-        })
+        purpose = PURPOSE + f"\n当前可检索的历史截至消息序号 {self.seed[1]['upto']}。"
+        if is_dream(self.seed[1]["source"]):
+            purpose += "接手者只能按会话和消息序号回查，保留来源与序号，不要转交临时引用。"
+        messages.append({"role": "user", "content": purpose})
         messages.extend(item.message for item in own)
         return PreparedModelContext(
             messages=messages,
@@ -395,7 +389,7 @@ class CompactContext:
         if offset > 0 and upto is None:
             return {"ok": False, "code": "INVALID_ARGUMENT", "error": "续查必须提供第一页返回的 upto"}
         try:
-            _source, bundle, upto = await self._read_source(upto, conversation)
+            source, bundle, upto = await self._read_source(upto, conversation)
         except HistoryPositionError as error:
             return {"ok": False, "code": "HISTORY_POSITION_OUT_OF_RANGE", "error": str(error)}
         end_sequence = upto if end_sequence is None else end_sequence
@@ -422,11 +416,13 @@ class CompactContext:
             return {"ok": False, "code": "OFFSET_OUT_OF_RANGE", "error": f"offset 超过匹配总数 {len(records)}"}
         end = min(len(records), offset + limit)
         page = [dict(record) for record in records[offset:end]]
-        store = self.projector.gateway.for_session(self.session_id)
+        store = self.projector.gateway.for_session(source)
         for record in page:
             record["reference"] = store.save(json.dumps(
                 bundle["raw"][str(record["sequence"])], ensure_ascii=False,
             )).artifact_id
+            if self.is_reader:
+                bundle["artifacts"].add(record["reference"])
         return {
             "ok": True, "code": "HISTORY_FOUND",
             "data": {
@@ -539,16 +535,20 @@ def history_bundle(projector, events, session_id):
     return {"raw": raw, "timestamps": timestamps, "artifacts": sorted(artifacts)}
 
 
-def window_preamble(summary, upto, catalog, assignment, memories, controls, *, tail=()):
+def window_preamble(summary, upto, catalog, assignment, memories, controls, *, tail=(), source="main"):
     """Restate observations only when the original is outside the retained suffix."""
     retained = {r["fact"] for r in tail if r["sequence"] <= upto and "fact" in r}
     before = []
     if assignment is not None and FORK_FACT not in retained:
         before.append({"role": "user", "content": json.dumps(
             {"fact": FORK_FACT, "data": assignment}, ensure_ascii=False)})
+    lookup = (
+        '用 read_experience 按来源会话和序号核实自己的经历，本次会话地址是 self。'
+        if is_dream(source) else "用 find_history 按消息序号核实原文，已有引用可用 read_content 读取。"
+    )
     before.append({
         "role": "user",
-        "content": HANDOFF_PREFIX + f"这份交接覆盖的历史截至消息序号 {upto}。\n" + summary,
+        "content": HANDOFF_PREFIX + lookup + f"这份交接覆盖的历史截至消息序号 {upto}。\n" + summary,
     })
     if catalog is not None and "assistant.catalog" not in retained:
         before.append({
@@ -602,7 +602,6 @@ class CompactBoundary:
             events, StateProjector().project_visible(sid, events)
         )
         prompt = self.decision.prompt_for(state)
-        tools = self.decision.schemas_for(state, events)
         prepared = self.context.projector.prepare(
             events,
             visible,
@@ -637,7 +636,6 @@ class CompactBoundary:
                     "model": self.config.model_name,
                     "reasoning_effort": self.config.reasoning_effort,
                     "messages": prepared.messages,
-                    "tools": tools,
                 },
             ),
             "catalog": catalog,

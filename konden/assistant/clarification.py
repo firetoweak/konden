@@ -18,22 +18,21 @@ from konden.assistant.delivery import (
     ANSWER_SOURCE,
     REPLY_DESCRIPTION,
     check_reply,
+    delivery_binding,
+    delivery_outcome,
     emit_delivery,
 )
 from konden.automation.once import MAX_DELAY_SECONDS
 from konden.runtime import (
     AgentRuntime,
-    CommandOutcome,
     CommandOutcomeReceived,
     CommandPhase,
     DomainFactCommitted,
     Event,
     EventDraft,
-    OutcomeStatus,
     UserMessageReceived,
     replay,
 )
-from konden.runtime.dispatcher import ToolBinding
 from konden.tools.spec import PydanticParameters
 
 ASK_USER = "ask_user"
@@ -54,7 +53,8 @@ class Question(BaseModel):
     reply_to: int | None = Field(default=None, ge=1, description=REPLY_DESCRIPTION)
     question: Nonblank = Field(description="用户可以直接回答的一个具体问题，带上必要背景。")
     options: list[Nonblank] = Field(
-        default_factory=list, description="可选择的答复。需要说明时，首行写短标题，换行写完整说明。开放式问题可省略。",
+        default_factory=list, json_schema_extra={"uniqueItems": True},
+        description="可选择的答复。去除首尾空白后不得重复。需要说明时，首行写短标题，换行写完整说明。开放式问题可省略。",
     )
 
     @field_validator("options")
@@ -72,7 +72,7 @@ class TimedQuestion(Question):
 def ask_user_schema(model: type[Question]):
     return {"type": "function", "function": {
         "name": ASK_USER, "parameters": PydanticParameters(model).schema(),
-        "description": "在私聊中发一张可以点选或自由回答的澄清卡片。必要的引导写在卡片里，同批消息和卡片的展示顺序不保证。发出后可继续做不依赖答案的工作；没有其他能做的事时，可和 rest 同批调用。",
+        "description": "在私聊中发一张可以点选或自由回答的澄清卡片。必要的引导写在卡片里，同批消息和卡片的展示顺序不保证。确认发出后，可继续处理不依赖答案的工作。只剩待答事项时用 rest 等待。",
     }}
 
 
@@ -131,7 +131,7 @@ def clarification_binding(journal, model: type[Question], transport, sink):
             source=ASK_USER, delivery_id=context.command_id,
         )
         return await _complete_delivery(event, transport, sink)
-    return ToolBinding(handler)
+    return delivery_binding(handler)
 
 
 async def recover_clarification_attempts(journal, session_id, transport, sink):
@@ -147,7 +147,7 @@ async def recover_clarification_attempts(journal, session_id, transport, sink):
         await journal.record_attempt_fact(EventDraft(
             event_id=f"clarification-recovered:{item.command.command_id}", session_id=session_id,
             payload=CommandOutcomeReceived(item.command.command_id, attempt.attempt_id,
-                                           CommandOutcome(OutcomeStatus.SUCCEEDED, value=result)),
+                                           delivery_outcome(result)),
             occurred_at=datetime.now(UTC), causation_id=attempt.started_event_id,
         ))
 

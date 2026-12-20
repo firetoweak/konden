@@ -87,7 +87,7 @@ def summarize_delivery(fact_type: str, source: str, data: dict) -> str:
     if fact_type == "session.message":
         sender = str(data.get("sender", source))
         text = str(data.get("text", "")).strip().replace("\n", " ")
-        return f"分身 {sender}：{text[:120]}" if text else f"分身 {sender} 发来消息"
+        return f"助手 {sender}：{text[:120]}" if text else f"助手 {sender} 发来消息"
     if fact_type == "event.received":
         fields = data.get("fields") if isinstance(data.get("fields"), dict) else {}
         title = fields.get("subject") or fields.get("title") or fields.get("text") or data.get("kind", "")

@@ -124,6 +124,7 @@ class AssistantSessions:
         request_id: str,
         *,
         approved: bool,
+        credentials=None,
     ) -> str:
         async with self._control_locks.setdefault((session_id, request_id), asyncio.Lock()):
             events = await self._runtime.snapshot(session_id)
@@ -150,17 +151,21 @@ class AssistantSessions:
             if state.phase == "approved":
                 if not approved:
                     raise ControlDecisionConflict("控制请求已经被批准")
-                return await self._execute_approved(session_id, state.request)
+                return await self._execute_approved(session_id, state.request, missing_credentials=state.needs_credentials)
             assert state.phase == "proposed"
+            request = state.request
+            if credentials is not None:
+                if not approved:
+                    raise ControlDecisionConflict("拒绝操作时不能提交凭据。")
+                request = request.with_credentials(credentials)
             decision = self._control.decision_outcome(
-                state.request,
-                approved=approved,
+                state.request, approved=approved, needs_credentials=credentials is not None,
             )
             await self._commit_control(session_id, decision)
             if not approved:
                 await self._scheduler.wake(session_id)
                 return decision.data["message"]
-            return await self._execute_approved(session_id, state.request)
+            return await self._execute_approved(session_id, request)
 
     async def _commit_control(
         self,
@@ -176,12 +181,12 @@ class AssistantSessions:
             requests_decision=outcome.requests_decision,
         )
 
-    async def _execute_approved(self, session_id: str, request: ControlApprovalRequest) -> str:
+    async def _execute_approved(self, session_id: str, request: ControlApprovalRequest, *, missing_credentials=False) -> str:
         await self._commit_control(
             session_id,
             self._control.execution_started_outcome(request),
         )
-        execution = await self._control.execute(request)
+        execution = await self._control.execute(request, missing_credentials=missing_credentials)
         terminal = self._control.terminal_outcome(request, execution)
         await self._commit_control(session_id, terminal)
         await self._scheduler.wake(session_id)

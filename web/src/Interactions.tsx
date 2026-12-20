@@ -16,6 +16,7 @@ const optionLabels: Record<string, string> = {
 
 type Control = {
   owner: string; request: string; summary: string; risk: string;
+  credential_transport?: "stdio" | "streamable_http";
 };
 
 type Question = {
@@ -55,15 +56,60 @@ export function Retry({message, busy}: {message: string; busy: boolean}) {
   </div>;
 }
 
+function CredentialFields({http}: {http: boolean}) {
+  const [rows, setRows] = useState(1);
+  const kind = http ? "请求头" : "环境变量";
+  return <details className="parameters">
+    <summary>填写连接凭据（可选）</summary>
+    <div className="connection-fields">
+      <small>仅在批准时用于配置此服务，不写入对话。请核对上方的连接目标。</small>
+      {http && <>
+        <label>Bearer 令牌<input type="password" name="bearer" autoComplete="new-password"/></label>
+        <label>查询参数<input type="password" name="query" autoComplete="new-password" placeholder="已编码，省略开头的 ?"/></label>
+      </>}
+      {Array.from({length: rows}, (_, i) => <div key={i}>
+        <input name="key" aria-label={kind + "名称 " + (i + 1)} placeholder={kind + "名称"} autoComplete="off"/>
+        <input name="value" aria-label={kind + "值 " + (i + 1)} placeholder="值" type="password" autoComplete="new-password"/>
+      </div>)}
+      <button type="button" onClick={() => setRows(n => n + 1)}>添加{kind}</button>
+    </div>
+  </details>;
+}
+
 function ExtensionApproval({item}: {item: Control}) {
   const {sending, post, error} = useSubmission();
   const {owner, request, summary, risk} = item;
   const [title, ...lines] = summary.split("\n");
-  const decide = (approved: boolean) => post("control/decision", {owner, request, approved});
+  const form = useRef<HTMLFormElement>(null);
+  const [invalid, setInvalid] = useState("");
+  const http = item.credential_transport === "streamable_http";
+  async function decide(approved: boolean) {
+    setInvalid("");
+    const credentials: Record<string, unknown> = {};
+    if (approved && form.current) {
+      const data = new FormData(form.current);
+      const keys = data.getAll("key").map(k => String(k).trim());
+      const values = data.getAll("value");
+      const pairs = keys.map((key, i) => [key, String(values[i])]).filter(([k, v]) => k || v);
+      if (pairs.some(([k, v]) => !k || !v) || new Set(pairs.map(([k]) => k.toLowerCase())).size !== pairs.length) {
+        setInvalid("名称和值需成对填写，名称不可重复。");
+        return;
+      }
+      if (pairs.length) credentials[http ? "headers" : "env"] = Object.fromEntries(pairs);
+      if (data.get("bearer")) credentials.bearer = data.get("bearer");
+      if (data.get("query")) credentials.query = data.get("query");
+    }
+    const body = {owner, request, approved, ...(Object.keys(credentials).length ? {credentials} : {})};
+    if (await post("control/decision", body)) form.current?.reset();
+  }
   return <details>
     <summary>扩展操作 · {title.replaceAll("`", "")}</summary>
     {lines.length > 0 && <p>{lines.join("\n")}</p>}
     <p>{risk}</p>
+    {item.credential_transport && <form className="credentials" ref={form} onSubmit={e => e.preventDefault()} autoComplete="off">
+      <CredentialFields http={http}/>
+      {invalid && <div role="alert">{invalid}</div>}
+    </form>}
     <button disabled={sending} onClick={() => void decide(false)}>拒绝</button>
     <button disabled={sending} onClick={() => void decide(true)}>批准并执行</button>
     {error}

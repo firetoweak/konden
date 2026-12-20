@@ -29,12 +29,12 @@ SCHEMAS = [
     {"type": "function", "function": {
         "name": SUBSCRIBE,
         "description": (
-            "管理本会话的外部事件订阅。支持 mail、github 以及已配置的外挂适配器或本机 Push 来源（如 feishu、crm）。"
+            "管理本会话的外部事件订阅。支持 mail、github 以及其他已配置的事件来源（如 feishu、crm）。"
             "mail：本机已授权的 Agently 邮箱新邮件，可按 sender 筛选。"
             "github：仓库 PR 与默认分支 CI 变化，必须提供 repo，可按 pr、kinds、author 筛选。"
             "其他外部来源：传 source，可选 source_key、kinds 与扁平 filters。"
             "事件送到本会话，忙时可先用 search_events 查看。"
-            "分身可按职责订阅多个来源，按需向 main 汇报。"
+            "可以订阅多个来源。受托助手按需向 main 汇报。"
             "订阅从现在开始生效，不补送以前的变化；不需要时取消。"
         ),
         "parameters": {
@@ -57,12 +57,12 @@ SCHEMAS = [
     }},
     {"type": "function", "function": {
         "name": LIST,
-        "description": "主线查看全部订阅，分身查看自己的订阅。包含状态、接收会话、关注理由与来源错误。",
+        "description": "地址为 main 时可查看全部订阅，受托助手只能查看自己的订阅。包含状态、接收会话、关注理由与来源错误。",
         "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
     }},
     {"type": "function", "function": {
         "name": UNSUBSCRIBE,
-        "description": "取消一条事件订阅。主线可取消分身的订阅，分身只能取消自己的订阅。用户手动暂停的订阅不能由主线取消或恢复。",
+        "description": "取消一条事件订阅。地址为 main 时也可取消受托助手的订阅。受托助手只能取消自己的订阅。用户手动暂停的订阅只能由用户取消或恢复。",
         "parameters": {
             "type": "object",
             "properties": {"subscription_id": {"type": "string", "minLength": 1}},

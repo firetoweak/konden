@@ -40,8 +40,8 @@ class Memory(ReadMemory):
 
 
 class UpdateMemory(ReadMemory):
-    version: int = Field(ge=0, description="此文档最新看到的版本。")
-    content: str = Field(description="更新后的整篇 Markdown，空字符串清空。")
+    version: int = Field(ge=0, description="与最新正文一起看到的版本。未看到正文时先用 read_personal_memory 读取，不要猜版本。")
+    content: str = Field(description="替换整篇 Markdown。追加时保留仍有效的原文，明确要清空时才传空字符串。")
 
 
 def _owner(name, session):
@@ -133,7 +133,7 @@ class MemoryStore:
     def update(self, change: UpdateMemory, *, author: str, source: str, operation_id: str):
         name = change.document
         if name in ("SOUL", "USER") and author not in ("main", "self"):
-            return {"ok": False, "code": "READ_ONLY", "error": "仅主线和内我能修改 SOUL 和 USER。"}
+            return {"ok": False, "code": "READ_ONLY", "error": "SOUL 和 USER 对你只读。需要更正时用 send 告知 main。"}
         size = token_count(change.content)
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("BEGIN IMMEDIATE")

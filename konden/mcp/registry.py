@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import AbstractContextManager
 from dataclasses import replace
 import json
 from pathlib import Path
@@ -9,6 +10,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 
 from konden.config import write_json
 from konden.file_lock import exclusive
+from konden.mcp.errors import McpRecoveryPreconditionError
 from konden.mcp.models import (
     McpServerRecord,
     McpServerRuntimeState,
@@ -101,29 +103,29 @@ class McpRegistry:
             self._write_unlocked(ordered)
             return ordered
 
-    async def upsert(self, record: McpServerRecord) -> McpServerRecord:
+    async def upsert(
+        self,
+        record: McpServerRecord,
+        *,
+        expected: McpServerRecord | None,
+        credentials: AbstractContextManager[None],
+    ) -> McpServerRecord:
+        # All workers share this registry. Recheck before touching either file.
         with exclusive(self._lock_path):
             index = self._index_unlocked()
-            existing = index.get(record.id)
-            if existing is None:
+            current = index.get(record.id)
+            if expected is None:
+                if current is not None:
+                    raise McpRecoveryPreconditionError(f"MCP Server 已注册: {record.id}")
                 stored = record
             else:
-                stored = McpServerRecord(
-                    id=record.id,
-                    display_name=record.display_name,
-                    description=record.description,
-                    transport=record.transport,
-                    transport_config=record.transport_config,
-                    enabled=record.enabled,
-                    read_only=record.read_only,
-                    revision=existing.revision + 1,
-                    created_at=existing.created_at,
-                    updated_at=utc_now(),
-                )
+                if (current is None or current.created_at != expected.created_at
+                        or current.revision != expected.revision):
+                    raise McpRecoveryPreconditionError(f"MCP Server 已变更: {record.id}")
+                stored = replace(record, revision=current.revision + 1, created_at=current.created_at)
             index[record.id] = stored
-            self._write_unlocked(
-                tuple(sorted(index.values(), key=lambda item: item.id))
-            )
+            with credentials:
+                self._write_unlocked(tuple(sorted(index.values(), key=lambda item: item.id)))
             return stored
 
     async def set_enabled(

@@ -14,8 +14,9 @@ from konden.mcp.approval import (
     create_mcp_recovery_proposal_spec,
     create_mcp_remove_proposal_spec,
     create_mcp_update_proposal_spec,
+    with_user_credentials,
 )
-from konden.mcp.errors import McpRecoveryPreconditionError
+from konden.mcp.errors import McpInputError, McpRecoveryPreconditionError
 from konden.mcp.models import McpServerRuntimeState, RuntimeAvailability
 from konden.tools.control import ControlApprovalProposal
 from konden.tools.spec import ToolArgumentsError
@@ -48,43 +49,35 @@ class McpInstallProposalTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("secrets", result.payload)
         self.assertIn("可执行文件：npx", result.summary)
 
-    async def test_secrets_pass_through_payload_but_not_summary(self):
+    async def test_model_cannot_propose_inline_credentials(self):
         spec = self._spec()
-        cases = (
-            ({
-                "transport": "streamable_http",
-                "url": "https://example.com/mcp",
-                "headers": {"X-API-Key": "secret-value"},
-                "bearer": "token-value",
-            }, '"X-API-Key": "***"'),
-            ({
-                "transport": "stdio",
-                "command": "npx",
-                "args": ["-y", "tavily-mcp"],
-                "env": {"TAVILY_API_KEY": "secret-value"},
-            }, '"TAVILY_API_KEY": "***"'),
-            ({
-                "transport": "streamable_http",
-                "url": "https://mcp.tavily.com/mcp/?tavilyApiKey=secret-value",
-            }, "?<redacted>"),
-        )
-        for fields, marker in cases:
-            with self.subTest(marker=marker):
-                result = await spec.handler(spec.parameters.validate({
-                    "server_id": "remote",
-                    "display_name": "Remote",
-                    "source": "user_input",
-                    **fields,
-                }))
+        self.assertTrue({"env", "headers", "bearer"}.isdisjoint(spec.parameters.schema()["properties"]))
+        for fields in (
+            {"transport": "stdio", "command": "server", "env": {"KEY": "secret-value"}},
+            {"transport": "streamable_http", "url": "https://example.com/mcp", "bearer": "token-value"},
+            {"transport": "streamable_http", "url": "https://example.com/mcp", "headers": {"X-Key": "secret-value"}},
+            {"transport": "streamable_http", "url": "https://example.com/mcp?key=secret-value"},
+            {"transport": "streamable_http", "url": "https://example.com/mcp#secret-value"},
+        ):
+            with self.subTest(fields=fields), self.assertRaises(ToolArgumentsError):
+                spec.parameters.validate({
+                    "server_id": "remote", "display_name": "Remote", "source": "user_input", **fields,
+                })
 
-                self.assertIsInstance(result, ControlApprovalProposal)
-                config = result.payload["transport_config"]
-                for key in ("url", "headers", "bearer", "env"):
-                    if key in fields:
-                        self.assertEqual(config[key], fields[key])
-                self.assertNotIn("secret-value", result.summary)
-                self.assertNotIn("token-value", result.summary)
-                self.assertIn(marker, result.summary)
+    def test_private_inputs_do_not_rewrite_the_approved_http_target_or_frozen_proposal(self):
+        original = {"transport": "streamable_http", "transport_config": {"url": "https://example.org/mcp"}}
+        credentials = {"bearer": "test-token", "headers": {"X-Key": "value"}, "query": "ticket=one%23two"}
+        payload = with_user_credentials(original, credentials)
+        self.assertEqual(payload["transport_config"], {
+            "url": "https://example.org/mcp?ticket=one%23two",
+            "headers": {"X-Key": "value"}, "bearer": "test-token",
+        })
+        self.assertEqual(original["transport_config"], {"url": "https://example.org/mcp"})
+        for invalid in ({"url": "https://other.example/"}, {"env": {}}, {"query": "a#part"},
+                        {"bearer": "x", "headers": {"authorization": "other"}},
+                        {"headers": {"A": "one", "a": "two"}}, {"headers": {"key": "value\nnext"}}):
+            with self.subTest(invalid=invalid), self.assertRaises(McpInputError):
+                with_user_credentials(original, invalid)
 
     async def test_rejects_invalid_user_or_model_input(self):
         spec = self._spec()
@@ -190,10 +183,18 @@ class McpInstallApprovalHandlerTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(result.succeeded)
         self.assertIs(self.service.upsert_server.await_args.kwargs["enabled"], False)
+        self.assertIs(self.service.upsert_server.await_args.kwargs["require_new"], True)
         self.service.test_and_enable.assert_awaited_once_with(
             "demo",
             expected_revision=1,
         )
+
+    async def test_stale_install_does_not_start_a_second_target(self):
+        self.service.upsert_server.side_effect = McpRecoveryPreconditionError("已注册")
+        result = await self.handler.execute(self.payload)
+        self.assertFalse(result.succeeded)
+        self.assertIn("已注册", result.message)
+        self.service.test_and_enable.assert_not_awaited()
 
     async def test_failed_test_keeps_server_disabled(self):
         self.service.upsert_server.return_value = SimpleNamespace(

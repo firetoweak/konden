@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 from types import MappingProxyType
 
 from konden.assistant.rest import stopped_commands
+from konden.mcp.approval import CONFIGURATION_TOOLS, with_user_credentials
+from konden.mcp.errors import McpInputError
 from konden.runtime import (
     AgentRuntime,
     CommandOutcome,
@@ -71,6 +73,18 @@ class ControlApprovalRequest:
     def __post_init__(self) -> None:
         object.__setattr__(self, "payload", MappingProxyType(dict(self.payload)))
 
+    @property
+    def credential_transport(self):
+        return self.payload["transport"] if self.tool in CONFIGURATION_TOOLS else None
+
+    def with_credentials(self, credentials):
+        if not self.credential_transport:
+            raise ControlDecisionConflict("该操作不接受凭据。")
+        try:
+            return replace(self, payload=with_user_credentials(self.payload, credentials))
+        except McpInputError as error:
+            raise ControlDecisionConflict(str(error)) from None
+
 
 @dataclass(frozen=True, slots=True)
 class ControlApprovalView:
@@ -94,6 +108,7 @@ class ControlState:
     execution_id: str | None = None
     message: str | None = None
     data: Mapping[str, object] | None = None
+    needs_credentials: bool = False
 
     def for_model(self) -> dict[str, object]:
         statuses = {
@@ -209,6 +224,8 @@ def project_control(events: Sequence[Event]) -> ControlProjection:
         if phase not in allowed.get(state.phase, set()):
             raise ValueError(f"控制状态迁移无效: {request_id} {state.phase} -> {phase}")
         updated = replace(state, phase=phase)
+        if phase == "approved":
+            updated = replace(updated, needs_credentials=data.get("needs_credentials", False))
         if phase in {"execution_started", "succeeded", "failed"}:
             if data["execution_id"] != execution_id_for(request_id):
                 raise ValueError("控制 execution_id 不是由 request_id 确定性派生")
@@ -388,12 +405,13 @@ class AssistantControlPlane:
 
     @staticmethod
     def decision_outcome(
-        request: ControlApprovalRequest, *, approved: bool
+        request: ControlApprovalRequest, *, approved: bool, needs_credentials: bool = False
     ) -> ControlOutcome:
         if approved:
             return ControlOutcome(
                 CONTROL_APPROVED,
-                {"request_id": request.id, "action": request.action},
+                {"request_id": request.id, "action": request.action,
+                 **({"needs_credentials": True} if needs_credentials else {})},
                 f"{request.id}:approved",
                 False,
             )
@@ -423,8 +441,12 @@ class AssistantControlPlane:
         )
 
     async def execute(
-        self, request: ControlApprovalRequest
+        self, request: ControlApprovalRequest, *, missing_credentials=False,
     ) -> ControlApprovalExecution:
+        # Approval survived a restart, private input did not. Never use a
+        # previous connection's credentials in place of what the user supplied.
+        if missing_credentials:
+            return ControlApprovalExecution(False, "审批后执行前发生中断，凭据未保留，操作未执行。请重新提交提案。")
         return await self._approval_operations[request.action].approval_handler.execute(
             request.payload
         )

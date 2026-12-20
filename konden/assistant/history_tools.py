@@ -68,7 +68,7 @@ def _message(h, events, attachments, number):
             "role": "user" if row["user"] else "assistant",
             "at": row["at"], "text": row["text"]}
     if card := row.get("question"):
-        item["answer"] = card.get("answer")
+        item.update(h.question_reference(card["id"]), answer=card.get("answer"))
     if row["attachments"]:
         item["attachments"] = row["attachments"]
     if row["user"] and (refs := events[number - 1].artifact_refs):
@@ -108,13 +108,13 @@ def _trace(h, events, state, q, render):
         if n in calls:
             item["calls"] = [
                 {"tool": c.command.effect.name, "arguments": shown_arguments(c.command.effect),
-                 "result": json.loads(outcome_text(c.outcome)) if c.outcome else None}
+                 "result": json.loads(outcome_text(c.outcome, c.command.effect.name)) if c.outcome else None}
                 for c in calls[n]
             ]
         elif n in h.rows:
             item["reply"] = render(n)
         else:
-            item.update(event=event.payload.fact_type, data=visible_fact(event.payload, {}, {}))
+            item.update(event=event.payload.fact_type, data=visible_fact(event.payload, h, {}))
         return item
 
     return {"request": render(h.messages[owner]["sequence"]), **_page(sorted(keys), q, activity)}
@@ -178,5 +178,5 @@ def tools(store, attachments):
     return (
         tool("read_conversation", "默认查最近一次用户发言所在对话的交流。最早一页若有来源消息，另列为 origin，可用其对话 ID 和消息编号 before 查更早背景。message 为消息编号，用户发言编号可用于 reply_to。", Conversation),
         tool("search_history", "用非空关键词跨全部对话查正文和提问答复，不区分大小写。", Search),
-        tool("read_trace", "按用户发言或助手回复编号查关联请求、工具调用与结果、后台完成、分身来信及回复。按请求归集，关联不代表成功，空结果表示尚无记录。省略历史查询和休息。", Trace),
+        tool("read_trace", "按用户发言或助手回复编号查关联请求、工具调用与结果、后台完成、其他助手的来信及回复。按请求归集，关联不代表成功，空结果表示尚无记录。省略历史查询和休息。", Trace),
     )

@@ -128,31 +128,33 @@ class WorkerRecoveryTest(unittest.IsolatedAsyncioTestCase):
             await journal.prepare_recovery("child")
             self.assertEqual(await journal.snapshot("child"), recovered)
 
-    async def test_takeover_lets_unfinished_attempt_wake_its_decision(self):
+    async def test_takeover_only_wakes_unfinished_work_if_the_batch_did_not_rest(self):
         async def unfinished(context, arguments):
             await asyncio.Event().wait()
 
-        with tempfile.TemporaryDirectory() as directory:
-            journal = SqliteJournal(Path(directory) / "journal.sqlite")
-            runtime = AgentRuntime(
-                journal,
-                ScriptedDecisionMaker(
-                    (lambda _: ModelDecision(command_requests=(InvokeTool("run"),)),)
-                ),
-                {"run": ToolBinding(unfinished)},
-            )
-            await runtime.create_session("session")
-            await runtime.receive_user_message("session", "go", delivery_id="first")
-            await runtime.advance("session")
-            await runtime.dispatcher.close()
-            self.assertEqual(
-                (await runtime.state("session")).status, RuntimeStatus.WAITING
-            )
-            await journal.prepare_recovery("session")
-            state = await runtime.state("session")
-            self.assertEqual(state.status, RuntimeStatus.RUNNABLE)
-            self.assertEqual(state.commands[0].phase, CommandPhase.UNKNOWN)
-            self.assertEqual(state.waiting_command_ids, ())
+        async def rest(context, arguments):
+            return "resting"
+
+        for resting in (False, True):
+            with self.subTest(resting=resting), tempfile.TemporaryDirectory() as directory:
+                journal = SqliteJournal(Path(directory) / "journal.sqlite")
+                calls = (InvokeTool("run"), InvokeTool("rest")) if resting else (InvokeTool("run"),)
+                runtime = AgentRuntime(
+                    journal,
+                    ScriptedDecisionMaker((lambda _, batch=calls: ModelDecision(command_requests=batch),)),
+                    {"run": ToolBinding(unfinished), "rest": ToolBinding(rest, decision_on_outcome=False, ends_step=True)},
+                )
+                await runtime.create_session("session")
+                await runtime.receive_user_message("session", "go", delivery_id="first")
+                await runtime.advance("session")
+                await runtime.dispatcher.close()
+                self.assertEqual((await runtime.state("session")).status, RuntimeStatus.WAITING)
+                await journal.prepare_recovery("session")
+                state = await runtime.state("session")
+                # A lost receipt cannot prove non-delivery and must not prompt a resend.
+                self.assertEqual(state.status, RuntimeStatus.WAITING if resting else RuntimeStatus.RUNNABLE)
+                self.assertEqual(state.commands[0].phase, CommandPhase.UNKNOWN)
+                self.assertEqual(state.waiting_command_ids, ())
 
     async def test_expiration_does_not_revoke_owner_but_takeover_does(self):
         with tempfile.TemporaryDirectory() as directory:

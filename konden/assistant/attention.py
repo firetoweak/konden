@@ -110,6 +110,13 @@ class _History:
         self.head = None
         self.note = None
 
+    def question_reference(self, question_id):
+        _, owner, _ = self.questions[question_id]
+        ref = {"question_id": question_id}
+        if owner is not None and self.messages[owner]["user"]:
+            ref["reply_to"] = self.messages[owner]["sequence"]
+        return ref
+
     def _row(self, message):
         sequence = message["sequence"]
         self.rows[sequence] = message

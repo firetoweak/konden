@@ -101,8 +101,6 @@ class CommandHost:
             await asyncio.sleep(.1)
         result = await self.manager.wait(session_id, identity)
         data = {key: value for key, value in result.items() if key != "backgrounded"}
-        if result["state"] == "unknown":
-            data["notice"] = "应用已重新启动，命令不再运行且不会重启；没有退出记录，可能已部分执行，请先核对现场。"
         await self.host.command_finished(session_id, initiating_id, identity, data)
 
     async def close(self):

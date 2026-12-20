@@ -6,7 +6,12 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from konden.assistant.context.projection import ModelContextProjector, outcome_text
+from konden.assistant.commands import COMMAND_FINISHED
+from konden.assistant.context.projection import (
+    ModelContextProjector,
+    outcome_text,
+    visible_fact,
+)
 from konden.assistant.decision import with_command_interrupts
 from konden.assistant.runner import SessionScheduler
 from konden.execution.api import CommandEnvironment
@@ -22,6 +27,7 @@ from konden.filesystem.workspace import (
 from konden.runtime import (
     AgentRuntime,
     CommandOutcomeReceived,
+    DomainFactCommitted,
     InvokeTool,
     ModelDecision,
     RuntimeStatus,
@@ -42,6 +48,18 @@ from tests.assistant.test_runner import ScriptedDecisionMaker, SequentialIds
 from tests.fixtures.artifacts import MemoryArtifactGateway
 from tests.fixtures.memory_journal import MemoryJournal
 from tests.session_scheduler import SettlingScheduler
+
+
+def test_background_completion_preserves_uncertainty_and_does_not_imply_an_exit_code():
+    def report(state, code):
+        return visible_fact(DomainFactCommitted(COMMAND_FINISHED, {
+            "state": state, "exit_code": code, "command_id": "test",
+        }), None, {})
+
+    unknown = report("unknown", None)
+    assert unknown["exit_code"] is None and "可能已部分执行" in unknown["notice"]
+    assert "先核对" in unknown["notice"]
+    assert "已结束" in report("completed", 0)["notice"]
 
 
 def _binding(root: Path, runner) -> tuple[FileAccess, CommandEnvironment]:

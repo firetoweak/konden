@@ -6,7 +6,25 @@ from fastapi.testclient import TestClient
 from konden.channels.web import create_app
 from konden.config import AssistantConfig
 from konden.paths import KondenHome
+from tests.assistant.test_fork import result
 from tests.assistant.test_main_session import reply
+
+
+def test_failed_delivery_is_filterable_and_its_correction_is_a_separate_call(tmp_path):
+    llm = AsyncMock()
+    llm.chat.side_effect = [
+        result("ask_user", question="是否保留？", options=["是", " 是 "]),
+        result("ask_user", question="是否保留？", options=["是", "否"]),
+    ]
+    app = create_app(KondenHome(tmp_path), AssistantConfig("openai/test", 200000, llm), tmp_path)
+    with TestClient(app, base_url="http://localhost", headers={"X-Konden": "1"}) as client:
+        client.post("/api/send", json={"text": "请提问", "delivery_id": "one"}).raise_for_status()
+        client.portal.call(client.app.state.main.wait_idle)
+        rows = client.get("/api/trace").json()["entries"]
+        calls = [r for r in rows if r["kind"] == "tool" and r["title"] == "ask_user"]
+        assert [call["status"] for call in calls] == ["failed", "passed"]
+        detail = client.get(f"/api/trace/detail?seq={calls[0]['sequence']}&command=0").json()
+        assert detail["outcome"]["status"] == "rejected"
 
 
 def test_trace_reads_the_original_exchange_without_replaying_or_exposing_unrelated_data(tmp_path):

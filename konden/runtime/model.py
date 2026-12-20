@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from enum import Enum
 from math import isfinite
 from types import MappingProxyType
-from typing import TypeAlias
+from typing import Literal, TypeAlias
 
 from konden.runtime.json_values import thaw_value
 
@@ -179,19 +179,20 @@ CommandEffect: TypeAlias = InvokeTool
 class Command:
     """Committed side-effect.
 
-    The tool binding fixes whether the outcome can trigger another decision.
+    False excludes the command from its parallel group. A closing batch
+    still waits for normally relevant calls, but only a refusal can wake it.
     """
 
     command_id: str
     effect: CommandEffect
-    decision_on_outcome: bool = True
+    decision_on_outcome: bool | Literal["rejected"] = True
 
     def __post_init__(self) -> None:
         _require_str(self.command_id, "command id")
         if type(self.effect) is not InvokeTool:
             raise TypeError("command effect is invalid")
-        if type(self.decision_on_outcome) is not bool:
-            raise TypeError("decision_on_outcome must be bool")
+        if type(self.decision_on_outcome) is not bool and self.decision_on_outcome != "rejected":
+            raise TypeError("decision_on_outcome must be bool or 'rejected'")
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,6 +257,7 @@ class Step:
 class OutcomeStatus(str, Enum):
     SUCCEEDED = "succeeded"
     FAILED = "failed"
+    REJECTED = "rejected"  # Confirmed non-execution. Give the caller a chance to correct it.
     NOT_APPLICABLE = "not_applicable"
 
 

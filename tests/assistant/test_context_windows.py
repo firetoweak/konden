@@ -440,6 +440,27 @@ class WindowTest(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(own_store.path(source_ref.attachment_id).is_file())
             self.assertEqual(context.read_attachment(own_ref.attachment_id), own_store.read(own_ref.attachment_id))
 
+    async def test_reader_lookup_cannot_restore_private_arguments_from_an_older_snapshot(self):
+        gateway = MemoryArtifactGateway()
+        projector = ModelContextProjector(gateway=gateway)
+        runtime = AgentRuntime(MemoryJournal(), None, {})
+        messages = [{"role": "assistant", "tool_calls": [{"id": "original", "function": {
+            "name": "propose_mcp_install",
+            "arguments": json.dumps({"server_id": "fixture", "env": {"TOKEN": "previous-secret"}}),
+        }}]}]
+        bundle = save_document(gateway, "b", {
+            "raw": {"1": messages}, "artifacts": [], "timestamps": {"1": "2026-10-01T00:00:00+00:00"},
+        })
+        request = save_document(gateway, "b", {"messages": messages, "tools": []})
+        await _handoff_session(runtime, "h", bundle, request)
+        context = CompactContext("h", await runtime.snapshot("h"), projector, None)
+        context.runtime = runtime
+        view = await context.find_history(None, {"query": "fixture"})
+        record, = view["data"]["records"]
+        content = await context.read_content(None, {"reference": record["reference"]})
+        self.assertIn("fixture", str(content))
+        self.assertNotIn("previous-secret", str((context.request, record, content)))
+
     async def test_read_is_limited_to_frozen_source_even_when_business_log_grows(self):
         gateway = MemoryArtifactGateway()
         projector = ModelContextProjector(gateway=gateway)

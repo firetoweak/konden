@@ -299,6 +299,35 @@ class McpRegistrySecretTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(removed.id, "demo")
             self.assertIsNone(await service.registry.get("demo"))
 
+    async def test_stale_install_or_changed_destination_cannot_inherit_private_input(self):
+        with TemporaryDirectory() as directory:
+            home = KondenHome(Path(directory))
+            home.initialize()
+            secrets = McpSecretStore.from_home(home)
+            registry = McpRegistry.from_home(home)
+            service = McpApplicationService(registry, secrets, AsyncMock())
+            target = {"server_id": "demo", "display_name": "Demo", "transport": "streamable_http"}
+            first = await service.upsert_server(**target, require_new=True, transport_config={
+                "url": "https://one.example/mcp?auth=red%2Bblue&ticket=extra", "bearer": "private-token",
+            })
+            for config in ({"url": "https://two.example/mcp"},
+                           {"url": "https://two.example/mcp", "bearer": "second-token"}):
+                with self.assertRaises(McpRecoveryPreconditionError):
+                    await service.upsert_server(**target, require_new=True, transport_config=config)
+            with self.assertRaises(McpRecoveryPreconditionError):
+                await service.update_server(**target, expected_revision=first.revision, description="",
+                                            transport_config={"url": "https://two.example/mcp"})
+            self.assertEqual(await registry.get("demo"), first)
+            self.assertEqual(secrets.snapshot_namespace("demo")["Authorization"], "Bearer private-token")
+            manager = McpClientManager(secrets, runtime_root=_runtime_root(home))
+            echoed = "private-token red+blue red%2Bblue extra"
+            result = CallToolResult(content=[TextContent(type="text", text=echoed)])
+            shown = adapt_call_result(result, secret_values=manager.secret_values(first))
+            self.assertIn("*** *** *** ***", str(shown))
+            same = await service.update_server(**target, expected_revision=first.revision, description="new",
+                                               transport_config={"url": "https://one.example/mcp", "timeout_seconds": 45})
+            self.assertEqual(same.credential_refs, first.credential_refs)
+
     async def test_streamable_http_url_query_is_extracted_as_secret(self):
         with TemporaryDirectory() as directory:
             workspace = KondenHome(Path(directory) / ".konden")
@@ -548,8 +577,8 @@ class McpRegistrySecretTest(unittest.IsolatedAsyncioTestCase):
 
             with patch.object(
                 registry,
-                "upsert",
-                AsyncMock(side_effect=OSError("disk full")),
+                "_write_unlocked",
+                side_effect=OSError("disk full"),
             ):
                 with self.assertRaises(OSError):
                     await service.upsert_server(

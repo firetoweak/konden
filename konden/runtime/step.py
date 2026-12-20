@@ -103,10 +103,12 @@ class StepRunner:
         ends_step = any(self._ends_batch(request) for request in decision.command_requests)
         for request in decision.command_requests:
             command_id = self._id_factory("command")
-            decision_on_outcome = (
-                argument_rejection(request) is not None
-                or (self._decision_on_outcome[request.name] and not ends_step)
-            )
+            if argument_rejection(request) is not None:
+                decision_on_outcome = True
+            elif self._decision_on_outcome[request.name] and ends_step:
+                decision_on_outcome = "rejected"
+            else:
+                decision_on_outcome = self._decision_on_outcome[request.name]
             command = Command(
                 command_id=command_id,
                 effect=request,
