@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="697" viewBox="0 0 1120 697" role="img" aria-labelledby="title desc">
+  <title id="title">一份共享记忆，各自何时读到？</title>
+  <desc id="desc">当前共享经验从第一版变成第二版。已经发出的请求仍按旧观察继续，主线下一次判断读到第二版。分身直到重新被唤醒才核对最新版本。</desc>
+  <defs>
+    <marker id="arrow" markerWidth="14" markerHeight="12" viewBox="0 0 14 12" refX="12" refY="6" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M1 1 L12 6 L1 11 Z" fill="#587188"/></marker>
+    <style>text{font-family:"Microsoft YaHei","Noto Sans CJK SC","PingFang SC",Arial,sans-serif}</style>
+  </defs>
+  <rect width="1120" height="697" fill="#fff"/>
+  <rect x="36" y="31" width="7" height="31" rx="3" fill="#247465"/>
+  <text x="56" y="58" font-size="32" font-weight="700" fill="#1d3649" text-anchor="start">一份共享记忆，各自何时读到？</text>
+  <text x="36" y="100" font-size="21" font-weight="400" fill="#4e6779" text-anchor="start">把“总选最便宜的”改为“先看无障碍通道”。修订和看到修订发生在不同时间。</text>
+  <text x="303" y="164" font-size="22" font-weight="600" fill="#1d3649" text-anchor="middle">修订以前</text>
+  <text x="610" y="164" font-size="22" font-weight="600" fill="#1d3649" text-anchor="middle">经验已更新</text>
+  <text x="926" y="164" font-size="22" font-weight="600" fill="#1d3649" text-anchor="middle">分身收到新工作</text>
+  <path d="M36 185 L1084 185" fill="none" stroke="#d6e0e8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="36" y="271" font-size="23" font-weight="700" fill="#1d3649" text-anchor="start">当前经验</text>
+  <text x="36" y="409" font-size="23" font-weight="700" fill="#1d3649" text-anchor="start">主线</text>
+  <text x="36" y="547" font-size="23" font-weight="700" fill="#1d3649" text-anchor="start">分身</text>
+  <path d="M456 192 V602" fill="none" stroke="#cbd8e2" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 7"/>
+  <path d="M768 192 V602" fill="none" stroke="#cbd8e2" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 7"/>
+  <g aria-label="第一版">
+  <rect x="174" y="211" width="258" height="105" rx="14" fill="#f6f8fa" stroke="#cedae4" stroke-width="1.6"/>
+  <text x="303" y="255" font-size="24" font-weight="700" fill="#3c596e" text-anchor="middle">第一版</text>
+  <text x="303" y="290" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">总选最便宜的</text>
+  </g>
+  <g aria-label="第二版">
+  <rect x="480" y="211" width="262" height="105" rx="14" fill="#edf8f3" stroke="#7eb5a4" stroke-width="1.6"/>
+  <text x="611" y="255" font-size="24" font-weight="700" fill="#145e52" text-anchor="middle">第二版</text>
+  <text x="611" y="290" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">先看无障碍通道</text>
+  </g>
+  <g aria-label="仍是第二版">
+  <rect x="794" y="211" width="264" height="105" rx="14" fill="#edf8f3" stroke="#7eb5a4" stroke-width="1.6"/>
+  <text x="926" y="255" font-size="24" font-weight="700" fill="#145e52" text-anchor="middle">仍是第二版</text>
+  <text x="926" y="290" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">内容没有再变</text>
+  </g>
+  <g aria-label="已经发出的请求">
+  <rect x="174" y="349" width="258" height="105" rx="14" fill="#f6f8fa" stroke="#cedae4" stroke-width="1.6"/>
+  <text x="303" y="393" font-size="24" font-weight="700" fill="#3c596e" text-anchor="middle">已经发出的请求</text>
+  <text x="303" y="428" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">沿用第一版</text>
+  </g>
+  <g aria-label="下一次判断">
+  <rect x="480" y="349" width="262" height="105" rx="14" fill="#edf8f3" stroke="#7eb5a4" stroke-width="1.6"/>
+  <text x="611" y="393" font-size="24" font-weight="700" fill="#145e52" text-anchor="middle">下一次判断</text>
+  <text x="611" y="428" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">读到第二版</text>
+  </g>
+  <g aria-label="继续工作">
+  <rect x="794" y="349" width="264" height="105" rx="14" fill="#edf8f3" stroke="#7eb5a4" stroke-width="1.6"/>
+  <text x="926" y="393" font-size="24" font-weight="700" fill="#145e52" text-anchor="middle">继续工作</text>
+  <text x="926" y="428" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">沿用第二版</text>
+  </g>
+  <g aria-label="上一次工作">
+  <rect x="174" y="487" width="258" height="105" rx="14" fill="#f6f8fa" stroke="#cedae4" stroke-width="1.6"/>
+  <text x="303" y="531" font-size="24" font-weight="700" fill="#3c596e" text-anchor="middle">上一次工作</text>
+  <text x="303" y="566" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">见过第一版</text>
+  </g>
+  <g aria-label="仍在休息">
+  <rect x="480" y="487" width="262" height="105" rx="14" fill="#fff6e7" stroke="#d7b674" stroke-width="1.6"/>
+  <text x="611" y="531" font-size="24" font-weight="700" fill="#82521e" text-anchor="middle">仍在休息</text>
+  <text x="611" y="566" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">没有因修订被唤醒</text>
+  </g>
+  <g aria-label="再次判断前">
+  <rect x="794" y="487" width="264" height="105" rx="14" fill="#edf8f3" stroke="#7eb5a4" stroke-width="1.6"/>
+  <text x="926" y="531" font-size="24" font-weight="700" fill="#145e52" text-anchor="middle">再次判断前</text>
+  <text x="926" y="566" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">核对并读到第二版</text>
+  </g>
+  <path d="M435 263 H477" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M745 263 H791" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M435 401 H477" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M745 401 H791" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M435 539 H477" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M745 539 H791" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M610 319 V346" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M36 621 L1084 621" fill="none" stroke="#d6e0e8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="44" cy="659" r="5" fill="#247465"/>
+  <text x="62" y="666" font-size="21" font-weight="500" fill="#28564f" text-anchor="start">过去的观察说明当时知道什么。今天的记忆以当前修订为准。</text>
+</svg>

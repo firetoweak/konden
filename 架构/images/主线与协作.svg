@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="662" viewBox="0 0 1120 662" role="img" aria-labelledby="title desc">
+  <title id="title">同一个助手怎样同时办几件事</title>
+  <desc id="desc">人交代比较周六的会场。主线接住要求和更正，自己读报价，委派分身查档期，并向内我核对过去的偏好，最终把结论交回给人。</desc>
+  <defs>
+    <marker id="arrow" markerWidth="14" markerHeight="12" viewBox="0 0 14 12" refX="12" refY="6" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M1 1 L12 6 L1 11 Z" fill="#587188"/></marker>
+    <style>text{font-family:"Microsoft YaHei","Noto Sans CJK SC","PingFang SC",Arial,sans-serif}</style>
+  </defs>
+  <rect width="1120" height="662" fill="#fff"/>
+  <rect x="36" y="31" width="7" height="31" rx="3" fill="#247465"/>
+  <text x="56" y="58" font-size="32" font-weight="700" fill="#1d3649" text-anchor="start">同一个助手怎样同时办几件事</text>
+  <text x="36" y="100" font-size="21" font-weight="400" fill="#4e6779" text-anchor="start">人始终和主线交谈。主线可以直接做事，也可以分工或请内我回查。</text>
+  <g aria-label="你">
+  <rect x="36" y="223" width="210" height="152" rx="14" fill="#f4f1fb" stroke="#b5a6d6" stroke-width="1.6"/>
+  <text x="141" y="274" font-size="24" font-weight="700" fill="#5e4884" text-anchor="middle">你</text>
+  <text x="141" y="309" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">比较两处会场</text>
+  <text x="141" y="340" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">改到周六</text>
+  </g>
+  <g aria-label="主线">
+  <rect x="392" y="204" width="298" height="190" rx="14" fill="#1b5550" stroke="#1b5550" stroke-width="1.6"/>
+  <text x="541" y="258" font-size="24" font-weight="700" fill="#fff" text-anchor="middle">主线</text>
+  <text x="541" y="293" font-size="21" font-weight="400" fill="#e7f5f0" text-anchor="middle">接住要求和更正</text>
+  <text x="541" y="324" font-size="21" font-weight="400" fill="#e7f5f0" text-anchor="middle">核对各方交回的材料</text>
+  <text x="541" y="355" font-size="21" font-weight="400" fill="#e7f5f0" text-anchor="middle">决定下一步</text>
+  </g>
+  <g aria-label="分身">
+  <rect x="838" y="142" width="246" height="154" rx="14" fill="#eef5fd" stroke="#8daed1" stroke-width="1.6"/>
+  <text x="961" y="194" font-size="24" font-weight="700" fill="#244e7c" text-anchor="middle">分身</text>
+  <text x="961" y="229" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">分别查档期、交通</text>
+  <text x="961" y="260" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">交回证据和疑问</text>
+  </g>
+  <g aria-label="内我">
+  <rect x="838" y="389" width="246" height="154" rx="14" fill="#fff6e7" stroke="#d7b674" stroke-width="1.6"/>
+  <text x="961" y="441" font-size="24" font-weight="700" fill="#82521e" text-anchor="middle">内我</text>
+  <text x="961" y="476" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">回看过去的经历</text>
+  <text x="961" y="507" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">核对偏好和缘由</text>
+  </g>
+  <g aria-label="主线直接做的事">
+  <rect x="392" y="471" width="298" height="92" rx="14" fill="#edf8f3" stroke="#7eb5a4" stroke-width="1.6"/>
+  <text x="541" y="509" font-size="24" font-weight="700" fill="#145e52" text-anchor="middle">主线直接做的事</text>
+  <text x="541" y="544" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">读报价、计算总价</text>
+  </g>
+  <path d="M248 259 H389" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <text x="319" y="246" font-size="20" font-weight="500" fill="#4e6779" text-anchor="middle">提出要求</text>
+  <path d="M389 342 H249" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <text x="319" y="328" font-size="20" font-weight="500" fill="#4e6779" text-anchor="middle">答复与交付</text>
+  <path d="M693 244 H742 Q754 244 754 232 V196 Q754 184 766 184 H835" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <text x="755" y="171" font-size="20" font-weight="500" fill="#4e6779" text-anchor="middle">委派</text>
+  <path d="M835 267 H807 Q794 267 794 280 V281 Q794 295 780 295 H693" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <text x="737" y="282" font-size="20" font-weight="500" fill="#4e6779" text-anchor="middle">回报</text>
+  <path d="M693 345 H780 Q794 345 794 360 V413 Q794 426 807 426 H835" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <text x="737" y="332" font-size="20" font-weight="500" fill="#4e6779" text-anchor="middle">询问</text>
+  <path d="M835 495 H770 Q754 495 754 479 V389 Q754 375 740 375 H693" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <text x="756" y="525" font-size="20" font-weight="500" fill="#4e6779" text-anchor="middle">回信</text>
+  <path d="M541 397 V468" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+  <path d="M36 586 L1084 586" fill="none" stroke="#d6e0e8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="44" cy="624" r="5" fill="#247465"/>
+  <text x="62" y="631" font-size="21" font-weight="500" fill="#28564f" text-anchor="start">分工可以变化。面向人的解释、追问和交付仍由主线负责。</text>
+</svg>

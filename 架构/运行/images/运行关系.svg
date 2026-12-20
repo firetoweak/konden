@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="728" viewBox="0 0 1120 728" role="img" aria-labelledby="title desc">
+  <title id="title">宿主如何协调多条会话</title>
+  <desc id="desc">用户界面、外部事件和定时安排经过宿主送达不同会话。会话借助宿主使用共享模型连接和后台资源。主线、分身和内我独立推进。</desc>
+  <defs>
+    <marker id="arrow" markerWidth="14" markerHeight="12" viewBox="0 0 14 12" refX="12" refY="6" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M1 1 L12 6 L1 11 Z" fill="#587188"/></marker>
+    <style>text{font-family:"Microsoft YaHei","Noto Sans CJK SC","PingFang SC",Arial,sans-serif}</style>
+  </defs>
+  <rect width="1120" height="728" fill="#fff"/>
+  <rect x="36" y="31" width="7" height="31" rx="3" fill="#247465"/>
+  <text x="56" y="58" font-size="32" font-weight="700" fill="#1d3649" text-anchor="start">宿主如何协调多条会话</text>
+  <text x="36" y="100" font-size="21" font-weight="400" fill="#4e6779" text-anchor="start">宿主接住来信和异步结果。每条活跃会话分别判断、行动，留下自己的经历。</text>
+  <g aria-label="人的入口">
+  <rect x="36" y="144" width="280" height="106" rx="14" fill="#f4f1fb" stroke="#b5a6d6" stroke-width="1.6"/>
+  <text x="176" y="189" font-size="24" font-weight="700" fill="#5e4884" text-anchor="middle">人的入口</text>
+  <text x="176" y="224" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">发言、答复与决定</text>
+  </g>
+  <g aria-label="时间与外部变化">
+  <rect x="420" y="144" width="280" height="106" rx="14" fill="#fff6e7" stroke="#d7b674" stroke-width="1.6"/>
+  <text x="560" y="189" font-size="24" font-weight="700" fill="#82521e" text-anchor="middle">时间与外部变化</text>
+  <text x="560" y="224" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">提醒、订阅与来信</text>
+  </g>
+  <g aria-label="执行与服务">
+  <rect x="804" y="144" width="280" height="106" rx="14" fill="#eef5fd" stroke="#8daed1" stroke-width="1.6"/>
+  <text x="944" y="189" font-size="24" font-weight="700" fill="#244e7c" text-anchor="middle">执行与服务</text>
+  <text x="944" y="224" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">模型、命令与外部助手</text>
+  </g>
+  <path d="M176 253 V307" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+  <path d="M560 253 V307" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M944 253 V307" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+  <rect x="36" y="310" width="1048" height="112" rx="14" fill="#1b5550" stroke="#1b5550" stroke-width="1.6"/>
+  <text x="80" y="377" font-size="29" font-weight="700" fill="#fff" text-anchor="start">宿主</text>
+  <path d="M195 336 V396" fill="none" stroke="#83b5ac" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="243" y="355" font-size="23" font-weight="600" fill="#fff" text-anchor="start">按收件人投递  ·  启动和回收会话进程  ·  管理共享连接</text>
+  <text x="243" y="391" font-size="21" font-weight="400" fill="#e3f3ed" text-anchor="start">会话暂时休息时，仍可接收后续消息并照看后台工作。</text>
+  <path d="M176 425 V481" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+  <path d="M560 425 V481" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+  <path d="M944 425 V481" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+  <g aria-label="主线进程">
+  <rect x="36" y="484" width="280" height="133" rx="14" fill="#edf8f3" stroke="#7eb5a4" stroke-width="1.6"/>
+  <text x="176" y="526" font-size="24" font-weight="700" fill="#145e52" text-anchor="middle">主线进程</text>
+  <text x="176" y="561" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">对话、决策与交付</text>
+  <text x="176" y="592" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">保存主线经历</text>
+  </g>
+  <g aria-label="分身进程">
+  <rect x="420" y="484" width="280" height="133" rx="14" fill="#eef5fd" stroke="#8daed1" stroke-width="1.6"/>
+  <text x="560" y="526" font-size="24" font-weight="700" fill="#244e7c" text-anchor="middle">分身进程</text>
+  <text x="560" y="561" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">各自推进受托工作</text>
+  <text x="560" y="592" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">保存各自经历</text>
+  </g>
+  <g aria-label="内我进程">
+  <rect x="804" y="484" width="280" height="133" rx="14" fill="#fff6e7" stroke="#d7b674" stroke-width="1.6"/>
+  <text x="944" y="526" font-size="24" font-weight="700" fill="#82521e" text-anchor="middle">内我进程</text>
+  <text x="944" y="561" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">回顾、整理与回信</text>
+  <text x="944" y="592" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">保存回顾经历</text>
+  </g>
+  <path d="M36 652 L1084 652" fill="none" stroke="#d6e0e8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="44" cy="690" r="5" fill="#247465"/>
+  <text x="62" y="697" font-size="21" font-weight="500" fill="#28564f" text-anchor="start">会话身份能跨过进程的启动与退出。一次进程退出不等于过去的经历消失。</text>
+</svg>
