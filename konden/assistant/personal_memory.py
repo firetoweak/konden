@@ -1,6 +1,5 @@
 """Agent-wide memory tools and source lookup."""
 import asyncio
-from copy import deepcopy
 
 from pydantic import ValidationError
 
@@ -21,17 +20,17 @@ from konden.tools.spec import PydanticParameters
 READ_PERSONAL_MEMORY = "read_personal_memory"
 UPDATE_PERSONAL_MEMORY = "update_personal_memory"
 
+
 PERSONAL_MEMORY_SCHEMAS = [
     {"type": "function", "function": {
         "name": READ_PERSONAL_MEMORY,
-        "description": "读取一份 Markdown 文档及其当前版本，默认 MEMORY。",
+        "description": "读取共享记忆的 Markdown 正文和当前版本。",
         "parameters": PydanticParameters(ReadMemory).schema(),
     }},
     {"type": "function", "function": {
         "name": UPDATE_PERSONAL_MEMORY,
         "description": (
-            f"直接更新一份 Markdown，每份最多 {LIMIT} tokens。仅 main 与 self 能改 SOUL 与 USER。"
-            "所有会话可改共享 MEMORY 和自己的 ROLE、AGENDA。议程不会触发唤醒。当前用户要求优先，记忆不能扩大授权。"
+            f"更新共享记忆，最多 {LIMIT} tokens。写入不会触发提醒。当前用户要求优先，记忆不能扩大授权。"
         ),
         "parameters": PydanticParameters(UpdateMemory).schema(),
     }},
@@ -45,12 +44,7 @@ PERSONAL_MEMORY_SCHEMAS = [
 
 
 def delegated_memory_schemas():
-    read, update, _ = PERSONAL_MEMORY_SCHEMAS
-    change = deepcopy(update)
-    change["function"]["parameters"]["properties"]["document"].update(
-        enum=["MEMORY", "ROLE", "AGENDA"], description="共享经验、自己的职责或自己的议程。"
-    )
-    return [read, change]
+    return PERSONAL_MEMORY_SCHEMAS[:1]
 
 
 def personal_memory_store(home):
@@ -82,10 +76,10 @@ async def recover_memory_attempts(journal, identity, store):
 def personal_memory_bindings(store, author, sessions, *, inbox=None):
     async def read(_context, arguments):
         try:
-            request = ReadMemory.model_validate(dict(arguments))
+            ReadMemory.model_validate(dict(arguments))
         except ValidationError as error:
             return {"ok": False, "code": "INVALID_ARGUMENT", "error": str(error)}
-        current = store.read(request.document, author)
+        current = store.read()
         return {"ok": True, "code": "PERSONAL_MEMORY_READ", "data": current.model_dump()}
 
     async def change(context, arguments):

@@ -9,7 +9,6 @@ import unittest
 
 from konden.assistant.assembly import build_assistant_assembly
 from konden.assistant.context.memory import (
-    MEMORY_FACTS,
     PERSONAL_MEMORY,
     MemoryContext,
     memory_observations,
@@ -57,6 +56,7 @@ class PersonalMemoryTest(unittest.IsolatedAsyncioTestCase):
         cleared = await self.update("", version=1, command="clear")
         self.assertEqual(cleared["data"]["content"], "")
         self.assertEqual(cleared["data"]["version"], 2)
+        self.assertEqual(MemoryStore(self.path).read().content, "")
 
     async def test_concurrent_sessions_cannot_overwrite_a_change_they_have_not_read(self):
         other = MemoryStore(self.path)
@@ -64,29 +64,13 @@ class PersonalMemoryTest(unittest.IsolatedAsyncioTestCase):
             jobs = [workers.submit(
                 store.update, UpdateMemory(version=0, content=name),
                 author=name, source=f"bot:{name}", operation_id="first",
-            ) for store, name in ((self.store, "Ada"), (other, "Lin"))]
+            ) for store, name in ((self.store, "main"), (other, "self"))]
             results = [job.result() for job in jobs]
         winner, = [result for result in results if result["ok"]]
         loser, = [result for result in results if not result["ok"]]
         self.assertEqual(loser["code"], "PERSONAL_MEMORY_CHANGED")
         self.assertEqual(loser["data"], winner["data"])
         self.assertEqual(other.read().model_dump(), winner["data"])
-
-    async def test_agenda_read_gives_the_body_and_revision_for_merge_conflict_and_clear(self):
-        async def write(command, version, content):
-            context = SimpleNamespace(session_id="main", command_id=command)
-            return await self.tools[UPDATE_PERSONAL_MEMORY].handler(
-                context, {"document": "AGENDA", "content": content, "version": version}
-            )
-
-        await write("start", 0, "查进度")
-        agenda = (await self.tools[READ_PERSONAL_MEMORY].handler(None, {"document": "AGENDA"}))["data"]
-        await write("add", agenda["version"], agenda["content"] + "\n查发票")
-        conflict = await write("outdated", agenda["version"], "查合同")
-        self.assertEqual(conflict["code"], "PERSONAL_MEMORY_CHANGED")
-        self.assertEqual(conflict["data"]["content"], "查进度\n查发票")
-        cleared = await write("clear", conflict["data"]["version"], "")
-        self.assertEqual(cleared["data"]["content"], "")
 
     async def test_repeating_a_committed_update_keeps_its_result_and_provenance(self):
         saved = await self.update("服务归属不明时先找同事确认。")
@@ -103,14 +87,14 @@ class PersonalMemoryTest(unittest.IsolatedAsyncioTestCase):
         await runtime.create_session("ada")
         await observer.observe(runtime, "ada")
         initial = await runtime.snapshot("ada")
-        self.assertEqual(set(memory_observations(initial)), set(MEMORY_FACTS))
+        self.assertEqual(set(memory_observations(initial)), {PERSONAL_MEMORY})
         self.assertTrue(all(not e.payload.requests_decision for e in initial
                             if isinstance(e.payload, DomainFactCommitted)))
         await observer.observe(runtime, "ada")
         self.assertEqual(await runtime.snapshot("ada"), initial)
         saved = await self.update("先确认共享资源的使用者。")
         self.assertEqual(await runtime.snapshot("ada"), initial)
-        self.assertEqual(memory_observations(initial)[PERSONAL_MEMORY]["content"], "")
+        self.assertIn("我是 Konden", memory_observations(initial)[PERSONAL_MEMORY]["content"])
         # Historical projection has no access to the current memory stores.
         projector = ModelContextProjector(MemoryArtifactGateway())
         def project(events):
@@ -144,14 +128,12 @@ class PersonalMemoryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved["data"]["content"], body)
         self.assertEqual(self.store.origin(saved["data"]["ref"]), ("main", "write"))
         fork = personal_memory_bindings(self.store, "main/child", None)
-        for doc in ("USER", "SOUL"):
-            denied = await fork[UPDATE_PERSONAL_MEMORY].handler(
-                SimpleNamespace(command_id=doc), {"document": doc, "version": 0, "content": body})
-            self.assertEqual(denied["code"], "READ_ONLY")
-        result = await fork[UPDATE_PERSONAL_MEMORY].handler(
+        read = await fork[READ_PERSONAL_MEMORY].handler(None, {})
+        self.assertEqual(read["data"], saved["data"])
+        denied = await fork[UPDATE_PERSONAL_MEMORY].handler(
             SimpleNamespace(command_id="write"), {"version": 1, "content": "shared"})
-        self.assertEqual(self.store.read().content, "shared")
-        self.assertEqual(self.store.origin(result["data"]["ref"]), ("main/child", "write"))
+        self.assertEqual(denied["code"], "READ_ONLY")
+        self.assertEqual(self.store.read().content, body)
 
     async def test_consecutive_decisions_keep_prefix_through_memory_updates_and_clear(self):
         home = KondenHome(Path(self.directory.name))
@@ -159,7 +141,7 @@ class PersonalMemoryTest(unittest.IsolatedAsyncioTestCase):
         directory.mkdir(parents=True)
         own = personal_memory_store(home)
         own.update(UpdateMemory(version=0, content="Explain before concluding."),
-                   author="user", source="user", operation_id="own")
+                   author="main", source="main", operation_id="own")
         requests = []
         journal = MemoryJournal()
 
@@ -174,10 +156,7 @@ class PersonalMemoryTest(unittest.IsolatedAsyncioTestCase):
                         data = json.loads(message["content"].split("\n")[1])
                         observations = [dict(e.payload.data) for e in events if isinstance(e.payload, DomainFactCommitted)
                                         and e.payload.fact_type == data["fact"]]
-                        if data["fact"] == "agent.agenda":
-                            assert observations and data["data"] == {"document": "AGENDA"}
-                        else:
-                            assert data["data"] in observations
+                        assert data["data"] in observations
                 requests.append(messages)
                 return LLMCallResult(LLMResponse(calls=(ToolCall(f"rest-{len(requests)}", REST, "{}"),)),
                                      LLMUsage(input_tokens=1, output_tokens=1))
@@ -218,24 +197,24 @@ class PersonalMemoryTest(unittest.IsolatedAsyncioTestCase):
             third = await turn("third")
             assert_prefix(second, first)
             assert_prefix(third, second)
-            self.assertEqual(len(memories(third)), 5)
+            self.assertEqual(len(memories(third)), 1)
             before_update = await journal.snapshot("ada")
             own.update(UpdateMemory(version=1, content="Conclude before explaining."),
-                          author="user", source="user", operation_id="second")
+                          author="main", source="main", operation_id="second")
             self.assertEqual(await journal.snapshot("ada"), before_update)
             # Reusing the same frozen decision must not read newer product data.
             await decide(frames[-1])
             self.assertEqual(requests[-1], third)
             changed = await turn("changed")
             assert_prefix(changed, third)
-            self.assertEqual(len(memories(changed)), 6)
+            self.assertEqual(len(memories(changed)), 2)
             self.assertIn("Conclude before explaining.", memories(changed)[-1]["content"])
             self.assertIn("Explain before concluding.", str(changed))
             own.update(UpdateMemory(version=2, content=""),
-                       author="user", source="user", operation_id="clear")
+                       author="main", source="main", operation_id="clear")
             cleared = await turn("cleared")
             assert_prefix(cleared, changed)
-            self.assertEqual(len(memories(cleared)), 7)
+            self.assertEqual(len(memories(cleared)), 3)
             self.assertIn('"content": ""', memories(cleared)[-1]["content"])
             unchanged = await turn("unchanged")
             assert_prefix(unchanged, cleared)

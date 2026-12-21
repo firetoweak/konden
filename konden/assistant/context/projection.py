@@ -23,7 +23,11 @@ from konden.assistant.clarification import (
 )
 from konden.assistant.commands import COMMAND_FINISHED
 from konden.assistant.content import CONTENT_HINT, READ_CONTENT
-from konden.assistant.context.memory import MEMORY_FACTS, memory_message
+from konden.assistant.context.memory import (
+    PERSONAL_MEMORY,
+    RETIRED_MEMORY_FACTS,
+    memory_message,
+)
 from konden.assistant.context.prompt import DEFAULT_ASSISTANT_PROMPT
 from konden.assistant.context.tool_view import (
     public_arguments,
@@ -68,7 +72,7 @@ DEFAULT_PREVIEW_CHARS = 2_000
 DEFAULT_MAX_TOOL_IMAGES = 5
 
 _INTERNAL_FACT_TYPES = frozenset({
-    BOOKMARK, BOOKMARK_TITLE, EXTERNAL_CATALOG,
+    *RETIRED_MEMORY_FACTS, BOOKMARK, BOOKMARK_TITLE, EXTERNAL_CATALOG,
     SESSION_WORKSPACE_FACT,
     SESSION_DIRECTORY_FACT,
     "compact.task", "compact.handoff_created", "compact.window_rolled_over",
@@ -412,8 +416,8 @@ def _translate_visible_events(
                 content = _user_content(event, content, attachments, source="本次委派附带")
             if payload.fact_type == "assistant.catalog":
                 content = "<capability_catalog>\n" + content + "\n</capability_catalog>"
-            elif payload.fact_type in MEMORY_FACTS:
-                content = memory_message(payload.fact_type, shown_data)["content"]
+            elif payload.fact_type == PERSONAL_MEMORY:
+                content = memory_message(shown_data)["content"]
             elif payload.fact_type == "bot.proactive_records":
                 continue
             items.append(_Projected(

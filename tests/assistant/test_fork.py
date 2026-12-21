@@ -364,12 +364,11 @@ def test_fork_inherits_tool_activation_but_reports_through_main(tmp_path):
         assert {"read_conversation", "search_history", "read_trace", "read_experience", "save_routine"} | USER_TOOLS <= names(parent) - names(child)
         assert not any("routine" in name for name in names(child))
         exposed = {s["function"]["name"]: s["function"] for s in child.kwargs["tools"]}
-        assert exposed["update_personal_memory"]["parameters"]["properties"]["document"]["enum"] == [
-            "MEMORY", "ROLE", "AGENDA"]
+        assert "update_personal_memory" in names(parent) - names(child)
         assert {"glob", "grep", "read_personal_memory"} <= names(child)
         for tool in parent.kwargs["tools"]:
             name = tool["function"]["name"]
-            if name in exposed and name != "update_personal_memory":
+            if name in exposed:
                 assert tool["function"] == exposed[name]
         assert child.args[0][:len(parent.args[0])] == parent.args[0]
         sink.assert_called_once()
@@ -512,7 +511,7 @@ def test_explicit_project_is_pinned_and_fork_never_creates_or_escapes_it(tmp_pat
         store = SessionStore(home.runtime_sessions_root)
         for identity in await store.identities():
             observed = memory_observations(await store.journal(identity).snapshot(identity))
-            assert observed["agent.agenda"]["document"] == "AGENDA"
+            assert set(observed) == {"agent.memory"}
         async with open_main_session(home, config, Mock()):
             pass
         with pytest.raises(ValueError, match="已绑定"):
