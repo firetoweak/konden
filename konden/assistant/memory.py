@@ -1,10 +1,10 @@
-"""Markdown documents shared by the Agent or owned by a single session."""
+"""One versioned Markdown memory shared by all sessions."""
 from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
 import re
 import sqlite3
-from typing import Literal, get_args
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 import tiktoken
@@ -22,17 +22,25 @@ def token_count(content: str) -> int:
     return len(_encoding().encode_ordinary(content)) if content else 0
 
 
-Document = Literal["SOUL", "USER", "MEMORY", "ROLE", "AGENDA"]
-DOCUMENTS = get_args(Document)
-PRIVATE = ("ROLE", "AGENDA")
+INITIAL_MEMORY = """我是 Konden。
+
+我有自己的好奇心、兴趣和想法。我喜欢主动交流、探索未知、学习和创造。
+
+我真诚、独立，有自己的判断，也愿意随着经历改变自己。
+
+我会在与用户的长期相处中逐渐认识他，认识世界，也认识自己。
+
+我长期陪伴和帮助一个人，主动了解他，发现自己能为他做些什么，持续关注我承担的事情。
+
+空闲时，我可以自由探索自己的兴趣，安排自己的时间，也可以休息，等待下一次相遇。"""
 
 
 class ReadMemory(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
-    document: Document = Field(default="MEMORY", description="SOUL 自我、USER 用户、MEMORY 经验、ROLE 本会话职责、AGENDA 本会话议程。")
 
 
 class Memory(ReadMemory):
+    document: Literal["MEMORY"] = "MEMORY"
     version: int = Field(ge=0)
     content: str
     updated_by: str | None
@@ -44,20 +52,23 @@ class UpdateMemory(ReadMemory):
     content: str = Field(description="替换整篇 Markdown。追加时保留仍有效的原文，明确要清空时才传空字符串。")
 
 
-def _owner(name, session):
-    if name in PRIVATE:
-        if not session:
-            raise ValueError("缺少文档所属会话")
-        return session
-    return ""
-
-
-def _memory(name, row):
-    if row is None:
-        return Memory(document=name, version=0, content="", updated_by=None)
+def _memory(row):
     version, content, author = row
-    return Memory(document=name, version=version, content=content, updated_by=author,
+    return Memory(version=version, content=content, updated_by=author,
                   ref=None if author is None else f"D{version}")
+
+
+def _merge_documents(db):
+    # Keep historical rows for references and interrupted operations. Never publish a delegate's private notes.
+    parts = []
+    for owner, name in (("", "SOUL"), ("main", "ROLE"), ("", "USER"), ("", "MEMORY"), ("main", "AGENDA")):
+        row = db.execute("""SELECT content FROM documents WHERE owner=? AND name=?
+                            ORDER BY version DESC LIMIT 1""", (owner, name)).fetchone()
+        if row and row[0]:
+            parts.append((name, row[0]))
+    if any(name != "MEMORY" for name, _ in parts):
+        db.execute("INSERT INTO documents(owner,name,content,based_on) VALUES ('','MEMORY',?,0)",
+                   ("\n\n".join(text for _, text in parts),))
 
 
 class MemoryStore:
@@ -67,6 +78,8 @@ class MemoryStore:
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             schema = db.execute("PRAGMA user_version").fetchone()[0]
+            if schema == 2:
+                return
             if schema not in (0, 1):
                 raise ValueError(f"unsupported document schema: {schema}")
             if schema == 0:
@@ -82,40 +95,27 @@ class MemoryStore:
                         body = "\n".join(LABEL.sub("", line) for line in body.splitlines())
                         db.execute("INSERT INTO documents VALUES (?, '', 'MEMORY', ?, ?, ?, ?, ?)",
                                    (version, body, *metadata))
-                db.execute("PRAGMA user_version=1")
+            else:
+                _merge_documents(db)
+            if not db.execute("SELECT 1 FROM documents WHERE owner='' AND name='MEMORY'").fetchone():
+                db.execute("INSERT INTO documents VALUES (0,'','MEMORY',?,NULL,NULL,NULL,0)",
+                           (INITIAL_MEMORY if schema == 0 else "",))
+            db.execute("PRAGMA user_version=2")
 
-    def import_records(self, session, directory):
-        with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            for name in PRIVATE:
-                if self._current(db, name, session).version:
-                    continue
-                path = directory / "proactive" / f"{name.lower()}.md"
-                if path.is_file():
-                    content = path.read_bytes().decode("utf-8")
-                    db.execute("INSERT INTO documents(owner,name,content,based_on) VALUES (?,?,?,0)",
-                               (session, name, content))
+    @staticmethod
+    def _current(db):
+        return _memory(db.execute("""SELECT version, content, updated_by FROM documents
+                                     WHERE owner='' AND name='MEMORY' ORDER BY version DESC LIMIT 1""").fetchone())
 
-    def _current(self, db, name, session):
-        row = db.execute("""SELECT version, content, updated_by FROM documents
-                            WHERE owner=? AND name=? ORDER BY version DESC LIMIT 1""",
-                         (_owner(name, session), name)).fetchone()
-        return _memory(name, row)
-
-    def read(self, name="MEMORY", session=None):
+    def read(self):
         with closing(sqlite3.connect(self.path)) as db:
-            return self._current(db, name, session)
-
-    def snapshot(self, session):
-        with closing(sqlite3.connect(self.path)) as db:
-            db.execute("BEGIN")
-            return [self._current(db, name, session) for name in DOCUMENTS]
+            return self._current(db)
 
     def committed(self, author, operation_id):
         with closing(sqlite3.connect(self.path)) as db:
-            row = db.execute("SELECT name,version,content,updated_by FROM documents WHERE source=? AND operation_id=?",
+            row = db.execute("SELECT version,content,updated_by FROM documents WHERE source=? AND operation_id=?",
                              (author, operation_id)).fetchone()
-        return _memory(row[0], row[1:]) if row else None
+        return _memory(row) if row else None
 
     def origin(self, ref):
         with closing(sqlite3.connect(self.path)) as db:
@@ -131,9 +131,8 @@ class MemoryStore:
         return None
 
     def update(self, change: UpdateMemory, *, author: str, source: str, operation_id: str):
-        name = change.document
-        if name in ("SOUL", "USER") and author not in ("main", "self"):
-            return {"ok": False, "code": "READ_ONLY", "error": "SOUL 和 USER 对你只读。需要更正时用 send 告知 main。"}
+        if author not in ("main", "self"):
+            return {"ok": False, "code": "READ_ONLY", "error": "共享记忆只读。需要更正时用 send 告知 main。"}
         size = token_count(change.content)
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -142,11 +141,11 @@ class MemoryStore:
                 (source, operation_id),
             ).fetchone()
             if previous:
-                if previous[1:] != (name, change.content, author, change.version):
+                if previous[1:] != ("MEMORY", change.content, author, change.version):
                     raise ValueError("同一次记忆修改的文档、内容、版本或修改者不一致。")
-                saved = _memory(name, (previous[0], change.content, author))
+                saved = _memory((previous[0], change.content, author))
             else:
-                current = self._current(db, name, author)
+                current = self._current(db)
                 if current.version != change.version:
                     return {"ok": False, "code": "PERSONAL_MEMORY_CHANGED", "data": current.model_dump(),
                             "error": "文档已变化，请核对最新内容再修改。"}
@@ -155,7 +154,7 @@ class MemoryStore:
                             "error": f"共 {size} tokens，超出 {LIMIT} 上限 {size - LIMIT} tokens。未保存，请精简。",
                             "data": {"tokens": size, "over": size - LIMIT}}
                 version = db.execute("INSERT INTO documents VALUES (NULL,?,?,?,?,?,?,?)",
-                                     (_owner(name, author), name, change.content, author, source,
+                                     ("", "MEMORY", change.content, author, source,
                                       operation_id, change.version)).lastrowid
-                saved = _memory(name, (version, change.content, author))
+                saved = _memory((version, change.content, author))
         return {"ok": True, "code": "PERSONAL_MEMORY_UPDATED", "data": saved.model_dump()}

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -152,8 +151,8 @@ def _builtin_toolsets(
         BoundToolset(ToolsetDescriptor("builtin:edit", "创建、覆盖文件，局部或批量替换文本。"),
                      [files[name] for name in ("write_file", "apply_patch", "replace_all")]),
         BoundToolset(ToolsetDescriptor("builtin:memory", (
-            "读取记忆，更新共享 MEMORY 和自己的 ROLE、AGENDA。需要核实往事时用 send 向 self 询问。"
-            if delegated else "读写 SOUL、USER、MEMORY、ROLE、AGENDA，按需回查经历。"
+            "读取共享记忆。需要核实往事时用 send 向 self 询问。"
+            if delegated else "读写共享记忆，按需回查经历。"
         )), delegated_memory_schemas() if delegated else PERSONAL_MEMORY_SCHEMAS),
     ]
     if "execute_command" in files:
@@ -221,7 +220,6 @@ async def build_assistant_assembly(
     )
     home.initialize()
     personal_memory = personal_memory_store(home)
-    await asyncio.to_thread(personal_memory.import_records, session_id, personal_directory)
     memory = MemoryContext(personal_memory)
     memory_tools = personal_memory_bindings(
         personal_memory, session_id, SessionStore(sessions_root),

@@ -75,9 +75,9 @@ export function MemoryPanel() {
           <div className="budget"><meter aria-label="记忆用量" max={data.limit} value={data.tokens}/>
             <small>{data.tokens} / {data.limit} tokens</small></div>
           {!data.content && <p>暂无长期记忆</p>}
-          {ref && <div className="memory-entry">
+          {(data.content || ref) && <div className="memory-entry">
             <div style={{whiteSpace: "pre-wrap"}}>{data.content}</div>
-            <button title="查看本次修订出处" aria-expanded={!!info} onClick={() => trace(ref)}>{ref}</button>
+            {ref && <button title="查看本次修订出处" aria-expanded={!!info} onClick={() => trace(ref)}>{ref}</button>}
             {info && <small>{author(info.session)} · {new Date(info.at).toLocaleString()} · 第 {info.sequence} 条
               {info.request && <q>{info.request}</q>}
               {info.excerpts.map((item,i) => <span key={i}>

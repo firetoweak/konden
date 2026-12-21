@@ -711,8 +711,7 @@ class SessionHost:
                         + "仅本次随附的材料已转交。此前对话的附件路径与 read_content 引用不能在这里沿用，"
                         "缺少原文时用 send 向 parent 地址索取。进展、结果、阻碍和待确认问题都只用 send 发给 main，"
                         "由 main 联系用户。汇报时写明依据、未核实项，可用 path 附上文件。"
-                        "之前的 ROLE 和 AGENDA 属于委派方。你可更新共享 MEMORY 和自己的 ROLE、AGENDA，"
-                        "SOUL、USER 只读。需要核实过往经历时用 send 向 self 询问。"
+                        "共享记忆只读。需要核实过往经历时用 send 向 self 询问。"
                         + ("可用 fork 进一步委派。" if can_delegate(identity) else "本次任务不能继续委派给其他内部助手。")
                         + "无事再做时调用 rest，休息不会替你汇报。"
                     ),
