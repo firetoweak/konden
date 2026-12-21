@@ -17,7 +17,11 @@ from konden.assistant.content import (
     READ_CONTENT_SCHEMA,
     read_content_result,
 )
-from konden.assistant.context.memory import memory_message, memory_observations
+from konden.assistant.context.memory import (
+    PERSONAL_MEMORY,
+    memory_message,
+    memory_observations,
+)
 from konden.assistant.context.projection import (
     PreparedModelContext,
     _translate_visible_events,
@@ -558,7 +562,8 @@ def window_preamble(summary, upto, catalog, assignment, memories, controls, *, t
                          ensure_ascii=False)
             + "\n</capability_catalog>",
         })
-    before.extend(memory_message(kind, data) for kind, data in memories.items() if kind not in retained)
+    if PERSONAL_MEMORY in memories and PERSONAL_MEMORY not in retained:
+        before.append(memory_message(memories[PERSONAL_MEMORY]))
     if controls:
         before.append({"role": "user", "content": json.dumps(
             {"fact": "assistant.control.outstanding", "data": controls}, ensure_ascii=False)})

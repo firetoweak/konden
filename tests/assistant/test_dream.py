@@ -31,7 +31,7 @@ def test_inner_self_keeps_history_can_answer_and_has_no_external_tools(tmp_path)
                     return action("read_experience", query="violet")
                 if len(dreams) == 2:
                     assert "violet" in str(messages) and "EXPERIENCE" in str(messages)
-                    return action("update_personal_memory", document="USER", version=0, content="violet")
+                    return action("update_personal_memory", version=0, content="violet")
                 if len(dreams) == 4:
                     assert "EXPERIENCE" in str(messages)
                     return action("send", target="main", text="查证回复")
@@ -46,7 +46,7 @@ def test_inner_self_keeps_history_can_answer_and_has_no_external_tools(tmp_path)
             await main.send("violet", delivery_id="1")
             await main.wait_idle()
             await main._host.workers.wait_idle("self")
-            assert store.read("USER").content == "violet"
+            assert store.read().content == "violet"
             with pytest.raises(ValueError, match="内我"):
                 await main._host.route("output", "self", {"command_id": "blocked", "text": "不可外发"})
             rejected = await main._host.route("deliver", "self", {

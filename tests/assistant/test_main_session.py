@@ -34,7 +34,9 @@ def test_first_visit_is_one_real_reply_across_tabs_and_restart(tmp_path):
             await asyncio.gather(main.greet(space), main.greet(space))
             await main.wait_idle()
             config.llm.chat.assert_awaited_once()
-            assert "第一次见面" in str(config.llm.chat.await_args.args[0])
+            messages = config.llm.chat.await_args.args[0]
+            visit, = (m["content"] for m in messages if "第一次见面" in m["content"])
+            assert json.loads(visit)["data"] == {"notice": "这是你和用户的第一次见面。"}
             view = await main.conversation()
             first, = view["messages"].values()
             assert not first["user"] and first["text"] == "今天想从哪儿聊起？"

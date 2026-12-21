@@ -4,7 +4,7 @@ import json
 from pydantic import BaseModel, ConfigDict, Field
 
 from konden.assistant.clarification import QUESTION_SENT, question_text
-from konden.assistant.context.memory import MEMORY_FACTS
+from konden.assistant.context.memory import PERSONAL_MEMORY, RETIRED_MEMORY_FACTS
 from konden.assistant.context.projection import (
     conversation_history,
     outcome_text,
@@ -84,7 +84,7 @@ def _record(event, history, controls, inbox, lookups, tools):
             return None
         return "工具", outcome_text(p.outcome, tools[p.command_id])
     if isinstance(p, DomainFactCommitted):
-        if p.fact_type in MEMORY_FACTS or p.fact_type in ("assistant.catalog", "bot.proactive_records"):
+        if p.fact_type in (*RETIRED_MEMORY_FACTS, PERSONAL_MEMORY, "assistant.catalog", "bot.proactive_records"):
             return None
         if p.fact_type == QUESTION_SENT:
             return "助手", json.dumps(history.question_reference(event.delivery.delivery_id)) + "\n" + question_text(event)
