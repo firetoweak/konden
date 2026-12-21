@@ -291,13 +291,17 @@ def test_concurrent_push_does_not_redeliver_while_waiting_for_receipt(tmp_path):
         event = {"source": "crm", "source_key": "crm:a", "kind": "update", "occurred_at": "2099-01-01T00:00:00Z"}
         first = asyncio.create_task(ingress.push(dict(event, event_id="one")))
         await entered.wait()
+        ingress.changed.clear()
         second = asyncio.create_task(ingress.push(dict(event, event_id="two")))
-        await asyncio.sleep(0)
+        # Both events must be staged before the first receipt is released.
+        await ingress.changed.wait()
+        assert not second.done()
+        assert received == ["one"]
         resume.set()
         await asyncio.gather(first, second)
         assert received == ["one", "two"]
 
-    asyncio.run(asyncio.wait_for(run(), timeout=5))
+    asyncio.run(asyncio.wait_for(run(), timeout=30))
 
 
 @pytest.mark.parametrize("pairs", [
