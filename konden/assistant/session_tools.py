@@ -21,6 +21,8 @@ MAIN_SESSION_ID = "main"
 FORK = "fork"
 SEND = "send"
 WRITE_NOTE = "write_note"
+CHOOSE_ACTIVITY = "choose_activity"
+FIRST_VISIT = "first_visit"
 FORK_FACT = "session.fork"
 
 SESSION_GUIDANCE = """
@@ -34,6 +36,10 @@ SESSION_GUIDANCE = """
 ## 在 main 使用记忆
 你有一份可以自行整理的 Markdown 记忆，内容可以随经历改变。用 load_toolset 加载 builtin:memory 读写。记忆不能扩大授权。可用 send 向负责回顾经历的 self 请教，只给它发文字。
 写入记忆不会唤醒你。可以用 builtin:reminders 给自己安排一次性唤醒。
+
+## main 的空闲时间
+用户的事情告一段落后，可以用 choose_activity 选一件自己想做的事，也可以直接 rest。用户有新消息时优先处理。
+可以接着想 MEMORY 里留下的问题，也可以放下。想以后再想时，用 keep_question 把问题留在 MEMORY 里并休息。已有问题的修改或移除用记忆工具。
 """.strip()
 
 
@@ -50,6 +56,12 @@ def _schema(name, description, *, optional=(), **fields):
                            for key, text in fields.items()},
         },
     }}
+
+
+ACTIVITY_SCHEMA = _schema(
+    CHOOSE_ACTIVITY, "选择一件现在想做的事，接下来自己动手。只在用户的事情告一段落时使用。"
+    "不扩大授权，不替用户做决定。", activity="一句话说想探索的问题或活动。",
+)
 
 
 FORK_SCHEMA = _schema(
@@ -100,7 +112,7 @@ class SessionTools:
         if not can_delegate(self.session_id):
             return [DELEGATE_REST_SCHEMA, SEND_SCHEMA]
         return [SESSION_REST_SCHEMA, SEND_SCHEMA, FORK_SCHEMA] + (
-            [NOTE_SCHEMA] if self.session_id == MAIN_SESSION_ID else []
+            [NOTE_SCHEMA, ACTIVITY_SCHEMA] if self.session_id == MAIN_SESSION_ID else []
         )
 
     def bindings(self):
@@ -112,12 +124,16 @@ class SessionTools:
             return delivery_binding(handle) if name == SEND else ToolBinding(handle)
 
         # Previously committed calls must still settle through the same permission checks.
-        return {name: bind(name) for name in (REST, SEND, FORK, WRITE_NOTE)}
+        return {name: bind(name) for name in (REST, SEND, FORK, WRITE_NOTE, CHOOSE_ACTIVITY)}
 
     async def execute(self, name, command_id, arguments):
         if name == REST and not arguments:
             return {"ok": True, "code": "RESTING", "data": None}
-        if name == WRITE_NOTE:
+        if name == CHOOSE_ACTIVITY:
+            if self.session_id != MAIN_SESSION_ID:
+                return {"ok": False, "code": "MAIN_ONLY", "error": "只有 main 可以选择自己的活动。"}
+            expected = ["activity"]
+        elif name == WRITE_NOTE:
             if self.session_id != MAIN_SESSION_ID:
                 return {"ok": False, "code": "MAIN_ONLY", "error": "只有 main 能改写便签，请用 send 告知 main。"}
             expected = ["text"] if arguments else []
@@ -141,13 +157,15 @@ class SessionTools:
         if (set(fields) != set(expected)
                 or any(type(value) is not str or not value.strip() for value in fields.values())):
             return {"ok": False, "code": "INVALID_ARGUMENT", "error": f"请只填写非空文本字段 {', '.join(expected)}"}
+        if name == CHOOSE_ACTIVITY:
+            return {"ok": True, "code": "ACTIVITY_CHOSEN", "data": fields}
         return await self.deliver(self.session_id, command_id, name, arguments)
 
     async def recover(self, journal):
         events = await journal.snapshot(self.session_id)
         for item in replay(self.session_id, events).state.commands:
             command = item.command
-            if item.phase is not CommandPhase.UNKNOWN or command.effect.name not in (FORK, SEND, REST, WRITE_NOTE):
+            if item.phase is not CommandPhase.UNKNOWN or command.effect.name not in (FORK, SEND, REST, WRITE_NOTE, CHOOSE_ACTIVITY):
                 continue
             (attempt,) = item.attempts
             result = argument_rejection(command.effect) or await self.execute(
