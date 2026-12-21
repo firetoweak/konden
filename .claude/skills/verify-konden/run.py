@@ -93,7 +93,8 @@ def spawn(python: Path, home: Path, port: int, log: Path, error_log: Path, recor
         command += ["--connections", record["connections"]]
     options: dict = {"cwd": ROOT, "env": environment, "stdin": subprocess.DEVNULL}
     if os.name == "nt":
-        options["creationflags"] = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+        # A detached venv launcher can open a new console for the real interpreter.
+        options["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         # Own session, so this process never receives the driving terminal's Ctrl+C.
         options["start_new_session"] = True
