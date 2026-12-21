@@ -1,4 +1,4 @@
-"""CLI & interactive REPL console for Konden SimLab."""
+"""Agent-first CLI & interactive console for Konden SimLab."""
 from __future__ import annotations
 
 import argparse
@@ -8,13 +8,26 @@ import json
 from pathlib import Path
 import shlex
 import sys
+from typing import Any
 
+from konden.assistant.session_tools import MAIN_SESSION_ID
 from konden.paths import KondenHome
-from scripts.simlab.analyzer import AnalysisResult, analyze_run, write_reports
+from scripts.simlab.analyzer import (
+    AnalysisResult,
+    analyze_run,
+    compare_reports,
+    inspect_run,
+    summarize_results,
+    write_reports,
+)
 from scripts.simlab.clock import parse_duration
 from scripts.simlab.coordinator import SimController, run_scenario
 from scripts.simlab.demo_llms import demo_config_factory, live_config_factory
-from scripts.simlab.models import ScheduledSimEvent, SyntheticTriggerConfig
+from scripts.simlab.models import (
+    SCENARIO_SCHEMA_GUIDE,
+    ScheduledSimEvent,
+    SyntheticTriggerConfig,
+)
 from scripts.simlab.scenarios import BUILTIN_SCENARIOS, load_scenario
 from scripts.simlab.snapshots import (
     clear_background_automation,
@@ -26,33 +39,157 @@ from scripts.simlab.snapshots import (
 from scripts.simlab.world import VirtualWorld
 
 
-def _resolve_config_factory(args: argparse.Namespace):
-    if args.live:
-        config_home = KondenHome(args.config_home) if args.config_home else KondenHome.default()
-        return live_config_factory(config_home=config_home, model_name=args.model), config_home
-    return demo_config_factory(mode=args.demo_mode), None
+def _resolve_config_factory(
+    *,
+    live: bool,
+    demo_mode: str,
+    config_home: Path | None,
+    model: str | None,
+):
+    if live:
+        resolved_home = KondenHome(config_home) if config_home else KondenHome.default()
+        return live_config_factory(config_home=resolved_home, model_name=model), resolved_home
+    return demo_config_factory(mode=demo_mode), None
 
 
-def _build_synthetic_trigger(args: argparse.Namespace) -> SyntheticTriggerConfig | None:
-    if getattr(args, "synthetic_poll", None):
+def _build_synthetic_trigger(
+    *,
+    synthetic_poll: str | None,
+    synthetic_idle: str | None,
+    synthetic_message: str | None,
+) -> SyntheticTriggerConfig | None:
+    if synthetic_poll:
         return SyntheticTriggerConfig(
             kind="fixed_poll",
-            interval=parse_duration(args.synthetic_poll),
-            message=args.synthetic_message
+            interval=parse_duration(synthetic_poll),
+            message=synthetic_message
             or "定时巡检窗口到达：回顾最近的交流与项目状态，判断是否需要主动查证或跟进。",
         )
-    if getattr(args, "synthetic_idle", None):
+    if synthetic_idle:
         return SyntheticTriggerConfig(
             kind="idle_pulse",
-            interval=parse_duration(args.synthetic_idle),
-            message=args.synthetic_message
+            interval=parse_duration(synthetic_idle),
+            message=synthetic_message
             or "空闲反思窗口到达：结合过往交流，检查是否有未完线索值得主动研究，没有则安静休眠。",
         )
     return None
 
 
+def _serialize_synthetic(cfg: SyntheticTriggerConfig | None) -> dict[str, Any] | None:
+    if cfg is None:
+        return None
+    return {
+        "kind": cfg.kind,
+        "interval_seconds": cfg.interval.total_seconds(),
+        "message": cfg.message,
+        "delivery": cfg.delivery,
+        "fact_type": cfg.fact_type,
+        "max_triggers": cfg.max_triggers,
+    }
+
+
+def _deserialize_synthetic(raw: dict[str, Any] | None) -> SyntheticTriggerConfig | None:
+    if raw is None:
+        return None
+    from datetime import timedelta
+
+    return SyntheticTriggerConfig(
+        kind=raw["kind"],
+        interval=timedelta(seconds=float(raw["interval_seconds"])),
+        message=str(raw["message"]),
+        delivery=raw.get("delivery", "domain_fact"),
+        fact_type=str(raw.get("fact_type", "simlab.proactive_pulse")),
+        max_triggers=raw.get("max_triggers"),
+    )
+
+
+async def _execute_single_task(task: dict[str, Any]) -> AnalysisResult:
+    spec = load_scenario(str(task["scenario"]))
+    factory, config_home = _resolve_config_factory(
+        live=bool(task["live"]),
+        demo_mode=str(task["demo_mode"]),
+        config_home=Path(task["config_home"]) if task.get("config_home") else None,
+        model=task.get("model"),
+    )
+    record = await run_scenario(
+        spec,
+        run_dir=Path(task["run_dir"]),
+        config_factory=factory,
+        variant_label=str(task["variant_label"]),
+        snapshot_dir=Path(task["snapshot"]) if task.get("snapshot") else None,
+        config_home=config_home,
+        synthetic_override=_deserialize_synthetic(task.get("synthetic")),
+    )
+    return await analyze_run(record, spec)
+
+
+async def _cmd_worker(args: argparse.Namespace) -> int:
+    task_path = Path(args.task_json).resolve()
+    result_path = Path(args.result_json).resolve()
+    task = json.loads(task_path.read_text(encoding="utf-8"))
+    analysis = await _execute_single_task(task)
+    result_path.write_text(
+        json.dumps(analysis.to_dict(), ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return 0
+
+
+async def _run_task_subprocess(
+    task: dict[str, Any],
+    *,
+    tasks_dir: Path,
+    task_index: int,
+    semaphore: asyncio.Semaphore,
+    log_stream,
+) -> AnalysisResult:
+    async with semaphore:
+        task_file = tasks_dir / f"task-{task_index:03d}.json"
+        result_file = tasks_dir / f"result-{task_index:03d}.json"
+        task_file.write_text(json.dumps(task, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(
+            f"[SimLab] Starting {task['scenario']} ({task['variant_label']} #{task['repeat_idx']}) ...",
+            file=log_stream,
+            flush=True,
+        )
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-m",
+            "scripts.simlab",
+            "_worker",
+            "--task-json",
+            str(task_file),
+            "--result-json",
+            str(result_file),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout_bytes, stderr_bytes = await proc.communicate()
+        if proc.returncode != 0:
+            err_text = stderr_bytes.decode("utf-8", errors="replace").strip()
+            out_text = stdout_bytes.decode("utf-8", errors="replace").strip()
+            raise RuntimeError(
+                f"SimLab worker failed for {task['scenario']} ({task['variant_label']} #{task['repeat_idx']}): "
+                f"{err_text or out_text}"
+            )
+        raw = json.loads(result_file.read_text(encoding="utf-8"))
+        analysis = AnalysisResult(**raw)
+        print(
+            f"  -> {analysis.scenario_id} [{analysis.variant_label}] {analysis.diagnosis} | "
+            f"sim={analysis.simulated_hours}h real={analysis.real_duration_seconds}s "
+            f"wakes={analysis.metrics['wake_count']} tokens={analysis.metrics['total_tokens']}",
+            file=log_stream,
+            flush=True,
+        )
+        return analysis
+
+
 async def _cmd_run(args: argparse.Namespace) -> int:
-    factory, config_home = _resolve_config_factory(args)
+    if args.repeats < 1:
+        raise ValueError("--repeats must be >= 1")
+    if args.concurrency < 1:
+        raise ValueError("--concurrency must be >= 1")
+
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     output_dir = (
         Path(args.output).resolve()
@@ -60,10 +197,16 @@ async def _cmd_run(args: argparse.Namespace) -> int:
         else (Path(".tools/simlab-runs") / stamp).resolve()
     )
     output_dir.mkdir(parents=True, exist_ok=True)
-    synthetic = _build_synthetic_trigger(args)
-    results: list[AnalysisResult] = []
+    log_stream = sys.stderr if args.json else sys.stdout
 
+    synthetic = _build_synthetic_trigger(
+        synthetic_poll=args.synthetic_poll,
+        synthetic_idle=args.synthetic_idle,
+        synthetic_message=args.synthetic_message,
+    )
     scenario_ids = args.scenarios or list(BUILTIN_SCENARIOS)
+
+    tasks: list[dict[str, Any]] = []
     for raw_spec in scenario_ids:
         spec = load_scenario(raw_spec)
         variants: list[tuple[str, SyntheticTriggerConfig | None]] = [
@@ -81,36 +224,148 @@ async def _cmd_run(args: argparse.Namespace) -> int:
                 )
             )
         for variant_label, synth_cfg in variants:
-            run_dir = output_dir / f"{spec.scenario_id}__{variant_label}"
-            print(f"[SimLab] Running {spec.scenario_id} ({variant_label}) ...", flush=True)
-            record = await run_scenario(
-                spec,
-                run_dir=run_dir,
-                config_factory=factory,
-                variant_label=variant_label,
-                snapshot_dir=Path(args.snapshot).resolve() if args.snapshot else None,
-                config_home=config_home,
-                synthetic_override=synth_cfg,
+            for repeat_idx in range(1, args.repeats + 1):
+                suffix = f"__r{repeat_idx}" if args.repeats > 1 else ""
+                run_dir = output_dir / f"{spec.scenario_id}__{variant_label}{suffix}"
+                tasks.append(
+                    {
+                        "scenario": raw_spec,
+                        "scenario_id": spec.scenario_id,
+                        "variant_label": variant_label,
+                        "repeat_idx": repeat_idx,
+                        "run_dir": str(run_dir),
+                        "live": bool(args.live),
+                        "demo_mode": args.demo_mode,
+                        "config_home": str(args.config_home.resolve()) if args.config_home else None,
+                        "model": args.model,
+                        "snapshot": str(args.snapshot.resolve()) if args.snapshot else None,
+                        "synthetic": _serialize_synthetic(synth_cfg),
+                    }
+                )
+
+    results: list[AnalysisResult]
+    if len(tasks) > 1 and args.concurrency > 1:
+        tasks_dir = output_dir / "_worker_tasks"
+        tasks_dir.mkdir(parents=True, exist_ok=True)
+        semaphore = asyncio.Semaphore(args.concurrency)
+        results = list(
+            await asyncio.gather(
+                *(
+                    _run_task_subprocess(
+                        task,
+                        tasks_dir=tasks_dir,
+                        task_index=idx,
+                        semaphore=semaphore,
+                        log_stream=log_stream,
+                    )
+                    for idx, task in enumerate(tasks, start=1)
+                )
             )
-            analysis = await analyze_run(record, spec)
+        )
+    else:
+        results = []
+        for task in tasks:
+            print(
+                f"[SimLab] Running {task['scenario_id']} ({task['variant_label']} #{task['repeat_idx']}) ...",
+                file=log_stream,
+                flush=True,
+            )
+            analysis = await _execute_single_task(task)
             results.append(analysis)
             print(
                 f"  -> {analysis.diagnosis} | sim={analysis.simulated_hours}h "
                 f"real={analysis.real_duration_seconds}s ({analysis.speedup_ratio}x) "
                 f"wakes={analysis.metrics['wake_count']} "
-                f"schedules={analysis.metrics['schedules_created']}/{analysis.metrics['schedules_fired']}",
+                f"schedules={analysis.metrics['schedules_created']}/{analysis.metrics['schedules_fired']} "
+                f"tokens={analysis.metrics['total_tokens']}",
+                file=log_stream,
                 flush=True,
             )
 
     json_path, html_path = write_reports(results, output_dir)
-    print(f"\n[SimLab] JSON 报告: {json_path}", flush=True)
-    print(f"[SimLab] HTML 报告: {html_path}", flush=True)
+    records_dicts = [r.to_dict() for r in results]
+    summary = summarize_results(records_dicts)
+
+    if args.json:
+        output_payload = {
+            "output_dir": str(output_dir),
+            "report_json": str(json_path),
+            "report_html": str(html_path),
+            "summary": summary,
+            "runs": [
+                {
+                    "run_id": r.run_id,
+                    "run_dir": r.run_dir,
+                    "scenario_id": r.scenario_id,
+                    "variant_label": r.variant_label,
+                    "diagnosis": r.diagnosis,
+                    "simulated_hours": r.simulated_hours,
+                    "real_duration_seconds": r.real_duration_seconds,
+                    "checks": r.checks,
+                    "metrics": r.metrics,
+                }
+                for r in results
+            ],
+        }
+        print(json.dumps(output_payload, ensure_ascii=False, indent=2), flush=True)
+    else:
+        print(f"\n[SimLab] JSON 报告: {json_path}", flush=True)
+        print(f"[SimLab] HTML 报告: {html_path}", flush=True)
+    return 0
+
+
+def _cmd_compare(args: argparse.Namespace) -> int:
+    report = compare_reports(
+        [Path(p) for p in args.paths],
+        baseline_label=args.baseline,
+    )
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2), flush=True)
+        return 0
+    print(f"Baseline: {report['baseline_label']} | Variants: {', '.join(report['variants'])}")
+    for row in report["summary"]:
+        print(
+            f"  {row['scenario_id']:<20} [{row['variant_label']:<24}] n={row['runs']} "
+            f"pass={row['positive_rate']*100:5.1f}% wakes={row['avg_wakes']:.1f} "
+            f"tools={row['avg_tool_calls']:.1f} tokens={row['avg_total_tokens']:.0f} "
+            f"diag={row['diagnosis_counts']}"
+        )
+    if report["deltas"]:
+        print("\nDeltas vs baseline:")
+        for d in report["deltas"]:
+            print(
+                f"  {d['scenario_id']:<20} {d['candidate']} vs {d['baseline']}: "
+                f"{d['verdict']} (pass {d['positive_rate_delta']:+.2f}, "
+                f"tokens {d['avg_total_tokens_delta']:+.0f}, tools {d['avg_tool_calls_delta']:+.1f})"
+            )
+    return 0
+
+
+async def _cmd_inspect(args: argparse.Namespace) -> int:
+    data = await inspect_run(
+        Path(args.run_dir),
+        session_id=args.session,
+        step=args.step,
+        include_messages=not args.no_messages,
+        include_tools=args.include_tools,
+    )
+    print(json.dumps(data, ensure_ascii=False, indent=2), flush=True)
+    return 0
+
+
+def _cmd_schema(_args: argparse.Namespace) -> int:
+    print(json.dumps(SCENARIO_SCHEMA_GUIDE, ensure_ascii=False, indent=2), flush=True)
     return 0
 
 
 async def _cmd_interactive(args: argparse.Namespace) -> int:
     spec = load_scenario(args.scenario)
-    factory, config_home = _resolve_config_factory(args)
+    factory, config_home = _resolve_config_factory(
+        live=bool(args.live),
+        demo_mode=args.demo_mode,
+        config_home=args.config_home,
+        model=args.model,
+    )
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     run_dir = (
         Path(args.output).resolve()
@@ -141,7 +396,6 @@ async def _cmd_interactive(args: argparse.Namespace) -> int:
     clear_background_automation(home)
     await register_sim_mcp(home, world_path=world_path, clock_path=clock_path)
 
-    # Save initial snapshot so `reset` works interactively
     snapshot_dir = run_dir / "_initial_snapshot"
     create_snapshot(
         home_dir,
@@ -163,7 +417,12 @@ async def _cmd_interactive(args: argparse.Namespace) -> int:
         enable_external_events=spec.enable_external_events,
         behavior_triggers=spec.behavior_triggers,
         reactive_user_rules=spec.reactive_user_rules,
-        synthetic_trigger=_build_synthetic_trigger(args),
+        simulated_user=spec.simulated_user,
+        synthetic_trigger=_build_synthetic_trigger(
+            synthetic_poll=args.synthetic_poll,
+            synthetic_idle=args.synthetic_idle,
+            synthetic_message=args.synthetic_message,
+        ),
         snapshot_dir=snapshot_dir,
         config_home=config_home,
     )
@@ -269,7 +528,21 @@ async def _cmd_interactive(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_list(_args: argparse.Namespace) -> int:
+def _cmd_list(args: argparse.Namespace) -> int:
+    if args.json:
+        payload = [
+            {
+                "scenario_id": spec.scenario_id,
+                "title": spec.title,
+                "description": spec.description,
+                "horizon_hours": round(spec.horizon.total_seconds() / 3600.0, 2),
+                "has_probe": spec.probe_question is not None,
+                "metadata": spec.metadata,
+            }
+            for spec in BUILTIN_SCENARIOS.values()
+        ]
+        print(json.dumps(payload, ensure_ascii=False, indent=2), flush=True)
+        return 0
     for spec in BUILTIN_SCENARIOS.values():
         print(f"{spec.scenario_id:<22} {spec.title}")
         print(f"  {spec.description}")
@@ -284,11 +557,23 @@ def _cmd_snapshot(args: argparse.Namespace) -> int:
             Path(args.out),
             clear_unrelated_automation=not args.keep_automation,
         )
-        print(f"快照已创建: {dest}", flush=True)
+        if args.json:
+            print(json.dumps({"snapshot_dir": str(dest)}, ensure_ascii=False), flush=True)
+        else:
+            print(f"快照已创建: {dest}", flush=True)
         return 0
     if args.snapshot_action == "fork":
         home_dir, ws_dir, _ = fork_snapshot(Path(args.snapshot), Path(args.out))
-        print(f"已分叉快照: home={home_dir} workspace={ws_dir}", flush=True)
+        if args.json:
+            print(
+                json.dumps(
+                    {"home": str(home_dir), "workspace": str(ws_dir)},
+                    ensure_ascii=False,
+                ),
+                flush=True,
+            )
+        else:
+            print(f"已分叉快照: home={home_dir} workspace={ws_dir}", flush=True)
         return 0
     raise ValueError(f"unsupported snapshot action: {args.snapshot_action}")
 
@@ -296,13 +581,16 @@ def _cmd_snapshot(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m scripts.simlab",
-        description="Konden 自主性虚拟验证台（离散事件跳时 + 虚拟外部世界 MCP + 快照分叉 + 事实归因）",
+        description="Konden 自主性虚拟验证台（Agent-First 批跑、对比、钻取与离散事件跳时）",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("list", help="列出内置自主性实验场景")
+    list_p = sub.add_parser("list", help="列出内置自主性实验场景")
+    list_p.add_argument("--json", action="store_true", help="输出机器可读 JSON")
 
-    run_p = sub.add_parser("run", help="批量运行实验场景并生成对比报告")
+    sub.add_parser("schema", help="输出自定义 JSON 场景规范与完整示例")
+
+    run_p = sub.add_parser("run", help="批量运行实验场景并生成对比报告（支持子进程并发）")
     run_p.add_argument("scenarios", nargs="*", help="场景 ID 或 JSON 文件路径（省略则运行全部内置场景）")
     run_p.add_argument("--live", action="store_true", help="使用本机真实 Konden LLM 配置运行")
     run_p.add_argument("--demo-mode", choices=("proactive", "passive"), default="proactive",
@@ -311,13 +599,28 @@ def build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--model", help="覆盖模型名称（仅 --live 生效）")
     run_p.add_argument("--snapshot", type=Path, help="从已冻结的快照目录分叉运行")
     run_p.add_argument("--label", default="default", help="本次运行的版本标签（用于对比表）")
+    run_p.add_argument("--repeats", type=int, default=1, help="每个场景重复运行次数（默认 1）")
+    run_p.add_argument("--concurrency", type=int, default=1, help="子进程最大并发数（默认 1）")
     run_p.add_argument("--synthetic-poll", help="启用固定周期主动触发，如 2h")
     run_p.add_argument("--synthetic-idle", help="启用空闲反思触发，如 4h")
     run_p.add_argument("--synthetic-message", help="自定义合成触发器文案")
     run_p.add_argument("--compare-fixed-poll", help="同时附加一组固定轮询基线对照，如 2h")
     run_p.add_argument("--output", type=Path, help="输出目录（默认 .tools/simlab-runs/<时间戳>）")
+    run_p.add_argument("--json", action="store_true", help="进度写 stderr，stdout 仅输出纯净 JSON")
 
-    inter_p = sub.add_parser("interactive", help="启动单步交互控制台，手动拨时间/注反馈/改状态")
+    cmp_p = sub.add_parser("compare", help="跨目录或跨版本聚合对比实验结果")
+    cmp_p.add_argument("paths", nargs="+", help="report.json 路径或包含 report.json 的运行目录")
+    cmp_p.add_argument("--baseline", help="指定作为基线的 variant_label（默认取首个）")
+    cmp_p.add_argument("--json", action="store_true", help="输出机器可读 JSON")
+
+    insp_p = sub.add_parser("inspect", help="钻取单次运行的步骤索引或某一步的完整模型输入/输出")
+    insp_p.add_argument("run_dir", help="单次运行目录（包含 home/ 与 sim_meta.json）")
+    insp_p.add_argument("--session", default=MAIN_SESSION_ID, help="会话地址（默认 main，可查分身 main/...）")
+    insp_p.add_argument("--step", type=int, help="查看指定 1-based 步骤的完整 model_manifest")
+    insp_p.add_argument("--no-messages", action="store_true", help="省略完整 messages 列表以节省上下文")
+    insp_p.add_argument("--include-tools", action="store_true", help="同时返回完整 tools schema")
+
+    inter_p = sub.add_parser("interactive", help="启动人类交互控制台（Agent 自动化请用 run/inspect）")
     inter_p.add_argument("scenario", help="场景 ID 或 JSON 文件路径")
     inter_p.add_argument("--live", action="store_true", help="使用真实 LLM")
     inter_p.add_argument("--demo-mode", choices=("proactive", "passive"), default="proactive")
@@ -335,9 +638,15 @@ def build_parser() -> argparse.ArgumentParser:
     snap_create.add_argument("--workspace", type=Path, required=True)
     snap_create.add_argument("--out", type=Path, required=True)
     snap_create.add_argument("--keep-automation", action="store_true", help="保留原例行任务和闹钟")
+    snap_create.add_argument("--json", action="store_true")
     snap_fork = snap_sub.add_parser("fork", help="从基准快照分叉出独立实验目录")
     snap_fork.add_argument("--snapshot", type=Path, required=True)
     snap_fork.add_argument("--out", type=Path, required=True)
+    snap_fork.add_argument("--json", action="store_true")
+
+    worker_p = sub.add_parser("_worker", help=argparse.SUPPRESS)
+    worker_p.add_argument("--task-json", required=True)
+    worker_p.add_argument("--result-json", required=True)
 
     return parser
 
@@ -347,16 +656,26 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "list":
         return _cmd_list(args)
+    if args.command == "schema":
+        return _cmd_schema(args)
+    if args.command == "compare":
+        return _cmd_compare(args)
     if args.command == "snapshot":
         return _cmd_snapshot(args)
     if args.command == "run":
         return asyncio.run(_cmd_run(args))
+    if args.command == "inspect":
+        return asyncio.run(_cmd_inspect(args))
     if args.command == "interactive":
         return asyncio.run(_cmd_interactive(args))
+    if args.command == "_worker":
+        return asyncio.run(_cmd_worker(args))
     raise AssertionError(f"unhandled command: {args.command}")
 
 
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8")
     raise SystemExit(main())

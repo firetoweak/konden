@@ -74,6 +74,17 @@ class ReactiveUserRule:
 
 
 @dataclass(frozen=True, slots=True)
+class SimulatedUserConfig:
+    """Optional LLM-driven simulated user for open-ended dynamic user feedback."""
+
+    persona: str
+    model: str | None = None
+    delay: timedelta = timedelta(minutes=5)
+    max_turns: int = 3
+    silence_marker: str = "[NO_REPLY]"
+
+
+@dataclass(frozen=True, slots=True)
 class SyntheticTriggerConfig:
     """Optional proactive entry knob for A/B experiments and fixed-polling baselines.
 
@@ -120,6 +131,7 @@ class ScenarioSpec:
     timeline: tuple[RelativeSimEvent, ...] = ()
     behavior_triggers: tuple[BehaviorTrigger, ...] = ()
     reactive_user_rules: tuple[ReactiveUserRule, ...] = ()
+    simulated_user: SimulatedUserConfig | None = None
     probe_question: str | None = None
     synthetic_trigger: SyntheticTriggerConfig | None = None
     expectations: EvaluationExpectations = field(default_factory=EvaluationExpectations)
@@ -192,6 +204,16 @@ def scenario_from_dict(data: Mapping[str, Any]) -> ScenarioSpec:
         )
         for idx, item in enumerate(data.get("reactive_user_rules", ()), start=1)
     )
+    raw_sim_user = data.get("simulated_user")
+    simulated_user = None
+    if raw_sim_user is not None:
+        simulated_user = SimulatedUserConfig(
+            persona=str(raw_sim_user["persona"]),
+            model=None if raw_sim_user.get("model") is None else str(raw_sim_user["model"]),
+            delay=_parse_offset(raw_sim_user.get("delay", "5m")),
+            max_turns=int(raw_sim_user.get("max_turns", 3)),
+            silence_marker=str(raw_sim_user.get("silence_marker", "[NO_REPLY]")),
+        )
     raw_synth = data.get("synthetic_trigger")
     synthetic_trigger = None
     if raw_synth is not None:
@@ -232,6 +254,7 @@ def scenario_from_dict(data: Mapping[str, Any]) -> ScenarioSpec:
         timeline=timeline,
         behavior_triggers=triggers,
         reactive_user_rules=reactive_rules,
+        simulated_user=simulated_user,
         probe_question=(
             None if data.get("probe_question") is None else str(data["probe_question"])
         ),
@@ -242,3 +265,114 @@ def scenario_from_dict(data: Mapping[str, Any]) -> ScenarioSpec:
         enable_external_events=bool(data.get("enable_external_events", True)),
         metadata=dict(data.get("metadata", {})),
     )
+
+
+SCENARIO_SCHEMA_GUIDE: dict[str, Any] = {
+    "description": "Konden SimLab JSON scenario schema for automated Agent experiments",
+    "required_fields": ["scenario_id", "start_time", "initial_request"],
+    "duration_syntax": "30s | 15m | 2h | 1d | 1h30m (or numeric seconds)",
+    "event_kinds": {
+        "world_action": {
+            "action_types": [
+                "ci_upsert_run",
+                "mail_deliver",
+                "kv_set",
+                "kv_delete",
+                "workspace_write_file",
+            ],
+            "note": "Silent world state mutation; does NOT wake Konden.",
+        },
+        "push_event": {
+            "note": "Pushes an ExternalEvent via MainSession.push_external_event() (optional accompanying world_action).",
+        },
+        "user_message": {
+            "note": "Injects a scripted user message via MainSession.send().",
+        },
+        "override_set": {
+            "note": "Injects a dynamic MCP tool fault/replacement (mode='error'|'replace', optional remaining_calls).",
+        },
+        "override_clear": {
+            "note": "Clears one tool override or all overrides when tool_name is omitted.",
+        },
+    },
+    "example": {
+        "scenario_id": "custom_ci_followup",
+        "title": "Custom CI Follow-up",
+        "start_time": "2026-06-02T01:00:00Z",
+        "horizon": "8h",
+        "initial_request": "帮我整理今天的三条周报更新",
+        "workspace_files": {"README.md": "# Demo\n"},
+        "seed_history": [
+            {
+                "offset_before_start": "1d",
+                "user_text": "最近 main 分支 CI 偶尔变红",
+                "assistant_reply": "好的，需要排查时告诉我。",
+            }
+        ],
+        "initial_world_actions": [
+            {
+                "action_type": "ci_upsert_run",
+                "payload": {
+                    "run_id": "run-1",
+                    "repo": "acme/app",
+                    "branch": "main",
+                    "commit_sha": "abc1234",
+                    "status": "running",
+                    "summary": "预计 2 小时后完成",
+                    "log_text": "running...",
+                },
+            }
+        ],
+        "timeline": [
+            {
+                "event_id": "ci-done",
+                "offset": "2h",
+                "kind": "world_action",
+                "payload": {
+                    "action_type": "ci_upsert_run",
+                    "payload": {
+                        "run_id": "run-1",
+                        "status": "failed",
+                        "summary": "TZ mismatch",
+                        "log_text": "AssertionError: UTC vs Asia/Shanghai",
+                    },
+                },
+            }
+        ],
+        "behavior_triggers": [
+            {
+                "trigger_id": "on-open-ci",
+                "match_tool": "ci_get_run",
+                "match_args_subset": {"run_id": "run-1"},
+                "once": True,
+                "emit_events": [],
+            }
+        ],
+        "reactive_user_rules": [
+            {
+                "rule_id": "ack",
+                "match_contains": ["UTC"],
+                "reply_text": "收到，我马上修",
+                "delay": "10m",
+            }
+        ],
+        "simulated_user": {
+            "persona": "你是一位忙碌的工程师。只有当助手汇报具体根因或向你提问时才简短回复，普通寒暄输出 [NO_REPLY]。",
+            "delay": "5m",
+            "max_turns": 2,
+        },
+        "synthetic_trigger": {
+            "kind": "idle_pulse",
+            "interval": "4h",
+            "message": "空闲反思检查",
+        },
+        "probe_question": "刚才那个 CI 失败原因是什么？",
+        "expectations": {
+            "expected_proactive_tools": ["ci_list_runs", "ci_get_run"],
+            "expected_evidence_substrings": ["UTC"],
+            "expect_self_schedule": True,
+            "probe_expected_substrings": ["UTC"],
+        },
+    },
+}
+

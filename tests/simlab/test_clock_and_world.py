@@ -190,6 +190,11 @@ def test_scenario_from_dict_parses_triggers_reactive_rules_and_synthetic_entry()
                 "interval": "2h",
                 "message": "检查未完线索",
             },
+            "simulated_user": {
+                "persona": "忙碌的工程师，非关键消息回 [NO_REPLY]",
+                "delay": "5m",
+                "max_turns": 2,
+            },
             "expectations": {
                 "expected_proactive_tools": ["mail_list", "mail_read"],
                 "expect_self_schedule": True,
@@ -200,6 +205,9 @@ def test_scenario_from_dict_parses_triggers_reactive_rules_and_synthetic_entry()
     assert spec.horizon == timedelta(hours=6)
     assert len(spec.behavior_triggers) == 1
     assert len(spec.reactive_user_rules) == 1
+    assert spec.simulated_user is not None
+    assert spec.simulated_user.delay == timedelta(minutes=5)
+    assert spec.simulated_user.max_turns == 2
     assert spec.synthetic_trigger is not None
     assert spec.synthetic_trigger.kind == "idle_pulse"
     assert spec.expectations.expect_self_schedule is True

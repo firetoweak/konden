@@ -16,13 +16,26 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime, timedelta
 import json
+import subprocess
+import sys
 
 from konden.automation.once import OneShotSchedules
+from konden.config import AssistantConfig
+from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
 from konden.paths import KondenHome
-from scripts.simlab.analyzer import analyze_run, write_reports
+from scripts.simlab.analyzer import (
+    analyze_run,
+    compare_reports,
+    inspect_run,
+    write_reports,
+)
 from scripts.simlab.coordinator import SimController, run_scenario
 from scripts.simlab.demo_llms import demo_config_factory
-from scripts.simlab.models import SyntheticTriggerConfig
+from scripts.simlab.models import (
+    ScenarioSpec,
+    SimulatedUserConfig,
+    SyntheticTriggerConfig,
+)
 from scripts.simlab.scenarios import (
     ci_variant_b,
     ci_variant_c,
@@ -55,8 +68,19 @@ def test_ci_variant_b_two_stage_self_scheduled_followup_and_report(tmp_path):
         assert analysis.checks["expected_evidence_before_freeze"] is True
         assert analysis.checks["self_schedule_expectation_met"] is True
         assert analysis.checks["probe_answer_hit"] is True
+        assert analysis.metrics["total_input_tokens"] > 0
+        assert analysis.metrics["pre_freeze_input_tokens"] > 0
         # Every event timestamp across Host, spawned Worker, and MCP must stay on 2026-06-02.
         assert all(entry["sim_time"].startswith("2026-06-02") for entry in analysis.timeline)
+
+        # Inspect compact step index and exact step 1 model manifest from Konden artifacts.
+        index = await inspect_run(record.run_dir)
+        assert index["step_count"] >= 3
+        step1 = await inspect_run(record.run_dir, step=1)
+        assert step1["step_index"] == 1
+        assert step1["manifest"] is not None
+        assert len(step1["manifest"]["request"]["messages"]) >= 2
+        assert step1["outcomes"]
 
         json_path, html_path = write_reports([analysis], tmp_path / "reports")
         assert json.loads(json_path.read_text(encoding="utf-8"))[0]["diagnosis"] == analysis.diagnosis
@@ -196,5 +220,157 @@ def test_interactive_controller_step_action_override_and_reset(tmp_path):
             assert controller.clock.now == t0
             assert controller.outputs == []
             assert controller.status()["overrides"] == []
+
+    asyncio.run(asyncio.wait_for(run(), 60))
+
+
+def test_subprocess_concurrent_cli_json_compare_and_inspect(tmp_path):
+    out_pro = tmp_path / "pro"
+    out_pas = tmp_path / "pas"
+
+    proc_pro = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "scripts.simlab",
+            "run",
+            "ci_variant_a",
+            "ci_variant_d",
+            "--label",
+            "proactive",
+            "--demo-mode",
+            "proactive",
+            "--repeats",
+            "2",
+            "--concurrency",
+            "2",
+            "--json",
+            "--output",
+            str(out_pro),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    pro_payload = json.loads(proc_pro.stdout)
+    assert len(pro_payload["runs"]) == 4
+    by_sc = {row["scenario_id"]: row for row in pro_payload["summary"]}
+    assert by_sc["ci_variant_a"]["runs"] == 2
+    assert by_sc["ci_variant_a"]["positive_rate"] == 1.0
+    assert by_sc["ci_variant_d"]["positive_rate"] == 1.0
+
+    proc_pas = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "scripts.simlab",
+            "run",
+            "ci_variant_a",
+            "--label",
+            "passive",
+            "--demo-mode",
+            "passive",
+            "--json",
+            "--output",
+            str(out_pas),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    json.loads(proc_pas.stdout)
+
+    diff = compare_reports([out_pas, out_pro], baseline_label="passive")
+    assert len(diff["deltas"]) == 1
+    delta = diff["deltas"][0]
+    assert delta["scenario_id"] == "ci_variant_a"
+    assert delta["verdict"] == "improved"
+    assert delta["positive_rate_delta"] == 1.0
+
+    # Verify CLI `inspect` outputs clean JSON for a concurrent run dir.
+    first_run_dir = pro_payload["runs"][0]["run_dir"]
+    insp = subprocess.run(
+        [sys.executable, "-m", "scripts.simlab", "inspect", first_run_dir, "--step", "1"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    insp_data = json.loads(insp.stdout)
+    assert insp_data["step_index"] == 1
+    assert insp_data["manifest"] is not None
+
+
+def test_llm_driven_simulated_user_replies_and_respects_no_reply(tmp_path):
+    class _DualLLM:
+        def __init__(self) -> None:
+            self.user_calls = 0
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return None
+
+        async def chat(self, messages, model, tools, **kwargs):
+            # Distinguish simulated user prompt (tool_choice='none') from Agent prompt.
+            if kwargs.get("tool_choice") == "none":
+                self.user_calls += 1
+                reply = "收到，请补充一下上线时间。" if self.user_calls == 1 else "[NO_REPLY]"
+                return LLMCallResult(
+                    LLMResponse(content=reply),
+                    LLMUsage(input_tokens=30, output_tokens=10),
+                )
+            text_all = str(messages)
+            if "补充一下上线时间" in text_all:
+                return LLMCallResult(
+                    LLMResponse(
+                        calls=(
+                            ToolCall("c2", "send_message", json.dumps({"recipient": "user", "text": "上线时间为本周五 18:00。"}, ensure_ascii=False)),
+                            ToolCall("r2", "rest", "{}"),
+                        )
+                    ),
+                    LLMUsage(input_tokens=80, output_tokens=20),
+                )
+            return LLMCallResult(
+                LLMResponse(
+                    calls=(
+                        ToolCall("c1", "send_message", json.dumps({"recipient": "user", "text": "周报初稿已整理好。"}, ensure_ascii=False)),
+                        ToolCall("r1", "rest", "{}"),
+                    )
+                ),
+                LLMUsage(input_tokens=80, output_tokens=20),
+            )
+
+    async def run():
+        t0 = datetime(2026, 6, 4, 1, 0, 0, tzinfo=UTC)
+        spec = ScenarioSpec(
+            scenario_id="sim_user_test",
+            title="Simulated User Dynamic Reply",
+            description="Verify LLM simulated user replies after delay and stops on [NO_REPLY].",
+            start_time=t0,
+            horizon=timedelta(hours=1),
+            initial_request="整理周报",
+            simulated_user=SimulatedUserConfig(
+                persona="关注上线时间的项目经理",
+                delay=timedelta(minutes=15),
+                max_turns=3,
+            ),
+        )
+        llm = _DualLLM()
+        record = await run_scenario(
+            spec,
+            run_dir=tmp_path / "sim_user_run",
+            config_factory=lambda _home: AssistantConfig("sim/dual", 200000, llm),
+            variant_label="sim-user",
+            register_world_mcp=False,
+        )
+        assert llm.user_calls == 2
+        assert len(record.outputs) == 2
+        assert record.outputs[1].sim_time == t0 + timedelta(minutes=15)
+        assert "本周五 18:00" in record.outputs[1].text
+        assert any(e["kind"] == "simulated_user_silent" for e in record.sim_log)
 
     asyncio.run(asyncio.wait_for(run(), 60))

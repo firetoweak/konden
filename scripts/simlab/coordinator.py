@@ -28,6 +28,7 @@ from scripts.simlab.models import (
     ReactiveUserRule,
     ScenarioSpec,
     ScheduledSimEvent,
+    SimulatedUserConfig,
     SyntheticTriggerConfig,
 )
 from scripts.simlab.snapshots import (
@@ -176,6 +177,7 @@ class SimController:
         enable_external_events: bool = True,
         behavior_triggers: tuple[BehaviorTrigger, ...] = (),
         reactive_user_rules: tuple[ReactiveUserRule, ...] = (),
+        simulated_user: SimulatedUserConfig | None = None,
         synthetic_trigger: SyntheticTriggerConfig | None = None,
         snapshot_dir: Path | None = None,
         config_home: KondenHome | None = None,
@@ -191,11 +193,16 @@ class SimController:
         self._enable_external_events = enable_external_events
         self._behavior_triggers = behavior_triggers
         self._reactive_user_rules = reactive_user_rules
+        self._simulated_user = simulated_user
         self._synthetic_trigger = synthetic_trigger
         self._snapshot_dir = snapshot_dir
         self._config_home = config_home
         self._max_llm_calls = max_llm_calls
         self._budgeted_llm: _BudgetedLLM | None = None
+        self._sim_user_llm: Any = None
+        self._sim_user_model: str = ""
+        self._sim_user_turns = 0
+        self._sim_user_history: list[dict[str, str]] = []
 
         self.clock = SimClock(self.clock_path, self.start_time)
         self.world = VirtualWorld(self.world_path)
@@ -212,6 +219,8 @@ class SimController:
         self._sim_log: list[dict[str, Any]] = []
         self._wake_count = 0
         self._synthetic_fires = 0
+        self._sim_user_turns = 0
+        self._sim_user_history.clear()
         self._next_synthetic_at: datetime | None = (
             self.start_time + synthetic_trigger.interval
             if synthetic_trigger is not None
@@ -271,10 +280,17 @@ class SimController:
             model_config_file=self._config_home.config_path if self._config_home else None,
         )
         config = self._config_factory(home)
+        raw_llm = config.llm
+        self._sim_user_llm = raw_llm
+        self._sim_user_model = (
+            self._simulated_user.model
+            if self._simulated_user is not None and self._simulated_user.model
+            else config.model_name
+        )
         if self._max_llm_calls is not None:
             from dataclasses import replace
 
-            budgeted = _BudgetedLLM(config.llm, self._max_llm_calls)
+            budgeted = _BudgetedLLM(raw_llm, self._max_llm_calls)
             self._budgeted_llm = budgeted
             config = replace(config, llm=budgeted)
         stack = AsyncExitStack()
@@ -343,6 +359,7 @@ class SimController:
             "wake",
             {"trigger_source": source_tag, "delivery_id": did, "text": text},
         )
+        self._sim_user_history.append({"role": "user", "text": text})
         await self.main.send(text, delivery_id=did)
         if wait:
             await self.settle()
@@ -675,7 +692,7 @@ class SimController:
         """Wait for global quiescence, then evaluate behavior triggers and reactive user rules."""
         await wait_global_quiescence(self.main)
         self._evaluate_behavior_triggers()
-        self._evaluate_reactive_user_rules()
+        await self._evaluate_reactive_user_rules()
         if (
             self._synthetic_trigger is not None
             and self._synthetic_trigger.kind == "idle_pulse"
@@ -720,12 +737,14 @@ class SimController:
                         )
                     )
 
-    def _evaluate_reactive_user_rules(self) -> None:
+    async def _evaluate_reactive_user_rules(self) -> None:
         pending_outputs = [o for o in self._outputs if o.seq > self._last_checked_output_seq]
         if not pending_outputs:
             return
         self._last_checked_output_seq = pending_outputs[-1].seq
         for out in pending_outputs:
+            self._sim_user_history.append({"role": "assistant", "text": out.text})
+            matched_rule = False
             for rule in self._reactive_user_rules:
                 if rule.once and rule.rule_id in self._fired_reactive_rules:
                     continue
@@ -733,6 +752,7 @@ class SimController:
                     token in out.text for token in rule.match_contains
                 ):
                     continue
+                matched_rule = True
                 self._fired_reactive_rules.add(rule.rule_id)
                 self._record_log(
                     "reactive_user_scheduled",
@@ -748,6 +768,69 @@ class SimController:
                         source_tag=f"reactive_user:{rule.rule_id}",
                     )
                 )
+            if (
+                not matched_rule
+                and self._simulated_user is not None
+                and self._sim_user_turns < self._simulated_user.max_turns
+                and self._sim_user_llm is not None
+            ):
+                await self._maybe_schedule_simulated_user_reply(out)
+
+    async def _maybe_schedule_simulated_user_reply(self, out: CapturedOutput) -> None:
+        cfg = self._simulated_user
+        assert cfg is not None
+        transcript = "\n".join(
+            f"{'用户' if item['role'] == 'user' else '助手'}：{item['text']}"
+            for item in self._sim_user_history[-12:]
+        )
+        messages: list[dict[str, object]] = [
+            {
+                "role": "system",
+                "content": (
+                    "你正在扮演与个人 AI 助手对话的真实用户。"
+                    f"人设与反应原则：{cfg.persona}\n"
+                    f"如果助手的消息不需要你回复（例如普通确认、或你暂时不想回应），只输出 {cfg.silence_marker}。"
+                    "否则直接输出你要发给助手的自然简短中文消息，不加前缀。"
+                ),
+            },
+            {
+                "role": "user",
+                "content": (
+                    f"当前时间：{self.clock.now.isoformat()}\n"
+                    f"对话记录：\n{transcript}\n\n"
+                    "请决定你的下一句回复："
+                ),
+            },
+        ]
+        result = await self._sim_user_llm.chat(
+            messages,
+            self._sim_user_model,
+            tools=[],
+            tool_choice="none",
+        )
+        reply = (result.response.content or "").strip()
+        if not reply or cfg.silence_marker in reply:
+            self._record_log("simulated_user_silent", {"after_output_seq": out.seq})
+            return
+        self._sim_user_turns += 1
+        self._record_log(
+            "simulated_user_scheduled",
+            {
+                "turn": self._sim_user_turns,
+                "delay_seconds": cfg.delay.total_seconds(),
+                "reply_preview": reply[:120],
+            },
+        )
+        self.enqueue(
+            ScheduledSimEvent(
+                event_id=f"sim-user-llm-{self._sim_user_turns}-{out.seq}",
+                at=self.clock.now + cfg.delay,
+                kind="user_message",
+                payload={"text": reply},
+                description=f"LLM simulated user reply #{self._sim_user_turns}",
+                source_tag="simulated_user",
+            )
+        )
 
     def status(self) -> dict[str, Any]:
         schedules = OneShotSchedules(self.home_dir / "state" / "automation.sqlite").next_pending()
@@ -795,6 +878,8 @@ class SimController:
         self._sim_log.clear()
         self._wake_count = 0
         self._synthetic_fires = 0
+        self._sim_user_turns = 0
+        self._sim_user_history.clear()
         self._next_synthetic_at = (
             self.start_time + self._synthetic_trigger.interval
             if self._synthetic_trigger is not None
@@ -882,6 +967,7 @@ async def run_scenario(
         enable_external_events=scenario.enable_external_events,
         behavior_triggers=scenario.behavior_triggers,
         reactive_user_rules=scenario.reactive_user_rules,
+        simulated_user=scenario.simulated_user,
         synthetic_trigger=effective_synthetic,
         snapshot_dir=snapshot_dir,
         config_home=config_home,
