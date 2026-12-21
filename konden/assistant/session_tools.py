@@ -1,7 +1,6 @@
 """Session addresses, model tools and recovery of their idempotent deliveries."""
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 
 from konden.assistant.delivery import delivery_binding, delivery_outcome
 from konden.assistant.rest import DELEGATE_REST_SCHEMA, REST, SESSION_REST_SCHEMA
@@ -14,6 +13,7 @@ from konden.runtime import (
     OutcomeStatus,
     ToolBinding,
     replay,
+    utc_now,
 )
 from konden.runtime.model import argument_rejection
 
@@ -158,5 +158,5 @@ class SessionTools:
                 payload=CommandOutcomeReceived(command.command_id, attempt.attempt_id,
                     delivery_outcome(result) if command.effect.name == SEND else
                     CommandOutcome(OutcomeStatus.SUCCEEDED, value=result)),
-                occurred_at=datetime.now(UTC), causation_id=attempt.started_event_id,
+                occurred_at=utc_now(), causation_id=attempt.started_event_id,
             ))

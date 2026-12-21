@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import Protocol
 from uuid import uuid4
 
+from konden.runtime.clock import utc_now
 from konden.runtime.events import Event, EventDraft, StepCommitted
 from konden.runtime.journal.api import Journal, StepLease
 from konden.runtime.model import (
@@ -131,7 +131,7 @@ class StepRunner:
                 event_id=self._id_factory("event"),
                 session_id=frame.trigger_event.session_id,
                 payload=StepCommitted(step, decision_metadata),
-                occurred_at=datetime.now(UTC),
+                occurred_at=utc_now(),
                 causation_id=frame.trigger_event.event_id,
                 artifact_refs=artifact_refs,
             ),

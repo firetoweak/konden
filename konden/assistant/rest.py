@@ -1,8 +1,6 @@
 """rest: the Bot declares it has nothing left to do and waits for something new to happen."""
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
 from konden.runtime import (
     CommandOutcome,
     CommandOutcomeReceived,
@@ -12,6 +10,7 @@ from konden.runtime import (
     OutcomeStatus,
     StepCommitted,
     replay,
+    utc_now,
 )
 from konden.runtime.dispatcher import ToolBinding
 from konden.runtime.model import argument_rejection
@@ -100,7 +99,7 @@ async def recover_rest_attempts(journal, session_id: str) -> None:
                     attempt.attempt_id,
                     CommandOutcome(OutcomeStatus.SUCCEEDED, value={"ok": True, "code": "RESTING", "data": None}),
                 ),
-                occurred_at=datetime.now(UTC),
+                occurred_at=utc_now(),
                 causation_id=attempt.started_event_id,
             )
         )

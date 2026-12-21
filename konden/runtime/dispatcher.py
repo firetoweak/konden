@@ -3,8 +3,8 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
 
+from konden.runtime.clock import utc_now
 from konden.runtime.events import (
     CommandOutcomeReceived,
     DispatchAttemptStarted,
@@ -140,7 +140,7 @@ class Dispatcher:
                         self._id_factory("attempt-claim"),
                         self._worker_id,
                     ),
-                    occurred_at=datetime.now(UTC),
+                    occurred_at=utc_now(),
                     causation_id=item.issued_by_event_id,
                 ),
                 lease_seconds=self._attempt_lease_seconds,
@@ -239,7 +239,7 @@ class Dispatcher:
                     event_id=self._id_factory("event"),
                     session_id=session_id,
                     payload=CommandOutcomeReceived(command_id, attempt_id, outcome),
-                    occurred_at=datetime.now(UTC),
+                    occurred_at=utc_now(),
                     causation_id=causation_event_id,
                 )
             )

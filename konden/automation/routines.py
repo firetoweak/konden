@@ -22,6 +22,7 @@ import sqlite3
 from croniter import CroniterBadDateError, croniter
 
 from konden.automation.once import ScheduleDeliveryUnavailable
+from konden.runtime.clock import sim_utc_now
 
 ROUTINE_DUE = "automation.routine_due"
 MIN_INTERVAL = timedelta(minutes=5)
@@ -82,6 +83,16 @@ class RoutineFire:
     delivered_at: datetime | None = None
 
 
+def _now_utc() -> datetime:
+    simulated = sim_utc_now()
+    return datetime.now(UTC) if simulated is None else simulated
+
+
+def _now_local() -> datetime:
+    simulated = sim_utc_now()
+    return datetime.now().astimezone() if simulated is None else simulated.astimezone()
+
+
 def next_run(schedule: str, after: datetime) -> datetime:
     """The first run strictly after ``after``, in UTC; cron reads the Host's local time."""
     every = _EVERY.match(schedule)
@@ -96,7 +107,7 @@ def validate_schedule(schedule: str) -> None:
     if every is not None:
         try:
             interval = timedelta(**{_UNITS[every.group(2)]: int(every.group(1))})
-            datetime.now(UTC) + interval
+            _now_utc() + interval
         except (OverflowError, ValueError) as error:
             raise RoutineError("INVALID_SCHEDULE", "运行间隔超出可用日期范围。") from error
         if interval < MIN_INTERVAL:
@@ -107,7 +118,7 @@ def validate_schedule(schedule: str) -> None:
             "INVALID_SCHEDULE",
             "schedule 需要是 5 段 cron（如 '*/10 9-18 * * 1-5'）或 '@every 30m' / '@every 2h' / '@every 1d'。",
         )
-    runs = croniter(schedule, datetime.now().astimezone())
+    runs = croniter(schedule, _now_local())
     try:
         times = [runs.get_next(datetime) for _ in range(10)]
     except CroniterBadDateError as error:
@@ -220,7 +231,7 @@ class RoutineStore:
             connection.execute(
                 "INSERT INTO routines VALUES (?, ?, ?, ?, ?, ?, 1, ?, NULL)",
                 (command_id, session_id, name, intent, schedule, ACTIVE,
-                 next_run(schedule, datetime.now(UTC)).isoformat()),
+                 next_run(schedule, _now_utc()).isoformat()),
             )
             return {"ok": True, "routine_id": command_id}
         return self._once(command_id, session_id, apply)
@@ -233,7 +244,7 @@ class RoutineStore:
             if not intent.strip() or len(intent) > MAX_INTENT_CHARS:
                 raise RoutineError("INVALID_INTENT", f"intent 需要 1 到 {MAX_INTENT_CHARS} 个字符。")
             validate_schedule(schedule)
-            now = datetime.now(UTC)
+            now = _now_utc()
             if routine_id is None:
                 connection.execute(
                     "INSERT INTO routines VALUES (?, ?, ?, ?, ?, ?, 1, ?, NULL)",
@@ -284,7 +295,7 @@ class RoutineStore:
 
     @staticmethod
     def _write_state(connection, row, state) -> None:
-        next_due = (next_run(row["schedule"], datetime.now(UTC)).isoformat()
+        next_due = (next_run(row["schedule"], _now_utc()).isoformat()
                     if state == ACTIVE else None)
         connection.execute(
             "UPDATE routines SET state = ?, next_due = ? WHERE routine_id = ?",
@@ -354,7 +365,7 @@ class RoutineStore:
 
     def fire(self, routine: Routine) -> RoutineFire | None:
         """Record the fire and advance the schedule together; a changed routine is not fired."""
-        now = datetime.now(UTC)
+        now = _now_utc()
         with closing(self._connect()) as connection:
             with connection:
                 connection.execute("BEGIN IMMEDIATE")
@@ -388,7 +399,7 @@ class RoutineStore:
             with connection:
                 connection.execute(
                     "UPDATE routine_fires SET delivered_at = ? WHERE fire_id = ? AND delivered_at IS NULL",
-                    (datetime.now(UTC).isoformat(), fire_id),
+                    (_now_utc().isoformat(), fire_id),
                 )
 
     def presence(self) -> tuple[datetime | None, int]:
@@ -465,7 +476,7 @@ class RoutineStore:
                         (PAUSED_UNWATCHED, row["routine_id"]),
                     )
                 ids = [row["routine_id"] for row in active]
-                asked_at = current["asked_at"] if current is not None else datetime.now(UTC).isoformat()
+                asked_at = current["asked_at"] if current is not None else _now_utc().isoformat()
                 connection.execute(
                     """
                     INSERT INTO absence_watch (session_id, phase, asked_at, paused_ids, fact_recorded)
@@ -548,7 +559,7 @@ class RoutineClock:
                 if routine is None:
                     await self.changed.wait()
                     continue
-                seconds = (routine.next_due - datetime.now(UTC)).total_seconds()
+                seconds = (routine.next_due - _now_utc()).total_seconds()
                 if seconds > 0:
                     with suppress(TimeoutError):
                         await asyncio.wait_for(self.changed.wait(), timeout=seconds)

@@ -3,8 +3,8 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 
+from konden.runtime.clock import utc_now
 from konden.runtime.dispatcher import Dispatcher, ToolBinding
 from konden.runtime.events import (
     DecisionCancelled,
@@ -142,7 +142,7 @@ class AgentRuntime:
                 event_id=self._id_factory("event"),
                 session_id=session_id,
                 payload=payload,
-                occurred_at=datetime.now(UTC),
+                occurred_at=utc_now(),
                 causation_id=causation_id,
                 artifact_refs=artifact_refs,
                 delivery=delivery,
@@ -233,7 +233,7 @@ class AgentRuntime:
                         event_id=self._id_factory("event"),
                         session_id=session_id,
                         payload=DecisionCancelled(active.trigger_event_ids),
-                        occurred_at=datetime.now(UTC),
+                        occurred_at=utc_now(),
                         causation_id=active.trigger_event_ids[0],
                     )
                 )
@@ -262,7 +262,7 @@ class AgentRuntime:
                         EventDraft(
                             event_id=self._id_factory("event"), session_id=session_id,
                             payload=StepContinuationCancelled(settled.event_id),
-                            occurred_at=datetime.now(UTC), causation_id=settled.event_id,
+                            occurred_at=utc_now(), causation_id=settled.event_id,
                         )
                     )
                     return (*recorded, cancellation) if cancellation is not None else tuple(recorded)
@@ -274,7 +274,7 @@ class AgentRuntime:
                             event_id=self._id_factory("event"),
                             session_id=session_id,
                             payload=DecisionCancelled(frame.trigger_event_ids),
-                            occurred_at=datetime.now(UTC),
+                            occurred_at=utc_now(),
                             causation_id=frame.trigger_event.event_id,
                         )
                     )
@@ -301,7 +301,7 @@ class AgentRuntime:
                             event_id=self._id_factory("event"),
                             session_id=session_id,
                             payload=StepContinuationCancelled(step_event_id),
-                            occurred_at=datetime.now(UTC),
+                            occurred_at=utc_now(),
                             causation_id=step_event_id,
                         )
                     )

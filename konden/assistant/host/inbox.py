@@ -21,7 +21,7 @@ import sqlite3
 import time
 from uuid import uuid4
 
-from konden.runtime import DeliveryConflictError
+from konden.runtime import DeliveryConflictError, utc_now
 
 MAIN_SESSION_ID = "main"
 INBOX_BATCH_FACT = "inbox.batch"
@@ -33,7 +33,7 @@ MAX_INLINE_ITEMS_PER_SOURCE = 8
 
 
 def _now_iso() -> str:
-    return datetime.now(UTC).isoformat()
+    return utc_now().isoformat()
 
 
 def _encode(value: object) -> str:

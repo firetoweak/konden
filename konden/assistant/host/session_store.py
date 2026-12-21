@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
-from datetime import UTC, datetime
 from hashlib import sha256
 from itertools import batched
 import os
@@ -12,7 +11,7 @@ from uuid import uuid4
 from konden.assistant.attachments import AttachmentStore
 from konden.assistant.runner import SessionNotFoundError
 from konden.assistant.workspaces import directory_binding, workspace_binding
-from konden.runtime import CanonicalState, Event, SqliteJournal, StateProjector
+from konden.runtime import CanonicalState, Event, SqliteJournal, StateProjector, utc_now
 from konden.runtime.events import (
     DeliveryIdentity,
     DomainFactCommitted,
@@ -157,7 +156,7 @@ class SessionStore:
                     event_id=f"event_{uuid4().hex}",
                     session_id=session_id,
                     payload=directory_binding(directory) if directory is not None else workspace_binding(workspace_id),
-                    occurred_at=datetime.now(UTC),
+                    occurred_at=utc_now(),
                     delivery=DeliveryIdentity("workspace", uuid4().hex),
                 )
             )
@@ -175,7 +174,7 @@ class SessionStore:
                         initial_fact["data"],
                         requests_decision=initial_fact["requests_decision"],
                     ),
-                    occurred_at=datetime.now(UTC),
+                    occurred_at=utc_now(),
                     causation_id=initial_fact.get("causation_id"),
                     artifact_refs=refs,
                     delivery=DeliveryIdentity(

@@ -2,17 +2,19 @@
 from __future__ import annotations
 
 from contextlib import closing
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 import json
 from pathlib import Path
 import sqlite3
 from uuid import uuid4
 
+from konden.runtime.clock import utc_now
+
 from .types import ExternalEvent
 
 
 def now_iso() -> str:
-    return datetime.now(UTC).isoformat()
+    return utc_now().isoformat()
 
 
 def encode(value) -> str:

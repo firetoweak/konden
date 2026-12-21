@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
 from types import MappingProxyType
 
 from konden.assistant.rest import stopped_commands
@@ -23,6 +22,7 @@ from konden.runtime import (
     StepCommitted,
     ToolBinding,
     replay,
+    utc_now,
 )
 from konden.runtime.json_values import thaw_value
 from konden.runtime.projections import turn_notice_current
@@ -321,7 +321,7 @@ async def recover_control_attempts(journal, session_id: str) -> None:
                     attempt.attempt_id,
                     CommandOutcome(OutcomeStatus.SUCCEEDED, value=result),
                 ),
-                occurred_at=datetime.now(UTC),
+                occurred_at=utc_now(),
                 causation_id=attempt.started_event_id,
             )
         )
