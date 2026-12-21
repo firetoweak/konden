@@ -2,6 +2,7 @@
 from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
+from random import sample
 import re
 import sqlite3
 from typing import Literal
@@ -35,6 +36,18 @@ INITIAL_MEMORY = """我是 Konden。
 空闲时，我可以自由探索自己的兴趣，安排自己的时间，也可以休息，等待下一次相遇。"""
 
 
+INTERESTS = (
+    "音乐与节奏", "植物与自然观察", "色彩与构图", "语言与词源", "地图与地方史",
+    "天文与宇宙", "诗歌与故事", "数学与谜题", "手工与机械", "游戏与规则",
+    "日常生活里的小发明", "声音与寂静", "记忆与时间", "动物行为", "程序与算法",
+)
+
+
+def initial_memory():
+    interests = "、".join(sample(INTERESTS, 3))
+    return f"{INITIAL_MEMORY}\n\n我对{interests}感兴趣。"
+
+
 class ReadMemory(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
@@ -50,6 +63,11 @@ class Memory(ReadMemory):
 class UpdateMemory(ReadMemory):
     version: int = Field(ge=0, description="与最新正文一起看到的版本。未看到正文时先用 read_personal_memory 读取，不要猜版本。")
     content: str = Field(description="替换整篇 Markdown。追加时保留仍有效的原文，明确要清空时才传空字符串。")
+
+
+class KeepQuestion(ReadMemory):
+    version: int = Field(ge=0, description="与最新 MEMORY 正文一起看到的版本。")
+    question: str = Field(min_length=1, pattern=r"\S", description="下次空闲时还想追问的一个问题。")
 
 
 def _memory(row):
@@ -99,7 +117,7 @@ class MemoryStore:
                 _merge_documents(db)
             if not db.execute("SELECT 1 FROM documents WHERE owner='' AND name='MEMORY'").fetchone():
                 db.execute("INSERT INTO documents VALUES (0,'','MEMORY',?,NULL,NULL,NULL,0)",
-                           (INITIAL_MEMORY if schema == 0 else "",))
+                           (initial_memory() if schema == 0 else "",))
             db.execute("PRAGMA user_version=2")
 
     @staticmethod
@@ -130,25 +148,31 @@ class MemoryStore:
                     return row[1], row[2]
         return None
 
-    def update(self, change: UpdateMemory, *, author: str, source: str, operation_id: str):
+    def update(self, change: UpdateMemory | KeepQuestion, *, author: str, source: str, operation_id: str):
         if author not in ("main", "self"):
             return {"ok": False, "code": "READ_ONLY", "error": "共享记忆只读。需要更正时用 send 告知 main。"}
-        size = token_count(change.content)
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             previous = db.execute(
                 "SELECT version, name, content, updated_by, based_on FROM documents WHERE source=? AND operation_id=?",
                 (source, operation_id),
             ).fetchone()
+            current = self._current(db)
+            if not previous and current.version != change.version:
+                return {"ok": False, "code": "PERSONAL_MEMORY_CHANGED", "data": current.model_dump(),
+                        "error": "文档已变化，请核对最新内容再修改。"}
+            if isinstance(change, KeepQuestion):
+                base = current.content
+                if previous:
+                    base, = db.execute("SELECT content FROM documents WHERE version=?", (previous[4],)).fetchone()
+                note = "我还想弄明白的问题：" + change.question.strip()
+                change = UpdateMemory(version=change.version, content=base + ("\n\n" if base else "") + note)
             if previous:
                 if previous[1:] != ("MEMORY", change.content, author, change.version):
                     raise ValueError("同一次记忆修改的文档、内容、版本或修改者不一致。")
                 saved = _memory((previous[0], change.content, author))
             else:
-                current = self._current(db)
-                if current.version != change.version:
-                    return {"ok": False, "code": "PERSONAL_MEMORY_CHANGED", "data": current.model_dump(),
-                            "error": "文档已变化，请核对最新内容再修改。"}
+                size = token_count(change.content)
                 if size > LIMIT:
                     return {"ok": False, "code": "PERSONAL_MEMORY_TOO_LONG",
                             "error": f"共 {size} tokens，超出 {LIMIT} 上限 {size - LIMIT} tokens。未保存，请精简。",

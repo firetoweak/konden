@@ -20,7 +20,7 @@ from konden.assistant.host.dreams import DreamSettings
 from konden.assistant.host.session_host import SessionHost
 from konden.assistant.host.settings import SessionSettings
 from konden.assistant.inputs import InputConflict
-from konden.assistant.session_tools import MAIN_SESSION_ID
+from konden.assistant.session_tools import FIRST_VISIT, MAIN_SESSION_ID
 from konden.assistant.sessions import SessionView, session_view
 from konden.config import AssistantConfig
 from konden.paths import KondenHome
@@ -28,8 +28,6 @@ from konden.runtime import (
     DeliveryConflictError,
     DomainFactCommitted,
 )
-
-FIRST_VISIT = "first_visit"
 
 
 class MainSession:

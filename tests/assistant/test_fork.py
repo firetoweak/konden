@@ -27,7 +27,7 @@ from konden.runtime import (
     DomainFactCommitted,
 )
 
-USER_TOOLS = {"ask_user", "send_message", "send_file", "write_note"}
+MAIN_TOOLS = {"ask_user", "send_message", "send_file", "write_note", "keep_question"}
 
 
 def assignment(messages):
@@ -123,10 +123,10 @@ def test_fork_copies_only_request_while_main_remains_available(tmp_path):
         assert "切到新话题" not in str(inherited)
         assert "研究青柠" in str(inherited)
         assert {"fork", "send", "rest"} <= names
-        assert names.isdisjoint(USER_TOOLS)
+        assert names.isdisjoint(MAIN_TOOLS | {"choose_activity"})
         assert "都只用 send 发给 main" in assignment(inherited)["instruction"]
         def common_tools(call):
-            return [t for t in call.kwargs["tools"] if t["function"]["name"] not in USER_TOOLS]
+            return [t for t in call.kwargs["tools"] if t["function"]["name"] not in MAIN_TOOLS]
         assert all(common_tools(c) == common_tools(llm.chat.await_args_list[0]) for c in llm.chat.await_args_list)
         assert len(await SessionStore(home.runtime_sessions_root).identities()) == 2
 
@@ -179,7 +179,7 @@ def test_tools_match_delegation_depth_and_sleeping_child_reopens(tmp_path):
         directories = {Path(item["directory"]) for item in assignments}
         assert len(directories) == 2
         assert all(path.is_dir() and not path.is_relative_to(home.root / "workspace") for path in directories)
-        assert observed[0] - USER_TOOLS == observed[1]
+        assert observed[0] - MAIN_TOOLS == observed[1]
         assert observed[1] - {"fork"} == observed[2]
         assert "已核对" in str(llm.chat.await_args.args[0])
         assert "不能继续委派" in assignments[1]["instruction"]
@@ -361,7 +361,7 @@ def test_fork_inherits_tool_activation_but_reports_through_main(tmp_path):
             return {s["function"]["name"] for s in c.kwargs["tools"]}
 
         assert {"glob", "grep"} < names(parent) - names(first)
-        assert {"read_conversation", "search_history", "read_trace", "read_experience", "save_routine"} | USER_TOOLS <= names(parent) - names(child)
+        assert {"read_conversation", "search_history", "read_trace", "read_experience", "save_routine"} | MAIN_TOOLS <= names(parent) - names(child)
         assert not any("routine" in name for name in names(child))
         exposed = {s["function"]["name"]: s["function"] for s in child.kwargs["tools"]}
         assert "update_personal_memory" in names(parent) - names(child)

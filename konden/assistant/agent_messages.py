@@ -14,13 +14,16 @@ from konden.assistant.delivery import (
     delivery_outcome,
     emit_delivery,
 )
-from konden.assistant.session_tools import MAIN_SESSION_ID
+from konden.assistant.session_tools import CHOOSE_ACTIVITY, FIRST_VISIT, MAIN_SESSION_ID
 from konden.runtime import (
     AgentRuntime,
     CommandOutcomeReceived,
     CommandPhase,
     DomainFactCommitted,
     EventDraft,
+    OutcomeStatus,
+    StepCommitted,
+    UserMessageReceived,
     replay,
 )
 
@@ -47,6 +50,32 @@ class FileArguments(BaseModel):
     path: str | None = Field(default=None, min_length=1)
     attachment_id: str | None = Field(default=None, min_length=1)
     text: str = ""
+
+
+def activity_opportunity(frame, events):
+    """Offer once after a standalone reply, never on a fresh inbound message."""
+    outcome = frame.trigger_event.payload
+    if (frame.state.session_id != MAIN_SESSION_ID or len(frame.trigger_events) != 1
+            or not isinstance(outcome, CommandOutcomeReceived)
+            or outcome.outcome.status != OutcomeStatus.SUCCEEDED):
+        return False
+    reply = None
+    for event in reversed(events):
+        payload = event.payload
+        if isinstance(payload, UserMessageReceived) or (
+            isinstance(payload, DomainFactCommitted) and payload.fact_type == FIRST_VISIT
+        ):
+            return reply is not None and event.sequence <= reply.observed_journal_position
+        if isinstance(payload, StepCommitted):
+            commands = payload.step.commands
+            if reply is None:
+                if (len(commands) != 1 or commands[0].command_id != outcome.command_id
+                        or commands[0].effect.name not in (SEND_MESSAGE, SEND_FILE)):
+                    return False
+                reply = payload.step
+            elif any(c.effect.name == CHOOSE_ACTIVITY for c in commands):
+                return False
+    return False
 
 
 async def _acknowledge_file(sink, session_id, identity, data):
