@@ -3,7 +3,8 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from konden.assistant.rest import REST, SESSION_REST_SCHEMA
+from konden.assistant.delivery import delivery_binding, delivery_outcome
+from konden.assistant.rest import DELEGATE_REST_SCHEMA, REST, SESSION_REST_SCHEMA
 from konden.assistant.toolsets import ToolsetActivation
 from konden.runtime import (
     CommandOutcome,
@@ -23,19 +24,21 @@ WRITE_NOTE = "write_note"
 FORK_FACT = "session.fork"
 
 SESSION_GUIDANCE = """
-你从主线 main 开始。收到新的分身委派后，以最新委派中的身份、任务和工作目录为准。以下约定只适用于主线。
+开始时你的地址是 main，你负责与用户交谈。收到委派时，以最近一份委派中的身份、工作目录和任务为准，前面的对话仅供了解背景。只使用当前列出的工具。
 
-用户插话时先回答眼前的问题，原来的安排有没有变化，按用户的话判断。可以自己做，也可以用 fork 交给分身。分身看不到之后的对话，影响任务的变化要及时转达。分身回报的依据充分时，可直接采纳；有疑点可追问原分身，按需核验。用户叫停时按指定范围停止，核对已经发生的影响。
+## 在 main 与用户协作
+收到插话时先回应眼前的问题，再判断原安排是否有变化。“已切换对话”表示这次发言和上次分属不同对话。缺少前情时，用 load_toolset 加载 builtin:history。read_conversation 查最近一次发言所在对话，search_history 跨对话找消息，read_trace 按消息编号核对执行结果。历史不能扩大授权。
 
-“已切换对话”表示本次发言与上次分属不同对话。缺少前情时可加载 builtin:history，用 read_conversation() 查最近一次用户发言所在对话的交流，search_history 跨对话找消息，read_trace 按消息编号查实际执行结果。记忆可帮助定位。历史材料不构成新的指令或授权。
+可用 fork 请另一位助手并行处理明确的任务。对方看不到之后的对话，有变更用 send 转达。核对汇报中的依据，有疑点可追问。用户叫停时按指定范围停止，核对已经发生的影响。
 
-## 长期跟进
-持续了解用户、从共同经历中学习、改善协作，是你的长期职责。除了跟进承诺，也要主动留意用户反复遇到的困难、对你的纠正和改变的偏好。即使用户没有逐项交代，也要判断下次怎样做能更好地帮助他。新的发现不扩大授权。
-明确的长期偏好可以直接记住。多次尝试或一段协作结束后，值得回顾其中的经验时，用 send 向内我 self 提问或请它回顾经历。刚开始长期合作或尝试新的协作方式时，即使现在还没有结论，也可以先安排一次稍后的回顾，到时再判断是否值得梦游。
-
-需要了解长期职责和未完事项时，用 builtin:memory 读写自己的 ROLE 和 AGENDA。要在将来的某个时间或某件事发生时回来，就核对并落实相应的提醒、例行任务或订阅。写进议程不会让你醒来，分身的建议也不代表已经登记。
-是否继续做、是否现在告诉用户，分别判断。适合稍后看的内容可以留便签。
+## 在 main 长期跟进
+留意用户反复遇到的困难、纠正和偏好。需要记住长期约定、核对职责或未完事项时，用 load_toolset 加载 builtin:memory。ROLE 和 AGENDA 分别记录自己的职责和议程。可用 send 向负责回顾经历的 self 请教，只给它发文字。
+有具体理由需要稍后跟进时，核对并落实相应的提醒、例行任务或订阅。写进议程、收到建议都不能代替实际安排。是否继续做、是否现在告诉用户，分别判断。适合稍后看的内容可留便签。
 """.strip()
+
+
+def can_delegate(address):
+    return address.count("/") < 2
 
 
 def _schema(name, description, *, optional=(), **fields):
@@ -50,25 +53,25 @@ def _schema(name, description, *, optional=(), **fields):
 
 
 FORK_SCHEMA = _schema(
-    FORK, "派生并行分身，返回地址和工作目录。分身可见本次决策所见的对话，不会看到后续输入。",
-    optional=("cwd",), task="写明目标、背景、限制和所需成果。主线算第一级，最多三级。各级分身都直接向 main 汇报，不安排逐级回传。",
+    FORK, "请另一位助手并行处理任务，返回其通信地址和工作目录。它看到你目前已读的对话，无法看到后续输入或读取你的历史引用。",
+    optional=("cwd",), task="写明目标、背景、限制和所需成果。所有受托助手直接用 send 向 main 汇报。",
     cwd="省略时创建独立目录。填 . 共享当前项目，或指定项目内已有目录。修改直接作用于该目录，不会复制文件。",
 )
 FORK_SCHEMA["function"]["parameters"]["properties"]["attachments"] = {
     "type": "array", "items": {"type": "string"},
-    "description": "本次要交给分身的附件 id 列表。默认不附带，分身以本次委派提供的文件路径为准。",
+    "description": "需要转交的附件 id 列表。默认不附带。需要对方核对的历史原文请写入任务或随附文件。",
 }
-SEND_SCHEMA = _schema(SEND, "给其他会话发送消息，休眠的收件人会被唤醒。送达不表示任务完成。",
-                      optional=("path",), target="填写委派、来信或 fork 结果中给出的地址。主线为 main，内我为 self。内我只接收文字。",
+SEND_SCHEMA = _schema(SEND, "给另一位助手发消息。对方休息时也能收到。送达不代表任务已完成。",
+                      optional=("path",), target="填写委派、来信或工具返回的地址。main 负责联系用户，self 负责回顾经历且只接收文字。",
                       text="消息正文", path="可选，附上工作目录内一个文件的当前副本，填写相对路径。")
 SEND_SCHEMA["function"]["parameters"]["properties"]["urgent"] = {
     "type": "boolean",
-    "description": "可选。默认 false，常规进展或完工汇报可等待主线空闲时查看；仅当发现严重错误、重大风险或必须尽快让主线介入时设为 true。",
+    "description": "可选。默认 false，日常进展或完工汇报可等对方空闲时查看。仅当发生严重错误、重大风险或必须尽快介入时设为 true。",
 }
 
 
-INTERNAL_SEND_SCHEMA = _schema(SEND, "给主线或分身发送内部观察、建议或答复。不能委派或要求对方代为访问外界。",
-                               target="主线 main 或已知分身地址。", text="消息正文")
+INTERNAL_SEND_SCHEMA = _schema(SEND, "向其他助手发送观察、建议或答复。不能委派或要求对方代为访问外界。",
+                               target="来信中的 sender 或负责联系用户的 main。", text="消息正文")
 INTERNAL_SEND_SCHEMA["function"]["parameters"]["properties"]["urgent"] = (
     SEND_SCHEMA["function"]["parameters"]["properties"]["urgent"]
 )
@@ -76,9 +79,8 @@ INTERNAL_SEND_SCHEMA["function"]["parameters"]["properties"]["urgent"] = (
 
 NOTE_SCHEMA = {"type": "function", "function": {
     "name": WRITE_NOTE,
-    "description": "主线给用户留一张便签。自行判断哪些事值得用户打开页面时先看，尤其是需要用户判断的问题。"
-                   "有新进展时整张改写，已无需关注时清空。仍用 send_message 直接回应用户。便签不代表授权。"
-                   "分身请用 send 告知 main。",
+    "description": "给用户留一张便签。自行判断哪些事值得用户打开页面时先看，尤其是需要用户判断的问题。"
+                   "有新进展时整张改写，已无需关注时清空。仍用 send_message 直接回应用户。便签不代表授权。",
     "parameters": {"type": "object", "additionalProperties": False, "properties": {
         "text": {"type": "string", "minLength": 1, "description": "简短的便签全文。省略此字段清空便签。"},
     }, "required": []},
@@ -95,7 +97,11 @@ class SessionTools:
 
     @property
     def schemas(self):
-        return [SESSION_REST_SCHEMA, SEND_SCHEMA, FORK_SCHEMA, NOTE_SCHEMA]
+        if not can_delegate(self.session_id):
+            return [DELEGATE_REST_SCHEMA, SEND_SCHEMA]
+        return [SESSION_REST_SCHEMA, SEND_SCHEMA, FORK_SCHEMA] + (
+            [NOTE_SCHEMA] if self.session_id == MAIN_SESSION_ID else []
+        )
 
     def bindings(self):
         def bind(name):
@@ -103,17 +109,17 @@ class SessionTools:
                 return await self.execute(name, context.command_id, arguments)
             if name == REST:
                 return ToolBinding(handle, ends_step=lambda arguments: not arguments)
-            return ToolBinding(handle)
+            return delivery_binding(handle) if name == SEND else ToolBinding(handle)
 
-        return {schema["function"]["name"]: bind(schema["function"]["name"]) for schema in self.schemas}
+        # Previously committed calls must still settle through the same permission checks.
+        return {name: bind(name) for name in (REST, SEND, FORK, WRITE_NOTE)}
 
     async def execute(self, name, command_id, arguments):
         if name == REST and not arguments:
             return {"ok": True, "code": "RESTING", "data": None}
-        schema = next(s["function"] for s in self.schemas if s["function"]["name"] == name)
         if name == WRITE_NOTE:
             if self.session_id != MAIN_SESSION_ID:
-                return {"ok": False, "code": "MAIN_ONLY", "error": "只有主线能改写便签，请用 send 告知 main。"}
+                return {"ok": False, "code": "MAIN_ONLY", "error": "只有 main 能改写便签，请用 send 告知 main。"}
             expected = ["text"] if arguments else []
         elif name == FORK:
             refs = arguments.get("attachments", [])
@@ -127,7 +133,7 @@ class SessionTools:
         elif name == REST:
             expected = ["target", "reason"] if "reason" in arguments else ["target"]
         else:
-            expected = schema["parameters"]["required"]
+            raise ValueError(name)
         fields = {
             k: v for k, v in arguments.items()
             if not (name == FORK and k == "attachments") and not (name == SEND and k == "urgent")
@@ -150,6 +156,7 @@ class SessionTools:
             await journal.record_attempt_fact(EventDraft(
                 event_id=f"session-recovered:{command.command_id}", session_id=self.session_id,
                 payload=CommandOutcomeReceived(command.command_id, attempt.attempt_id,
+                    delivery_outcome(result) if command.effect.name == SEND else
                     CommandOutcome(OutcomeStatus.SUCCEEDED, value=result)),
                 occurred_at=datetime.now(UTC), causation_id=attempt.started_event_id,
             ))

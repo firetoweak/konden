@@ -50,7 +50,7 @@ async def call_tool(service: ImageGeneration, output_root: Path | None, context,
     except ValidationError as error:
         return failure("；".join(item["msg"] for item in error.errors(include_url=False)))
     if output_root is None:
-        return failure("当前连接没有提供工作目录，请在 主线对话中生成图片。")
+        return failure("当前连接没有可用的图片输出目录，请在有工作目录的会话中重试。")
     try:
         image = await service.generate(arguments, output_root)
     except (ModelConfigurationError, ImageProviderError, EnvironmentInputError) as error:

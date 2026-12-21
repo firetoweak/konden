@@ -3,9 +3,15 @@ import json
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from konden.assistant.clarification import QUESTION_SENT, question_text, questions_by_id
+from konden.assistant.clarification import QUESTION_SENT, question_text
 from konden.assistant.context.memory import MEMORY_FACTS
-from konden.assistant.context.projection import visible_fact
+from konden.assistant.context.projection import (
+    conversation_history,
+    outcome_text,
+    shown_arguments,
+    user_text,
+    visible_fact,
+)
 from konden.assistant.control import project_control
 from konden.assistant.delivery import USER_MESSAGE_SENT
 from konden.assistant.host.inbox import INBOX_BATCH_FACT
@@ -17,6 +23,7 @@ from konden.runtime import (
     UserMessageReceived,
 )
 from konden.runtime.json_values import thaw_value
+from konden.runtime.model import argument_rejection
 
 DREAM = "dream/"
 REVIEW = "dream.review"
@@ -61,29 +68,32 @@ def revision_window(events, command_id):
     raise ValueError("memory source missing from session")
 
 
-def _record(event, questions, controls, inbox, lookups):
+def _record(event, history, controls, inbox, lookups, tools):
     p = event.payload
     if isinstance(p, UserMessageReceived):
-        return "用户", p.content
+        return "用户", user_text(event, history)
     if isinstance(p, StepCommitted):
-        calls = [{"tool": c.effect.name, "arguments": c.effect.argument_dict()} for c in p.step.commands
-                 if c.command_id not in lookups]
+        calls = []
+        for c in p.step.commands:
+            if c.command_id not in lookups:
+                raw = shown_arguments(c.effect)
+                calls.append({"tool": c.effect.name, "arguments": raw if argument_rejection(c.effect) else json.loads(raw)})
         return "助手", json.dumps([p.step.decision.content, *calls], ensure_ascii=False)
     if isinstance(p, CommandOutcomeReceived):
         if p.command_id in lookups:
             return None
-        return "工具", json.dumps(thaw_value(p.outcome.value), ensure_ascii=False)
+        return "工具", outcome_text(p.outcome, tools[p.command_id])
     if isinstance(p, DomainFactCommitted):
         if p.fact_type in MEMORY_FACTS or p.fact_type in ("assistant.catalog", "bot.proactive_records"):
             return None
         if p.fact_type == QUESTION_SENT:
-            return "助手", question_text(event)
+            return "助手", json.dumps(history.question_reference(event.delivery.delivery_id)) + "\n" + question_text(event)
         if p.fact_type == USER_MESSAGE_SENT:
             return "助手", p.data["text"]
         if p.fact_type == INBOX_BATCH_FACT and p.data.get("has_external") and inbox is not None:
             items = inbox.external_items(event.session_id, p.data["batch_id"])
             return p.fact_type, json.dumps({"summary": thaw_value(p.data), "events": list(items)}, ensure_ascii=False)
-        shown = visible_fact(p, questions, controls)
+        shown = visible_fact(p, history, controls)
         if shown is not None:
             return p.fact_type, json.dumps(shown, ensure_ascii=False)
     return None
@@ -125,18 +135,19 @@ async def read_experience(sessions, memory, request, *, inbox=None):
     if request.ref:
         first, last = revision_window(events, command_id)
     first, last = max(first, request.start or first), min(last, request.end or last)
-    questions = questions_by_id(events)
+    history = conversation_history(events) if identity == "main" else None
     controls = {state.request.id: state for state in project_control(events).states}
     records = []
     # Keyword hits must come from original evidence, not the query or its copies.
-    lookups = {c.command_id for e in events if isinstance(e.payload, StepCommitted)
-               for c in e.payload.step.commands if c.effect.name in (READ, "search_events")} if request.query else set()
+    tools = {c.command_id: c.effect.name for e in events if isinstance(e.payload, StepCommitted)
+             for c in e.payload.step.commands}
+    lookups = {key for key, name in tools.items() if name in (READ, "search_events")} if request.query else set()
     remaining = 6000
     more = None
     for event in events:
         if not first <= event.sequence <= last:
             continue
-        record = _record(event, questions, controls, inbox, lookups)
+        record = _record(event, history, controls, inbox, lookups, tools)
         if not record or (request.query and request.query.casefold() not in record[1].casefold()):
             continue
         kind, text = record
@@ -171,12 +182,13 @@ async def directory(sessions: SessionStore):
         start = starts.get(identity, 1)
         if start > events[-1].sequence:
             continue
+        history = conversation_history(events) if identity == "main" else None
         hints = []
         for e in events:
             if e.sequence < start:
                 continue
             if isinstance(e.payload, UserMessageReceived):
-                hints.append(e.payload.content[:120])
+                hints.append(user_text(e, history)[:120])
             elif isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == "session.fork":
                 hints.append(e.payload.data["task"][:120])
         entry = {"session": identity, "start": min(start, events[-1].sequence), "end": events[-1].sequence,

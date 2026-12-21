@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 import json
 from uuid import uuid4
 
+from konden.assistant.context.tool_view import public_arguments, public_extensions
 from konden.runtime.events import DeliveryIdentity, DomainFactCommitted, EventDraft
 
 MODEL_RESPONSE_REJECTED = "assistant.model_response_rejected"
@@ -30,9 +31,9 @@ def model_manifest(frame, model, messages, tools, tool_choice, result):
         },
         "response": {
             "content": response.content,
-            "calls": [{"id": call.id, "name": call.name, "arguments": call.arguments}
+            "calls": [{"id": call.id, "name": call.name, "arguments": public_arguments(call.name, call.arguments)}
                       for call in response.calls],
-            "message_extensions": response.message_extensions,
+            "message_extensions": public_extensions(response.message_extensions),
         },
         "usage": {
             "input_tokens": usage.input_tokens,

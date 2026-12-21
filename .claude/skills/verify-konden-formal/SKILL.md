@@ -14,7 +14,7 @@ description: 按要保护的保证选择 konden 现有 TLA+ 检查，运行统�
 | 命令接管后不盲目重跑，失权者不能补写终局；否则可能重复副作用或伪造结果。 | [01 命令执行与接管](../../../formal/01-CommandRecovery/README.md) | `python scripts/ci.py formal --model 1` |
 | 冻结输入只消费一次，新发言或紧急事实抢占后旧判断不能提交，取消与提交互斥；否则会吞输入、重复处理或提交已取消批次。 | [02 决策与取消](../../../formal/02-DecisionCancellation/README.md) | `python scripts/ci.py formal --model 2` |
 | 前台打断禁止旧命令再启动，关闭续步并停止原操作后登记未知，终局按原身份接纳一次；否则可能打断后仍启动或记录已中断却仍执行。 | [03 前台打断](../../../formal/03-ForegroundInterrupt/README.md) | `python scripts/ci.py formal --model 3` |
-| 相关并行结果收齐后只触发一次续步，调用与结果按身份配对；否则会提前判断或错配工具结果。 | [04 并行收口与配对](../../../formal/04-ToolPairing/README.md) | `python scripts/ci.py formal --model 4` |
+| 调用与结果按身份配对，收齐后最多续步一次。休息后仅明确未送达才有纠正机会，叫停后不唤醒。 | [04 并行收口与配对](../../../formal/04-ToolPairing/README.md) | `python scripts/ci.py formal --model 4` |
 | 后台交接不阻塞原轮，补报独立去重，前台打断不误停后台，父级叫停后的补报不重新唤醒旧工作；否则会卡住会话、重复补报或误杀任务。 | [05 后台交接与补报](../../../formal/05-BackgroundReport/README.md) | `python scripts/ci.py formal --model 5` |
 | 事实重放一致，旧页不能越过轮询游标写入当前窗口，缓存不能反写当前值；否则会展示倒退或从旧观察恢复错误状态。 | [08 事实与投影](../../../formal/08-FactProjection/README.md) | `python scripts/ci.py formal --model 8` |
 | MCP 句柄有唯一所有者，失效后不复用，启动与清理错误都保留；否则会泄漏连接或掩盖故障。 | [09 MCP 生命周期](../../../formal/09-McpLifecycle/README.md) | `python scripts/ci.py formal --model 9` |

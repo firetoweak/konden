@@ -3,7 +3,11 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from konden.assistant.compact.core import window_preamble
-from konden.assistant.context.memory import MemoryContext, memory_observations
+from konden.assistant.context.memory import (
+    MemoryContext,
+    memory_message,
+    memory_observations,
+)
 from konden.assistant.memory import MemoryStore, UpdateMemory
 from konden.automation.routines import DELETED, PAUSED_BY_USER, RoutineStore
 from konden.runtime import AgentRuntime
@@ -35,6 +39,11 @@ class SessionDocumentsTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("新职责", preamble)
         self.assertNotIn("未完事项", preamble)
         self.assertIn("AGENDA", preamble)
+        agenda = memory_message("agent.agenda", observations["agent.agenda"])["content"]
+        self.assertIn("read_personal_memory", agenda)
+        self.assertNotIn('"version"', agenda)
+        self.assertNotIn('"ref"', agenda)
+        self.assertIn("version", observations["agent.agenda"])
         self.assertEqual(store.read("AGENDA", "main").content, "未完事项")
 
     async def test_default_review_preserves_user_pause_rename_and_deletion_on_restart(self):

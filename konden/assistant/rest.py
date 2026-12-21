@@ -18,15 +18,28 @@ from konden.runtime.model import argument_rejection
 from konden.runtime.state import last_stop
 
 REST = "rest"
+_DELIVERY = "同批发送明确未送达时，你会收到结果并可纠正。已送达或结果未知时不要自动重发。"
 
 REST_SCHEMA = {"type": "function", "function": {
     "name": REST,
     "description": (
-        "眼下没有能做的事了，休息。同一批里的其他调用照常执行，但结果不会再交给你，"
-        "所以只把不需要再看结果的最后消息和它放在一起；还要看结果的调用先单独发出。"
-        "后台任务或答复还没回来也可以休息，它们回来时会叫醒你；"
-        "新消息、到点的定时提醒和澄清卡片的答复同样会叫醒你。只要还有现在就能做的事，就继续做，不要休息。"
+        "没有能继续的工作时休息，等待新消息或答复。同批调用照常执行，需要看到结果时先不休息。"
+        + _DELIVERY
     ),
+    "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+}}
+
+
+REVIEW_REST_SCHEMA = {"type": "function", "function": {
+    "name": REST,
+    "description": "结束本次回顾，等待下次来信或回顾请求。有人等你答复时先用 send 回复。需要核实工具结果时先等结果。" + _DELIVERY,
+    "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+}}
+
+
+DELEGATE_REST_SCHEMA = {"type": "function", "function": {
+    "name": REST,
+    "description": "休息并等待新消息或后台结果。先用 send 向 main 汇报。需要核实工具结果时先等结果。" + _DELIVERY,
     "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
 }}
 
@@ -34,13 +47,14 @@ REST_SCHEMA = {"type": "function", "function": {
 SESSION_REST_SCHEMA = {"type": "function", "function": {
     "name": REST,
     "description": (
-        "不填参数时只让自己休眠，分身继续工作，不通知父级。若还要看同批工具的结果，先不要休眠。"
-        "可无限期休眠。若需要稍后重新判断，先用 builtin:reminders 安排唤醒。新消息和后台结果也会唤醒你。"
-        "填写 target 时叫停直属分身及其全部下级，你自己继续工作。可用 reason 说明原因。"
+        "不填参数时自己休息，已委派的任务继续。休息不会代你汇报。同批调用照常执行，需要看结果时先不要休息。"
+        "新消息和后台结果会提醒你。若需要定时跟进，先加载 builtin:reminders 安排提醒。"
+        "填写 target 时叫停你直接委派的助手和它委派的所有助手，你自己继续工作。可用 reason 说明原因。"
         "叫停不能撤销已有影响。之后可用 send 询问或重新委派。"
+        + _DELIVERY
     ),
     "parameters": {"type": "object", "additionalProperties": False, "properties": {
-        "target": {"type": "string", "minLength": 1, "description": "自己直接委派的分身地址"},
+        "target": {"type": "string", "minLength": 1, "description": "自己直接委派的助手地址"},
         "reason": {"type": "string", "minLength": 1, "description": "叫停原因，仅与 target 一起填写"},
     }},
 }}

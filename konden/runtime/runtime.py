@@ -291,7 +291,7 @@ class AgentRuntime:
                     command.issued_by_event_id
                     for command in projection.state.commands
                     if command.phase is not CommandPhase.TERMINAL
-                    and command.command.decision_on_outcome
+                    and command.command.decision_on_outcome is not False
                     and command.issued_by_event_id not in cancelled_step_ids
                 }
                 cancellations: list[Event] = []

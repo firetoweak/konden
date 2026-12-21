@@ -64,6 +64,7 @@ class ExternalDecision(Decision):
 
 class ControlDecision(Decision):
     approved: bool
+    credentials: dict[str, object] | None = Field(default=None, repr=False)
 
 
 class Answer(BaseModel):
@@ -297,7 +298,7 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
 
     @app.post("/api/control/decision", status_code=204)
     async def decide_control(body: ControlDecision):
-        await app.state.main.interactions.decide(body.owner, body.request, body.approved)
+        await app.state.main.interactions.decide(body.owner, body.request, body.approved, credentials=body.credentials)
         notify()
 
     @app.post("/api/external/decision", status_code=204)

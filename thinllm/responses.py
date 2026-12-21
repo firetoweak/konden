@@ -44,14 +44,17 @@ class ResponsesClient(ChatCompletionsClient):
         return {"summary": result.response.content, "searched": searched, "sources": list(sources.values())}
 
     def _payload(self, messages, model, tools, reasoning_effort, tool_choice="auto") -> dict[str, object]:
-        instructions = []
+        instructions = ""
         items = []
-        for message in messages:
+        for index, message in enumerate(messages):
             role = message["role"]
             content = message.get("content")
             if role in ("system", "developer"):
-                instructions.append(content)
-                continue
+                if index == 0 and isinstance(content, str):
+                    instructions = content
+                    continue
+                # Keep turn-specific annotations adjacent to the input they identify.
+                role = "developer"
             if role == "tool":
                 items.append({"type": "function_call_output", "call_id": message["tool_call_id"],
                               "output": content})
@@ -78,7 +81,7 @@ class ResponsesClient(ChatCompletionsClient):
             items.extend(self._function_call(call) for call in message.get("tool_calls", []))
         payload = {
             **self._request_options,
-            "model": model.partition("/")[2], "instructions": "\n\n".join(instructions),
+            "model": model.partition("/")[2], "instructions": instructions,
             "input": items, "store": False, "stream": True,
             "include": ["reasoning.encrypted_content"],
         }

@@ -24,7 +24,10 @@ def pending(events):
     for state in project_control(events).states:
         request = state.request
         if state.phase == "proposed":
-            controls.append({"owner": owner, "request": request.id, "summary": request.summary, "risk": request.risk})
+            item = {"owner": owner, "request": request.id, "summary": request.summary, "risk": request.risk}
+            if request.credential_transport:
+                item["credential_transport"] = request.credential_transport
+            controls.append(item)
     if owner != MAIN_SESSION_ID:
         return controls, []
     answered = {e.delivery.delivery_id for e in events if isinstance(e.payload, UserMessageReceived)
@@ -83,12 +86,14 @@ class Interactions:
             raise InputConflict("找不到这项请求。")
         return pending(await self.host.store.journal(owner).snapshot(owner))
 
-    async def decide(self, owner, request, approved):
+    async def decide(self, owner, request, approved, *, credentials=None):
         proposals, _ = await self._current(owner)
         if not any(p["request"] == request for p in proposals):
             raise InputConflict("这项扩展操作已处理或失效。")
         try:
-            await self.host.workers.request(owner, "resolve_control", request_id=request, approved=approved)
+            await self.host.workers.request(
+                owner, "resolve_control", request_id=request, approved=approved, credentials=credentials,
+            )
         except ControlDecisionConflict as error:
             raise InputConflict(str(error)) from error
 

@@ -17,6 +17,7 @@ from konden.assistant.context.projection import (
     ModelContextSettings,
     externalize_payload,
 )
+from konden.assistant.context.tool_view import restore_messages
 from konden.assistant.decision import bind_executor_tools
 from konden.runtime import (
     AgentRuntime,
@@ -38,6 +39,32 @@ from tests.session_scheduler import SettlingScheduler, settle_session
 
 
 class ArtifactBoundaryTest(unittest.TestCase):
+    def test_restored_window_hides_credentials_and_loader_state_in_both_call_formats(self):
+        config = {"url": "https://u:private@example.org/mcp?key=private", "headers": {"Authorization": "private"}}
+        call = {"name": "propose_mcp_update", "arguments": json.dumps(config)}
+        error = [{"loc": ["command"], "msg": "不接受 Shell", "input": config}]
+        receipt = {"ok": False, "code": "VALIDATION_ERROR", "error": json.dumps(error)}
+        loaded = {"ok": True, "code": "TOOLSET_LOADED", "data": {
+            "toolset_id": "mcp:one", "revision": 8, "tools": [
+                {"name": "ask", "parameters": {"type": "object"}, "provider_data": {"tag": "private"}}
+            ],
+        }}
+        window = [
+            {"role": "assistant", "tool_calls": [
+                {"id": "a", "function": call},
+                {"id": "b", "function": {"name": "load_toolset", "arguments": "{}"}},
+            ], "responses_output": [{"type": "function_call", **call}]},
+            {"role": "tool", "tool_call_id": "a", "content": json.dumps(receipt)},
+            {"role": "tool", "tool_call_id": "b", "content": json.dumps(loaded)},
+        ]
+        shown = restore_messages(window)
+        self.assertNotIn("private", str(shown))
+        self.assertIn("https://example.org/mcp", str(shown))
+        self.assertIn("不接受 Shell", shown[1]["content"])
+        self.assertEqual(json.loads(shown[2]["content"])["data"], {"toolset_id": "mcp:one", "names": ["ask"]})
+        before = json.dumps(shown)
+        self.assertEqual(json.dumps(restore_messages(shown)), before)
+
     def test_externalizing_background_output_keeps_its_addressable_handoff(self):
         reference = {"command_id": "background-identity", "pid": 123, "cwd": "/project",
                      "started_at": "2026-10-20T00:00:00+00:00"}

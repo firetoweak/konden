@@ -1,6 +1,6 @@
 # MCP 连接所有权、失效与清理
 
-源码同步提交：`1b3da6c3d7a9ad65ae32788f92beaee3bb62b38f`，`in sync`。从 `60fd0cea` 到当前提交，[连接管理器](../../konden/mcp/client_manager.py) 的覆盖代码无变化。
+源码同步提交：`64cdb073eb4cbe7c3fc626493d27a04d0848b359`，`in sync`。从 `1b3da6c3` 核对 `9d60e0ae` 和 `64cdb073`。[连接管理器](../../konden/mcp/client_manager.py) 扩展了返回文本中的凭据遮盖，连接取得、失效、关闭与错误传播未变。审批输入和注册表更新由[审批](../../tests/mcp/test_approval.py)与[登记回归](../../tests/mcp/test_mcp.py)单独覆盖。
 
 ## 范围与对应
 

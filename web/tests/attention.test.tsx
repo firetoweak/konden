@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, expect, test, vi } from "vitest";
 import { VirtuosoMockContext } from "react-virtuoso";
 import { App } from "../src/App";
+import { Approvals } from "../src/Interactions";
 
 // jsdom has no media queries. Render with the ordinary desktop input and motion defaults.
 window.matchMedia = media => Object.assign(new EventTarget(), {
@@ -249,6 +250,33 @@ test("提问原地补答保留聊天草稿，重试不重复提交聊天", async
   expect(await screen.findByText("你的回答")).toBeVisible();
   expect(composer).toHaveValue("新话题草稿");
   expect(screen.queryByLabelText("自定义回答")).toBeNull();
+});
+
+test("MCP 凭据只随所属提案的批准发送，拒绝不发送输入值", async () => {
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    writes.push([url, JSON.parse(String(options.body))]);
+    return new Response(null, {status:204});
+  });
+  const base = {owner:"main", risk:"核对服务", summary:"安装服务"};
+  render(<Approvals controls={[
+    {...base, request:"one", credential_transport:"streamable_http"},
+    {...base, request:"two", credential_transport:"stdio"},
+  ]}/>);
+  for (const title of screen.getAllByText("扩展操作 · 安装服务")) fireEvent.click(title);
+  for (const title of screen.getAllByText("填写连接凭据（可选）")) fireEvent.click(title);
+  const token = screen.getByLabelText("Bearer 令牌");
+  expect(token).toHaveAttribute("type", "password");
+  fireEvent.change(token, {target:{value:"fake-bearer"}});
+  fireEvent.change(screen.getByLabelText("环境变量名称 1"), {target:{value:"EXAMPLE"}});
+  fireEvent.change(screen.getByLabelText("环境变量值 1"), {target:{value:"fake-env"}});
+  fireEvent.click(screen.getAllByRole("button", {name:"批准并执行"})[0]);
+  fireEvent.click(screen.getAllByRole("button", {name:"拒绝"})[1]);
+  await waitFor(() => expect(token).toHaveValue(""));
+  expect(writes).toEqual([
+    ["/api/control/decision", {owner:"main", request:"one", approved:true, credentials:{bearer:"fake-bearer"}}],
+    ["/api/control/decision", {owner:"main", request:"two", approved:false}],
+  ]);
 });
 
 test("主线对话没变化时分身审批也能刷新，扩展和外部操作按各自身份独立处理", async () => {

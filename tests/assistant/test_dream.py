@@ -23,7 +23,7 @@ def test_inner_self_keeps_history_can_answer_and_has_no_external_tools(tmp_path)
         dreams, main_calls = [], []
 
         async def chat(messages, model, tools, **kwargs):
-            if "内我 self" in messages[0]["content"] and "你是 konden 的内我" in messages[0]["content"]:
+            if "你的通信地址是 self" in messages[0]["content"]:
                 dreams.append(messages)
                 assert {t["function"]["name"] for t in tools} == {
                     "rest", "read_experience", "read_personal_memory", "update_personal_memory", "send"}

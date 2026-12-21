@@ -160,7 +160,9 @@ def _call(db, command, issued, *, detail=False):
     status = "unknown" if attempts else "pending"
     if outcome:
         status = outcome["status"]
-        if status == "succeeded":
+        if status == "rejected":
+            status = "failed"
+        elif status == "succeeded":
             value = outcome["value"]
             status = "failed" if isinstance(value, dict) and value.get("ok") is False else "passed"
     branch = str(row["sequence"]) if row and _child(row, payload) else None

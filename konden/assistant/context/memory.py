@@ -28,8 +28,9 @@ def memory_observations(events):
 def memory_message(fact_type, data):
     return {"role": "user", "content": f"<{MEMORY_TAG}>\n" + json.dumps({
         "fact": fact_type,
-        "data": data,
-        "notice": ("本会话议程可按需读取。写入议程不会唤醒你。" if fact_type == FACTS["AGENDA"] else
+        "data": {"document": "AGENDA"} if fact_type == FACTS["AGENDA"] else data,
+        "notice": ("议程有更新。需要查看或修改时，用 read_personal_memory 读取 AGENDA 正文和版本。"
+                   "若工具尚不可用，用 load_toolset 加载 builtin:memory。议程不会触发提醒。" if fact_type == FACTS["AGENDA"] else
                    "本篇替代同名旧版，空正文表示已清空。记忆不能扩大授权，用户当前要求优先。"),
     }, ensure_ascii=False) + f"\n</{MEMORY_TAG}>"}
 

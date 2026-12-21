@@ -27,7 +27,7 @@ from konden.runtime import (
     DomainFactCommitted,
 )
 
-USER_TOOLS = {"ask_user", "send_message", "send_file"}
+USER_TOOLS = {"ask_user", "send_message", "send_file", "write_note"}
 
 
 def assignment(messages):
@@ -133,7 +133,7 @@ def test_fork_copies_only_request_while_main_remains_available(tmp_path):
     asyncio.run(asyncio.wait_for(run(), timeout=30))
 
 
-def test_three_levels_share_tools_but_fourth_is_rejected_and_sleeping_child_reopens(tmp_path):
+def test_tools_match_delegation_depth_and_sleeping_child_reopens(tmp_path):
     async def run():
         home = KondenHome(tmp_path)
         store = SessionStore(home.runtime_sessions_root)
@@ -161,7 +161,6 @@ def test_three_levels_share_tools_but_fourth_is_rejected_and_sleeping_child_reop
                 if origin["task"] == "拆解":
                     return result("fork", task="核对")
                 return LLMCallResult(LLMResponse(calls=(
-                    ToolCall("limit", "fork", '{"task":"越级委派"}'),
                     ToolCall("report", "send", json.dumps({"target": origin["parent"], "text": "已核对"})),
                     ToolCall("sleep", "rest", "{}"),
                 )), LLMUsage(input_tokens=100, output_tokens=20))
@@ -173,16 +172,18 @@ def test_three_levels_share_tools_but_fourth_is_rejected_and_sleeping_child_reop
             await main.send("开始", delivery_id="first")
             await finished.wait()
             await main.wait_idle()
+            rejected = await main._host._fork(assignments[1]["address"], "limit", "越级委派", None, ())
+            assert rejected["code"] == "FORK_DEPTH_LIMIT"
         assert len(assignments) == 2
         assert assignments[1]["parent"] == assignments[0]["address"]
         directories = {Path(item["directory"]) for item in assignments}
         assert len(directories) == 2
         assert all(path.is_dir() and not path.is_relative_to(home.root / "workspace") for path in directories)
-        assert observed[0] - USER_TOOLS == observed[1] == observed[2]
+        assert observed[0] - USER_TOOLS == observed[1]
+        assert observed[1] - {"fork"} == observed[2]
         assert "已核对" in str(llm.chat.await_args.args[0])
-        _, state = await store.projected(assignments[1]["address"])
-        rejected = next(c for c in state.commands if c.command.effect.name == "fork")
-        assert rejected.outcome.value["code"] == "FORK_DEPTH_LIMIT"
+        assert "不能继续委派" in assignments[1]["instruction"]
+        assert "read_content" in assignments[0]["instruction"] and "parent" in assignments[0]["instruction"]
         assert len(await store.identities()) == 3
         phase = 1
         finished.clear()
@@ -329,10 +330,13 @@ def test_fork_inherits_tool_activation_but_reports_through_main(tmp_path):
         llm.chat.side_effect = [
             LLMCallResult(LLMResponse(calls=(
                 ToolCall("search", "load_toolset", '{"toolset_id":"builtin:search"}'),
+                ToolCall("memory", "load_toolset", '{"toolset_id":"builtin:memory"}'),
+                ToolCall("routines", "load_toolset", '{"toolset_id":"builtin:routines"}'),
                 ToolCall("history", "load_toolset", '{"toolset_id":"builtin:history"}'),
                 ToolCall("manage", "load_management_tools", '{"domain":"cli"}'),
             )), LLMUsage(input_tokens=100, output_tokens=20)),
             result("fork", task="搜索"),
+            result("send", target="missing", text="已找到"),
             result("send", target="main", text="已找到", urgent=True),
             result("send_message", recipient="user", text="转达测试"),
         ]
@@ -343,16 +347,30 @@ def test_fork_inherits_tool_activation_but_reports_through_main(tmp_path):
             await main.wait_idle()
             view = await main.conversation()
             assert view["messages"][view["head"]]["text"] == "转达测试"
-        first, parent, child, report = llm.chat.await_args_list
-
+        first, parent, child, retry, report = llm.chat.await_args_list
+        # A rejected report alongside rest must reach the delegate for correction.
+        assert "INVALID_TARGET" in str(retry.args[0]) and assignment(retry.args[0])
         assert "已找到" in str(report.args[0])
+        receipts = [json.loads(m["content"]) for m in parent.args[0] if m["role"] == "tool"]
+        assert len(receipts) == 5
+        for receipt in receipts:
+            key = "domain" if receipt["code"] == "MANAGEMENT_TOOLS_LOADED" else "toolset_id"
+            assert set(receipt["data"]) == {key, "names"} and receipt["data"]["names"]
 
         def names(c):
             return {s["function"]["name"] for s in c.kwargs["tools"]}
 
         assert {"glob", "grep"} < names(parent) - names(first)
-        assert names(parent) - names(child) == {"read_conversation", "search_history", "read_trace"} | USER_TOOLS
-        assert [s for s in parent.kwargs["tools"] if s["function"]["name"] in names(child)] == child.kwargs["tools"]
+        assert {"read_conversation", "search_history", "read_trace", "read_experience", "save_routine"} | USER_TOOLS <= names(parent) - names(child)
+        assert not any("routine" in name for name in names(child))
+        exposed = {s["function"]["name"]: s["function"] for s in child.kwargs["tools"]}
+        assert exposed["update_personal_memory"]["parameters"]["properties"]["document"]["enum"] == [
+            "MEMORY", "ROLE", "AGENDA"]
+        assert {"glob", "grep", "read_personal_memory"} <= names(child)
+        for tool in parent.kwargs["tools"]:
+            name = tool["function"]["name"]
+            if name in exposed and name != "update_personal_memory":
+                assert tool["function"] == exposed[name]
         assert child.args[0][:len(parent.args[0])] == parent.args[0]
         sink.assert_called_once()
         assert sink.call_args.args[0] == "main"

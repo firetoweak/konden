@@ -151,9 +151,8 @@ def create_cli_install_proposal_spec(
     return ToolSpec(
         name=PROPOSE_CLI_INSTALL,
         description=(
-            "当用户要求登记本机已安装的 CLI，或要求 konden 自备某个 CLI 时使用："
-            "给 locator 解析本机路径并预跑体检，给 repo 则从 GitHub Release 下载安装；"
-            "随后提交用户审批。信息不足时先询问。"
+            "提交 CLI 登记或安装提案。给 locator 时先定位并检查本机已有程序，给 repo 时先核对 GitHub Release 版本。"
+            "用户批准后才会登记本机程序或下载并安装指定版本。提交成功仅表示等待审批，实际结果见后续通知。"
         ),
         parameters=PydanticParameters(CliInstallProposalInput),
         handler=propose,

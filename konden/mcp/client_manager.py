@@ -7,6 +7,7 @@ from dataclasses import dataclass, field, replace
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast
+from urllib.parse import unquote_plus
 
 import anyio
 
@@ -598,9 +599,19 @@ class McpClientManager:
         )
 
     def secret_values(self, record: McpServerRecord) -> tuple[str, ...]:
-        return tuple(
-            self._secret_store.resolve_many(record.credential_refs).values()
-        )
+        fields = self._secret_store.resolve_many(record.credential_refs)
+        values = list(fields.values())
+        if isinstance(record.transport_config, StreamableHttpTransportConfig):
+            # Servers can echo a single decoded value instead of the whole header or URL.
+            for key, value in fields.items():
+                if key.lower() == "authorization" and value[:7].lower() == "bearer ":
+                    values.append(value[7:])
+                elif key == QUERY_SECRET_KEY:
+                    for pair in value.split("&"):
+                        part = pair.partition("=")[2]
+                        if part:
+                            values.extend((part, unquote_plus(part)))
+        return tuple(values)
 
     async def invalidate(self, server_id: str) -> None:
         async with self._lock:

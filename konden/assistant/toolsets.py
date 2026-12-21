@@ -288,7 +288,8 @@ class ToolSurface:
         self._runtime = runtime
 
     def registry_descriptors(self) -> tuple[ToolsetDescriptor, ...]:
-        items = [g.descriptor for g in self._bound.values() if not g.resident]
+        # A known group may have no permitted operations in this session.
+        items = [g.descriptor for g in self._bound.values() if g.schemas and not g.resident]
         seen = set(self._bound)
         for provider in self._providers:
             for descriptor in provider.descriptors():

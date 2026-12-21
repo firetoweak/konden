@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -103,9 +104,11 @@ class McpApplicationService:
         secrets: Mapping[str, str] | None = None,
         enabled: bool = False,
         read_only: bool = False,
+        require_new: bool = False,
     ) -> McpServerRecord:
         async with self._management_lock:
             return await self._upsert_server_locked(
+                existing=None if require_new else await self.registry.get(server_id),
                 server_id=server_id,
                 display_name=display_name,
                 description=description,
@@ -138,6 +141,7 @@ class McpApplicationService:
                     f"MCP Server `{server_id}` 在提交后已被修改"
                 )
             return await self._upsert_server_locked(
+                existing=current,
                 server_id=server_id,
                 display_name=display_name,
                 description=description,
@@ -151,6 +155,7 @@ class McpApplicationService:
     async def _upsert_server_locked(
         self,
         *,
+        existing: McpServerRecord | None,
         server_id: str,
         display_name: str,
         description: str,
@@ -162,7 +167,6 @@ class McpApplicationService:
     ) -> McpServerRecord:
         if server_id in BUILTIN_SERVER_IDS:
             raise McpConfigurationError("此 ID 属于产品内置能力，请为外部 MCP 选择其他 ID。")
-        existing = await self.registry.get(server_id)
         try:
             kind, prepared_secrets, config = self._validated_configuration(
                 server_id=server_id,
@@ -187,31 +191,35 @@ class McpApplicationService:
         except (KeyError, TypeError, ValueError) as exc:
             raise McpConfigurationError(str(exc)) from exc
 
-        updated_secrets = bool(prepared_secrets)
-        previous_secrets = self.secret_store.snapshot_namespace(server_id)
-        if updated_secrets:
-            # 先写 Secret，再原子替换 Registry；失败则恢复旧命名空间。
-            self.secret_store.put_namespace(server_id, prepared_secrets)
-        try:
-            stored = await self.registry.upsert(record)
-        except BaseException as registry_error:
-            if updated_secrets:
-                try:
-                    if previous_secrets:
-                        self.secret_store.put_namespace(
-                            server_id,
-                            previous_secrets,
-                        )
-                    else:
-                        self.secret_store.delete_namespace(server_id)
-                except BaseException as rollback_error:
-                    raise BaseExceptionGroup(
-                        "MCP Registry 写入失败且 Secret 回滚失败",
-                        [registry_error, rollback_error],
-                    ) from rollback_error
-            raise
+        if (existing and existing.credential_refs and not prepared_secrets
+                and replace(existing.transport_config, timeout_seconds=config.timeout_seconds) != config):
+            raise McpRecoveryPreconditionError("连接目标已改变，请在审批卡中重新填写所需凭据")
+        stored = await self.registry.upsert(
+            record, expected=existing, credentials=self._stage_credentials(server_id, prepared_secrets),
+        )
         await self.client_manager.invalidate(server_id)
         return stored
+
+    @contextmanager
+    def _stage_credentials(self, server_id: str, values: Mapping[str, str]):
+        if not values:
+            yield
+            return
+        previous = self.secret_store.snapshot_namespace(server_id)
+        self.secret_store.put_namespace(server_id, values)
+        try:
+            yield
+        except BaseException as registry_error:
+            try:
+                if previous:
+                    self.secret_store.put_namespace(server_id, previous)
+                else:
+                    self.secret_store.delete_namespace(server_id)
+            except BaseException as rollback_error:
+                raise BaseExceptionGroup(
+                    "MCP Registry 写入失败且 Secret 回滚失败", [registry_error, rollback_error],
+                ) from rollback_error
+            raise
 
     async def set_server_enabled(
         self,

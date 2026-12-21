@@ -1,17 +1,26 @@
 import asyncio
+import json
+from pathlib import Path
 import sys
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from konden.assistant.artifacts import FileArtifactGateway
 from konden.assistant.clarification import DEADLINE_REACHED
+from konden.assistant.compact.core import load_document
+from konden.assistant.control import project_control
+from konden.assistant.experience import ExperienceQuery, directory, read_experience
+from konden.assistant.host.session_store import SessionStore
 from konden.assistant.inputs import InputConflict
 from konden.assistant.main import open_main_session
 from konden.cli.registry import CliRegistry
 from konden.config import AssistantConfig
 from konden.llm.api import LLMTransientError
+from konden.mcp.secrets import McpSecretStore
 from konden.paths import KondenHome
-from tests.assistant.test_fork import result
+from konden.runtime import StepCommitted
+from tests.assistant.test_fork import rest, result
 from tests.assistant.test_session_commands_process import action
 
 
@@ -45,6 +54,59 @@ def test_retry_reuses_the_trigger_and_new_input_also_clears_a_known_failure(tmp_
     asyncio.run(asyncio.wait_for(run(), 30))
 
 
+def test_identical_questions_answered_in_reverse_keep_original_user_addresses(tmp_path):
+    async def run():
+        llm = AsyncMock()
+        llm.chat.side_effect = [
+            result("ask_user", question="保留原件吗？"), result("ask_user", question="保留原件吗？"),
+            rest(), rest(),
+        ]
+        async with open_main_session(KondenHome(tmp_path), AssistantConfig("openai/gpt-6.1-sol", 200000, llm), None) as main:
+            cards = []
+            for project in ("项目甲", "项目乙"):
+                await main.send(project, delivery_id=project, new_conversation=True)
+                await main.wait_idle()
+                view = await main.conversation()
+                card = view["messages"][view["head"]]
+                original = view["messages"][card["parent"]]
+                cards.append((card["question"]["id"], original["sequence"]))
+            assert llm.chat.await_count == 2
+            for question_id, sequence in reversed(cards):
+                await main.interactions.answer("main", question_id, "保留")
+                await main.wait_idle()
+                answer = llm.chat.await_args.args[0][-1]["content"]
+                assert json.dumps({"question_id": question_id, "reply_to": sequence}) in answer
+                assert "保留原件吗？" in answer and answer.endswith("保留")
+            entry, = await directory(SessionStore(KondenHome(tmp_path).runtime_sessions_root))
+            for topic, (question_id, sequence) in zip(entry["topics"][-2:], reversed(cards), strict=True):
+                assert json.dumps({"question_id": question_id, "reply_to": sequence}) in topic
+
+    asyncio.run(asyncio.wait_for(run(), 30))
+
+
+@pytest.mark.parametrize(("name", "arguments", "code"), [
+    ("ask_user", {"question": "哪个？", "options": ["A", " A "]}, "VALIDATION_ERROR"),
+    ("send_message", {"recipient": "user", "text": "收到", "reply_to": 999999}, "INVALID_ARGUMENT"),
+    ("send_file", {"path": "missing.txt"}, "FILE_UNAVAILABLE"),
+])
+def test_rejected_delivery_overrides_rest_once(tmp_path, name, arguments, code):
+    async def run():
+        llm = AsyncMock()
+        llm.chat.side_effect = [result(name, **arguments), result("send_message", recipient="user", text="已核对")]
+        async with open_main_session(KondenHome(tmp_path), AssistantConfig("openai/gpt-6.1-sol", 200000, llm), None) as main:
+            await main.send("请处理", delivery_id="request")
+            assert not (await main.wait_idle()).last_error
+            assert llm.chat.await_count == 2
+            results = [json.loads(m["content"]) for m in llm.chat.await_args.args[0] if m["role"] == "tool"]
+            assert [r["code"] for r in results] == [code, "RESTING"]
+            assert results[0]["error"]
+            view = await main.conversation()
+            assert not view["questions"]
+            assert [m["text"] for m in view["messages"].values()] == ["请处理", "已核对"]
+
+    asyncio.run(asyncio.wait_for(run(), 30))
+
+
 def test_deadline_can_prompt_after_topic_change_and_answer_remains_bound_to_the_question(tmp_path):
     async def run():
         llm = AsyncMock()
@@ -70,7 +132,10 @@ def test_deadline_can_prompt_after_topic_change_and_answer_remains_bound_to_the_
             while llm.chat.await_count < 3:
                 await asyncio.sleep(.02)
             await main.wait_idle()
-            assert DEADLINE_REACHED in str(llm.chat.await_args.args[0])
+            deadline = next(json.loads(m["content"])["data"] for m in llm.chat.await_args.args[0]
+                            if DEADLINE_REACHED in str(m["content"]))
+            assert deadline["question_id"] == card["id"]
+            assert deadline["reply_to"] == next(iter(view["messages"].values()))["sequence"]
             reached = await main.conversation()
             assert reached["questions"][0]["deadline"]["reached"]
             assert reached["messages"][reached["head"]]["text"] == "新话题"
@@ -95,6 +160,52 @@ def test_deadline_can_prompt_after_topic_change_and_answer_remains_bound_to_the_
             assert main._host.clock.schedules.next_pending() is None
 
     asyncio.run(asyncio.wait_for(run(), 30))
+
+
+@pytest.mark.process
+def test_mcp_private_input_stays_out_of_decisions_and_only_reaches_the_approved_connection(tmp_path):
+    async def run():
+        llm = AsyncMock()
+        home = KondenHome(tmp_path)
+        marker = "synthetic-private-test-marker"
+        store = SessionStore(home.runtime_sessions_root)
+        gateway = FileArtifactGateway(home.runtime_sessions_root)
+        payload = {
+            "server_id": "fixture", "display_name": "测试服务", "source": "user_input",
+            "transport": "stdio", "command": sys.executable,
+            "args": [str(Path(__file__).parents[1] / "fixtures" / "mcp_stdio_server.py")],
+        }
+        llm.chat.side_effect = [
+            action("load_management_tools", domain="mcp"),
+            action("propose_mcp_install", **payload, env={"KEY": marker}),
+            result("propose_mcp_install", **payload), rest(),
+        ]
+        async with open_main_session(home, AssistantConfig("openai/gpt-6.1-sol", 200000, llm), None) as main:
+            await main.send("安装测试服务", delivery_id="install")
+            assert not (await main.wait_idle()).last_error
+            assert "VALIDATION_ERROR" in str(llm.chat.await_args.args[0])
+            proposal, = (await main.conversation())["controls"]
+            assert proposal["credential_transport"] == "stdio"
+            credentials = {"env": {"MCP_TEST_TOKEN": marker}}
+            with pytest.raises(InputConflict):
+                await main.interactions.decide("main", proposal["request"], True, credentials={"bearer": marker})
+            assert not McpSecretStore.from_home(home).snapshot_namespace("fixture")
+            await main.interactions.decide("main", proposal["request"], True, credentials=credentials)
+            assert not (await main.wait_idle()).last_error
+            assert McpSecretStore.from_home(home).snapshot_namespace("fixture") == credentials["env"]
+            events = await store.journal("main").snapshot("main")
+            state, = project_control(events).states
+            assert state.phase == "succeeded"
+            assert marker not in str(events)
+            assert marker not in str(llm.chat.await_args_list)
+            for e in events:
+                if isinstance(e.payload, StepCommitted):
+                    manifest = load_document(gateway, "main", e.artifact_refs[0])
+                    assert marker not in str(manifest)
+            recalled = await read_experience(store, None, ExperienceQuery(session="main", query=marker))
+            assert not recalled["data"]["records"]
+
+    asyncio.run(asyncio.wait_for(run(), 50))
 
 
 @pytest.mark.process

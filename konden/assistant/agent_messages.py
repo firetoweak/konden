@@ -10,18 +10,17 @@ from konden.assistant.delivery import (
     REPLY_DESCRIPTION,
     USER_MESSAGE_SENT,
     check_reply,
+    delivery_binding,
+    delivery_outcome,
     emit_delivery,
 )
 from konden.assistant.session_tools import MAIN_SESSION_ID
 from konden.runtime import (
     AgentRuntime,
-    CommandOutcome,
     CommandOutcomeReceived,
     CommandPhase,
     DomainFactCommitted,
     EventDraft,
-    OutcomeStatus,
-    ToolBinding,
     replay,
 )
 
@@ -32,7 +31,7 @@ REPLY_TO = {"type": "integer", "minimum": 1, "description": REPLY_DESCRIPTION}
 
 FILE_SCHEMA = {"type": "function", "function": {
     "name": SEND_FILE,
-    "description": "主线将一个文件交给用户。path 与 attachment_id 二选一。用户可下载原件，支持的图片可预览。分身请用 send 向主线汇报。",
+    "description": "将一个文件交给用户。path 与 attachment_id 二选一。用户可下载原件，支持的图片可预览。",
     "parameters": {"type": "object", "additionalProperties": False, "required": [], "properties": {
         "reply_to": REPLY_TO,
         "attachment_id": {"type": "string", "minLength": 1, "description": "其他会话通过 send 发来的文件 id，直接转交原件。"},
@@ -59,7 +58,7 @@ async def _acknowledge_file(sink, session_id, identity, data):
 def file_binding(journal, sink, attachments, root):
     async def send(context, arguments):
         if context.session_id != MAIN_SESSION_ID:
-            return {"ok": False, "code": "MAIN_ONLY", "error": "请用 send 向主线汇报成果。"}
+            return {"ok": False, "code": "MAIN_ONLY", "error": "请用 send 向 main 汇报成果。"}
         try:
             message = FileArguments.model_validate(arguments)
         except ValidationError as error:
@@ -91,7 +90,7 @@ def file_binding(journal, sink, attachments, root):
         )
         return await _acknowledge_file(sink, context.session_id, context.command_id, data)
 
-    return ToolBinding(send)
+    return delivery_binding(send)
 
 
 class MessageArguments(BaseModel):
@@ -120,7 +119,7 @@ def message_bindings(journal, sink=None):
     async def send(context, arguments):
         return await _deliver(journal, sink, context.session_id, context.command_id, arguments)
 
-    return {SEND_MESSAGE: ToolBinding(send)}
+    return {SEND_MESSAGE: delivery_binding(send)}
 
 
 async def _deliver(journal, sink, session_id, identity, arguments):
@@ -162,6 +161,6 @@ async def recover_message_attempts(journal, session_id, sink=None):
         await journal.record_attempt_fact(EventDraft(
             event_id=f"message-recovered:{item.command.command_id}", session_id=session_id,
             payload=CommandOutcomeReceived(item.command.command_id, attempt.attempt_id,
-                CommandOutcome(OutcomeStatus.SUCCEEDED, value=result)),
+                delivery_outcome(result)),
             occurred_at=datetime.now(UTC), causation_id=attempt.started_event_id,
         ))

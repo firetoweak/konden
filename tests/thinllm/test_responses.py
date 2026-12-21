@@ -152,7 +152,8 @@ def test_stream_and_tool_history_use_responses_without_losing_native_output(resp
             "type": "object", "properties": {"key": {"type": "string"}, "optional": {"type": "string"}},
             "required": ["key"],
         }}}]
-        history = [{"role": "system", "content": "help"}, {"role": "user", "content": [
+        history = [{"role": "system", "content": "help"},
+                   {"role": "system", "content": "用户发言编号 7"}, {"role": "user", "content": [
             {"type": "text", "text": "read"},
             {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA==", "detail": "low"}},
         ]}]
@@ -171,7 +172,9 @@ def test_stream_and_tool_history_use_responses_without_losing_native_output(resp
                 "tool_calls": [{"id": "command_" + call.id, "function": {"name": call.name, "arguments": call.arguments}}
                                for call in first.response.calls],
             }, *[{"role": "tool", "tool_call_id": "command_" + call.id, "content": "42"}
-                 for call in first.response.calls]], model, tools, tool_choice="required")
+                 for call in first.response.calls],
+                {"role": "system", "content": "用户发言编号 15，已切换对话"},
+                {"role": "user", "content": "下一件事"}], model, tools, tool_choice="required")
         assert second.response.content == "OK"
         assert str(requests[0].url) == "https://api.openai.com/v1/responses"
         assert requests[0].headers["authorization"] == header
@@ -188,6 +191,10 @@ def test_stream_and_tool_history_use_responses_without_losing_native_output(resp
             assert "tools" not in payload
         else:
             assert payload["tools"] == functions
+        assert payload["instructions"] == replay["instructions"] == "help"
+        assert payload["input"][-2] == {
+            "role": "developer", "content": [{"type": "input_text", "text": "用户发言编号 7"}],
+        }
         assert payload["input"][-1]["content"][1] == {
             "type": "input_image", "image_url": "data:image/png;base64,AA==", "detail": "low",
         }
@@ -199,6 +206,8 @@ def test_stream_and_tool_history_use_responses_without_losing_native_output(resp
             {**CALL, "call_id": "command_call_1"}, {**CALL, "call_id": "command_call_2"},
             {"type": "function_call_output", "call_id": "command_call_1", "output": "42"},
             {"type": "function_call_output", "call_id": "command_call_2", "output": "42"},
+            {"role": "developer", "content": [{"type": "input_text", "text": "用户发言编号 15，已切换对话"}]},
+            {"role": "user", "content": [{"type": "input_text", "text": "下一件事"}]},
         ]
 
     asyncio.run(run())
