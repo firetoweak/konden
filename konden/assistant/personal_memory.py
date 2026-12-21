@@ -1,7 +1,6 @@
 """Agent-wide memory tools and source lookup."""
 import asyncio
 from copy import deepcopy
-from datetime import UTC, datetime
 
 from pydantic import ValidationError
 
@@ -15,6 +14,7 @@ from konden.runtime import (
     OutcomeStatus,
     ToolBinding,
     replay,
+    utc_now,
 )
 from konden.tools.spec import PydanticParameters
 
@@ -75,7 +75,7 @@ async def recover_memory_attempts(journal, identity, store):
             event_id=f"memory-recovered:{command.command_id}", session_id=identity,
             payload=CommandOutcomeReceived(command.command_id, attempt.attempt_id,
                                            CommandOutcome(OutcomeStatus.SUCCEEDED, value=result)),
-            occurred_at=datetime.now(UTC), causation_id=attempt.started_event_id,
+            occurred_at=utc_now(), causation_id=attempt.started_event_id,
         ))
 
 

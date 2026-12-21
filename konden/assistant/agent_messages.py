@@ -1,6 +1,5 @@
 """Direct delivery from the main conversation to its user."""
 import asyncio
-from datetime import UTC, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -22,6 +21,7 @@ from konden.runtime import (
     DomainFactCommitted,
     EventDraft,
     replay,
+    utc_now,
 )
 
 SEND_MESSAGE = "send_message"
@@ -162,5 +162,5 @@ async def recover_message_attempts(journal, session_id, sink=None):
             event_id=f"message-recovered:{item.command.command_id}", session_id=session_id,
             payload=CommandOutcomeReceived(item.command.command_id, attempt.attempt_id,
                 delivery_outcome(result)),
-            occurred_at=datetime.now(UTC), causation_id=attempt.started_event_id,
+            occurred_at=utc_now(), causation_id=attempt.started_event_id,
         ))

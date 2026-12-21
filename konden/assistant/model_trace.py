@@ -1,10 +1,10 @@
 """Recorded model exchanges shared by decision making and execution trace."""
 
-from datetime import UTC, datetime
 import json
 from uuid import uuid4
 
 from konden.assistant.context.tool_view import public_arguments, public_extensions
+from konden.runtime.clock import utc_now
 from konden.runtime.events import DeliveryIdentity, DomainFactCommitted, EventDraft
 
 MODEL_RESPONSE_REJECTED = "assistant.model_response_rejected"
@@ -61,7 +61,7 @@ async def record_rejected_response(journal, gateway, frame, manifest, *, correct
             "usage": manifest["usage"],
             "correcting": correcting,
         }),
-        occurred_at=datetime.now(UTC),
+        occurred_at=utc_now(),
         causation_id=frame.trigger_event.event_id,
         artifact_refs=(ref,),
         delivery=DeliveryIdentity(MODEL_RESPONSE_REJECTED, exchange_id),

@@ -1,6 +1,6 @@
 """Host command ownership, durable completion, and Journal-backed delivery."""
 import asyncio
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 
 from konden.assistant.commands import (
@@ -9,13 +9,13 @@ from konden.assistant.commands import (
 )
 from konden.execution.command import CommandStartError, ShellNotFoundError
 from konden.execution.processes import CommandManager
-from konden.runtime import CommandOutcomeReceived
+from konden.runtime import CommandOutcomeReceived, utc_now
 
 
 class CommandHost:
     def __init__(self, host):
         self.host = host
-        self.started_at = datetime.now(UTC)
+        self.started_at = utc_now()
         self.manager = CommandManager(host.home.state_root / "commands", host.command_environment)
         self.deliveries: dict[str, asyncio.Task] = {}
 

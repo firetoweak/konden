@@ -2,7 +2,7 @@
 
 import asyncio
 from contextlib import suppress
-from datetime import UTC, datetime
+from datetime import datetime
 from functools import partial
 import os
 from typing import Literal
@@ -83,6 +83,7 @@ from konden.runtime import (
     CommandPhase,
     DomainFactCommitted,
     StepCommitted,
+    utc_now,
 )
 from konden.runtime.state import TURN_STOPPED, last_stop
 
@@ -390,7 +391,7 @@ class SessionHost:
             if not self.inbox.has_pending(MAIN_SESSION_ID):
                 await self.wake_gate.changed.wait()
                 continue
-            now = datetime.now(UTC)
+            now = utc_now()
             deadline = self.inbox.next_deadline(MAIN_SESSION_ID)
             if deadline is not None and deadline <= now:
                 await self.flush_inbox(MAIN_SESSION_ID, due_before=now)

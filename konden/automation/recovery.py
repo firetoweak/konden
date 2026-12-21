@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
 from konden.automation.tool import (
     CANCEL_SCHEDULE,
     SCHEDULE_ONCE,
@@ -17,6 +15,7 @@ from konden.runtime import (
     SqliteJournal,
     replay,
 )
+from konden.runtime.clock import utc_now
 from konden.runtime.model import CommandPhase
 
 
@@ -62,7 +61,7 @@ async def recover_schedule_attempts(
                     attempt.attempt_id,
                     CommandOutcome(OutcomeStatus.SUCCEEDED, value=result),
                 ),
-                occurred_at=datetime.now(UTC),
+                occurred_at=utc_now(),
                 causation_id=attempt.started_event_id,
             )
         )

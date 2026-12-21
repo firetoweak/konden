@@ -1,6 +1,5 @@
 """Each subscription and event lookup belongs to its receiving session."""
 import asyncio
-from datetime import UTC, datetime
 from itertools import islice
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -17,6 +16,7 @@ from konden.runtime import (
     EventDraft,
     OutcomeStatus,
     replay,
+    utc_now,
 )
 
 
@@ -110,5 +110,5 @@ class Subscriptions:
                 event_id=f"subscription-recovered:{command.command_id}", session_id=identity,
                 payload=CommandOutcomeReceived(command.command_id, attempt.attempt_id,
                                                CommandOutcome(OutcomeStatus.SUCCEEDED, value=result)),
-                occurred_at=datetime.now(UTC), causation_id=attempt.started_event_id,
+                occurred_at=utc_now(), causation_id=attempt.started_event_id,
             ))

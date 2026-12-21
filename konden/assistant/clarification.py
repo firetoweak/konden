@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Annotated
 
 from pydantic import (
@@ -33,6 +33,7 @@ from konden.runtime import (
     UserMessageReceived,
     replay,
 )
+from konden.runtime.clock import utc_now
 from konden.tools.spec import PydanticParameters
 
 ASK_USER = "ask_user"
@@ -148,7 +149,7 @@ async def recover_clarification_attempts(journal, session_id, transport, sink):
             event_id=f"clarification-recovered:{item.command.command_id}", session_id=session_id,
             payload=CommandOutcomeReceived(item.command.command_id, attempt.attempt_id,
                                            delivery_outcome(result)),
-            occurred_at=datetime.now(UTC), causation_id=attempt.started_event_id,
+            occurred_at=utc_now(), causation_id=attempt.started_event_id,
         ))
 
 

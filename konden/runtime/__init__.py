@@ -1,3 +1,10 @@
+from konden.runtime.clock import (
+    SIM_CLOCK_FILE_ENV,
+    local_now,
+    sim_utc_now,
+    utc_now,
+    write_sim_clock,
+)
 from konden.runtime.dispatcher import (
     AttemptContext,
     Dispatcher,
@@ -60,6 +67,7 @@ from konden.runtime.state import DecisionFrame, RuntimeProjection, StateProjecto
 from konden.runtime.step import DecisionMaker, IdFactory, RecordedDecision, StepRunner
 
 __all__ = [
+    "SIM_CLOCK_FILE_ENV",
     "AdvanceResult",
     "AgentRuntime",
     "AppendResult",
@@ -114,6 +122,10 @@ __all__ = [
     "TraceView",
     "UserMessageReceived",
     "diagnose_artifacts",
+    "local_now",
     "project_trace",
     "replay",
+    "sim_utc_now",
+    "utc_now",
+    "write_sim_clock",
 ]

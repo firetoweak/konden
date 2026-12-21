@@ -8,9 +8,16 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 import sqlite3
 
+from konden.runtime.clock import sim_utc_now
+
 MAX_DELAY_SECONDS = 365 * 24 * 60 * 60
 TIME_REACHED = "automation.time_reached"
 SOURCE = "automation"
+
+
+def _now_utc() -> datetime:
+    simulated = sim_utc_now()
+    return datetime.now(UTC) if simulated is None else simulated
 
 
 class ScheduleDeliveryUnavailable(Exception):
@@ -81,7 +88,7 @@ class OneShotSchedules:
             raise ValueError("purpose must be a non-empty string")
         if started_at is not None and started_at.tzinfo is not UTC:
             raise ValueError("schedule started_at must use UTC")
-        due_at = (started_at or datetime.now(UTC)) + timedelta(
+        due_at = (started_at or _now_utc()) + timedelta(
             seconds=delay_seconds
         )
         with closing(sqlite3.connect(self.path)) as connection:
@@ -177,11 +184,11 @@ class OneShotSchedules:
                 connection.execute(
                     "UPDATE schedules SET delivered_at = ? "
                     "WHERE schedule_id = ? AND delivered_at IS NULL",
-                    (datetime.now(UTC).isoformat(), schedule_id),
+                    (_now_utc().isoformat(), schedule_id),
                 )
 
     def firing_time(self, schedule_id: str) -> datetime | None:
-        now = datetime.now(UTC)
+        now = _now_utc()
         with closing(sqlite3.connect(self.path)) as connection:
             with connection:
                 connection.execute(
@@ -258,7 +265,7 @@ class OneShotClock:
             if schedule is None:
                 await self.changed.wait()
                 continue
-            seconds = (schedule.due_at - datetime.now(UTC)).total_seconds()
+            seconds = (schedule.due_at - _now_utc()).total_seconds()
             if seconds > 0:
                 try:
                     await asyncio.wait_for(self.changed.wait(), timeout=seconds)

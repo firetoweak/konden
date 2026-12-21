@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import datetime
 import json
 from pathlib import Path
 import sqlite3
@@ -10,6 +10,7 @@ import threading
 import time
 from typing import TypeVar
 
+from konden.runtime.clock import utc_now
 from konden.runtime.codec import (
     EVENT_SCHEMA_VERSION,
     decode_payload,
@@ -181,7 +182,7 @@ class SqliteJournal:
                     started[payload.attempt_id] = event
                 elif isinstance(payload, (CommandOutcomeReceived, AttemptOrphaned)):
                     started.pop(payload.attempt_id, None)
-            occurred_at = datetime.now(UTC)
+            occurred_at = utc_now()
             for attempt_id, event in started.items():
                 result = self._append_tx(
                     connection,

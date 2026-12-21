@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import UTC, datetime
 
 from konden.automation.routines import ACTIVE, DELETED, PAUSED
 from konden.automation.tool import SessionTransport
@@ -13,6 +12,7 @@ from konden.runtime import (
     SqliteJournal,
     ToolBinding,
     replay,
+    utc_now,
 )
 from konden.runtime.dispatcher import AttemptContext
 from konden.runtime.model import CommandPhase
@@ -118,6 +118,6 @@ async def recover_routine_attempts(journal: SqliteJournal, session_id: str, tran
             session_id=session_id,
             payload=CommandOutcomeReceived(item.command.command_id, attempt.attempt_id,
                                            CommandOutcome(OutcomeStatus.SUCCEEDED, value=result)),
-            occurred_at=datetime.now(UTC),
+            occurred_at=utc_now(),
             causation_id=attempt.started_event_id,
         ))

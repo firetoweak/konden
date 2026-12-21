@@ -1,6 +1,4 @@
 """Background command facts and narrow recovery of interrupted handoffs."""
-from datetime import UTC, datetime
-
 from konden.assistant.builtin_tools import command_result
 from konden.execution.processes import command_identity
 from konden.runtime import (
@@ -12,6 +10,7 @@ from konden.runtime import (
     OutcomeStatus,
     StepCommitted,
     replay,
+    utc_now,
 )
 from konden.runtime.json_values import thaw_value
 
@@ -64,5 +63,5 @@ async def recover_command_attempts(journal, session_id, transport):
             event_id=f"command-recovered:{item.command.command_id}", session_id=session_id,
             payload=CommandOutcomeReceived(item.command.command_id, attempt.attempt_id,
                                           CommandOutcome(OutcomeStatus.SUCCEEDED, value=result)),
-            occurred_at=datetime.now(UTC), causation_id=attempt.started_event_id,
+            occurred_at=utc_now(), causation_id=attempt.started_event_id,
         ))

@@ -31,7 +31,7 @@ from konden.external_execution.registry import (
     ExternalAgentNotFound,
     ExternalAgentRegistry,
 )
-from konden.runtime import DeliveryIdentity, DomainFactCommitted, EventDraft
+from konden.runtime import DeliveryIdentity, DomainFactCommitted, EventDraft, utc_now
 from konden.runtime.state import last_stop
 
 SETUP_SECONDS = 30
@@ -123,7 +123,7 @@ class ExternalExecution:
                                and e.payload.fact_type == f"{SOURCE}.input" for e in events)
             await self.host.store.journal(owner).accept_delivery(EventDraft(
                 event_id=identity, session_id=owner, payload=DomainFactCommitted(fact_type, {"task": task, **data}, requests_decision=wake),
-                occurred_at=datetime.now(UTC), causation_id=task, delivery=DeliveryIdentity(SOURCE, identity)))
+                occurred_at=utc_now(), causation_id=task, delivery=DeliveryIdentity(SOURCE, identity)))
         if wake and notify and not self.closing:
             await self.host.external_changed(owner, fact_type)
 
