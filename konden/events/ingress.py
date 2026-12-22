@@ -16,10 +16,13 @@ import uuid
 
 from .matcher import matches_filters
 from .store import EventStore, now_iso
-from .supervisor import AdapterSpec, ManagedCliAdapter, load_adapter_specs
+from .supervisor import ADAPTERS_FILENAME, ManagedCliAdapter, load_adapter_specs
 from .types import (
+    AS_USER,
     BUILTIN_SOURCES,
+    DELIVERIES,
     EVENT_FACT,
+    NORMAL,
     SOURCE,
     DeliveryUnavailable,
     ExternalEvent,
@@ -78,11 +81,10 @@ class EventIngress:
         self.deliver, self.describe = deliver, describe
         self.adapter = adapter if adapter is not None else AgentlyMail(state_root)
         self.github = github if github is not None else GitHub(state_root)
-        self.cli_adapters: dict[str, ManagedCliAdapter] = (
-            dict(cli_adapters)
-            if cli_adapters is not None
-            else {name: ManagedCliAdapter(spec) for name, spec in load_adapter_specs(state_root).items()}
-        )
+        self._adapters_from_file = cli_adapters is None
+        self._adapters_error: str | None = None
+        self.cli_adapters: dict[str, ManagedCliAdapter] = dict(cli_adapters or {})
+        self._read_adapters()
         self.poll_seconds = float(os.environ.get("KONDEN_GITHUB_POLL_SECONDS", "45"))
         if not math.isfinite(self.poll_seconds) or self.poll_seconds <= 0:
             raise ValueError("KONDEN_GITHUB_POLL_SECONDS must be positive and finite")
@@ -96,9 +98,37 @@ class EventIngress:
         self._retry_at: dict[str, float] = {}
         self._group: asyncio.TaskGroup | None = None
 
-    def register_cli_adapter(self, spec: AdapterSpec) -> None:
-        self.cli_adapters[spec.source] = ManagedCliAdapter(spec)
-        self.changed.set()
+    def _read_adapters(self) -> set[str]:
+        """Return the sources whose configuration changed. An invalid file keeps what already runs."""
+        if not self._adapters_from_file:
+            return set()
+        try:
+            specs = load_adapter_specs(self.state_root)
+        except ValueError as error:
+            self._adapters_error = f"接入配置无法读取：{error}"
+            return set()
+        self._adapters_error = None
+        current = {name: adapter.spec for name, adapter in self.cli_adapters.items()}
+        changed = {name for name in current.keys() | specs.keys() if current.get(name) != specs.get(name)}
+        for name in changed:
+            self.cli_adapters.pop(name, None)
+            if name in specs:
+                self.cli_adapters[name] = ManagedCliAdapter(specs[name])
+        return changed
+
+    async def _reload_adapters(self) -> None:
+        async with self._reconciliation:
+            changed = self._read_adapters()
+            for name in changed:
+                self._blocked.discard(f"cli:{name}")
+                self.store.error(f"{name}:*", None)
+                task = self._sources.pop(f"cli:{name}", None)
+                if task is not None:
+                    task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await task
+        if changed:
+            await self._changed()
 
     async def _owner(self, session_id: str) -> SessionInfo | None:
         info = await self.describe(session_id)
@@ -106,6 +136,14 @@ class EventIngress:
             return None
         bot = await self.describe(info.bot)
         return info if bot is not None and not bot.finished else None
+
+    @staticmethod
+    def _validate_delivery(delivery: object, source: str, filters: object) -> None:
+        if delivery not in DELIVERIES:
+            raise ValueError("delivery 只能是 normal、urgent 或 user。")
+        if delivery == AS_USER and (source in BUILTIN_SOURCES or not filters):
+            # A mail sender can be forged and a PR author is not the one speaking.
+            raise ValueError("user 只用于能确认发送者账号的外部应用，并须用 filters 限定到用户本人的账号。")
 
     @staticmethod
     def _validate(arguments: dict) -> tuple[str, dict]:
@@ -120,6 +158,9 @@ class EventIngress:
         if type(source) is not str or not source.strip():
             raise ValueError("请提供有效的事件来源 source。")
         source = source.strip().lower()
+        delivery = arguments.get("delivery", NORMAL)
+        arguments = {key: value for key, value in arguments.items() if key != "delivery"}
+        EventIngress._validate_delivery(delivery, source, arguments.get("filters"))
         if source == "mail":
             if set(arguments) - ({"source", "sender", "note"}):
                 raise ValueError("邮箱订阅只接受发件人筛选与关注说明。")
@@ -191,6 +232,9 @@ class EventIngress:
         cli = self.cli_adapters.get(source)
         if cli is not None:
             return await cli.readiness(refresh=refresh)
+        if self._adapters_error is not None:
+            return {"source": source, "source_key": key, "label": source, "ready": False,
+                    "status": "invalid_config", "message": self._adapters_error}
         return {
             "source": source,
             "source_key": key,
@@ -201,6 +245,7 @@ class EventIngress:
         }
 
     async def _sources_ready(self, items: list[dict], *, refresh: bool = False, subscribed_only=False) -> list[dict]:
+        await self._reload_adapters()
         active = {item["source_key"] for item in items if item["status"] not in {"expired", "cancelled"}}
         cli_keys = {f"{name}:*" for name in self.cli_adapters}
         if subscribed_only:
@@ -251,6 +296,7 @@ class EventIngress:
         info = await self._owner(session)
         if info is None:
             return _failure("SESSION_FINISHED", "该会话已结束，无法创建订阅。")
+        await self._reload_adapters()
         readiness = await self._readiness(key, refresh=True)
         if not readiness["ready"]:
             self.store.error(key, readiness["message"], readiness["status"])
@@ -276,6 +322,7 @@ class EventIngress:
             "created_by": "bot" if command else "user", "source": source, "source_key": key,
             "filters": filters, "note": arguments.get("note", ""), "status": "active",
             "effective_after": now, "created_at": now, "updated_at": now,
+            "delivery": arguments.get("delivery", NORMAL),
         }, command=command)
         self.store.error(key, None)
         self._blocked.discard(key)
@@ -297,7 +344,27 @@ class EventIngress:
         sources = await self._sources_ready(items, subscribed_only=True)
         return {"ok": True, "code": "SUBSCRIPTIONS_READ", "data": {
             "subscriptions": [self._shown(item) for item in items], "sources": sources,
+            "adapters_file": str(self.state_root / ADAPTERS_FILENAME),
+            **({"adapters_error": self._adapters_error} if self._adapters_error else {}),
         }}
+
+    async def set_delivery(self, session_id: str, identity: str, delivery: object, *, command_id: str) -> dict:
+        async with self._mutation:
+            original = self.store.result(session_id, command_id)
+            if original is not None:
+                return original
+            info, item = await self._owner(session_id), self.store.get(identity)
+            if info is None or item is None or item["bot_session_id"] != info.bot or (
+                session_id != info.bot and item["owner_session_id"] != session_id
+            ) or item["status"] in {"expired", "cancelled"}:
+                return _failure("SUBSCRIPTION_NOT_FOUND", "没有这条可由你管理的订阅。")
+            try:
+                self._validate_delivery(delivery, item["source"], item["filters"])
+            except ValueError as error:
+                return _failure("INVALID_ARGUMENT", str(error))
+            if delivery == AS_USER and item["owner_session_id"] != info.bot:
+                return _failure("INVALID_ARGUMENT", "只有 main 自己的订阅可以设为 user。")
+            return self.store.set_delivery(identity, delivery, command=(session_id, command_id))
 
     async def unsubscribe(self, session_id: str, identity: str, *, command_id: str | None = None) -> dict:
         async with self._mutation:
@@ -342,6 +409,7 @@ class EventIngress:
                     await self._expire(item["owner_session_id"])
                     return _failure("SESSION_FINISHED", "该会话已结束。")
                 key = item["source_key"]
+                await self._reload_adapters()
                 readiness = await self._readiness(key, refresh=True)
                 if not readiness["ready"]:
                     self.store.error(key, readiness["message"], readiness["status"])
@@ -433,6 +501,7 @@ class EventIngress:
                 "session_id": item["owner_session_id"],
                 "owner": item["owner"],
                 "note": item["note"],
+                "delivery": item["delivery"],
             }
             by_owner.setdefault(item["owner_session_id"], []).append(sub_ref)
 
@@ -444,7 +513,8 @@ class EventIngress:
                     "source": SOURCE,
                     "requests_decision": True,
                     "delivery_id": event_delivery_id(event.source_key, event.event_id, f"main:{owner}"),
-                    "data": {**base_data, "subscriptions": subs},
+                    "data": {**base_data, "subscriptions": subs,
+                             "delivery": max((item["delivery"] for item in subs), key=DELIVERIES.index)},
                 },
             )
             for owner, subs in by_owner.items()

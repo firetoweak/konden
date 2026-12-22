@@ -57,6 +57,8 @@ class EventStore:
                 CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             """)
             self._retire_routes(db)
+            if "delivery" not in {row["name"] for row in db.execute("PRAGMA table_info(subscriptions)")}:
+                db.execute("ALTER TABLE subscriptions ADD COLUMN delivery TEXT NOT NULL DEFAULT 'normal'")
         self._migrate(state_root / "event_ingress.json")
 
     @staticmethod
@@ -157,11 +159,11 @@ class EventStore:
         with closing(self._connect()) as db, db:
             db.execute(
                 "INSERT INTO subscriptions (subscription_id, bot_session_id, owner_session_id, created_by, "
-                "source, source_key, filters_json, note, status, effective_after, created_at, updated_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (
+                "source, source_key, filters_json, note, status, effective_after, created_at, updated_at, delivery) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", (
                     item["subscription_id"], item["bot_session_id"], item["owner_session_id"], item["created_by"],
                     item["source"], item["source_key"], encode(item["filters"]), item["note"], item["status"],
-                    item["effective_after"], item["created_at"], item["updated_at"],
+                    item["effective_after"], item["created_at"], item["updated_at"], item["delivery"],
                 ))
             if command is not None:
                 db.execute("INSERT INTO tool_results VALUES (?,?,?)", (*command, encode(result)))
@@ -203,6 +205,14 @@ class EventStore:
             if command is not None:
                 db.execute("INSERT INTO tool_results VALUES (?,?,?)", (bot, command, encode(restored)))
             return restored
+
+    def set_delivery(self, identity: str, delivery: str, *, command: tuple[str, str]) -> dict:
+        with closing(self._connect()) as db, db:
+            row = db.execute("UPDATE subscriptions SET delivery=?,updated_at=? WHERE subscription_id=? RETURNING *",
+                             (delivery, now_iso(), identity)).fetchone()
+            result = {"ok": True, "code": "SUBSCRIPTION_UPDATED", "data": self._subscription(row)}
+            db.execute("INSERT INTO tool_results VALUES (?,?,?)", (*command, encode(result)))
+        return result
 
     def cursor(self, key: str) -> dict | None:
         value = self.source_state(key).get("cursor_json")

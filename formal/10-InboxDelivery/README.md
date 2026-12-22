@@ -1,6 +1,6 @@
 # 收件箱接纳与恢复
 
-源码同步提交：`1b3da6c3d7a9ad65ae32788f92beaee3bb62b38f`，`updated`。从 `a424e870` 核对 `31ea4a8c` 和 `1b3da6c3`。外部事件即使可以立即交付也先入箱，普通分身消息仍可能直写。
+源码同步提交：`6be2c01195c78ffa59c7d428a8e7fc4aa16fa1fe`，`in sync`。从 `1b3da6c3` 核对至 `6be2c011` 及本次送达方式改动。订阅可让外部事件立即送达或打断判断，但仍先入箱，再按冻结身份提交。普通投递新增等待上限，复用原有到期放行。接纳、冻结和补投的规则未变。
 
 ## 范围与对应
 
@@ -8,7 +8,7 @@
 - [SessionHost.deliver](../../konden/assistant/host/session_host.py) 对外部事件总是先 `Defer`，门控开放时可立即冻结。`DirectCommit` 仅用于可直达的普通消息。重试时核对[接纳记录](../../konden/assistant/host/inbox.py)和 [Journal 回执](../../konden/runtime/journal/sqlite.py)，`ReuseReceipt` 不重新投递。`EventViaInbox`、`OneRoute` 和 `DismissalFinal` 检查入箱路径、互斥及忽略不可逆。
 - `Dismiss` 和 `Seal` 竞争同一待看项。`Publish` 与 `MarkDelivered` 分开，中断后沿用冻结身份。`StablePublication` 要求补投不产生第二个身份。单条及普通分身来信保留原身份，多条可折叠外部事件使用批次身份。
 
-跟踪一个投递和可选的合批伙伴，允许反复中断。假定 Journal 按身份幂等。无公平性假设，检查死锁，不保证最终送达。未模拟正文截断、多目标并行、键编码、静默时长或存储损坏。
+跟踪一个投递和可选的合批伙伴，允许反复中断。假定 Journal 按身份幂等。无公平性假设，检查死锁，不保证最终送达。未模拟正文截断、多目标并行、键编码、静默时长、等待上限、送达方式的选择或存储损坏。
 
 ## 复核
 

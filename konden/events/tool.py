@@ -4,12 +4,22 @@ from __future__ import annotations
 from konden.runtime import ToolBinding
 
 from .github import KINDS
+from .types import DELIVERIES
 
 SUBSCRIBE = "subscribe_events"
 LIST = "list_subscriptions"
 UNSUBSCRIBE = "unsubscribe_events"
+UPDATE = "update_subscription"
 SEARCH = "search_events"
-TOOLS = (SUBSCRIBE, LIST, UNSUBSCRIBE, SEARCH)
+TOOLS = (SUBSCRIBE, LIST, UPDATE, UNSUBSCRIBE, SEARCH)
+
+_DELIVERY = {
+    "delivery": {"type": "string", "enum": list(DELIVERIES), "description": (
+        "收到后怎么送达。normal：等用户聊完再送，默认。urgent：立即送达，内容仍只是外部资料。"
+        "user：这是用户本人的账号，立即送达并当作用户发言，仅 main 可用，须用 filters 限定到该账号，并填写 confirmed_by。")},
+    "confirmed_by": {"type": "string", "minLength": 1, "description": (
+        "delivery 为 user 时必填：先用 ask_user 请用户确认这个账号是本人，用户肯定答复后填写该提问的 question_id。")},
+}
 
 SCHEMAS = [
     {"type": "function", "function": {
@@ -50,6 +60,7 @@ SCHEMAS = [
                 "author": {"type": "string", "description": "仅 github 可选：按 GitHub 登录名筛选 PR 作者，不影响默认分支 CI 事件。"},
                 "filters": {"type": "object", "description": "通用外部来源可选：按扁平事件字段做精确或列表匹配。"},
                 "note": {"type": "string", "description": "说明为什么关注这类变化。"},
+                **_DELIVERY,
             },
             "required": ["source"],
             "additionalProperties": False,
@@ -57,8 +68,18 @@ SCHEMAS = [
     }},
     {"type": "function", "function": {
         "name": LIST,
-        "description": "地址为 main 时可查看全部订阅，受托助手只能查看自己的订阅。包含状态、接收会话、关注理由与来源错误。",
+        "description": "地址为 main 时可查看全部订阅，受托助手只能查看自己的订阅。包含状态、接收会话、送达方式、关注理由、来源错误和接入配置文件的位置。修改该文件后调用本工具即可生效，无需重启。",
         "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+    }},
+    {"type": "function", "function": {
+        "name": UPDATE,
+        "description": "修改一条订阅的送达方式，立即对之后收到的事件生效。",
+        "parameters": {
+            "type": "object",
+            "properties": {"subscription_id": {"type": "string", "minLength": 1}, **_DELIVERY},
+            "required": ["subscription_id", "delivery"],
+            "additionalProperties": False,
+        },
     }},
     {"type": "function", "function": {
         "name": UNSUBSCRIBE,

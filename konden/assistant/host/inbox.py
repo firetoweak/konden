@@ -12,7 +12,7 @@ import asyncio
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import json
 import math
 import os
@@ -27,6 +27,7 @@ MAIN_SESSION_ID = "main"
 INBOX_BATCH_FACT = "inbox.batch"
 INBOX_SOURCE = "inbox"
 DEFAULT_QUIET_WINDOW_SECONDS = 180.0
+MAX_QUIET_WAIT = timedelta(minutes=10)
 DEFAULT_TYPING_LEASE_SECONDS = 10.0
 DEFAULT_WEB_ACTIVE_SECONDS = 15.0
 MAX_INLINE_ITEMS_PER_SOURCE = 8
@@ -366,9 +367,15 @@ def _single_item_fact(item: InboxItem) -> dict[str, object]:
     }
 
 
+def delivered_now(fact_type: str, data: dict) -> bool:
+    """The subscription asked for this event to skip the quiet window."""
+    return fact_type == "event.received" and data.get("delivery", "normal") != "normal"
+
+
 def _is_foldable(item: InboxItem) -> bool:
     """Only attachment-free external events without causal topic ownership may fold."""
-    return item.fact_type == "event.received" and not item.artifact_refs and item.causation_id is None
+    return (item.fact_type == "event.received" and not item.artifact_refs and item.causation_id is None
+            and not delivered_now(item.fact_type, item.data))
 
 
 def batch_to_facts(batch: SealedBatch) -> list[dict[str, object]]:
@@ -453,7 +460,7 @@ class WakeGate:
         self._clock = clock
         self._last_web_poll: float | None = None
         self._last_user_activity: float | None = None
-        self._typing_until: float = 0.0
+        self._talking_until: float = 0.0
         self.changed = asyncio.Event()
 
     def note_web_poll(self) -> None:
@@ -462,13 +469,18 @@ class WakeGate:
     def note_user_activity(self) -> None:
         now = self._clock()
         self._last_user_activity = now
-        self._typing_until = 0.0
+        self._talking_until = 0.0
         self.changed.set()
 
     def note_typing(self) -> None:
         now = self._clock()
         self._last_web_poll = now
-        self._typing_until = now + self.typing_lease_seconds
+        self._talking_until = max(self._talking_until, now + self.typing_lease_seconds)
+        self.changed.set()
+
+    def note_message_elsewhere(self) -> None:
+        """The user spoke in a connected app, where an open page is no sign of presence."""
+        self._talking_until = self._clock() + self.quiet_window_seconds
         self.changed.set()
 
     def should_defer(self, target_session_id: str, *, worker_busy: bool) -> bool:
@@ -479,7 +491,7 @@ class WakeGate:
         if self.quiet_window_seconds <= 0:
             return False
         now = self._clock()
-        if now < self._typing_until:
+        if now < self._talking_until:
             return True
         web_live = self._last_web_poll is not None and (now - self._last_web_poll) <= self.web_active_seconds
         if not web_live or self._last_user_activity is None:
@@ -493,8 +505,8 @@ class WakeGate:
             return 0.0
         now = self._clock()
         waits: list[float] = []
-        if now < self._typing_until:
-            waits.append(self._typing_until - now)
+        if now < self._talking_until:
+            waits.append(self._talking_until - now)
         web_live = self._last_web_poll is not None and (now - self._last_web_poll) <= self.web_active_seconds
         if web_live and self._last_user_activity is not None:
             remaining_quiet = self.quiet_window_seconds - (now - self._last_user_activity)

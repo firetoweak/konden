@@ -36,7 +36,13 @@ from konden.assistant.experience import directory as review_directory
 from konden.assistant.external_execution import TOOLS as EXTERNAL_TOOLS
 from konden.assistant.host.commands import CommandHost
 from konden.assistant.host.external_execution import ExternalExecution
-from konden.assistant.host.inbox import PendingInboxStore, WakeGate, batch_to_facts
+from konden.assistant.host.inbox import (
+    MAX_QUIET_WAIT,
+    PendingInboxStore,
+    WakeGate,
+    batch_to_facts,
+    delivered_now,
+)
 from konden.assistant.host.interactions import Interactions
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.subscriptions import Subscriptions
@@ -297,6 +303,9 @@ class SessionHost:
             # A retry can arrive after a direct commit, with the quiet window now closed.
             if fact_type != EVENT_FACT and await self.store.journal(target).has_delivery(target, source, delivery_id):
                 return True
+            if defer and target == MAIN_SESSION_ID and deadline_at is None:
+                # 用户一直在聊时也要有送达的时候。到期只是送达，不打断正在进行的判断。
+                deadline_at = utc_now() + MAX_QUIET_WAIT
             inserted = self.inbox.enqueue(
                 delivery_id=delivery_id,
                 target_session_id=target,
@@ -338,6 +347,7 @@ class SessionHost:
                 causation_id=payload["causation_id"],
                 artifact_refs=payload["artifact_refs"],
                 requests_decision=True, wake=wake,
+                urgent=delivered_now(payload["fact_type"], payload["data"]),
             )
         self.inbox.mark_delivered(batch.batch_id)
         self._notify_inbox_changed()
@@ -424,7 +434,6 @@ class SessionHost:
         if operation == "output":
             if identity != MAIN_SESSION_ID:
                 raise ValueError("只有主线能直接回复用户。")
-            self.wake_gate.note_user_activity()
             if self.sink is not None:
                 await emit_delivery(self.sink, identity, arguments["command_id"], arguments["text"])
             return None

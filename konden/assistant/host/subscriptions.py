@@ -4,11 +4,12 @@ from itertools import islice
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from konden.assistant.clarification import has_answer
 from konden.assistant.session_tools import MAIN_SESSION_ID
 from konden.events.ingress import EventIngress, SessionInfo
 from konden.events.push import PushTokenStore
-from konden.events.tool import LIST, SEARCH, SUBSCRIBE, TOOLS, UNSUBSCRIBE
-from konden.events.types import TargetDeleted
+from konden.events.tool import LIST, SEARCH, SUBSCRIBE, TOOLS, UNSUBSCRIBE, UPDATE
+from konden.events.types import AS_USER, NORMAL, TargetDeleted
 from konden.runtime import (
     CommandOutcome,
     CommandOutcomeReceived,
@@ -66,13 +67,22 @@ class Subscriptions:
     async def _deliver(self, identity, fact):
         if await self._describe(identity) is None:
             raise TargetDeleted()
+        if fact["data"].get("delivery") == AS_USER:
+            self.host.wake_gate.note_message_elsewhere()
         await self.host.deliver(
             identity,
             fact["fact_type"],
             fact["data"],
             source=fact["source"],
             delivery_id=fact["delivery_id"],
+            urgency="normal" if fact["data"].get("delivery", NORMAL) == NORMAL else "urgent",
         )
+
+    async def _confirmed(self, identity, question):
+        """Only the user's own answer can let another account speak for them."""
+        if identity != MAIN_SESSION_ID:
+            return False
+        return has_answer(await self.host.store.journal(identity).snapshot(identity), question)
 
     async def route(self, operation, identity, arguments):
         if await self._describe(identity) is None:
@@ -85,8 +95,16 @@ class Subscriptions:
             except ValidationError as error:
                 return {"ok": False, "code": "INVALID_ARGUMENT", "error": str(error)}
             return await asyncio.to_thread(_search, identity, self.host.inbox, search)
+        if operation in (SUBSCRIBE, UPDATE):
+            question = request.pop("confirmed_by", None)
+            if request.get("delivery") == AS_USER and not await self._confirmed(identity, question):
+                return {"ok": False, "code": "CONFIRMATION_REQUIRED",
+                        "error": "请由 main 先用 ask_user 请用户确认这个账号是本人，收到答复后把 question_id 填入 confirmed_by。"}
         if operation == SUBSCRIBE:
             return await self.ingress.subscribe(command, identity, request)
+        if operation == UPDATE and set(request) == {"subscription_id", "delivery"}:
+            return await self.ingress.set_delivery(identity, request["subscription_id"], request["delivery"],
+                                                   command_id=command)
         if operation == LIST and not request:
             return await self.ingress.list(identity)
         if operation == UNSUBSCRIBE and set(request) == {"subscription_id"}:
