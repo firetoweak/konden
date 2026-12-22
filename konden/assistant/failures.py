@@ -13,8 +13,7 @@ def assistant_failure_message(error: BaseException) -> str | None:
     if isinstance(error, LLMAuthenticationError):
         return (
             "模型认证失败：登录凭据无效，或当前账号无权访问配置的模型。"
-            "请检查个人目录 connections.json 中的供应商设置；"
-            "ChatGPT 订阅可运行 python -m thinllm auth chatgpt 重新授权。"
+            "请在「设置 → 供应商连接」检查密钥或重新授权，也可以换用其他模型，然后重试。"
         )
     if isinstance(error, LLMTransientError):
         return f"模型服务暂时不可用：{error}"

@@ -8,7 +8,6 @@ from konden.llm.api import (
     LLMCallResult,
     LLMRemoteError,
     LLMResponse,
-    LLMTransientError,
     LLMUsage,
     ToolCall,
     decode_llm_error,
@@ -16,6 +15,7 @@ from konden.llm.api import (
     encode_llm_error,
     encode_llm_result,
 )
+from thinllm import errors
 
 
 class LlmCodecTest(unittest.TestCase):
@@ -31,8 +31,14 @@ class LlmCodecTest(unittest.TestCase):
                 self.assertEqual(decode_llm_result(encode_llm_result(result)), result)
 
     def test_known_errors_reconstitute_their_types(self):
+        # A provider error missing here would crash the Worker instead of pausing for a retry.
+        provider_errors = [
+            cls("unavailable") for cls in vars(errors).values()
+            if isinstance(cls, type) and issubclass(cls, RuntimeError)
+        ]
+        self.assertIn(errors.ChatGPTReauthorizationRequired, map(type, provider_errors))
         cases = (
-            LLMTransientError("timeout"),
+            *provider_errors,
             InvalidLLMResponse("empty_model_response", "blank"),
             RuntimeError("intentional worker crash"),
         )

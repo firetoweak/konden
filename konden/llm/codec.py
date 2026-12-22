@@ -16,6 +16,7 @@ from thinllm import (
     LLMUsage,
     ToolCall,
 )
+from thinllm.errors import ChatGPTReauthorizationRequired
 
 
 class LLMRemoteError(RuntimeError):
@@ -82,6 +83,7 @@ def decode_llm_error(payload: dict[str, object]) -> BaseException:
         "thinllm.errors.LLMContextLengthError": LLMContextLengthError,
         "thinllm.errors.LLMProviderError": LLMProviderError,
         "thinllm.errors.LLMAuthenticationError": LLMAuthenticationError,
+        "thinllm.errors.ChatGPTReauthorizationRequired": ChatGPTReauthorizationRequired,
         "konden.llm.codec.LLMRemoteError": LLMRemoteError,
     }
     if name == "thinllm.errors.InvalidLLMResponse":

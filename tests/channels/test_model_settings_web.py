@@ -1,4 +1,5 @@
 import asyncio
+from functools import partial
 from threading import Event
 from unittest.mock import AsyncMock
 
@@ -10,6 +11,7 @@ from konden.llm.config import ModelConfig, initial_connections
 from konden.mcp.bundled import IMAGE_SERVER_ID, OPENAI_SERVER_ID, create_bundled_servers
 from konden.paths import KondenHome
 from tests.assistant.test_main_session import reply
+from thinllm.errors import ChatGPTReauthorizationRequired
 
 API = "/api/model-settings"
 
@@ -53,6 +55,32 @@ def test_first_setup_then_switch_during_request_and_restart(tmp_path):
         config["model"]["candidates"] = [first]
         assert client.post(API, json=config).json()["selected"] is None
         assert client.post("/api/send", json={**message, "delivery_id": "three"}).status_code == 400
+
+
+def test_expired_chatgpt_authorization_allows_switching_model_and_retrying(tmp_path):
+    home = KondenHome(tmp_path)
+    expired, usable = [ModelConfig(model, 50000).to_dict() for model in ("openai-chatgpt/expired", "vllm/usable")]
+    write_json(home.config_path, {"model": {"default": expired["model"], "candidates": [expired, usable]}})
+    llm = AsyncMock()
+
+    async def chat(messages, model, **options):
+        if model == expired["model"]:
+            raise ChatGPTReauthorizationRequired("ChatGPT 授权已失效，请重新授权。")
+        return reply("已恢复")
+
+    llm.chat.side_effect = chat
+    with browser(home, llm) as client:
+        main = client.app.state.main
+        client.portal.call(partial(main.send, "你好", delivery_id="one"))
+        client.portal.call(main.wait_idle)
+        assert "供应商连接" in client.get("/api/conversation").json()["failure"]
+        assert client.post(API + "/select", json={"model": usable["model"]}).status_code == 200
+        assert client.post("/api/retry").status_code == 204
+        client.portal.call(main.wait_idle)
+        view = client.get("/api/conversation").json()
+        assert view["failure"] is None
+        assert [message["text"] for message in view["messages"].values()] == ["你好", "已恢复"]
+        assert [call.args[1] for call in llm.chat.await_args_list] == [expired["model"], usable["model"]]
 
 
 def test_shared_connection_keeps_capability_preferences_in_local_home(tmp_path):
