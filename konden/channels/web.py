@@ -40,9 +40,18 @@ class PlanChange(BaseModel):
     action: Literal["pause", "resume", "cancel"]
 
 
-class DreamSchedule(BaseModel):
+class RoutineEdit(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    time: str | None = Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    routine_id: str = Field(min_length=1, max_length=256)
+    name: str = Field(min_length=1, max_length=80)
+    intent: str = Field(min_length=1, max_length=4000)
+    schedule: str = Field(min_length=1, max_length=128)
+
+
+class MemoryEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    version: int = Field(ge=0)
+    content: str
 
 
 class Send(Delivery):
@@ -217,8 +226,25 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
             raise HTTPException(409, error)
         return await settings.plans()
 
+    @app.post("/api/plans/routine")
+    async def update_routine(body: RoutineEdit):
+        settings = app.state.main.settings
+        error = settings.update_routine(
+            body.routine_id, name=body.name, intent=body.intent, schedule=body.schedule,
+        )
+        if error:
+            raise HTTPException(409, error)
+        return await settings.plans()
+
     @app.get("/api/memory")
     async def memory():
+        return await app.state.main.dreams.view()
+
+    @app.post("/api/memory")
+    async def update_memory(body: MemoryEdit):
+        result = await app.state.main.dreams.update(body.version, body.content)
+        if not result["ok"]:
+            raise HTTPException(409, result["error"])
         return await app.state.main.dreams.view()
 
     @app.get("/api/memory/{ref}")
@@ -227,11 +253,6 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
         if result is None:
             raise HTTPException(404, "没有这条记忆。")
         return result
-
-    @app.post("/api/dream/schedule")
-    async def dream_schedule(body: DreamSchedule):
-        app.state.main.dreams.schedule(body.time)
-        return await app.state.main.dreams.view()
 
     @app.post("/api/dream")
     async def dream(body: Delivery):

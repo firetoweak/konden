@@ -80,7 +80,8 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 .settings-grid{width:min(1190px,96%);padding:28px 2%;margin:auto;display:grid;grid-template-columns:206px minmax(0,1fr);gap:4%;flex:1;min-height:0;grid-template-rows:minmax(0,1fr)}
 .settings-grid nav{border-right:1px solid var(--line);padding-right:20px;overflow:auto}
 .settings-grid nav button{width:100%;justify-content:flex-start;gap:12px;margin:2px 0;font-size:15px;padding:10px 14px}
-.settings-grid nav button:nth-child(5),.settings-grid nav button:last-child{margin-top:18px}
+.settings-grid nav .nav-group+.nav-group{margin-top:16px}
+.settings-grid nav .nav-group-label{font-size:12px;font-weight:600;color:var(--muted);padding:4px 14px 6px}
 .connections{font-size:14px;color:var(--muted)}
 .connection-list{background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden}
 .connection-list section+section{border-top:1px solid var(--line)}
@@ -128,6 +129,10 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 .setting-row>div:first-child{flex-basis:200px}
 .setting-row small,.cap-entry small,.index-row small{font-size:13px;margin-top:3px}
 .setting-row button,.filterbar button,.index-row button{color:var(--accent)}
+.plan-actions,.editor-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.routine-editor{display:grid;gap:10px;width:100%}
+.routine-editor label{display:grid;gap:4px;font-size:13px;color:var(--muted)}
+.routine-editor input,.routine-editor textarea{width:100%;background:var(--surface);border:1px solid var(--line);border-radius:9px;font:inherit;color:var(--ink);padding:8px 10px;font-size:14px}
 .cap-entry{display:grid;grid-template-columns:minmax(125px,30%) 1fr;gap:12px}
 .settings-page .memory-entry{background:transparent;border:0;border-radius:0;padding:14px 0;border-bottom:1px solid var(--line)}
 .index-row>div:not(.index-title){margin:5px 0;white-space:pre-wrap}
@@ -151,6 +156,8 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
  .settings-top{padding:8px 14px;font-size:12px}.settings-top b{font-size:21px}
  .settings-grid{display:flex;flex-direction:column;width:100%;gap:12px;padding:8px 14px 12px}
  .settings-grid nav{display:grid;grid-template-columns:repeat(3,1fr);border:0;padding:0 0 6px;border-bottom:1px solid var(--line);flex:none}
+ .settings-grid nav .nav-group{display:contents}
+ .settings-grid nav .nav-group-label{display:none}
  .settings-grid nav button:nth-child(n){margin:0;padding:6px 0;justify-content:center;font-size:14px}
  .settings-grid nav svg{display:none}
  .settings-page{flex:1}.settings-page h1{font-size:21px;margin-bottom:6px}

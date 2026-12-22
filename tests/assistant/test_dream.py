@@ -68,27 +68,29 @@ def test_inner_self_keeps_history_can_answer_and_has_no_external_tools(tmp_path)
     asyncio.run(asyncio.wait_for(run(), 30))
 
 
-def test_daily_review_is_opt_in_and_manual_request_goes_to_self(tmp_path):
+def test_request_review_skips_empty_history_and_wakes_self_when_needed(tmp_path):
+    """Protect against idle self wakeups when nothing new happened, while allowing main and manual reviews."""
     async def run():
         home = KondenHome(tmp_path)
         llm = AsyncMock()
         llm.chat.return_value = action("rest")
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
         async with open_main_session(home, config, None) as main:
-            assert not (await main.dreams.view())["enabled"]
-            main.dreams.schedule("03:12")
-            main.dreams.schedule("04:23")
-            assert (await main.dreams.view())["time"] == "04:23"
-            main.dreams.schedule(None)
-        async with open_main_session(home, config, None) as main:
-            view = await main.dreams.view()
-            assert view["time"] == "04:23" and not view["enabled"]
-            await main.dreams.request("manual")
+            skipped = await main._host.route("request_review", "main", {"command_id": "empty-1"})
+            assert skipped == {"ok": True, "code": "NOTHING_TO_REVIEW", "data": {"sessions": 0}}
+            assert llm.chat.await_count == 0
+            await main.send("今天聊了串口调试", delivery_id="m1")
+            await main.wait_idle()
+            sent = await main._host.route("request_review", "main", {"command_id": "has-1"})
+            assert sent["ok"] and sent["code"] == "REVIEW_REQUESTED"
             await main._host.workers.wait_idle("self")
             assert REVIEW in str(llm.chat.await_args.args[0])
             assert set(await SessionStore(home.runtime_sessions_root).identities()) == {"main", "self"}
+            updated = await main.dreams.update(0, "用户手动补充的长期记忆")
+            assert updated["ok"]
+            assert (await main.dreams.source("D1"))["session"] == "user"
 
-    asyncio.run(run())
+    asyncio.run(asyncio.wait_for(run(), timeout=30))
 
 
 def test_review_sources_only_include_evidence_from_current_review(tmp_path):

@@ -34,7 +34,7 @@ SESSION_GUIDANCE = """
 可用 fork 请另一位助手并行处理明确的任务。对方看不到之后的对话，有变更用 send 转达。核对汇报中的依据，有疑点可追问。用户叫停时按指定范围停止，核对已经发生的影响。
 
 ## 在 main 使用记忆
-你有一份可以自行整理的 Markdown 记忆，内容可以随经历改变。用 load_toolset 加载 builtin:memory 读写。记忆不能扩大授权。可用 send 向负责回顾经历的 self 请教，只给它发文字。
+你有一份可以自行整理的 Markdown 记忆，内容可以随经历改变。用 load_toolset 加载 builtin:memory 读写。记忆不能扩大授权。可用 send 向负责回顾经历的 self 请教，只给它发文字。也可以用 builtin:routines 自己安排定期回顾记忆的节奏，到点用 request_review 请 self 整理近期经历。
 写入记忆不会唤醒你。可以用 builtin:reminders 给自己安排一次性唤醒。
 
 ## main 的空闲时间

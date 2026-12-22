@@ -3,7 +3,6 @@ from unittest.mock import AsyncMock
 from fastapi.testclient import TestClient
 
 from konden.assistant.clarification import SCHEDULE_PREFIX
-from konden.assistant.host.dreams import DAILY
 from konden.automation.once import OneShotSchedules
 from konden.automation.routines import ACTIVE, PAUSED_BY_USER, RoutineStore
 from konden.channels.web import create_app
@@ -11,7 +10,8 @@ from konden.config import AssistantConfig
 from konden.paths import KondenHome
 
 
-def test_plans_only_change_main_user_visible_work(tmp_path):
+def test_plans_and_memory_support_user_edits_and_keep_boundaries(tmp_path):
+    """Ensure users can directly edit/pause/delete any main routine and edit memory with version checks."""
     home = KondenHome(tmp_path)
     app = create_app(home, AssistantConfig("openai/test", 50000, AsyncMock()), tmp_path)
     with TestClient(app, base_url="http://localhost", headers={"X-Konden": "1"}) as client:
@@ -21,7 +21,6 @@ def test_plans_only_change_main_user_visible_work(tmp_path):
         reminders.register("other", "main/child", 900, "private")
         routines = RoutineStore(home.state_root / "routines.sqlite")
         routines.save("weekly", "main", routine_id=None, name="周报", intent="整理", schedule="@every 7d")
-        client.post("/api/dream/schedule", json={"time": "08:00"}).raise_for_status()
         plans = client.get("/api/plans").json()
         assert [r["id"] for r in plans["reminders"]] == ["earlier", "later"]
         assert [r["name"] for r in plans["routines"]] == ["周报"]
@@ -31,10 +30,26 @@ def test_plans_only_change_main_user_visible_work(tmp_path):
 
         for ref in ("other", SCHEDULE_PREFIX + "answer"):
             assert change("reminder", ref, "cancel").status_code == 409
-        assert change("routine", DAILY, "pause").status_code == 409
         assert change("reminder", "later", "cancel").json()["reminders"] == plans["reminders"][:1]
         identity = plans["routines"][0]["routine_id"]
+        edited = client.post("/api/plans/routine", json={
+            "routine_id": identity, "name": "定期回顾记忆", "intent": "请 self 回顾", "schedule": "0 17 * * 5",
+        })
+        assert edited.status_code == 200
+        assert edited.json()["routines"][0]["schedule"] == "0 17 * * 5"
+        assert client.post("/api/plans/routine", json={
+            "routine_id": identity, "name": "定期回顾记忆", "intent": "请 self 回顾", "schedule": "@every 1m",
+        }).status_code == 409
         assert change("routine", identity, "pause").json()["routines"][0]["state"] == PAUSED_BY_USER
         assert change("routine", identity, "resume").json()["routines"][0]["state"] == ACTIVE
+        assert change("routine", identity, "cancel").json()["routines"] == []
         assert change("routine", identity, "unknown").status_code == 422
         assert client.get("/api/context").json()["count"] == 0
+
+        initial_mem = client.get("/api/memory").json()
+        assert initial_mem["version"] == 0 and initial_mem["ref"] is None
+        saved_mem = client.post("/api/memory", json={"version": 0, "content": "手动修订的长期记忆"})
+        assert saved_mem.status_code == 200
+        assert saved_mem.json()["version"] == 1 and saved_mem.json()["ref"] == "D1"
+        assert client.get("/api/memory/D1").json()["session"] == "user"
+        assert client.post("/api/memory", json={"version": 0, "content": "过期版本"}).status_code == 409
