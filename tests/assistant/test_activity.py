@@ -3,7 +3,7 @@ import json
 from unittest.mock import AsyncMock, Mock
 
 from konden.assistant.main import open_main_session
-from konden.assistant.memory import INTERESTS, KeepQuestion, MemoryStore
+from konden.assistant.memory import INITIAL_MEMORY, KeepQuestion, MemoryStore
 from konden.assistant.personal_memory import personal_memory_store
 from konden.config import AssistantConfig
 from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
@@ -16,10 +16,10 @@ def act(name, **arguments):
     return LLMCallResult(LLMResponse(calls=(call,)), LLMUsage(input_tokens=100, output_tokens=20))
 
 
-def test_interests_and_question_survive_replay(tmp_path):
+def test_initial_memory_and_question_survive_replay(tmp_path):
     store = MemoryStore(tmp_path / "memory.sqlite")
     initial = store.read()
-    assert sum(item in initial.content for item in INTERESTS) == 3
+    assert initial.content == INITIAL_MEMORY
     question = KeepQuestion(version=0, question="潮汐如何影响鸟类？")
     saved = store.update(question, author="main", source="main", operation_id="one")
     reopened = MemoryStore(store.path)
@@ -56,5 +56,26 @@ def test_choose_after_reply_then_leave_question_until_next_message(tmp_path):
             await main.wait_idle()
             assert config.llm.chat.await_count == 6
             assert question in str(config.llm.chat.await_args.args[0])
+
+    asyncio.run(asyncio.wait_for(run(), timeout=30))
+
+
+def test_first_visit_greeting_does_not_offer_choose_activity(tmp_path):
+    """Prevent self-directed activity before the user has replied to the opening greeting."""
+    async def run():
+        home = KondenHome(tmp_path)
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, AsyncMock())
+        config.llm.chat.side_effect = [
+            act("send_message", recipient="user", text="嗨，我是 Konden，最近在忙什么？"),
+            act("rest"),
+        ]
+        async with open_main_session(home, config, Mock()) as main:
+            space = (await main.conversation())["space"]
+            await main.greet(space)
+            await main.wait_idle()
+            calls = config.llm.chat.await_args_list
+            assert len(calls) == 2
+            assert [any(t["function"]["name"] == "choose_activity" for t in c.kwargs["tools"])
+                    for c in calls] == [False, False]
 
     asyncio.run(asyncio.wait_for(run(), timeout=30))

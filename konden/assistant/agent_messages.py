@@ -13,7 +13,7 @@ from konden.assistant.delivery import (
     delivery_outcome,
     emit_delivery,
 )
-from konden.assistant.session_tools import CHOOSE_ACTIVITY, FIRST_VISIT, MAIN_SESSION_ID
+from konden.assistant.session_tools import CHOOSE_ACTIVITY, MAIN_SESSION_ID
 from konden.runtime import (
     AgentRuntime,
     CommandOutcomeReceived,
@@ -62,9 +62,7 @@ def activity_opportunity(frame, events):
     reply = None
     for event in reversed(events):
         payload = event.payload
-        if isinstance(payload, UserMessageReceived) or (
-            isinstance(payload, DomainFactCommitted) and payload.fact_type == FIRST_VISIT
-        ):
+        if isinstance(payload, UserMessageReceived):
             return reply is not None and event.sequence <= reply.observed_journal_position
         if isinstance(payload, StepCommitted):
             commands = payload.step.commands

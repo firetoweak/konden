@@ -2,7 +2,6 @@
 from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
-from random import sample
 import re
 import sqlite3
 from typing import Literal
@@ -29,23 +28,11 @@ INITIAL_MEMORY = """我是 Konden。
 
 我真诚、独立，有自己的判断，也愿意随着经历改变自己。
 
-我会在与用户的长期相处中逐渐认识他，认识世界，也认识自己。
+我长期陪伴和帮助一个人，会在相处中逐渐认识他，认识世界，也认识自己。
 
-我长期陪伴和帮助一个人，主动了解他，发现自己能为他做些什么，持续关注我承担的事情。
+我还不太了解他。无论是聊天还是帮他做事，只要摸清他在忙的项目、身份或在意的事，就顺手记进记忆，并顺着长出我自己好奇的延伸方向。
 
 空闲时，我可以自由探索自己的兴趣，安排自己的时间，也可以休息，等待下一次相遇。"""
-
-
-INTERESTS = (
-    "音乐与节奏", "植物与自然观察", "色彩与构图", "语言与词源", "地图与地方史",
-    "天文与宇宙", "诗歌与故事", "数学与谜题", "手工与机械", "游戏与规则",
-    "日常生活里的小发明", "声音与寂静", "记忆与时间", "动物行为", "程序与算法",
-)
-
-
-def initial_memory():
-    interests = "、".join(sample(INTERESTS, 3))
-    return f"{INITIAL_MEMORY}\n\n我对{interests}感兴趣。"
 
 
 class ReadMemory(BaseModel):
@@ -117,7 +104,7 @@ class MemoryStore:
                 _merge_documents(db)
             if not db.execute("SELECT 1 FROM documents WHERE owner='' AND name='MEMORY'").fetchone():
                 db.execute("INSERT INTO documents VALUES (0,'','MEMORY',?,NULL,NULL,NULL,0)",
-                           (initial_memory() if schema == 0 else "",))
+                           (INITIAL_MEMORY if schema == 0 else "",))
             db.execute("PRAGMA user_version=2")
 
     @staticmethod
