@@ -235,6 +235,38 @@ def test_repeated_urgent_facts_cancel_inflight_reasoning_without_becoming_user_i
     asyncio.run(asyncio.wait_for(run(), timeout=30))
 
 
+def test_background_completion_waits_for_current_reasoning_but_not_for_the_quiet_window(tmp_path):
+    async def run():
+        thinking, resume = asyncio.Event(), asyncio.Event()
+        sink = Mock()
+        llm = AsyncMock()
+
+        async def chat(messages, *args, **kwargs):
+            if llm.chat.await_count == 1:
+                thinking.set()
+                await resume.wait()
+                return reply("先答这件")
+            assert "后台输出" in str(messages)
+            return reply("后台也好了")
+
+        llm.chat.side_effect = chat
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        async with open_main_session(KondenHome(tmp_path), config, sink) as main:
+            await main.send("原请求", delivery_id="initial")
+            await thinking.wait()
+            main.note_typing()
+            for _ in range(2):
+                await main._host.command_finished("main", "background", "finished", {
+                    "command_id": "background", "state": "completed", "exit_code": 0, "stdout": "后台输出"})
+            resume.set()
+            await main.wait_idle()
+            assert [call.args[2] for call in sink.call_args_list] == ["先答这件", "后台也好了"]
+            assert llm.chat.await_count == 2
+            assert (await main.conversation())["inbox"] == []
+
+    asyncio.run(asyncio.wait_for(run(), timeout=30))
+
+
 def test_input_between_freeze_and_claim_rebuilds_before_calling_model(tmp_path, monkeypatch):
     from konden.runtime import AgentRuntime, ModelDecision, SqliteJournal
 

@@ -65,7 +65,7 @@ from konden.runtime.model import (
     argument_rejection,
 )
 
-PROJECTOR_VERSION = 37
+PROJECTOR_VERSION = 38
 MESSAGE_EXTENSIONS = "message_extensions"
 DEFAULT_SIZE_EXTERNALIZE_CHARS = 32_000
 DEFAULT_PREVIEW_CHARS = 2_000
@@ -164,8 +164,9 @@ def _outstanding_text(started: bool, tool_name: str) -> str:
         # 那是进程事实，不在事件里，所以这里只说到它知道的为止。
         code = "NO_RESULT_YET"
         error = f"这次调用已经开始但没有结果，原因未知。它可能仍在运行，也可能已部分执行（{tool_name}）。"
-        hint = ("你可以不等这个结果就回应用户的新消息。不要重复提交调用，也不要假定它已成功。"
-                "在基于这项未完成的工作采取行动或重试之前，先检查相关文件、外部状态和正在运行的操作。")
+        hint = ("你可以不等这个结果就回应用户的新消息。如果它仍在运行，结果出来后会自动告诉你；"
+                "需要等待时可结束本轮，不要为了取得结果调用其他工具。不要重复提交调用，也不要假定它已成功。"
+                "如果一直没有结果，重试前先检查相关文件和外部状态。")
     else:
         code = "NOT_STARTED"
         error = f"这次调用已提交但尚未开始（{tool_name}）。"

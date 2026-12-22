@@ -344,9 +344,8 @@ class StateProjector:
             event.event_id: event.payload.step.observed_journal_position
             for event in events if isinstance(event.payload, StepCommitted)
         }
-        handled_at = {
-            trigger: event.payload.step.observed_journal_position
-            for event in events if isinstance(event.payload, StepCommitted)
+        handled = {
+            trigger for event in events if isinstance(event.payload, StepCommitted)
             for trigger in event.payload.step.trigger_event_ids
         }
         additions = events[len(prefix.events):] if prefix else events
@@ -403,7 +402,7 @@ class StateProjector:
                 if event.sequence > cutoff and event.event_id not in consumed_ids
                 and self._requires_decision(
                     event, decision, operational, events,
-                    issuing_observed, continuation_cancellations, handled_at, cutoff,
+                    issuing_observed, continuation_cancellations, handled, cutoff,
                 )
             ), ())
         # 用户与紧急输入成批进入，不等待旧工具；其他外部事实仍保持原来的等待顺序。
@@ -570,7 +569,7 @@ class StateProjector:
         events: tuple[Event, ...],
         issuing_observed: dict[str, int],
         continuation_cancellations: dict[str, Event],
-        handled_at: dict[str, int],
+        handled: set[str],
         cutoff: int,
     ) -> bool:
         payload = event.payload
@@ -610,16 +609,27 @@ class StateProjector:
                          or (isinstance(fact, AttemptOrphaned)
                          and sibling.phase is CommandPhase.UNKNOWN))):
                 return False
+        # 一个会话只有一条决策链。结果只在没有别的判断会带上它时才单独续步，
+        # 否则插话后发出的新工作会与旧结果各自续步，互相看不到对方的进展。
         observed = issuing_observed[command_state.issued_by_event_id]
         for item in events:
-            if not _is_external_decision_fact(item.payload) or item.sequence <= observed:
-                continue
-            handled = handled_at.get(item.event_id)
-            # 人的插话若已在结果到达之前处理，仍须接续后来才有的真实结果。
-            # 尚未处理或已经看见结果的输入仍接手本次续步，避免重复交付。
-            if priority_input(item.payload) and handled is not None and handled < event.sequence:
-                continue
-            return False
+            if _is_external_decision_fact(item.payload):
+                if item.sequence > observed and item.event_id not in handled:
+                    return False
+            elif isinstance(item.payload, StepCommitted):
+                step = item.payload.step
+                if step.observed_journal_position >= event.sequence:
+                    return False
+                if (
+                    step.observed_journal_position > observed
+                    and item.event_id not in continuation_cancellations
+                    and any(
+                        command.decision_on_outcome is True
+                        and not _settled(operational.commands[command.command_id])
+                        for command in step.commands
+                    )
+                ):
+                    return False
         return True
 
     @staticmethod

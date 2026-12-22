@@ -384,6 +384,7 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("用户停止", payload["error"])
         self.assertIn("不等这个结果就回应用户的新消息", payload["hint"])
         self.assertIn("不要重复提交调用", payload["hint"])
+        self.assertIn("如果它仍在运行，结果出来后会自动告诉你", payload["hint"])
 
         gate.set()
         while runtime.dispatcher.active_count:
