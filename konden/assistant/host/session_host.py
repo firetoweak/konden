@@ -35,7 +35,6 @@ from konden.assistant.experience import (
 from konden.assistant.experience import directory as review_directory
 from konden.assistant.external_execution import TOOLS as EXTERNAL_TOOLS
 from konden.assistant.host.commands import CommandHost
-from konden.assistant.host.dreams import DAILY
 from konden.assistant.host.external_execution import ExternalExecution
 from konden.assistant.host.inbox import PendingInboxStore, WakeGate, batch_to_facts
 from konden.assistant.host.interactions import Interactions
@@ -213,7 +212,7 @@ class SessionHost:
         await recover_command_attempts(journal, identity, self.commands.route)
         await recover_control_attempts(journal, identity)
         await recover_rest_attempts(journal, identity)
-        await recover_memory_attempts(journal, identity, personal_memory_store(self.home))
+        await recover_memory_attempts(journal, identity, personal_memory_store(self.home), sessions=self.store)
         await recover_schedule_attempts(journal, identity, self._schedule)
         await recover_routine_attempts(journal, identity, self._schedule)
         if self.subscriptions is not None:
@@ -441,6 +440,10 @@ class SessionHost:
             return await self._deliver(identity, **arguments)
         if operation in (SCHEDULE_ONCE, CANCEL_SCHEDULE, *ROUTINE_TOOLS):
             return await self._schedule(operation, identity, arguments)
+        if operation == "request_review":
+            if identity != MAIN_SESSION_ID:
+                return {"ok": False, "code": "MAIN_ONLY", "error": "只能由 main 发起经历回顾。"}
+            return await self.review("main", arguments["command_id"], skip_empty=True)
         if operation in EVENT_TOOLS:
             if self.subscriptions is None:
                 return {"ok": False, "code": "EVENTS_DISABLED", "error": "外部事件接入组件未启用。"}
@@ -507,8 +510,6 @@ class SessionHost:
             if operation == LIST_ROUTINES:
                 return {"ok": True, "code": "ROUTINES_READ",
                         "data": {"routines": [r.for_model() for r in store.list(identity)]}}
-            if arguments.get("routine_id") == DAILY:
-                return {"ok": False, "code": "USER_MANAGED", "error": "每日回顾时间由用户在记忆设置中管理。"}
             if operation == SAVE_ROUTINE:
                 result = store.save(session_id=identity, **arguments)
             elif operation == SET_ROUTINE_STATE:
@@ -531,9 +532,6 @@ class SessionHost:
         return {"schedule_id": schedule.schedule_id, "planned_at": schedule.due_at.astimezone().isoformat()}
 
     async def _routine_due(self, fire):
-        if fire.routine_id == DAILY:
-            await self.review(REMINDER_SOURCE, fire.fire_id)
-            return
         if fire.session_id != MAIN_SESSION_ID:
             raise ValueError("routine owner must be main")
         await self.deliver(
@@ -674,14 +672,17 @@ class SessionHost:
                 self.models.initialize_session("self", parent=MAIN_SESSION_ID)
             await self.store.create("self", directory=workspace)
 
-    async def review(self, source, delivery_id):
+    async def review(self, source, delivery_id, *, skip_empty=False):
         async with self._delivery_lock:
             await self._ensure_self()
             if await self.store.journal("self").has_delivery("self", source, delivery_id):
-                return
+                return {"ok": True, "code": "REVIEW_REQUESTED", "data": {"already_sent": True}}
             sessions = await review_directory(self.store)
+            if skip_empty and not any(item.get("topics") for item in sessions):
+                return {"ok": True, "code": "NOTHING_TO_REVIEW", "data": {"sessions": 0}}
             await self.fact("self", REVIEW, {"sessions": sessions}, source=source,
                             delivery_id=delivery_id, requests_decision=True)
+            return {"ok": True, "code": "REVIEW_REQUESTED", "data": {"sessions": len(sessions)}}
 
     async def _fork(self, parent, command_id, task, cwd, refs):
         if not can_delegate(parent):

@@ -1,20 +1,15 @@
-"""Human controls for the main Session's daily review opportunity."""
+"""Human controls for viewing, editing shared memory, and requesting an immediate review."""
 import asyncio
 from collections.abc import Mapping
 from uuid import uuid4
 
 from konden.assistant.experience import is_dream, revision_window
-from konden.assistant.memory import LIMIT, token_count
+from konden.assistant.memory import LIMIT, UpdateMemory, token_count
 from konden.assistant.personal_memory import personal_memory_store
-from konden.assistant.session_tools import MAIN_SESSION_ID
-from konden.automation.routines import ACTIVE, PAUSED_BY_USER
 from konden.runtime import (
     CommandOutcomeReceived,
     UserMessageReceived,
 )
-
-DAILY = "daily-dream"
-INTENT = "请回顾近期经历。无需向用户报告例行状态。"
 
 
 class DreamSettings:
@@ -22,37 +17,26 @@ class DreamSettings:
         self.host = host
         self.memory = personal_memory_store(host.home)
 
-    def _daily(self):
-        return next((r for r in self.host.routines.store.list(MAIN_SESSION_ID) if r.routine_id == DAILY), None)
-
-    def schedule(self, time):
-        clock = self.host.routines
-        current = self._daily()
-        if time is None:
-            if current is not None:
-                clock.store.set_state_by_user(DAILY, PAUSED_BY_USER)
-        else:
-            hour, minute = map(int, time.split(":"))
-            clock.store.save(uuid4().hex if current else DAILY, MAIN_SESSION_ID,
-                             routine_id=DAILY if current else None, name="每日梦游", intent=INTENT,
-                             schedule=f"{minute} {hour} * * *")
-            if current and current.state != ACTIVE:
-                clock.store.set_state_by_user(DAILY, ACTIVE)
-        clock.changed.set()
-
     async def request(self, delivery_id):
         await self.host.review("user.dream", delivery_id)
 
+    async def update(self, version: int, content: str):
+        return await asyncio.to_thread(
+            self.memory.update,
+            UpdateMemory(version=version, content=content),
+            author="user",
+            source="user",
+            operation_id=uuid4().hex,
+        )
+
     async def view(self):
         current = self.memory.read()
-        daily = self._daily()
-        time = None
-        if daily:
-            minute, hour = daily.schedule.split()[:2]
-            time = f"{int(hour):02}:{int(minute):02}"
         return {
-            "content": current.content, "ref": current.ref, "tokens": await asyncio.to_thread(token_count, current.content),
-            "limit": LIMIT, "time": time, "enabled": bool(daily and daily.state == ACTIVE),
+            "version": current.version,
+            "content": current.content,
+            "ref": current.ref,
+            "tokens": await asyncio.to_thread(token_count, current.content),
+            "limit": LIMIT,
             "running": any(is_dream(s) and a.busy for s, a in self.host.workers.live.items()),
         }
 
@@ -61,6 +45,8 @@ class DreamSettings:
         if not origin:
             return None
         identity, command_id = origin
+        if identity == "user":
+            return {"session": "user", "sequence": None, "at": None, "request": None, "excerpts": []}
         events = await self.host.store.journal(identity).snapshot(identity)
         first, last = revision_window(events, command_id)
         request = None

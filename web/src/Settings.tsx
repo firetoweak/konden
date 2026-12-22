@@ -14,11 +14,17 @@ const Trace = lazy(()=>import("./features/trace/ExecutionTrace"));
 
 const sections = {
   connections: ["供应商连接", IconPlug], models: ["模型配置", IconCpu], abilities: ["能力与扩展", IconPuzzle],
-  context: ["上下文", IconAdjustments], memory: ["记忆与梦游", IconMoon],
-  plans: ["任务计划", IconClock], marks: ["书签", IconBookmark],
+  context: ["上下文", IconAdjustments], memory: ["长期记忆", IconMoon],
+  plans: ["节律与计划", IconClock], marks: ["书签", IconBookmark],
   trace: ["执行轨迹", IconActivity],
 } as const;
 export type Section = keyof typeof sections;
+
+const sectionGroups: readonly { label: string; items: readonly Section[] }[] = [
+  { label: "系统与边界", items: ["connections", "models", "abilities", "context"] },
+  { label: "Konden 运行态", items: ["memory", "plans"] },
+  { label: "留痕与回查", items: ["marks", "trace"] },
+];
 
 export function Settings({speechContextKey, page, anchor, select, close, models, managed, children}: {
   speechContextKey:string; page:Section; anchor?:string; select(page:Section):void; close():void;
@@ -39,14 +45,19 @@ export function Settings({speechContextKey, page, anchor, select, close, models,
     <div className="settings-top"><b>konden</b>
       <button aria-label="关闭设置" title="返回对话" onClick={close}><IconX/></button></div>
     <div className="settings-grid">
-      <nav aria-label="设置分类">{(Object.keys(sections) as Section[]).map(id => {
-        const [name, Icon] = sections[id];
-        return <button key={id} aria-current={page===id?"page":undefined} onClick={()=>{
-          if (id==="models" || id==="context") setVisited(true);
-          setTarget(undefined);
-          select(id);
-        }}><Icon/>{name}</button>;
-      })}</nav>
+      <nav aria-label="设置分类">{sectionGroups.map(group => (
+        <div key={group.label} className="nav-group">
+          <div className="nav-group-label">{group.label}</div>
+          {group.items.map(id => {
+            const [name, Icon] = sections[id];
+            return <button key={id} aria-current={page===id?"page":undefined} onClick={()=>{
+              if (id==="models" || id==="context") setVisited(true);
+              setTarget(undefined);
+              select(id);
+            }}><Icon/>{name}</button>;
+          })}
+        </div>
+      ))}</nav>
       <div className="settings-page">
         <h1>{title}</h1>
         {page==="context" && <ContextInfo/>}
@@ -59,7 +70,7 @@ export function Settings({speechContextKey, page, anchor, select, close, models,
         {page==="connections" && <Connections speechContextKey={speechContextKey} target={target} chatGPT={chatGPT}
           refresh={managed ? models.refresh : undefined} back={()=>select("models")}/>}
         {page==="abilities" && <Capabilities/>}
-        {page==="memory" && <MemoryPanel/>}
+        {page==="memory" && <MemoryPanel onOpenPlans={()=>select("plans")}/>}
         {page==="plans" && <Plans/>}
         {page==="trace" && <Suspense fallback={<p>读取执行轨迹…</p>}><Trace anchor={anchor}/></Suspense>}
         {page==="marks" && children}
@@ -131,6 +142,7 @@ function Plans(){
   const [pending,wait]=useState(false);
   const [error,fail]=useState("");
   const [filter,choose]=useState(0);
+  const [editing,setEditing]=useState<{routine_id:string;name:string;schedule:string;intent:string}|null>(null);
   async function recheckSources(){
     wait(true);fail("");
     try{set(await (await request("plans?refresh=1")).json())}
@@ -138,24 +150,53 @@ function Plans(){
     finally{wait(false)}
   }
   async function change(kind:Kind,identity:string,action:string){
-    if(action==="cancel" && !confirm("确认取消这项安排？"))return;
+    if(action==="cancel" && !confirm(kind==="routine"?"确认删除这项例行任务？":"确认取消这项安排？"))return;
     wait(true);fail("");
-    try{set(await (await request("plans",{kind,identity,action})).json())}
+    try{
+      set(await (await request("plans",{kind,identity,action})).json());
+      if(kind==="routine" && editing?.routine_id===identity && action==="cancel") setEditing(null);
+    }
     catch(e){fail(String(e));refresh()}
     finally{wait(false)}
   }
-  function controls(kind:Kind,id:string,active:boolean){
-    return <div>
+  async function saveRoutine(){
+    if(!editing)return;
+    wait(true);fail("");
+    try{
+      const next = await (await request("plans/routine", editing)).json();
+      set(next);
+      setEditing(null);
+    }
+    catch(e){fail(String(e))}
+    finally{wait(false)}
+  }
+  function controls(kind:Kind,id:string,active:boolean,routine?:PlansView["routines"][number]){
+    return <div className="plan-actions">
+      {routine && editing?.routine_id!==id && <button disabled={pending} onClick={()=>{fail("");setEditing({
+        routine_id:routine.routine_id,name:routine.name,schedule:routine.schedule,intent:routine.intent,
+      })}}>编辑</button>}
       {kind!=="reminder" && <button disabled={pending} onClick={()=>change(kind,id,active?"pause":"resume")}>{active?"暂停":"恢复"}</button>}
-      {kind!=="routine" && <button disabled={pending} onClick={()=>change(kind,id,"cancel")}>取消{kind==="reminder"?"提醒":"订阅"}</button>}
+      <button disabled={pending} onClick={()=>change(kind,id,"cancel")}>{kind==="reminder"?"取消提醒":kind==="routine"?"删除":"取消订阅"}</button>
     </div>
   }
   const sourceAlerts = (value?.sources ?? []).filter(s => !s.ready && s.message);
   const groups=value && [value.reminders.map(r=><div className="setting-row" key={r.id}>
     <div><b>{r.purpose}</b><small>一次性提醒 · {date(r.due)}</small></div>{controls("reminder",r.id,true)}</div>),
     value.routines.map(r=><div className="setting-row" key={r.routine_id}>
-      <div><b>{r.name}</b><small>{r.intent}</small><small>{formatSchedule(r.schedule)} · {r.next_run?"下次 "+date(r.next_run):"已暂停"}
-      {r.last_run && " · 上次触发 "+date(r.last_run)}</small></div>{controls("routine",r.routine_id,r.state==="active")}</div>),
+      {editing?.routine_id===r.routine_id ? <div className="routine-editor">
+        <label>名称<input value={editing.name} disabled={pending} onChange={e=>setEditing({...editing,name:e.target.value})}/></label>
+        <label>时间表（cron 或 @every 1d）<input value={editing.schedule} disabled={pending} onChange={e=>setEditing({...editing,schedule:e.target.value})}/></label>
+        <label>说明<textarea rows={3} value={editing.intent} disabled={pending} onChange={e=>setEditing({...editing,intent:e.target.value})}/></label>
+        <div className="editor-actions">
+          <button disabled={pending} onClick={()=>void saveRoutine()}>保存</button>
+          <button disabled={pending} onClick={()=>{fail("");setEditing(null)}}>取消</button>
+        </div>
+      </div> : <>
+        <div><b>{r.name}</b><small>{r.intent}</small><small>{formatSchedule(r.schedule)} · {r.next_run?"下次 "+date(r.next_run):"已暂停"}
+        {r.last_run && " · 上次触发 "+date(r.last_run)}</small></div>
+        {controls("routine",r.routine_id,r.state==="active",r)}
+      </>}
+    </div>),
     value.subscriptions.map(s=><div className="setting-row" key={s.subscription_id}>
       <div><b>{s.note||s.source}</b>
       <small>{s.source} · {s.owner_session_id==="main"?"主线":s.owner_session_id} · {s.status==="active"?"订阅中":"已暂停"}</small>
@@ -164,6 +205,7 @@ function Plans(){
       {controls("subscription",s.subscription_id,s.status==="active")}</div>)];
   const rows=filter ? groups?.[filter-1] : groups?.flat();
   return <div className="settings-scroll">
+    <p>这里展示 Konden 安排的提醒、例行任务（含定期记忆回顾）与事件订阅。你可以直接编辑、暂停或删除，也可以在对话里让 Konden 调整。</p>
     <div className="subnav">{["全部","一次性提醒","例行任务","事件订阅"].map((n,i)=>
       <button key={n} aria-pressed={filter===i} onClick={()=>choose(i)}>{n}</button>)}
       <button className="refresh" title="重新检查来源并刷新" aria-label="刷新" disabled={pending} onClick={() => void recheckSources()}><IconRefresh/></button>

@@ -76,6 +76,8 @@ from konden.assistant.personal_memory import (
     KEEP_QUESTION,
     KEEP_QUESTION_SCHEMA,
     PERSONAL_MEMORY_SCHEMAS,
+    REQUEST_REVIEW,
+    REQUEST_REVIEW_SCHEMA,
     delegated_memory_schemas,
     personal_memory_bindings,
     personal_memory_store,
@@ -155,8 +157,11 @@ def _builtin_toolsets(
                      [files[name] for name in ("write_file", "apply_patch", "replace_all")]),
         BoundToolset(ToolsetDescriptor("builtin:memory", (
             "读取共享记忆。需要核实往事时用 send 向 self 询问。"
-            if delegated else "读写共享记忆，按需回查经历。"
-        )), delegated_memory_schemas() if delegated else PERSONAL_MEMORY_SCHEMAS),
+            if delegated else "读写共享记忆，按需回查经历或请 self 整理近期经历。"
+        )), delegated_memory_schemas() if delegated else [
+            *PERSONAL_MEMORY_SCHEMAS,
+            *([REQUEST_REVIEW_SCHEMA] if automation else []),
+        ]),
     ]
     if "execute_command" in files:
         groups.append(BoundToolset(
@@ -228,6 +233,7 @@ async def build_assistant_assembly(
         personal_memory, session_id, SessionStore(sessions_root),
         inbox=PendingInboxStore(home.state_root / "inbox.sqlite")
         if session_id == MAIN_SESSION_ID or is_dream(session_id) else None,
+        review_transport=automation_transport if session_id == MAIN_SESSION_ID else None,
     )
     mcp = build_mcp(home, task_root=workspace.task_root)
     skills = build_skills(
@@ -332,6 +338,7 @@ async def build_assistant_assembly(
             WRITE_NOTE,
             CHOOSE_ACTIVITY,
             KEEP_QUESTION,
+            REQUEST_REVIEW,
             FORK,
             SEND,
             FIND_HISTORY,

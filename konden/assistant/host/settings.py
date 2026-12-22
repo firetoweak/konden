@@ -4,9 +4,8 @@ from uuid import uuid4
 
 from konden.assistant.catalog import project_catalog
 from konden.assistant.clarification import SCHEDULE_PREFIX
-from konden.assistant.host.dreams import DAILY
 from konden.assistant.session_tools import MAIN_SESSION_ID as MAIN
-from konden.automation.routines import ACTIVE, PAUSED_BY_USER, RoutineNotFound
+from konden.automation.routines import ACTIVE, DELETED, PAUSED_BY_USER, RoutineNotFound
 
 
 class SessionSettings:
@@ -46,7 +45,7 @@ class SessionSettings:
         return {
             "reminders": [{"id": item.schedule_id, "purpose": item.purpose, "due": item.due_at.isoformat()}
                           for item in reminders],
-            "routines": [item.for_model() for item in routines if item.routine_id != DAILY],
+            "routines": [item.for_model() for item in routines],
             "subscriptions": subscriptions,
             "sources": sources,
         }
@@ -59,12 +58,11 @@ class SessionSettings:
                 return "提醒已触发或不存在。"
         elif kind == "routine":
             clock = self.host.routines
-            if action == "cancel" or identity == DAILY:
-                return "仅支持暂停或恢复普通例行任务。"
             if not any(r.routine_id == identity for r in clock.store.list(MAIN)):
                 return "例行任务不存在。"
+            target = ACTIVE if action == "resume" else DELETED if action == "cancel" else PAUSED_BY_USER
             try:
-                clock.store.set_state_by_user(identity, ACTIVE if action == "resume" else PAUSED_BY_USER)
+                clock.store.set_state_by_user(identity, target)
             except RoutineNotFound:
                 return "例行任务已被移除。"
             clock.changed.set()
@@ -74,4 +72,16 @@ class SessionSettings:
             result = await self.host.subscriptions.ingress.set_state_by_user(MAIN, identity, action)
             if not result["ok"]:
                 return result["error"]
+        return None
+
+    def update_routine(self, identity: str, *, name: str, intent: str, schedule: str) -> str | None:
+        clock = self.host.routines
+        if not any(r.routine_id == identity for r in clock.store.list(MAIN)):
+            return "例行任务不存在。"
+        result = clock.store.save(
+            uuid4().hex, MAIN, routine_id=identity, name=name, intent=intent, schedule=schedule,
+        )
+        if not result["ok"]:
+            return str(result["error"])
+        clock.changed.set()
         return None
