@@ -29,6 +29,11 @@ from konden.runtime import (
     DomainFactCommitted,
 )
 
+FIRST_VISIT_NOTICE = (
+    "这是你和用户的第一次见面。自然地打个招呼，轻松了解他平时在忙什么或最近想推进的事，"
+    "也可以直接开始做事；不用一次问太多，发完后休息等他回应。"
+)
+
 
 class MainSession:
     """One foreground address. Polling its history never creates an execution process."""
@@ -133,7 +138,7 @@ class MainSession:
                 self.models.require_ready(MAIN_SESSION_ID)
             await self._host.fact(
                 MAIN_SESSION_ID, FIRST_VISIT, {
-                    "notice": "这是你和用户的第一次见面。",
+                    "notice": FIRST_VISIT_NOTICE,
                 }, source=FIRST_VISIT, delivery_id=space, requests_decision=True,
             )
 

@@ -7,7 +7,7 @@ import pytest
 from konden.assistant.conversation import Page
 from konden.assistant.host.data_root import DataRootInUse
 from konden.assistant.host.session_store import SessionStore
-from konden.assistant.main import MAIN_SESSION_ID, open_main_session
+from konden.assistant.main import FIRST_VISIT_NOTICE, MAIN_SESSION_ID, open_main_session
 from konden.config import AssistantConfig
 from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
 from konden.paths import KondenHome
@@ -36,7 +36,7 @@ def test_first_visit_is_one_real_reply_across_tabs_and_restart(tmp_path):
             config.llm.chat.assert_awaited_once()
             messages = config.llm.chat.await_args.args[0]
             visit, = (m["content"] for m in messages if "第一次见面" in m["content"])
-            assert json.loads(visit)["data"] == {"notice": "这是你和用户的第一次见面。"}
+            assert json.loads(visit)["data"] == {"notice": FIRST_VISIT_NOTICE}
             view = await main.conversation()
             first, = view["messages"].values()
             assert not first["user"] and first["text"] == "今天想从哪儿聊起？"
