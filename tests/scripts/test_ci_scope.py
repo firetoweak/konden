@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 
 import pytest
+import yaml
 
 from scripts import ci_scope
 
@@ -132,9 +133,23 @@ def test_verify_results_accepts_only_exact_expected_matrix_for_each_mode():
     states = ("success", "failure", "cancelled", "skipped")
     for mode in ("docs", "full"):
         expected = (
-            {"docs": "success", "python": "skipped", "web": "skipped", "formal": "skipped", "process": "skipped"}
+            {
+                "docs": "success",
+                "python": "skipped",
+                "web": "skipped",
+                "formal": "skipped",
+                "process": "skipped",
+                "macos": "skipped",
+            }
             if mode == "docs"
-            else {"docs": "skipped", "python": "success", "web": "success", "formal": "success", "process": "success"}
+            else {
+                "docs": "skipped",
+                "python": "success",
+                "web": "success",
+                "formal": "success",
+                "process": "success",
+                "macos": "success",
+            }
         )
         passing = []
         for combo in itertools.product(states, repeat=len(ci_scope.JOB_NAMES)):
@@ -144,8 +159,35 @@ def test_verify_results_accepts_only_exact_expected_matrix_for_each_mode():
         assert passing == [expected]
 
     assert ci_scope.verify_results("failure", "docs", {
-        "docs": "success", "python": "skipped", "web": "skipped", "formal": "skipped", "process": "skipped",
+        "docs": "success",
+        "python": "skipped",
+        "web": "skipped",
+        "formal": "skipped",
+        "process": "skipped",
+        "macos": "skipped",
     })
     assert ci_scope.verify_results("success", "", {
-        "docs": "skipped", "python": "success", "web": "success", "formal": "success", "process": "success",
+        "docs": "skipped",
+        "python": "success",
+        "web": "success",
+        "formal": "success",
+        "process": "success",
+        "macos": "success",
     })
+
+
+def test_ci_workflow_wires_every_check_job_into_aggregate_gate():
+    """Every verification job in ci.yml must be gated by ci_scope.verify so no job can fail silently."""
+    workflow = yaml.safe_load(
+        (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text(encoding="utf-8"),
+    )
+    jobs = workflow["jobs"]
+    verification_jobs = [name for name in jobs if name not in {"scope", "ci"}]
+    assert tuple(verification_jobs) == ci_scope.JOB_NAMES
+
+    gate_job = jobs["ci"]
+    assert gate_job["needs"] == ["scope", *ci_scope.JOB_NAMES]
+    verify_step = next(step for step in gate_job["steps"] if "scripts/ci_scope.py verify" in step.get("run", ""))
+    env = verify_step["env"]
+    for name in ci_scope.JOB_NAMES:
+        assert env[f"{name.upper()}_RESULT"] == f"${{{{ needs.{name}.result }}}}"
