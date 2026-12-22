@@ -10,7 +10,7 @@ import sys
 
 ROOT_DOC_FILES = frozenset({"AGENTS.md", "README.md", "review.md"})
 ZERO_SHA = "0" * 40
-JOB_NAMES = ("docs", "python", "web", "formal", "process")
+JOB_NAMES = ("docs", "python", "web", "formal", "process", "macos")
 
 
 def is_doc_path(path: str) -> bool:
@@ -95,6 +95,7 @@ def verify_results(scope_result: str, mode: str, results: Mapping[str, str]) -> 
             "web": "skipped",
             "formal": "skipped",
             "process": "skipped",
+            "macos": "skipped",
         }
     elif mode == "full":
         expected = {
@@ -103,6 +104,7 @@ def verify_results(scope_result: str, mode: str, results: Mapping[str, str]) -> 
             "web": "success",
             "formal": "success",
             "process": "success",
+            "macos": "success",
         }
     else:
         errors.append(f"scope mode must be 'docs' or 'full', got {mode!r}")

@@ -68,7 +68,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-26]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -136,7 +136,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-26]
+        os: [ubuntu-latest, windows-latest]
         group: [execution, integration]
     steps:
       - uses: actions/checkout@v7
@@ -187,9 +187,48 @@ jobs:
           path: .tools/test-results/*.xml
           retention-days: 14
 
+  macos:
+    name: macOS (macos-26)
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: requirements.lock
+      - name: Run default verification
+        run: python scripts/ci.py python
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: scripts/browser/package-lock.json
+      - name: Restore pinned application tools
+        uses: actions/cache@v6
+        with:
+          path: .tools/runtime
+          key: app-tools-${{ runner.os }}-${{ runner.arch }}-browser-${{ hashFiles('scripts/runtime_tools.json') }}
+      - name: Prepare pinned application tools
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -m scripts.prepare_ci_tools
+      - name: Verify process contracts
+        run: python scripts/ci.py process --workers 2
+      - name: Upload macOS test report
+        uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: macos-26
+          path: .tools/test-results/*.xml
+          retention-days: 14
+
   ci:
     name: CI
-    needs: [scope, docs, python, web, formal, process]
+    needs: [scope, docs, python, web, formal, process, macos]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
@@ -206,4 +245,5 @@ jobs:
           WEB_RESULT: ${{ needs.web.result }}
           FORMAL_RESULT: ${{ needs.formal.result }}
           PROCESS_RESULT: ${{ needs.process.result }}
+          MACOS_RESULT: ${{ needs.macos.result }}
         run: python scripts/ci_scope.py verify
