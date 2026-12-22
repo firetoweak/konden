@@ -18,6 +18,7 @@ from konden.runtime import (
     StepClaimRequest,
     StepCommitted,
     StepContinuationCancelled,
+    ToolBinding,
 )
 from tests.assistant.test_runner import ScriptedDecisionMaker, SequentialIds
 from tests.runtime.test_boundary_slice import RecordingTool, runtime_for
@@ -32,7 +33,8 @@ class UserInputBatchTest(unittest.IsolatedAsyncioTestCase):
         self.journal = SqliteJournal(self.path)
 
     def runtime(self, *scripts, tools=None):
-        runtime = AgentRuntime(self.journal, ScriptedDecisionMaker(scripts),
+        self.model = ScriptedDecisionMaker(scripts)
+        runtime = AgentRuntime(self.journal, self.model,
                                tools or {}, SequentialIds())
         self.addAsyncCleanup(runtime.dispatcher.close)
         return runtime
@@ -87,6 +89,110 @@ class UserInputBatchTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(tool.executions), 1)
         await self.journal.prepare_recovery("session")
         self.assertEqual(await self.journal.snapshot("session"), events)
+
+    def gated_work(self):
+        started, gates = [], {name: asyncio.Event() for name in "ABCD"}
+
+        async def work(_context, arguments):
+            started.append(arguments["name"])
+            await gates[arguments["name"]].wait()
+            return arguments["name"]
+
+        async def finish(runtime, name):
+            while name not in started:
+                await asyncio.sleep(0)
+            gates[name].set()
+            while not any(item.outcome and item.outcome.value == name
+                          for item in (await runtime.state("session")).commands):
+                await asyncio.sleep(0)
+
+        def issue(name):
+            return lambda _: ModelDecision(command_requests=(InvokeTool("work", (("name", name),)),))
+
+        return {"work": ToolBinding(work)}, issue, finish
+
+    @staticmethod
+    def results(frame):
+        return [item.outcome and item.outcome.value for item in frame.state.commands]
+
+    async def test_result_joins_work_started_by_an_interjection_instead_of_forking_the_turn(self):
+        for urgent in (False, True):
+            with self.subTest(urgent=urgent):
+                self.journal = SqliteJournal(self.path.with_name(f"{urgent}.sqlite"))
+                tools, issue, finish = self.gated_work()
+                runtime = self.runtime(issue("A"), issue("B"), issue("C"),
+                                       lambda _: ModelDecision(content="done"), tools=tools)
+                frames = self.model.frames
+                await self.user(runtime, "start")
+                await runtime.advance("session")
+                if urgent:
+                    await runtime.receive_domain_fact("session", "report", {}, delivery_id="report",
+                                                      source="peer", requests_decision=True, urgent=True)
+                else:
+                    await self.user(runtime, "also do B")
+                await runtime.advance("session")
+                self.assertEqual(self.results(frames[-1]), [None])
+
+                await finish(runtime, "A")
+                self.assertIsNone((await runtime.advance("session")).step)
+                await finish(runtime, "B")
+                await runtime.advance("session")
+                self.assertEqual(self.results(frames[-1]), ["A", "B"])
+
+                await finish(runtime, "C")
+                await runtime.advance("session")
+                self.assertEqual(self.results(frames[-1]), ["A", "B", "C"])
+                self.assertIsNone((await runtime.advance("session")).step)
+
+    async def test_slow_result_joins_the_current_work_after_the_interjection_has_moved_on(self):
+        tools, issue, finish = self.gated_work()
+        runtime = self.runtime(issue("A"), issue("B"), issue("C"),
+                               lambda _: ModelDecision(content="done"), tools=tools)
+        frames = self.model.frames
+        await self.user(runtime, "start")
+        await runtime.advance("session")
+        await self.user(runtime, "also do B")
+        await runtime.advance("session")
+        await finish(runtime, "B")
+        await runtime.advance("session")
+        self.assertEqual(self.results(frames[-1]), [None, "B"])
+
+        await finish(runtime, "A")
+        self.assertIsNone((await runtime.advance("session")).step)
+        await finish(runtime, "C")
+        await runtime.advance("session")
+        self.assertEqual(self.results(frames[-1]), ["A", "B", "C"])
+        self.assertIsNone((await runtime.advance("session")).step)
+
+    async def test_slow_result_still_wakes_the_session_after_newer_work_has_ended(self):
+        tools, issue, finish = self.gated_work()
+        runtime = self.runtime(issue("A"), issue("B"), lambda _: ModelDecision(content="B is done"),
+                               lambda _: ModelDecision(content="A is done"), tools=tools)
+        await self.user(runtime, "start")
+        await runtime.advance("session")
+        await self.user(runtime, "also do B")
+        await runtime.advance("session")
+        await finish(runtime, "B")
+        await runtime.advance("session")
+        self.assertIsNone((await runtime.advance("session")).step)
+
+        await finish(runtime, "A")
+        completed = await runtime.advance("session")
+        self.assertEqual(completed.step.decision.content, "A is done")
+        self.assertEqual(self.results(self.model.frames[-1]), ["A", "B"])
+        self.assertIsNone((await runtime.advance("session")).step)
+
+    async def test_results_seen_together_wake_the_session_once(self):
+        tools, issue, finish = self.gated_work()
+        runtime = self.runtime(issue("A"), issue("B"), lambda _: ModelDecision(content="done"), tools=tools)
+        await self.user(runtime, "start")
+        await runtime.advance("session")
+        await self.user(runtime, "also do B")
+        await runtime.advance("session")
+        await finish(runtime, "A")
+        await finish(runtime, "B")
+        self.assertEqual((await runtime.advance("session")).step.decision.content, "done")
+        self.assertIsNone((await runtime.advance("session")).step)
 
     async def test_human_batch_overtakes_request_and_keeps_earlier_outcome(self):
         tool = RecordingTool("work")
