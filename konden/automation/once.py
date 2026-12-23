@@ -67,6 +67,14 @@ class OneShotSchedules:
                     code TEXT NOT NULL CHECK (code IN ('CANCELLED', 'ALREADY_FIRED', 'NOT_FOUND'))
                 )"""
             )
+            connection.execute(
+                """CREATE TABLE IF NOT EXISTS schedule_postponements (
+                    id INTEGER PRIMARY KEY,
+                    schedule_id TEXT NOT NULL REFERENCES schedules(schedule_id),
+                    checked_at TEXT NOT NULL,
+                    next_due TEXT NOT NULL
+                )"""
+            )
             connection.execute("PRAGMA user_version = 1")
             connection.commit()
 
@@ -180,12 +188,31 @@ class OneShotSchedules:
                     "FROM schedules WHERE session_id = ? AND delivered_at IS NULL", (session_id,))
 
     def postpone(self, schedule: ScheduledCheck) -> None:
-        due = _now_utc() + timedelta(seconds=schedule.delay_seconds)
+        checked = _now_utc()
+        due = checked + timedelta(seconds=schedule.delay_seconds)
         with closing(sqlite3.connect(self.path)) as connection, connection:
-            connection.execute(
-                "UPDATE schedules SET due_at = ? WHERE schedule_id = ? AND fired_at IS NULL",
-                (due.isoformat(), schedule.schedule_id),
+            updated = connection.execute(
+                """UPDATE schedules SET due_at = ?
+                   WHERE schedule_id = ? AND due_at = ? AND fired_at IS NULL AND delivered_at IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM schedule_cancellations c
+                                   WHERE c.schedule_id = schedules.schedule_id AND c.code = 'CANCELLED')""",
+                (due.isoformat(), schedule.schedule_id, schedule.due_at.isoformat()),
             )
+            if updated.rowcount:
+                connection.execute(
+                    "INSERT INTO schedule_postponements(schedule_id, checked_at, next_due) VALUES (?, ?, ?)",
+                    (schedule.schedule_id, checked.isoformat(), due.isoformat()),
+                )
+
+    def postponements(self, session_id: str, before: int = 2**63 - 1) -> list[dict]:
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.row_factory = sqlite3.Row
+            return [dict(row) for row in connection.execute(
+                """SELECT p.id, p.checked_at, p.next_due, s.purpose FROM schedule_postponements p
+                   JOIN schedules s USING(schedule_id)
+                   WHERE s.session_id = ? AND p.id < ? ORDER BY p.id DESC LIMIT 10""",
+                (session_id, before),
+            )]
 
     def delivered(self, schedule_id: str) -> None:
         with closing(sqlite3.connect(self.path)) as connection:

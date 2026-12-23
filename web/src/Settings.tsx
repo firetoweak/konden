@@ -16,14 +16,14 @@ const sections = {
   connections: ["供应商连接", IconPlug], models: ["模型配置", IconCpu], abilities: ["能力与扩展", IconPuzzle],
   context: ["上下文", IconAdjustments], memory: ["长期记忆", IconMoon],
   plans: ["节律与计划", IconClock], marks: ["书签", IconBookmark],
-  trace: ["执行轨迹", IconActivity],
+  trace: ["主线执行轨迹", IconActivity], selfTrace: ["内我执行轨迹", IconActivity],
 } as const;
 export type Section = keyof typeof sections;
 
 const sectionGroups: readonly { label: string; items: readonly Section[] }[] = [
   { label: "系统与边界", items: ["connections", "models", "abilities", "context"] },
   { label: "Konden 运行态", items: ["memory", "plans"] },
-  { label: "留痕与回查", items: ["marks", "trace"] },
+  { label: "留痕与回查", items: ["marks", "trace", "selfTrace"] },
 ];
 
 export function Settings({speechContextKey, page, anchor, select, close, models, managed, children}: {
@@ -70,9 +70,11 @@ export function Settings({speechContextKey, page, anchor, select, close, models,
         {page==="connections" && <Connections speechContextKey={speechContextKey} target={target} chatGPT={chatGPT}
           refresh={managed ? models.refresh : undefined} back={()=>select("models")}/>}
         {page==="abilities" && <Capabilities/>}
-        {page==="memory" && <MemoryPanel/>}
+        {page==="memory" && <MemoryPanel openTrace={()=>select("selfTrace")}/>}
         {page==="plans" && <Plans/>}
-        {page==="trace" && <Suspense fallback={<p>读取执行轨迹…</p>}><Trace anchor={anchor}/></Suspense>}
+        {(page==="trace" || page==="selfTrace") && <Suspense fallback={<p>读取执行轨迹…</p>}>
+          <Trace key={page} anchor={anchor} selfTrace={page==="selfTrace"}/>
+        </Suspense>}
         {page==="marks" && children}
       </div>
     </div>

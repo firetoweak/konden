@@ -13,5 +13,16 @@
 .memory-entry small{border-left:2px solid var(--line);padding-left:10px;margin-top:8px}
 .memory-entry q,.memory-entry code{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
 .dream-title{border-top:1px solid var(--line);padding-top:15px;margin-top:20px}
+.dream-status{margin:14px 0;font-size:14px;overflow-wrap:anywhere;line-height:1.6}
+.dream-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px}
+.dream-status button{color:var(--accent);background:transparent;padding:4px 0}
+.dream-status dl{display:grid;grid-template-columns:max-content 1fr;gap:8px 16px;margin:10px 0}
+.dream-status dd{margin:0;font-variant-numeric:tabular-nums}
+.dream-status dt,.dream-status small{color:var(--muted)}
+.dream-status small{display:block;font-size:13px}
+.dream-skips{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+.dream-skips summary{cursor:pointer;color:var(--accent)}
+.dream-skips ol{list-style:none;padding:0}
+.dream-skips li{padding:6px 0;border-bottom:1px solid var(--line)}
 .memories button:disabled{cursor:default;opacity:.65}
 @media(max-width:440px){.shell header button{padding-inline:5px;gap:3px}.shell header .brand{font-size:20px;gap:3px}.shell:has(.note-tab) header .brand{font-size:0}}

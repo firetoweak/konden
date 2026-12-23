@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
@@ -280,6 +280,10 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
     async def dream(body: Delivery):
         await app.state.main.dreams.request(body.delivery_id)
         return await app.state.main.dreams.view()
+
+    @app.get("/api/dream/postponements")
+    def earlier_postponements(before: Annotated[int, Query(gt=0, le=2**63 - 1)]):
+        return app.state.main.dreams.earlier_postponements(before)
 
     @app.post("/api/attachments", status_code=201)
     async def upload(file: UploadFile):

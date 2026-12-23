@@ -111,7 +111,13 @@ def test_self_schedules_skips_empty_intervals_and_reviews_after_restart(tmp_path
             assert postponed.schedule_id == first.schedule_id
             assert postponed.due_at == now + timedelta(seconds=600)
             assert len(calls) == 3
+            status = await main.dreams.view()
+            assert not status["running"] and status["last_wake"]["reason"] == "启动回顾"
+            assert status["next_check"] == {"at": postponed.due_at.isoformat(), "purpose": "回顾"}
+            skipped, = status["postponements"]
+            assert skipped["checked_at"] == now.isoformat() and skipped["next_due"] == postponed.due_at.isoformat()
         async with open_main_session(home, config, None) as main:
+            assert (await main.dreams.view())["postponements"] == [skipped]
             await main.send("串口调试", delivery_id="m1")
             await main.wait_idle()
             assert len(calls) == 3
@@ -124,10 +130,13 @@ def test_self_schedules_skips_empty_intervals_and_reviews_after_restart(tmp_path
             assert once.TIME_REACHED in str(calls[3]) and "串口调试" in str(calls[4])
             second = clock.schedules.next_pending("self")
             assert second.schedule_id != first.schedule_id
+            assert (await main.dreams.view())["last_wake"]["reason"] == "定时提醒"
             await main.dreams.request("manual")
             await main._host.workers.wait_idle("self")
             assert len(calls) == 8 and REVIEW in str(calls[6])
             assert clock.schedules.next_pending("self") is None
+            status = await main.dreams.view()
+            assert status["last_wake"]["reason"] == "手动回顾" and status["next_check"] is None
         async with open_main_session(home, config, None) as main:
             await main._host.workers.wait_idle("self")
             assert len(calls) == 9

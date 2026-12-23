@@ -8,7 +8,7 @@ afterEach(() => {
 });
 
 test("没有修订出处时仍可查看初始记忆，且支持直接编辑保存", async () => {
-  let current = { version: 0, content: "我的初始记忆", ref: null as string | null, tokens: 6, limit: 3000, running: false };
+  let current = { version: 0, content: "我的初始记忆", ref: null as string | null, tokens: 6, limit: 3000, running: false, postponements: [] };
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === "/api/memory" && init?.method === "POST") {
       const body = JSON.parse(String(init.body));
@@ -21,7 +21,7 @@ test("没有修订出处时仍可查看初始记忆，且支持直接编辑保�
     return Response.json(current);
   });
   vi.stubGlobal("fetch", fetchMock);
-  render(<MemoryPanel />);
+  render(<MemoryPanel openTrace={vi.fn()} />);
   expect(await screen.findByText("我的初始记忆")).toBeVisible();
   expect(screen.queryByTitle("查看本次修订出处")).toBeNull();
 
@@ -33,4 +33,23 @@ test("没有修订出处时仍可查看初始记忆，且支持直接编辑保�
   expect(screen.getByText("用户修改后的记忆")).toBeVisible();
   fireEvent.click(refButton);
   expect(await screen.findByText("你 · 在设置中直接编辑")).toBeVisible();
+});
+
+test("空档检查不显示为唤醒，能从休眠状态进入内我轨迹", async () => {
+  const openTrace = vi.fn();
+  const checked_at = "2026-12-23T09:00:00Z";
+  const next_due = "2026-12-23T10:00:00Z";
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    version: 0, content: "", ref: null, tokens: 0, limit: 3000, running: false,
+    last_wake: {at: "2026-12-23T08:00:00Z", reason: "启动回顾"},
+    next_check: {at: next_due, purpose: "核实项目进度"},
+    postponements: [{id: 1, checked_at, next_due, purpose: "核实项目进度"}],
+  })));
+  render(<MemoryPanel openTrace={openTrace}/>);
+  expect(await screen.findByText("内我 · 休眠中")).toBeVisible();
+  expect(screen.getByText(/启动回顾/)).toBeVisible();
+  fireEvent.click(screen.getByText(/顺延记录/));
+  expect(screen.getByText(/未唤醒内我/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", {name: /查看内我轨迹/}));
+  expect(openTrace).toHaveBeenCalledOnce();
 });

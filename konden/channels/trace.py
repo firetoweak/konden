@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from konden.assistant.artifacts import FileArtifactStore
 from konden.assistant.attachments import AttachmentGateway, is_image_attachment_id
+from konden.assistant.host.dreams import WAKE_LABELS
 from konden.assistant.host.session_store import journal_path
 from konden.assistant.model_trace import MODEL_RESPONSE_REJECTED
 from konden.assistant.session_tools import MAIN_SESSION_ID
@@ -21,7 +22,7 @@ from konden.paths import KondenHome
 _PAGE = 96
 _MAX = 2**63 - 1
 Position = Annotated[int, Query(gt=0, le=_MAX)]
-Trail = Annotated[str, Query(max_length=320, pattern=r"^([1-9][0-9]{0,17}(\.[1-9][0-9]{0,17})*)?$")]
+Trail = Annotated[str, Query(max_length=320, pattern=r"^(self|[1-9][0-9]{0,17}(\.[1-9][0-9]{0,17})*)?$")]
 
 
 def _open(root, session):
@@ -50,12 +51,12 @@ def _child(row, payload):
     command = payload["command_id"]
     if value.get("code") == "FORKED" and value["data"]["address"] == f"{row['session_id']}/{command}":
         return value["data"]["address"]
-    if value.get("code") == "DREAM_STARTED" and value["data"]["session"] == f"dream/{command}":
-        return value["data"]["session"]
     return None
 
 
 def _session(root, trail):
+    if trail == "self":
+        return "self"
     session = MAIN_SESSION_ID
     for seq in trail.split(".") if trail else ():
         with _open(root, session) as db:
@@ -78,6 +79,7 @@ def _argument_preview(arguments):
     for key in (
         "text",
         "task",
+        "purpose",
         "command",
         "query",
         "path",
@@ -227,7 +229,7 @@ def _entries(db, row, payload):
             if branch:
                 yield entry(
                     "subtask",
-                    "梦游" if name == "start_dream" else "分身",
+                    "分身",
                     start=call["start"],
                     suffix=f":{i}",
                     branch=branch,
@@ -265,17 +267,16 @@ def _entries(db, row, payload):
     ):
         data = payload["data"]
         label = {
-            "session.message": "会话来信",
+            **WAKE_LABELS,
             "session.fork": "分身委派",
             "bot.user_message_sent": "发送消息",
             "clarification.question_sent": "向用户提问",
-            "dream.review": "梦游",
             "attention.note": "便签",
         }
         yield entry(
             "fact",
             label.get(fact, fact),
-            preview=_preview(data.get("text") or data.get("task")),
+            preview=_preview(data.get("text") or data.get("task") or data.get("purpose")),
         )
 
 
