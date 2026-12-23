@@ -129,8 +129,9 @@ h2{margin:0;font-size:19px}
 .image-tile{display:block;max-width:100%;padding:0;cursor:zoom-in}
 .image-tile img{display:block;width:auto;height:auto;max-width:100%;max-height:min(38dvh,20rem);object-fit:contain}
 .external-image{color:var(--accent);white-space:normal;overflow-wrap:anywhere;padding:3px 6px}
-.pending .photo{max-width:90px}
-.pending .material img{max-height:60px}
+.pending .photo{flex:0 0 auto;width:88px;height:88px;background:var(--pale)}
+.pending .photo .image-tile{width:100%;height:100%}
+.pending .photo .image-tile img{width:100%;height:100%;max-height:none;object-fit:cover}
 
 .material small{white-space:nowrap;color:var(--muted);margin-left:3px}
 .material .download,.photo button+button{position:absolute;right:6px;top:6px;padding:7px;display:flex;align-items:center;color:var(--accent);border-radius:50%;background:var(--surface);box-shadow:var(--shadow)}
