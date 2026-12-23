@@ -34,7 +34,7 @@ class SessionSettings:
                 {
                     key: item.get(key)
                     for key in (
-                        "subscription_id", "note", "source", "filters", "status",
+                        "subscription_id", "note", "source", "filters", "status", "delivery",
                         "owner_session_id", "last_error", "error_kind",
                     )
                 }

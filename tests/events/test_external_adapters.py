@@ -333,3 +333,54 @@ def test_cli_oversized_line_is_a_source_protocol_error():
     with pytest.raises(SourceUnavailable) as error:
         asyncio.run(adapter.stream(AsyncMock()))
     assert error.value.kind == "protocol" and not error.value.retry
+
+
+def test_connector_config_takes_effect_without_restart_and_a_broken_file_never_blocks_startup(tmp_path):
+    config = tmp_path / "event_adapters.json"
+    script = tmp_path / "chat.py"
+    script.write_text("""
+import json, sys
+from datetime import UTC, datetime, timedelta
+print(json.dumps({"type": "ready", "source": "chat"}), flush=True)
+print(json.dumps({"type": "event", "event": {
+    "source": "chat", "source_key": "chat:a", "event_id": sys.argv[1], "kind": "message.received",
+    "occurred_at": (datetime.now(UTC) + timedelta(seconds=1)).isoformat()}}), flush=True)
+sys.stdin.read()
+""", encoding="utf-8")
+
+    def write(identity):
+        config.write_text(json.dumps({"adapters": {"chat": {
+            "command": [sys.executable, str(script), identity]}}}), encoding="utf-8")
+
+    async def run():
+        received = asyncio.Queue()
+
+        async def deliver(_, fact):
+            received.put_nowait(fact["data"]["event_id"])
+
+        config.write_text("{ broken", encoding="utf-8")
+        ingress = EventIngress(tmp_path, deliver, AsyncMock(return_value=SessionInfo("main", False)))
+        runner = asyncio.create_task(ingress.run())
+        try:
+            refused = await ingress.subscribe("c1", "main", {"source": "chat"})
+            assert refused["code"] == "SOURCE_UNAVAILABLE" and "接入配置无法读取" in refused["error"]
+            listed = await ingress.list("main")
+            assert listed["data"]["adapters_file"] == str(config) and listed["data"]["adapters_error"]
+
+            write("first")
+            assert (await ingress.subscribe("c2", "main", {"source": "chat"}))["ok"]
+            assert await received.get() == "first"
+
+            config.write_text("{ broken", encoding="utf-8")
+            assert (await ingress.list("main"))["data"]["adapters_error"]
+            assert not ingress._sources["cli:chat"].done()
+
+            write("second")
+            assert "adapters_error" not in (await ingress.list("main"))["data"]
+            assert await received.get() == "second"
+        finally:
+            runner.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await runner
+
+    asyncio.run(asyncio.wait_for(run(), timeout=30))
