@@ -22,6 +22,7 @@
 .rail-actions button{font-size:13px;padding:5px;color:var(--accent)}
 @media(600px < width <= 980px){
  .viewport .thread{width:calc(100% - 62px);margin-left:48px}
+ .shell footer{width:calc(100% - 62px);margin-left:48px;overflow:auto;scrollbar-gutter:stable both-edges}
  .rail{padding-left:5px}.rail nav,.rail .tick{width:39px}.rail-card{left:43px;width:min(328px,calc(100% - 55px))}
 }
 @media(hover:none){.rail nav{--tick-height:32px}}
