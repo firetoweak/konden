@@ -1,4 +1,5 @@
 """Read-only windows into the original Session journals."""
+from collections.abc import Mapping
 import json
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -16,6 +17,7 @@ from konden.assistant.control import project_control
 from konden.assistant.delivery import USER_MESSAGE_SENT
 from konden.assistant.host.inbox import INBOX_BATCH_FACT
 from konden.assistant.host.session_store import SessionStore
+from konden.automation.once import TIME_REACHED
 from konden.runtime import (
     CommandOutcomeReceived,
     DomainFactCommitted,
@@ -27,7 +29,9 @@ from konden.runtime.model import argument_rejection
 
 DREAM = "dream/"
 REVIEW = "dream.review"
+START = "dream.start"
 READ = "read_experience"
+DIRECTORY = "EXPERIENCE_DIRECTORY"
 
 
 def active_session(identity):
@@ -57,7 +61,7 @@ def revision_window(events, command_id):
         payload = event.payload
         if isinstance(payload, UserMessageReceived) or (
             isinstance(payload, DomainFactCommitted)
-            and payload.fact_type in (REVIEW, "session.message", "session.fork")
+            and payload.fact_type in (START, REVIEW, TIME_REACHED, "session.message", "session.fork")
         ):
             starts[event.event_id] = event.sequence
         elif isinstance(payload, StepCommitted):
@@ -166,22 +170,40 @@ async def read_experience(sessions, memory, request, *, inbox=None):
     }}
 
 
-async def directory(sessions: SessionStore):
+async def _unreviewed(sessions: SessionStore):
     starts = {}
-    async for _, events in sessions.scan(is_dream):
-        for event in events:
-            if not isinstance(event.payload, DomainFactCommitted) or event.payload.fact_type != REVIEW:
-                continue
-            for item in event.payload.data["sessions"]:
-                key = item["session"]
-                starts[key] = max(starts.get(key, 1), item["end"] + 1)
-    items = []
+    for event in await sessions.journal("self").snapshot("self"):
+        if not isinstance(event.payload, CommandOutcomeReceived):
+            continue
+        value = event.payload.outcome.value
+        if not isinstance(value, Mapping) or value.get("code") != DIRECTORY:
+            continue
+        for item in value["data"]["sessions"]:
+            key = item["session"]
+            starts[key] = max(starts.get(key, 1), item["end"] + 1)
     async for identity, events in sessions.scan(
         lambda sid: active_session(sid) and sid != "self"
     ):
         start = starts.get(identity, 1)
-        if start > events[-1].sequence:
-            continue
+        # Workspace binding and context refreshes alone are not experiences.
+        for event in reversed(events):
+            if event.sequence < start:
+                break
+            payload = event.payload
+            if isinstance(payload, (UserMessageReceived, StepCommitted, CommandOutcomeReceived)) or (
+                isinstance(payload, DomainFactCommitted) and payload.requests_decision
+            ):
+                yield identity, events, start
+                break
+
+
+async def has_new_experience(sessions: SessionStore):
+    return await anext(_unreviewed(sessions), None) is not None
+
+
+async def directory(sessions: SessionStore):
+    items = []
+    async for identity, events, start in _unreviewed(sessions):
         history = conversation_history(events) if identity == "main" else None
         hints = []
         for e in events:
@@ -191,7 +213,7 @@ async def directory(sessions: SessionStore):
                 hints.append(user_text(e, history)[:120])
             elif isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == "session.fork":
                 hints.append(e.payload.data["task"][:120])
-        entry = {"session": identity, "start": min(start, events[-1].sequence), "end": events[-1].sequence,
+        entry = {"session": identity, "start": start, "end": events[-1].sequence,
                  "through": events[-1].occurred_at.isoformat(), "topics": hints}
         items.append(entry)
     return sorted(items, key=lambda item: item["session"])

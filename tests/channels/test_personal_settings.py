@@ -1,6 +1,7 @@
 from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
+import pytest
 
 from konden.assistant.clarification import SCHEDULE_PREFIX
 from konden.automation.once import OneShotSchedules
@@ -8,6 +9,8 @@ from konden.automation.routines import ACTIVE, PAUSED_BY_USER, RoutineStore
 from konden.channels.web import create_app
 from konden.config import AssistantConfig
 from konden.paths import KondenHome
+
+pytestmark = pytest.mark.usefixtures("manual_self")
 
 
 def test_plans_and_memory_support_user_edits_and_keep_boundaries(tmp_path):
@@ -19,6 +22,7 @@ def test_plans_and_memory_support_user_edits_and_keep_boundaries(tmp_path):
         for ref in ("later", "earlier", SCHEDULE_PREFIX + "answer"):
             reminders.register(ref, "main", 600 if ref == "later" else 300, ref)
         reminders.register("other", "main/child", 900, "private")
+        reminders.register("review", "self", 300, "回顾")
         routines = RoutineStore(home.state_root / "routines.sqlite")
         routines.save("weekly", "main", routine_id=None, name="周报", intent="整理", schedule="@every 7d")
         plans = client.get("/api/plans").json()
@@ -28,17 +32,17 @@ def test_plans_and_memory_support_user_edits_and_keep_boundaries(tmp_path):
         def change(kind, identity, action):
             return client.post("/api/plans", json={"kind": kind, "identity": identity, "action": action})
 
-        for ref in ("other", SCHEDULE_PREFIX + "answer"):
+        for ref in ("other", "review", SCHEDULE_PREFIX + "answer"):
             assert change("reminder", ref, "cancel").status_code == 409
         assert change("reminder", "later", "cancel").json()["reminders"] == plans["reminders"][:1]
         identity = plans["routines"][0]["routine_id"]
         edited = client.post("/api/plans/routine", json={
-            "routine_id": identity, "name": "定期回顾记忆", "intent": "请 self 回顾", "schedule": "0 17 * * 5",
+            "routine_id": identity, "name": "整理周报", "intent": "汇总本周进度", "schedule": "0 17 * * 5",
         })
         assert edited.status_code == 200
         assert edited.json()["routines"][0]["schedule"] == "0 17 * * 5"
         assert client.post("/api/plans/routine", json={
-            "routine_id": identity, "name": "定期回顾记忆", "intent": "请 self 回顾", "schedule": "@every 1m",
+            "routine_id": identity, "name": "整理周报", "intent": "汇总本周进度", "schedule": "@every 1m",
         }).status_code == 409
         assert change("routine", identity, "pause").json()["routines"][0]["state"] == PAUSED_BY_USER
         assert change("routine", identity, "resume").json()["routines"][0]["state"] == ACTIVE

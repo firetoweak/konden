@@ -16,7 +16,7 @@ from konden.paths import KondenHome
 from konden.runtime import CommandOutcomeReceived, DomainFactCommitted
 from tests.assistant.test_fork import assignment
 
-pytestmark = pytest.mark.process
+pytestmark = [pytest.mark.process, pytest.mark.usefixtures("manual_self")]
 
 WAIT = ("while (!(Test-Path release)) { Start-Sleep -Milliseconds 100 }; echo finished"
         if sys.platform == "win32" else "while [ ! -f release ]; do sleep .1; done; echo finished")

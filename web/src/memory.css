@@ -5,7 +5,6 @@
 .memory-edit,.memory-editor .editor-actions button{color:var(--accent)}
 .memory-editor{display:grid;gap:10px;margin:12px 0}
 .memory-editor textarea{width:100%;background:var(--surface);border:1px solid var(--line);border-radius:10px;font:inherit;color:var(--ink);padding:10px 12px;font-size:14px;line-height:1.6;resize:vertical}
-.inline-link{display:inline;padding:0 2px;color:var(--accent);text-decoration:underline;background:none;font:inherit}
 .budget{margin:8px 0 16px}
 .budget meter{flex:1;min-width:0;height:12px;accent-color:var(--accent)}
 .budget meter::-webkit-meter-optimum-value{background:var(--accent)}

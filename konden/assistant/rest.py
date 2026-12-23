@@ -31,7 +31,7 @@ REST_SCHEMA = {"type": "function", "function": {
 
 REVIEW_REST_SCHEMA = {"type": "function", "function": {
     "name": REST,
-    "description": "结束本次回顾，等待下次来信或回顾请求。有人等你答复时先用 send 回复。需要核实工具结果时先等结果。" + _DELIVERY,
+    "description": "结束本次回顾，等待下次提醒、来信或回顾请求。有人等你答复时先用 send 回复。需要核实工具结果时先等结果。" + _DELIVERY,
     "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
 }}
 

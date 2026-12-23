@@ -23,6 +23,8 @@ from konden.runtime import StepCommitted
 from tests.assistant.test_fork import rest, result
 from tests.assistant.test_session_commands_process import action
 
+pytestmark = pytest.mark.usefixtures("manual_self")
+
 
 def test_retry_reuses_the_trigger_and_new_input_also_clears_a_known_failure(tmp_path):
     async def run():

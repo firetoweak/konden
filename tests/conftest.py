@@ -102,3 +102,11 @@ def pytest_report_header(config):
     else:
         layer = "default（混合收集时不含 process）"
     return f"konden tests: {layer}"
+
+
+@pytest.fixture
+def manual_self(monkeypatch):
+    """Keep independent startup calls out of scripted conversations for other workers."""
+    from konden.assistant.host.session_host import SessionHost
+
+    monkeypatch.setattr(SessionHost, "_start_self", SessionHost._ensure_self)

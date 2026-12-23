@@ -70,7 +70,7 @@ export function Settings({speechContextKey, page, anchor, select, close, models,
         {page==="connections" && <Connections speechContextKey={speechContextKey} target={target} chatGPT={chatGPT}
           refresh={managed ? models.refresh : undefined} back={()=>select("models")}/>}
         {page==="abilities" && <Capabilities/>}
-        {page==="memory" && <MemoryPanel onOpenPlans={()=>select("plans")}/>}
+        {page==="memory" && <MemoryPanel/>}
         {page==="plans" && <Plans/>}
         {page==="trace" && <Suspense fallback={<p>读取执行轨迹…</p>}><Trace anchor={anchor}/></Suspense>}
         {page==="marks" && children}

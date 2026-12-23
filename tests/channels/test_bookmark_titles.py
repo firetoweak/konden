@@ -4,6 +4,7 @@ from threading import Event
 from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
+import pytest
 
 from konden.assistant.bookmark_titles import _title, title_request
 from konden.channels.web import create_app
@@ -12,6 +13,8 @@ from konden.llm.api import LLMCallResult, LLMResponse, LLMTransientError, LLMUsa
 from konden.paths import KondenHome
 from tests.assistant.test_fork import result
 from tests.assistant.test_main_session import reply
+
+pytestmark = pytest.mark.usefixtures("manual_self")
 
 
 def test_title_prefix_follows_only_the_selected_path_until_rollover():

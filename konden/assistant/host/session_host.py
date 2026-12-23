@@ -28,11 +28,11 @@ from konden.assistant.compact.host import CompactHost
 from konden.assistant.control import project_control, recover_control_attempts
 from konden.assistant.delivery import emit_delivery
 from konden.assistant.experience import (
-    REVIEW,
+    START,
     active_session,
+    has_new_experience,
     is_dream,
 )
-from konden.assistant.experience import directory as review_directory
 from konden.assistant.external_execution import TOOLS as EXTERNAL_TOOLS
 from konden.assistant.host.commands import CommandHost
 from konden.assistant.host.external_execution import ExternalExecution
@@ -191,8 +191,9 @@ class SessionHost:
         await self._recover_sealed_inbox()
         if not self.wake_gate.should_defer(MAIN_SESSION_ID, worker_busy=False):
             await self.flush_inbox(MAIN_SESSION_ID)
+        await self._start_self()
         background_tasks = [
-            self.clock.run(self._remind),
+            self.clock.run(self._remind, postpone_if=self._skip_empty_review),
             self.routines.run(self._routine_due),
             self._run_inbox_flusher(),
         ]
@@ -218,7 +219,7 @@ class SessionHost:
         await recover_command_attempts(journal, identity, self.commands.route)
         await recover_control_attempts(journal, identity)
         await recover_rest_attempts(journal, identity)
-        await recover_memory_attempts(journal, identity, personal_memory_store(self.home), sessions=self.store)
+        await recover_memory_attempts(journal, identity, personal_memory_store(self.home))
         await recover_schedule_attempts(journal, identity, self._schedule)
         await recover_routine_attempts(journal, identity, self._schedule)
         if self.subscriptions is not None:
@@ -250,6 +251,11 @@ class SessionHost:
 
     async def wake(self, identity, *, cancel_before=0):
         if self.ready:
+            if is_dream(identity) and self.models is not None:
+                # First setup can leave the startup fact waiting for a model.
+                if self.models.selected(MAIN_SESSION_ID) is None:
+                    return
+                self.models.initialize_session("self", parent=MAIN_SESSION_ID)
             self.interactions.track(identity)
             self.failures.pop(identity, None)
             await self.workers.wake(identity, cancel_before=cancel_before)
@@ -421,7 +427,8 @@ class SessionHost:
 
     async def route(self, operation, identity, arguments):
         if is_dream(identity) and operation not in (
-            "model_settings", "model_failure", "deliver", "compact_boundary", "compact_complete",
+            SCHEDULE_ONCE, CANCEL_SCHEDULE, "model_settings", "model_failure", "deliver",
+            "compact_boundary", "compact_complete",
         ):
             raise ValueError("内我仅能处理内部经历和通信。")
         if operation == "model_settings":
@@ -449,10 +456,6 @@ class SessionHost:
             return await self._deliver(identity, **arguments)
         if operation in (SCHEDULE_ONCE, CANCEL_SCHEDULE, *ROUTINE_TOOLS):
             return await self._schedule(operation, identity, arguments)
-        if operation == "request_review":
-            if identity != MAIN_SESSION_ID:
-                return {"ok": False, "code": "MAIN_ONLY", "error": "只能由 main 发起经历回顾。"}
-            return await self.review("main", arguments["command_id"], skip_empty=True)
         if operation in EVENT_TOOLS:
             if self.subscriptions is None:
                 return {"ok": False, "code": "EVENTS_DISABLED", "error": "外部事件接入组件未启用。"}
@@ -671,21 +674,16 @@ class SessionHost:
         if not self.store.path("self").exists():
             workspace = self._fork_directory("self")
             workspace.mkdir(parents=True, exist_ok=True)
-            if self.models is not None:
-                self.models.initialize_session("self", parent=MAIN_SESSION_ID)
             await self.store.create("self", directory=workspace)
 
-    async def review(self, source, delivery_id, *, skip_empty=False):
+    async def _start_self(self):
         async with self._delivery_lock:
             await self._ensure_self()
-            if await self.store.journal("self").has_delivery("self", source, delivery_id):
-                return {"ok": True, "code": "REVIEW_REQUESTED", "data": {"already_sent": True}}
-            sessions = await review_directory(self.store)
-            if skip_empty and not any(item.get("topics") for item in sessions):
-                return {"ok": True, "code": "NOTHING_TO_REVIEW", "data": {"sessions": 0}}
-            await self.fact("self", REVIEW, {"sessions": sessions}, source=source,
-                            delivery_id=delivery_id, requests_decision=True)
-            return {"ok": True, "code": "REVIEW_REQUESTED", "data": {"sessions": len(sessions)}}
+            if self.clock.schedules.next_pending("self") is None:
+                await self.fact("self", START, {}, source="startup", delivery_id=uuid4().hex, requests_decision=True)
+
+    async def _skip_empty_review(self, schedule):
+        return is_dream(schedule.session_id) and not await has_new_experience(self.store)
 
     async def _fork(self, parent, command_id, task, cwd, refs):
         if not can_delegate(parent):

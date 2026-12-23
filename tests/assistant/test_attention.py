@@ -11,6 +11,8 @@ from konden.paths import KondenHome
 from tests.assistant.test_fork import rest, result
 from tests.assistant.test_main_session import reply
 
+pytestmark = pytest.mark.usefixtures("manual_self")
+
 
 def test_note_survives_restart_without_becoming_a_reply_or_bookmark(tmp_path):
     async def run():

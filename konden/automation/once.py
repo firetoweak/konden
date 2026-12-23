@@ -31,6 +31,7 @@ class ScheduledCheck:
     delay_seconds: int
     purpose: str
     due_at: datetime
+    fired_at: datetime | None = None
 
 
 class OneShotSchedules:
@@ -178,6 +179,14 @@ class OneShotSchedules:
                     "SELECT 'deleted:' || schedule_id, session_id, schedule_id, 'CANCELLED' "
                     "FROM schedules WHERE session_id = ? AND delivered_at IS NULL", (session_id,))
 
+    def postpone(self, schedule: ScheduledCheck) -> None:
+        due = _now_utc() + timedelta(seconds=schedule.delay_seconds)
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute(
+                "UPDATE schedules SET due_at = ? WHERE schedule_id = ? AND fired_at IS NULL",
+                (due.isoformat(), schedule.schedule_id),
+            )
+
     def delivered(self, schedule_id: str) -> None:
         with closing(sqlite3.connect(self.path)) as connection:
             with connection:
@@ -221,6 +230,7 @@ class OneShotSchedules:
             row["delay_seconds"],
             row["purpose"],
             due_at,
+            datetime.fromisoformat(row["fired_at"]) if row["fired_at"] else None,
         )
 
 
@@ -258,6 +268,8 @@ class OneShotClock:
         self,
         deliver: Callable[[ScheduledCheck, datetime], Awaitable[None]],
         changed: Callable[[str], Awaitable[None]] | None = None,
+        *,
+        postpone_if: Callable[[ScheduledCheck], Awaitable[bool]] | None = None,
     ) -> None:
         while True:
             schedule = self.schedules.next_pending()
@@ -273,6 +285,10 @@ class OneShotClock:
                     pass
                 else:
                     continue
+            # Once claimed, retry the original delivery even if the experience was read meanwhile.
+            if schedule.fired_at is None and postpone_if is not None and await postpone_if(schedule):
+                self.schedules.postpone(schedule)
+                continue
             fired_at = self.schedules.firing_time(schedule.schedule_id)
             if fired_at is None:
                 continue
