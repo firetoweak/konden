@@ -58,8 +58,8 @@ def test_late_command_returns_to_original_message_once_across_restart(tmp_path):
             second = (await main.conversation())["active"]
             await main.send("before completion", delivery_id="early", reply_to=anchor)
             await main.wait_idle()
-            assert "已切换对话" in str(llm.chat.await_args.args[0][-2])
-            assert "run" in llm.chat.await_args.args[0][-1]["content"]
+            assert "已切换对话" in str(llm.chat.await_args.args[0][-3])
+            assert "run" in llm.chat.await_args.args[0][-2]["content"]
             (tmp_path / "workspace" / "release").touch()
             while sink.call_count < 2:
                 await asyncio.sleep(.05)
@@ -81,8 +81,8 @@ def test_late_command_returns_to_original_message_once_across_restart(tmp_path):
             assert llm.chat.await_count == 8
             await main.send("after completion", delivery_id="late", reply_to=anchor)
             await main.wait_idle()
-            assert "已切换对话" not in str(llm.chat.await_args.args[0][-2])
-            assert llm.chat.await_args.args[0][-1]["content"] == "after completion"
+            assert "已切换对话" not in str(llm.chat.await_args.args[0][-3])
+            assert llm.chat.await_args.args[0][-2]["content"] == "after completion"
             # An explicit continuation and a bookmark must address the actual delivery.
             await main.bookmark(update["id"], True, delivery_id="save-result")
             await main.send("inspect file", delivery_id="inspect", reply_to=update["id"])
@@ -90,8 +90,8 @@ def test_late_command_returns_to_original_message_once_across_restart(tmp_path):
             view = await main.conversation()
             assert view["marks"][0] == update["id"]
             assert view["messages"][view["head"]]["parent"] == update["id"]
-            assert "已切换对话" in str(llm.chat.await_args.args[0][-2])
-            assert llm.chat.await_args.args[0][-1]["content"] == "inspect file"
+            assert "已切换对话" in str(llm.chat.await_args.args[0][-3])
+            assert llm.chat.await_args.args[0][-2]["content"] == "inspect file"
 
     asyncio.run(asyncio.wait_for(run(), 40))
 

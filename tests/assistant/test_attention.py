@@ -85,8 +85,8 @@ def test_nested_bookmark_isolates_later_turns_without_rewinding_history(tmp_path
             assert (await main.conversation())["marks"] == [first["id"], c, trip]
             assert list((await main.conversation(page=Page(topic=c)))["messages"]) == [trip, c]
             request = llm.chat.await_args.args[0]
-            assert "改成周日吧" in str(request[:-1])
-            assert request[-1]["content"] == "复测笔记同步"
+            assert "改成周日吧" in str(request[:-2])
+            assert request[-2]["content"] == "复测笔记同步"
             with pytest.raises(InputConflict):
                 await main.send("复测笔记同步", delivery_id="test")
             with pytest.raises(InputConflict):
@@ -96,18 +96,18 @@ def test_nested_bookmark_isolates_later_turns_without_rewinding_history(tmp_path
             assert llm.chat.await_count == 4
             request = llm.chat.await_args.args[0]
             conversation = "已切换对话"
-            assert conversation in str(request[-2])
-            assert request[-1]["content"] == "继续"
-            assert "改成周日吧" in str(request[:-1]) and "复测笔记同步" in str(request[:-1])
+            assert conversation in str(request[-3])
+            assert request[-2]["content"] == "继续"
+            assert "改成周日吧" in str(request[:-2]) and "复测笔记同步" in str(request[:-2])
             h = await say("还有什么？", "more")
-            assert conversation not in str(llm.chat.await_args.args[0][-2])
+            assert conversation not in str(llm.chat.await_args.args[0][-3])
             data = await main.conversation()
             assert data["messages"][h]["topic"] == c
             await main.bookmark(h, True, delivery_id="nested")
             retest = await say("结果呢", "again", first["id"])
             latest = await say("还带什么", "back", c)
-            assert conversation in str(llm.chat.await_args.args[0][-2])
-            assert "带伞" in llm.chat.await_args.args[0][-1]["content"]
+            assert conversation in str(llm.chat.await_args.args[0][-3])
+            assert "带伞" in llm.chat.await_args.args[0][-2]["content"]
             data = await main.conversation()
             assert data["marks"] == [h, first["id"], c, trip]
             assert list(data["messages"])[-1] == latest

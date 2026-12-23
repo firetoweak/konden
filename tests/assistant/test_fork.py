@@ -122,6 +122,7 @@ def test_fork_copies_only_request_while_main_remains_available(tmp_path):
         assert len(children) == 1
         inherited, names = children[0]
         assert inherited[:len(parent_requests[0])] == parent_requests[0]
+        assert inherited[-1]["content"].startswith("<current_time>")
         assert "切到新话题" not in str(inherited)
         assert "研究青柠" in str(inherited)
         assert {"fork", "send", "rest"} <= names

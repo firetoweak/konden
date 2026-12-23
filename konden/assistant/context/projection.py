@@ -66,8 +66,9 @@ from konden.runtime.model import (
     argument_rejection,
 )
 
-PROJECTOR_VERSION = 39
+PROJECTOR_VERSION = 40
 MESSAGE_EXTENSIONS = "message_extensions"
+DECISION_TIME = "decision_time"
 DEFAULT_SIZE_EXTERNALIZE_CHARS = 32_000
 DEFAULT_PREVIEW_CHARS = 2_000
 DEFAULT_MAX_TOOL_IMAGES = 5
@@ -500,6 +501,11 @@ def _project_step(
         items.append(_Projected(
             {"role": "user", "content": metadata["loop_guard_notice"]["text"]},
             "notice", sequence=step.sequence,
+        ))
+    if metadata is not None and DECISION_TIME in metadata:
+        items.append(_Projected(
+            {"role": "user", "content": metadata[DECISION_TIME]},
+            "current_time", sequence=step.sequence,
         ))
     shown = [
         (state, effect)

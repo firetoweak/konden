@@ -76,7 +76,7 @@ def test_identical_questions_answered_in_reverse_keep_original_user_addresses(tm
             for question_id, sequence in reversed(cards):
                 await main.interactions.answer("main", question_id, "保留")
                 await main.wait_idle()
-                answer = llm.chat.await_args.args[0][-1]["content"]
+                answer = llm.chat.await_args.args[0][-2]["content"]
                 assert json.dumps({"question_id": question_id, "reply_to": sequence}) in answer
                 assert "保留原件吗？" in answer and answer.endswith("保留")
             entry, = await directory(SessionStore(KondenHome(tmp_path).runtime_sessions_root))
