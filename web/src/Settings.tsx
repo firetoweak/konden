@@ -109,20 +109,100 @@ const builtins:Record<string,string>={
   "builtin:search":"文件搜索",
 };
 
+type ExternalAgentItem = {
+  id: string; name: string; command: string[]; mode: string | null;
+  enabled: boolean; installed: boolean; is_default: boolean; missing_reason: string | null;
+};
+type DiscoveredExternalAgent = { id: string; name: string; mode: string | null; command: string[] };
+type ExternalAgentsView = {
+  config_path: string; managed_by_file: boolean; default: string | null;
+  agents: ExternalAgentItem[]; discovered: DiscoveredExternalAgent[]; config_error?: string | null;
+};
+
 function Capabilities(){
   const {value,status,refresh}=useView<Catalog|null>("capabilities");
+  const external=useView<ExternalAgentsView>("external/agents");
   const [index,tab]=useState(0);
   const [query,search]=useState("");
+  const [pending,wait]=useState(false);
+  const [extError,failExt]=useState("");
+  const [checks,setChecks]=useState<Record<string,{pending?:boolean;ok?:boolean;message?:string}>>({});
   const groups=[value?.toolsets.filter(i=>!i.id.startsWith("mcp:")),value?.toolsets.filter(i=>i.id.startsWith("mcp:")),value?.skills,value?.clis];
-  const rows=groups[index]?.filter(i=>([builtins[i.id],i.id,i.description].join(" ")).toLowerCase().includes(query.trim().toLowerCase()));
+  const readyExternalCount=external.value?.agents.filter(a=>a.enabled && a.installed).length;
+  const rows=index<4 ? groups[index]?.filter(i=>([builtins[i.id],i.id,i.description].join(" ")).toLowerCase().includes(query.trim().toLowerCase())) : undefined;
+
+  async function changeExternal(identity:string|null,action:"enable"|"disable"|"default"|"clear_default"|"add"){
+    wait(true);failExt("");
+    try{external.set(await (await request("external/agents",{identity,action})).json())}
+    catch(e){failExt(String(e));external.refresh()}
+    finally{wait(false)}
+  }
+  async function checkExternal(identity:string){
+    setChecks(prev=>({...prev,[identity]:{pending:true}}));
+    try{
+      const result=await (await request(`external/agents/${encodeURIComponent(identity)}/check`,{})).json() as {ok:boolean;message:string};
+      setChecks(prev=>({...prev,[identity]:{ok:result.ok,message:result.message}}));
+    }catch(e){
+      setChecks(prev=>({...prev,[identity]:{ok:false,message:String(e)}}));
+    }
+  }
+
   return <div className="settings-scroll">
-    <div className="subnav">{["内置","MCP","Skill","CLI"].map((name,i)=>
-      <button key={name} aria-pressed={index===i} onClick={()=>{tab(i);search("")}}>{name} {groups[i]?.length}</button>)}</div>
-    <div className="filterbar"><input type="search" aria-label="查找能力" placeholder="搜索能力" value={query} onChange={e=>search(e.target.value)}/>
-      <button title="刷新" aria-label="刷新" onClick={refresh}><IconRefresh/></button></div>
-    {status}{value===null && <p>对话后可查看能力目录。</p>}
-    {rows?.length===0 && <p>{query?"没有匹配的能力。":"暂无此类能力"}</p>}
-    {rows?.map(i=><div key={i.id} className="cap-entry"><b>{builtins[i.id]??i.id}{builtins[i.id] && <small>{i.id}</small>}{i.version && <small>{i.version}</small>}</b><div>{i.description}</div></div>)}
+    <div className="subnav">{["内置","MCP","Skill","CLI","外部助手"].map((name,i)=>
+      <button key={name} aria-pressed={index===i} onClick={()=>{tab(i);search("")}}>
+        {name} {i<4 ? groups[i]?.length : readyExternalCount}
+      </button>)}</div>
+    {index<4 ? <>
+      <div className="filterbar"><input type="search" aria-label="查找能力" placeholder="搜索能力" value={query} onChange={e=>search(e.target.value)}/>
+        <button title="刷新" aria-label="刷新" onClick={refresh}><IconRefresh/></button></div>
+      {status}{value===null && <p>对话后可查看能力目录。</p>}
+      {rows?.length===0 && <p>{query?"没有匹配的能力。":"暂无此类能力"}</p>}
+      {rows?.map(i=><div key={i.id} className="cap-entry"><b>{builtins[i.id]??i.id}{builtins[i.id] && <small>{i.id}</small>}{i.version && <small>{i.version}</small>}</b><div>{i.description}</div></div>)}
+    </> : <>
+      <div className="filterbar">
+        <p style={{margin:0,flex:1}}>外部助手把完整任务交给本机已安装的 ACP Agent（如 Codex、Antigravity）。切换默认或停用后下一轮对话生效，不会自动替你安装或登录。</p>
+        <button title="刷新" aria-label="刷新外部助手" disabled={pending} onClick={external.refresh}><IconRefresh/></button>
+      </div>
+      {external.status}{extError && <p role="alert">{extError}</p>}
+      {external.value?.config_error && <p role="alert">{external.value.config_error}</p>}
+      {external.value && !external.value.config_error && external.value.agents.length===0 && external.value.discovered.length===0 &&
+        <p>本机未检测到已安装的外部助手（如 Codex 或 Antigravity CLI）。安装后点击刷新，或在下方配置文件中登记任意 ACP 外部助手。</p>}
+      {external.value?.agents.map(agent=>{
+        const check=checks[agent.id];
+        return <div className="setting-row" key={agent.id}>
+          <div>
+            <b>{agent.name}
+              {agent.is_default && <small> · 默认</small>}
+              {!agent.enabled && <small> · 已停用</small>}
+              {!agent.installed && <small> · 未安装</small>}
+            </b>
+            <small>{agent.id} · 权限预设：{agent.mode ?? "本机默认"}</small>
+            <small>{agent.command.join(" ")}</small>
+            {agent.missing_reason && <small role="alert">{agent.missing_reason}</small>}
+            {check?.message && <small role={check.ok ? "status" : "alert"}>{check.message}</small>}
+          </div>
+          <div className="plan-actions">
+            {agent.enabled && agent.installed && !agent.is_default &&
+              <button disabled={pending} onClick={()=>void changeExternal(agent.id,"default")}>设为默认</button>}
+            {agent.is_default &&
+              <button disabled={pending} onClick={()=>void changeExternal(null,"clear_default")}>取消默认</button>}
+            <button disabled={pending} onClick={()=>void changeExternal(agent.id,agent.enabled?"disable":"enable")}>{agent.enabled?"停用":"启用"}</button>
+            <button disabled={pending || !agent.installed || check?.pending} onClick={()=>void checkExternal(agent.id)}>{check?.pending?"检测中…":"测试连接"}</button>
+          </div>
+        </div>;
+      })}
+      {external.value?.discovered.map(item=><div className="setting-row" key={`discovered-${item.id}`}>
+        <div>
+          <b>{item.name}<small> · 本机新发现</small></b>
+          <small>{item.id} · 权限预设：{item.mode ?? "本机默认"}</small>
+          <small>{item.command.join(" ")}</small>
+        </div>
+        <div className="plan-actions">
+          <button disabled={pending} onClick={()=>void changeExternal(item.id,"add")}>加入</button>
+        </div>
+      </div>)}
+      {external.value && <p><small>配置文件：{external.value.config_path}（可直接编辑登记其他 ACP 助手，修改后下一轮对话生效）</small></p>}
+    </>}
   </div>;
 }
 

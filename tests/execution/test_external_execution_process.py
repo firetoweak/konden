@@ -258,3 +258,38 @@ def test_parent_stop_expires_child_approval_without_restarting_it(tmp_path):
         await execution.close()
 
     asyncio.run(scenario())
+
+
+def test_optional_mode_skips_set_mode_and_strips_host_antigravity_env(tmp_path):
+    """Protect generic ACP agents with mode=None and ensure host ANTIGRAVITY_* vars do not leak to child agents."""
+    async def scenario():
+        host = Host(tmp_path)
+        host.command_environment = {**os.environ, "ANTIGRAVITY_LS_ADDRESS": "127.0.0.1:9999"}
+        await host.store.create("bot", directory=tmp_path)
+        execution = ExternalExecution(host)
+        agent = ExternalAgent(
+            id="fixture",
+            name="Fixture",
+            command=[sys.executable, "-u", str(Path(__file__).resolve().parents[1] / "fixtures/acp_agent.py")],
+            mode=None,
+            env={"CUSTOM_TOKEN": "scoped-secret"},
+        )
+        execution.registry.save(ExternalAgents(agents=[agent], default="fixture"))
+        try:
+            checked = await execution.check(agent)
+            assert checked["ok"] is True
+            assert "默认权限配置" in checked["message"]
+            result = await execution.operate(DELEGATE, "bot", {"agent": None, "cwd": str(tmp_path), "brief": "ENV", "command_id": "env-run"})
+            assert result["ok"] is True
+
+            async def ended():
+                return (await tasks(host))["env-run"].status == "ended"
+            await until(ended)
+            observed = json.loads((tmp_path / "env.json").read_text(encoding="utf-8"))
+            assert observed["antigravity_host"] is None
+            assert observed["custom_token"] == "scoped-secret"
+            assert observed["modes_set"] == []
+        finally:
+            await execution.close()
+
+    asyncio.run(scenario())

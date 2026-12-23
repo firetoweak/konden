@@ -6,6 +6,10 @@ from konden.assistant.catalog import project_catalog
 from konden.assistant.clarification import SCHEDULE_PREFIX
 from konden.assistant.session_tools import MAIN_SESSION_ID as MAIN
 from konden.automation.routines import ACTIVE, DELETED, PAUSED_BY_USER, RoutineNotFound
+from konden.external_execution.registry import (
+    ExternalAgentNotFound,
+    ExternalAgentUnavailable,
+)
 
 
 class SessionSettings:
@@ -85,3 +89,39 @@ class SessionSettings:
             return str(result["error"])
         clock.changed.set()
         return None
+
+    def external_agents(self) -> dict:
+        return self.host.external.registry.web_view(env=self.host.command_environment)
+
+    def update_external_agent(self, identity: str | None, action: str) -> str | None:
+        env = self.host.command_environment
+        registry = self.host.external.registry
+        try:
+            if action == "clear_default":
+                registry.set_default(None, env=env)
+            elif identity is None:
+                return "请指定外部助手标识。"
+            elif action == "enable":
+                registry.set_enabled(identity, True, env=env)
+            elif action == "disable":
+                registry.set_enabled(identity, False, env=env)
+            elif action == "default":
+                registry.set_default(identity, env=env)
+            elif action == "add":
+                registry.add_discovered(identity, env=env)
+            else:
+                return "不支持的操作。"
+        except (ExternalAgentNotFound, ExternalAgentUnavailable, ValueError) as error:
+            return str(error)
+        return None
+
+    async def check_external_agent(self, identity: str) -> dict:
+        env = self.host.command_environment
+        try:
+            agents = self.host.external.registry.read(env=env).agents
+        except ValueError as error:
+            return {"ok": False, "message": f"外部助手配置文件无法读取：{error}"}
+        target = next((agent for agent in agents if agent.id == identity), None)
+        if target is None:
+            return {"ok": False, "message": f"外部助手未登记：{identity}"}
+        return await self.host.external.check(target)
