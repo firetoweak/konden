@@ -83,9 +83,9 @@ def test_handoff_keeps_main_responsive_and_replays_tail_once_after_restart(tmp_p
             assert "HANDOVER" in view
             assert view.count("ORIGINAL") == int(threshold == 20000)
             if threshold == 20000:
-                original = requests[0][-2:]
+                original = requests[0][-3:]
                 start = requests[-1].index(original[0])
-                assert requests[-1][start:start + 2] == original
+                assert requests[-1][start:start + len(original)] == original
                 assert view.index("HANDOVER") < view.index("ORIGINAL") < view.index("TAIL_KEEP")
             assert view.count("TAIL_KEEP") == 1
             assert view.index("HANDOVER") < view.index("TAIL_KEEP") < view.index("CONTINUE")
@@ -109,7 +109,7 @@ def test_reader_can_look_up_originals_and_hands_off_a_usable_source(tmp_path, so
                 lookups.append(messages)
                 if len(lookups) == 1:
                     return action("find_history", query="ORIGINAL" if source == "main" else "dream.review")
-                data = json.loads(messages[-1]["content"])["data"]
+                data = json.loads(messages[-2]["content"])["data"]
                 if len(lookups) == 2:
                     record.update(data["records"][0])
                     return action("read_content", reference=record["reference"])
@@ -148,7 +148,8 @@ def test_reader_can_look_up_originals_and_hands_off_a_usable_source(tmp_path, so
                 await main.dreams.request("second")
             await main._host.workers.wait_idle(source)
             assert len(lookups) == 3 and len(requests) == 3
-            result_data = json.loads(requests[-1][-1]["content"])
+            assert all(req[-1]["content"].startswith("<current_time>") for req in requests)
+            result_data = json.loads(requests[-1][-2]["content"])
             assert result_data["ok"]
             assert ("ORIGINAL" if source == "main" else "dream.review") in str(result_data["data"])
 

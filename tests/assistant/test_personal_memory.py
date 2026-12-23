@@ -1,11 +1,13 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import UTC, datetime, timedelta
 import json
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from konden.assistant.assembly import build_assistant_assembly
 from konden.assistant.context.memory import (
@@ -192,8 +194,13 @@ class PersonalMemoryTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(later[:len(earlier)], earlier)
 
         try:
-            first = await turn("first")
-            second = await turn("second")
+            now = datetime(2026, 12, 23, 9, 2, 38, tzinfo=UTC)
+            with patch("konden.assistant.decision.local_now", return_value=now) as clock:
+                first = await turn("first")
+                clock.return_value = now + timedelta(minutes=2)
+                second = await turn("second")
+            self.assertEqual(first[-1]["content"], "<current_time>2026-12-23T09:02:38+00:00</current_time>")
+            self.assertEqual(second[-1]["content"], "<current_time>2026-12-23T09:04:38+00:00</current_time>")
             third = await turn("third")
             assert_prefix(second, first)
             assert_prefix(third, second)
@@ -204,7 +211,7 @@ class PersonalMemoryTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await journal.snapshot("ada"), before_update)
             # Reusing the same frozen decision must not read newer product data.
             await decide(frames[-1])
-            self.assertEqual(requests[-1], third)
+            self.assertEqual(requests[-1][:-1], third[:-1])  # Only the new decision's clock can change.
             changed = await turn("changed")
             assert_prefix(changed, third)
             self.assertEqual(len(memories(changed)), 2)

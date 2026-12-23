@@ -18,6 +18,7 @@ from konden.assistant.compact.core import (
     CompactContext,
 )
 from konden.assistant.context.projection import (
+    DECISION_TIME,
     MESSAGE_EXTENSIONS,
     ModelContextProjector,
     ModelContextSettings,
@@ -60,6 +61,7 @@ from konden.runtime import (
     RecordedDecision,
     ToolBinding,
 )
+from konden.runtime.clock import local_now
 from konden.runtime.dispatcher import AttemptContext
 from konden.runtime.model import (
     rejected_tool_arguments,
@@ -441,7 +443,8 @@ class JournalBackedLlmDecisionMaker:
 
         if show_preview:
             options.update(on_content_delta=on_content_delta, on_reasoning_delta=on_reasoning_delta)
-        messages = prepared.messages
+        current_time = f"<current_time>{local_now().isoformat(timespec='seconds')}</current_time>"
+        messages = [*prepared.messages, {"role": "user", "content": current_time}]
         max_attempts = 2 if requires_call and not native_required else 1
         for attempt in range(max_attempts):
             if show_preview:
@@ -512,7 +515,10 @@ class JournalBackedLlmDecisionMaker:
             if show_preview and not decision.content.strip():
                 await self._preview.abort(frame.state.session_id)
         artifact_ref = save_model_manifest(self._projector.gateway, session_id, manifest)
-        metadata = {MODEL_USAGE: {"window": window, **manifest["usage"]}}
+        metadata = {
+            MODEL_USAGE: {"window": window, **manifest["usage"]},
+            DECISION_TIME: current_time,
+        }
         if result.response.message_extensions:
             metadata[MESSAGE_EXTENSIONS] = manifest["response"]["message_extensions"]
         if notice is not None:

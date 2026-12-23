@@ -170,7 +170,7 @@ class LoopGuardIntegrationTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([i for i, _ in notices], [3, 6])
                 self.assertEqual(len(llm.requests), 8)  # reminders never stop tool calls
                 first = thaw_value(notices[0][1])
-                self.assertEqual(llm.requests[3][-1]["content"], first["text"])
+                self.assertEqual(llm.requests[3][-2]["content"], first["text"])
                 self.assertEqual(llm.requests[4][:len(llm.requests[3])], llm.requests[3])
                 self.assertEqual(sum(m.get("content") == first["text"] for m in llm.requests[4]), 1)
                 self.assertIsNone(LoopGuard().inspect(events, events[-1].sequence))

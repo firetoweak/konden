@@ -50,12 +50,12 @@ def test_return_after_compaction_can_recover_source_and_execution_without_memory
             await main.send("那个事情怎么样了？", delivery_id="c", reply_to=anchor)
             await main.wait_idle()
             initial, loaded, read, traced = [call.args[0] for call in llm.chat.await_args_list[-4:]]
-            assert "核对西湖路线" not in str(initial[:-1]) and "更正为周日" in str(initial)
-            assert "已切换对话" in str(initial[-2]) and "核对西湖路线" in initial[-1]["content"]
+            assert "核对西湖路线" not in str(initial[:-2]) and "更正为周日" in str(initial)
+            assert "已切换对话" in str(initial[-3]) and "核对西湖路线" in initial[-2]["content"]
             assert loaded[:len(initial)] == initial
-            messages = json.loads(read[-1]["content"])["data"]["items"]
+            messages = json.loads(read[-2]["content"])["data"]["items"]
             assert [m["text"] for m in messages] == ["核对西湖路线", "那个事情怎么样了？"]
-            trace = json.loads(traced[-1]["content"])["data"]
+            trace = json.loads(traced[-2]["content"])["data"]
             assert trace["request"] == messages[0]
             call, = trace["items"][0]["calls"]
             assert call["tool"] == "write_note" and call["result"]["ok"]
@@ -99,9 +99,9 @@ def test_history_pages_distinguish_bookmark_from_source_and_search_removed_marks
             cid = new["conversation_id"]
             assert cid != hit["conversation_id"]
             start, follow = [c.args[0] for c in llm.chat.await_args_list[-2:]]
-            assert "已切换对话" in str(start[-2]) and start[-1]["content"] == "新问题"
+            assert "已切换对话" in str(start[-3]) and start[-2]["content"] == "新问题"
             assert follow[:len(start)] == start
-            assert "已切换对话" not in str(follow[-2]) and "对话 ID C" not in str(follow[-2])
+            assert "已切换对话" not in str(follow[-3]) and "对话 ID C" not in str(follow[-3])
             last = (await read.execute({"conversation_id": cid, "limit": 2}))["data"]
             assert [m["text"] for m in last["items"]] == ["继续", "最新进展"]
             assert "origin" not in last
@@ -132,7 +132,7 @@ def test_conversation_id_from_assistant_greeting_matches_later_user_input(tmp_pa
             read, search, _ = tools(SessionStore(home.runtime_sessions_root), main.attachments)
             hit, = (await search.execute({"query": "你好"}))["data"]["items"]
             cid = hit["conversation_id"]
-            assert "已切换对话" not in str(llm.chat.await_args.args[0][-2])
+            assert "已切换对话" not in str(llm.chat.await_args.args[0][-3])
             page = (await read.execute({"conversation_id": cid}))["data"]
             assert [m["text"] for m in page["items"]] == ["你好", "聊聊旅行", "好呀"]
 
