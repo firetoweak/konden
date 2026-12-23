@@ -41,3 +41,7 @@ description: 用户想接入或调整外部应用（聊天软件、邮箱、GitH
 ## 回答“现在连了什么”
 
 用 `list_subscriptions` 查看实际的订阅、送达方式和来源错误，再结合能力目录回答，不凭记忆。
+
+## 外部执行助手
+
+是否可把任务交给外部 Agent（如 Codex、Antigravity）以当前会话实际提供的 `delegate_external` 工具和可选 `agent` 为准；没有该工具或列表中不含对应助手，就说明本机尚未安装或未启用，直接告知用户本机未提供。需要指导用户接入、切换默认助手或配置新的 ACP 助手时，读取本 Skill 的 `references/external-agent.md`。

@@ -6,7 +6,6 @@ from collections.abc import Awaitable, Callable, Mapping
 import json
 import os
 from pathlib import Path
-import shutil
 import threading
 
 from pydantic import ValidationError
@@ -21,7 +20,7 @@ from konden.external_execution.protocol import (
     RpcError,
     SessionUpdate,
 )
-from konden.external_execution.registry import ExternalAgent
+from konden.external_execution.registry import ExternalAgent, resolve_executable
 
 MAX_PACKET_BYTES = 4 * 1024 * 1024
 PermissionHandler = Callable[[int | str, PermissionRequest], Awaitable[dict]]
@@ -46,8 +45,12 @@ class AcpConnection:
     async def start(self, agent: ExternalAgent, cwd: Path, environment: Mapping[str, str], log_dir: Path) -> InitializeResult:
         log_dir.mkdir(parents=True, exist_ok=True)
         self.log_dir = log_dir
-        environment = dict(environment)
-        argv = [shutil.which(agent.command[0], path=environment.get("PATH")) or agent.command[0], *agent.command[1:]]
+        environment = {
+            key: value for key, value in environment.items()
+            if not key.upper().startswith("ANTIGRAVITY_")
+        }
+        environment.update(agent.env)
+        argv = [resolve_executable(agent.command, environment.get("PATH")) or agent.command[0], *agent.command[1:]]
         children = []
         for index in range(3):
             read_fd, write_fd = os.pipe()

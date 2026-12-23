@@ -8,7 +8,9 @@ from datetime import UTC, datetime
 import hashlib
 from inspect import isawaitable
 import json
+import os
 from pathlib import Path
+import re
 
 from konden.assistant.attachments import can_share
 from konden.assistant.external_execution import (
@@ -30,6 +32,8 @@ from konden.external_execution.protocol import (
 from konden.external_execution.registry import (
     ExternalAgentNotFound,
     ExternalAgentRegistry,
+    ExternalAgentUnavailable,
+    is_installed,
 )
 from konden.runtime import DeliveryIdentity, DomainFactCommitted, EventDraft, utc_now
 from konden.runtime.state import last_stop
@@ -37,6 +41,17 @@ from konden.runtime.state import last_stop
 SETUP_SECONDS = 30
 CANCEL_SECONDS = 5
 CLOSE_SECONDS = 3
+_WINDOWS_LEADING_SLASH = re.compile(r"^/[A-Za-z]:[\\/]")
+_WINDOWS_DRIVE_PATH = re.compile(r"^[A-Za-z]:[\\/]")
+
+
+def _normalize_file_path(path: str) -> str:
+    if os.name == "nt":
+        if _WINDOWS_LEADING_SLASH.match(path):
+            return os.path.normpath(path[1:])
+        if _WINDOWS_DRIVE_PATH.match(path):
+            return os.path.normpath(path)
+    return path
 
 
 @dataclass(slots=True)
@@ -77,6 +92,9 @@ class ExternalExecution:
         return self._fact_locks.setdefault(owner, asyncio.Lock())
 
     async def check(self, agent):
+        if not is_installed(agent, self.host.command_environment.get("PATH")):
+            return {"ok": False, "message": f"本机未安装或找不到可执行文件：{agent.command[0]}"}
+
         async def update(_event):
             return
 
@@ -89,10 +107,13 @@ class ExternalExecution:
                 log_dir = self.host.home.state_root / "external_check" / agent.id
                 initialized = await client.start(agent, self.host.home.root, self.host.command_environment, log_dir)
                 opened = parse(SessionOpened, await client.call("session/new", {"cwd": str(self.host.home.root), "mcpServers": []}))
-                await client.call("session/set_mode", {"sessionId": opened.sessionId, "modeId": agent.mode})
+                if agent.mode is not None:
+                    await client.call("session/set_mode", {"sessionId": opened.sessionId, "modeId": agent.mode})
                 if initialized.closeable:
                     await client.call("session/close", {"sessionId": opened.sessionId})
-                return {"ok": True, "message": f"已连接 {initialized.agentInfo.get('title', agent.name)}，权限预设可用。"}
+                title = initialized.agentInfo.get("title") or initialized.agentInfo.get("name") or agent.name
+                detail = f"权限预设（{agent.mode}）可用" if agent.mode is not None else "使用默认权限配置"
+                return {"ok": True, "message": f"已连接 {title}，{detail}。"}
         except AcpRequestError as error:
             if error.authentication_required:
                 return {"ok": False, "message": "尚未登录，请先完成外部 Agent 的本机登录。"}
@@ -168,18 +189,29 @@ class ExternalExecution:
         async with self.locks.setdefault(identity, asyncio.Lock()):
             if identity[1] in await self._tasks(owner):
                 return failure("EXTERNAL_ALREADY_DELEGATED", "这项任务已经派出，请依据原任务通知继续。", task=identity[1])
+            env = getattr(self.host, "command_environment", None)
             selected = arguments["agent"]
             if selected is None:
-                catalog = self.registry.catalog()
-                if not catalog:
-                    return failure("EXTERNAL_AGENT_NOT_FOUND", "没有已启用的外部 Agent。")
-                if len(catalog) > 1:
-                    choices = [item["agent"] for item in catalog]
+                state = self.registry.catalog(env=env)
+                agents, default_id = state["agents"], state["default"]
+                if not agents:
+                    return failure(
+                        "EXTERNAL_AGENT_NOT_FOUND",
+                        "本机当前没有已安装且启用的外部助手，本机未提供外部执行能力。"
+                        "请直接用本机工具完成，或请用户在「设置 → 能力与扩展 → 外部助手」中安装并启用。",
+                    )
+                if default_id is not None:
+                    selected = default_id
+                elif len(agents) == 1:
+                    selected = agents[0]["agent"]
+                else:
+                    choices = [item["agent"] for item in agents]
                     return {"ok": False, "code": "EXTERNAL_AGENT_REQUIRED",
-                            "error": f"请选择外部 Agent：{', '.join(choices)}", "data": {"agents": choices}}
-                selected = catalog[0]["agent"]
+                            "error": f"当前未设定默认外部助手，请选择：{', '.join(choices)}", "data": {"agents": choices}}
             try:
-                agent = self.registry.require(selected)
+                agent = self.registry.require(selected, env=env)
+            except ExternalAgentUnavailable as error:
+                return failure("EXTERNAL_UNAVAILABLE", str(error))
             except ExternalAgentNotFound as error:
                 return failure("EXTERNAL_AGENT_NOT_FOUND", str(error))
             directory = Path(arguments["cwd"])
@@ -203,8 +235,11 @@ class ExternalExecution:
             return await self._launch(owner, task, brief, "bot")
 
     async def _launch(self, owner, task, text, actor):
+        env = getattr(self.host, "command_environment", None)
         try:
-            agent = self.registry.require(task.agent)
+            agent = self.registry.require(task.agent, env=env)
+        except ExternalAgentUnavailable as error:
+            return failure("EXTERNAL_UNAVAILABLE", str(error), task=task.task)
         except ExternalAgentNotFound as error:
             return failure("EXTERNAL_AGENT_NOT_FOUND", str(error), task=task.task)
         number = task.round + 1
@@ -241,8 +276,8 @@ class ExternalExecution:
             if content.get("type") == "text":
                 live.reply.append(content["text"])
         if data["sessionUpdate"] in {"tool_call", "tool_call_update"}:
-            live.files.update(location["path"] for location in data.get("locations", []))
-            live.files.update(content["path"] for content in data.get("content", []) if content["type"] == "diff")
+            live.files.update(_normalize_file_path(location["path"]) for location in data.get("locations", []))
+            live.files.update(_normalize_file_path(content["path"]) for content in data.get("content", []) if content["type"] == "diff")
         if self.progress_sink is not None:
             result = self.progress_sink(live.owner, {"task": live.task, "round": live.number, "update": data})
             if isawaitable(result):
@@ -338,7 +373,8 @@ class ExternalExecution:
                     else:
                         live.session_id = task.session_id
                         await client.call("session/resume", {"sessionId": task.session_id, "cwd": task.directory, "mcpServers": []})
-                    await client.call("session/set_mode", {"sessionId": live.session_id, "modeId": agent.mode})
+                    if agent.mode is not None:
+                        await client.call("session/set_mode", {"sessionId": live.session_id, "modeId": agent.mode})
                     await self._fact(live.owner, live.task, "started", {"round": live.number,
                         "session_id": live.session_id, "resumable": capabilities.resumable}, key=str(live.number))
                 live.ready.set_result({"ok": True, "code": "EXTERNAL_ACCEPTED", "data": {

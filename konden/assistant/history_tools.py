@@ -13,6 +13,7 @@ from konden.assistant.context.projection import (
     visible_fact,
 )
 from konden.assistant.delivery import command_cutoff
+from konden.assistant.external_execution import CATALOG as EXTERNAL_CATALOG
 from konden.assistant.external_execution import SOURCE as EXTERNAL
 from konden.assistant.file_attachments import is_file_attachment_id
 from konden.assistant.session_tools import MAIN_SESSION_ID
@@ -99,7 +100,7 @@ def _trace(h, events, state, q, render):
             continue
         fact = e.payload.fact_type
         if (e.sequence in h.rows or fact in ("session.message", "session.failure", COMMAND_FINISHED)
-                or fact.startswith(EXTERNAL + ".")):
+                or (fact.startswith(EXTERNAL + ".") and fact != EXTERNAL_CATALOG)):
             keys.append(e.sequence)
 
     def activity(n):

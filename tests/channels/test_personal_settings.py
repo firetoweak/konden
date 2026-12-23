@@ -1,3 +1,5 @@
+from pathlib import Path
+import sys
 from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
@@ -8,6 +10,11 @@ from konden.automation.once import OneShotSchedules
 from konden.automation.routines import ACTIVE, PAUSED_BY_USER, RoutineStore
 from konden.channels.web import create_app
 from konden.config import AssistantConfig
+from konden.external_execution.registry import (
+    ExternalAgent,
+    ExternalAgentRegistry,
+    ExternalAgents,
+)
 from konden.paths import KondenHome
 
 pytestmark = pytest.mark.usefixtures("manual_self")
@@ -57,3 +64,45 @@ def test_plans_and_memory_support_user_edits_and_keep_boundaries(tmp_path):
         assert saved_mem.json()["version"] == 1 and saved_mem.json()["ref"] == "D1"
         assert client.get("/api/memory/D1").json()["session"] == "user"
         assert client.post("/api/memory", json={"version": 0, "content": "过期版本"}).status_code == 409
+
+
+def test_external_agents_settings_api_manages_default_toggle_and_check(tmp_path):
+    """Ensure users can inspect, toggle, change default, and connectivity-check external ACP agents from Settings."""
+    home = KondenHome(tmp_path)
+    home.initialize()
+    fixture = str(Path(__file__).resolve().parents[1] / "fixtures/acp_agent.py")
+    registry = ExternalAgentRegistry(home.state_root / "external_agents.json")
+    registry.save(ExternalAgents(
+        default="first",
+        agents=[
+            ExternalAgent(id="first", name="First", command=[sys.executable, "-u", fixture], mode=None),
+            ExternalAgent(id="second", name="Second", command=[sys.executable, "-u", fixture], mode="accept-edits"),
+            ExternalAgent(id="missing", name="Missing", command=["nonexistent-acp-bin"], mode=None),
+        ],
+    ))
+    app = create_app(home, AssistantConfig("openai/test", 50000, AsyncMock()), tmp_path)
+    with TestClient(app, base_url="http://localhost", headers={"X-Konden": "1"}) as client:
+        initial = client.get("/api/external/agents").json()
+        assert initial["default"] == "first"
+        by_id = {item["id"]: item for item in initial["agents"]}
+        assert by_id["first"]["is_default"] is True and by_id["first"]["installed"] is True
+        assert by_id["missing"]["installed"] is False and by_id["missing"]["missing_reason"]
+
+        switched = client.post("/api/external/agents", json={"identity": "second", "action": "default"})
+        assert switched.status_code == 200
+        assert switched.json()["default"] == "second"
+
+        assert client.post("/api/external/agents", json={"identity": "missing", "action": "default"}).status_code == 409
+
+        disabled = client.post("/api/external/agents", json={"identity": "second", "action": "disable"})
+        assert disabled.status_code == 200
+        assert disabled.json()["default"] is None
+
+        cleared = client.post("/api/external/agents", json={"identity": "first", "action": "default"})
+        assert cleared.status_code == 200 and cleared.json()["default"] == "first"
+        assert client.post("/api/external/agents", json={"identity": None, "action": "clear_default"}).json()["default"] is None
+
+        checked_ok = client.post("/api/external/agents/first/check").json()
+        assert checked_ok["ok"] is True
+        checked_missing = client.post("/api/external/agents/missing/check").json()
+        assert checked_missing["ok"] is False and "未安装" in checked_missing["message"]

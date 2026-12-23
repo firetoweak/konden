@@ -77,9 +77,12 @@ def bindings(transport, files: FileAccess) -> dict[str, ToolBinding]:
 
 def schemas(events) -> list[dict]:
     catalog = None
+    default_id = None
     for event in events:
         if isinstance(event.payload, DomainFactCommitted) and event.payload.fact_type == CATALOG:
-            catalog = event.payload.data["agents"]
+            data = event.payload.data
+            catalog = data["agents"]
+            default_id = data.get("default")
     names = [DELEGATE] if catalog else []
     if project_tasks(events):
         names.extend((INSTRUCT, STOP, DECIDE))
@@ -88,11 +91,23 @@ def schemas(events) -> list[dict]:
         model, description = _CONTRACTS[name]
         parameters = PydanticParameters(model).schema()
         if name == DELEGATE:
+            names_text = "、".join(f"{a['agent']}（{a['name']}）" for a in catalog)
+            default_entry = next((a for a in catalog if a["agent"] == default_id), None)
+            if len(catalog) == 1:
+                agent_desc = f"选择外部助手。当前可用：{names_text}（可省略）。"
+            elif default_entry is not None:
+                agent_desc = (
+                    f"选择外部助手。可选：{names_text}。"
+                    f"当前默认：{default_entry['agent']}（{default_entry['name']}）；"
+                    "用户未要求切换时省略或使用默认，不要擅自改用其他外部助手。"
+                )
+            else:
+                agent_desc = f"选择外部助手。可选：{names_text}。当前未设定默认外部助手，请明确指定。"
             parameters["properties"]["agent"] = {
                 "type": "string", "enum": [a["agent"] for a in catalog],
-                "description": "选择外部助手。" + "、".join(f"{a['agent']}（{a['name']}）" for a in catalog),
+                "description": agent_desc,
             }
-            if len(catalog) > 1:
+            if len(catalog) > 1 and default_entry is None:
                 parameters["required"].append("agent")
         tools.append({"type": "function", "function": {
             "name": name, "description": description, "parameters": parameters,
@@ -100,16 +115,20 @@ def schemas(events) -> list[dict]:
     return tools
 
 
-async def observe_catalog(runtime, session_id, registry: ExternalAgentRegistry):
+async def observe_catalog(runtime, session_id, registry: ExternalAgentRegistry, *, env=None):
     events = await runtime.snapshot(session_id)
     previous = next((event for event in reversed(events)
                      if isinstance(event.payload, DomainFactCommitted) and event.payload.fact_type == CATALOG), None)
-    agents = registry.catalog()
-    if previous is None and not agents:
+    current = registry.catalog(env=env)
+    if previous is None and not current["agents"]:
         return
-    if previous is None or thaw_value(previous.payload.data)["agents"] != agents:
-        revision = hashlib.sha256(json.dumps(agents, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
-        await runtime.receive_domain_fact(session_id, CATALOG, {"agents": agents}, source=SOURCE,
+    previous_state = None
+    if previous is not None:
+        raw = thaw_value(previous.payload.data)
+        previous_state = {"agents": raw["agents"], "default": raw.get("default")}
+    if previous_state != current:
+        revision = hashlib.sha256(json.dumps(current, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        await runtime.receive_domain_fact(session_id, CATALOG, current, source=SOURCE,
             delivery_id=f"catalog:{'initial' if previous is None else previous.event_id}:{revision}", requests_decision=False)
 
 

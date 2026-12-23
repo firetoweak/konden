@@ -48,6 +48,12 @@ class RoutineEdit(BaseModel):
     schedule: str = Field(min_length=1, max_length=128)
 
 
+class ExternalAgentChange(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    identity: str | None = Field(default=None, min_length=1, max_length=80)
+    action: Literal["enable", "disable", "default", "clear_default", "add"]
+
+
 class MemoryEdit(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     version: int = Field(ge=0)
@@ -209,6 +215,22 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
     @app.get("/api/capabilities")
     async def capabilities():
         return await app.state.main.settings.capabilities()
+
+    @app.get("/api/external/agents")
+    async def external_agents():
+        return app.state.main.settings.external_agents()
+
+    @app.post("/api/external/agents")
+    async def change_external_agent(body: ExternalAgentChange):
+        settings = app.state.main.settings
+        error = settings.update_external_agent(body.identity, body.action)
+        if error:
+            raise HTTPException(409, error)
+        return settings.external_agents()
+
+    @app.post("/api/external/agents/{identity}/check")
+    async def check_external_agent(identity: str):
+        return await app.state.main.settings.check_external_agent(identity)
 
     @app.get("/api/context")
     async def context():

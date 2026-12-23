@@ -1,5 +1,6 @@
 """A deterministic ACP peer: cancellation deliberately leaves its command alive."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -14,6 +15,7 @@ cancelled = threading.Event()
 choices = {}
 active = None
 session = "fixture-session"
+modes_set = []
 
 
 def send(message):
@@ -27,6 +29,16 @@ def reply(identity, result):
 
 def prompt(identity, params):
     text = params["prompt"][0]["text"]
+    if "ENV" in text:
+        Path("env.json").write_text(json.dumps({
+            "antigravity_host": os.environ.get("ANTIGRAVITY_LS_ADDRESS"),
+            "custom_token": os.environ.get("CUSTOM_TOKEN"),
+            "modes_set": modes_set,
+        }), encoding="utf-8")
+        send({"method": "session/update", "params": {"sessionId": session,
+            "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "env-ok"}}}})
+        reply(identity, {"stopReason": "end_turn"})
+        return
     if "COMMAND" in text:
         script = "import time;from pathlib import Path;Path('command-started').write_text('yes');time.sleep(2);Path('late-write').write_text('survived')"
         subprocess.Popen([sys._base_executable, "-I", "-S", "-c", script],
@@ -66,6 +78,7 @@ for line in sys.stdin:
             Path("resumed").write_text("yes")
             reply(identity, {})
     elif method == "session/set_mode":
+        modes_set.append(message["params"]["modeId"])
         reply(identity, {})
     elif method == "session/prompt":
         active = threading.Thread(target=prompt, args=(identity, message["params"]), daemon=True)

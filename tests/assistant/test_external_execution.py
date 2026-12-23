@@ -1,5 +1,7 @@
 """Durable recovery and model contracts independent of a live execution process."""
 import asyncio
+import os
+import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -14,17 +16,27 @@ from konden.assistant.external_execution import (
     TOOLS,
     bindings,
     fact_for_model,
+    observe_catalog,
     project_tasks,
     schemas,
 )
-from konden.assistant.host.external_execution import ExternalExecution
+from konden.assistant.host.external_execution import (
+    ExternalExecution,
+    _normalize_file_path,
+)
 from konden.assistant.host.session_store import SessionStore
 from konden.external_execution.connection import parse
 from konden.external_execution.protocol import (
     AcpProtocolError,
     SessionUpdate,
 )
-from konden.external_execution.registry import ExternalAgent, ExternalAgents
+from konden.external_execution.registry import (
+    ExternalAgent,
+    ExternalAgentNotFound,
+    ExternalAgentRegistry,
+    ExternalAgents,
+    ExternalAgentUnavailable,
+)
 from konden.filesystem.workspace import FileWorkspace
 from konden.paths import KondenHome
 from konden.runtime import AgentRuntime, DomainFactCommitted
@@ -85,7 +97,15 @@ def test_model_surface_uses_committed_catalog_and_omits_launch_details(tmp_path)
         assert params["properties"]["agent"]["enum"] == ["a", "b"]
         assert "agent" in params["required"]
         assert "助手甲" in params["properties"]["agent"]["description"]
-        await runtime.receive_domain_fact("bot", CATALOG, {"agents": []}, source=SOURCE,
+        await runtime.receive_domain_fact("bot", CATALOG, {"agents": [
+            {"agent": "a", "name": "助手甲"}, {"agent": "b", "name": "助手乙"},
+        ], "default": "b"}, source=SOURCE, delivery_id="defaulted", requests_decision=False)
+        tool, = schemas(await runtime.snapshot("bot"))
+        params = tool["function"]["parameters"]
+        assert params["properties"]["agent"]["enum"] == ["a", "b"]
+        assert "agent" not in params["required"]
+        assert "当前默认：b（助手乙）" in params["properties"]["agent"]["description"]
+        await runtime.receive_domain_fact("bot", CATALOG, {"agents": [], "default": None}, source=SOURCE,
                                           delivery_id="removed", requests_decision=False)
         assert schemas(await runtime.snapshot("bot")) == []
         assert fact_for_model(DomainFactCommitted(f"{SOURCE}.started", {
@@ -137,30 +157,112 @@ def test_delegate_resolves_cwd_with_command_permissions_and_validates_before_dis
 
 
 def test_delegate_requires_agent_choice_only_when_multiple_enabled(tmp_path):
+    """Protect default routing, explicit override, and honest reporting when nothing is installed."""
     async def scenario():
         home = KondenHome(tmp_path)
         home.initialize()
         store = SessionStore(home.runtime_sessions_root)
         await store.create("bot", directory=tmp_path)
-        execution = ExternalExecution(SimpleNamespace(home=home, store=store))
+        execution = ExternalExecution(SimpleNamespace(home=home, store=store, command_environment={"PATH": ""}))
         execution._launch = AsyncMock(return_value={"ok": True})
-        one = ExternalAgent(id="one", name="One", command=["unused"])
-        two = ExternalAgent(id="two", name="Two", command=["unused"])
+        one = ExternalAgent(id="one", name="One", command=[sys.executable])
+        two = ExternalAgent(id="two", name="Two", command=[sys.executable])
+        missing = ExternalAgent(id="ghost", name="Ghost", command=["definitely-missing-acp-binary"])
         arguments = {"brief": "work", "agent": None, "cwd": str(tmp_path), "command_id": "dispatch"}
         execution.registry.save(ExternalAgents(agents=[]))
-        assert (await execution.delegate("bot", arguments))["code"] == "EXTERNAL_AGENT_NOT_FOUND"
-        execution.registry.save(ExternalAgents(agents=[one, two]))
+        empty = await execution.delegate("bot", arguments)
+        assert empty["code"] == "EXTERNAL_AGENT_NOT_FOUND"
+        assert "未提供" in empty["error"]
+        execution.registry.save(ExternalAgents(agents=[one, two, missing]))
+        assert [a["agent"] for a in execution.registry.catalog(path="")["agents"]] == ["one", "two"]
         result = await execution.delegate("bot", arguments)
         assert result["code"] == "EXTERNAL_AGENT_REQUIRED"
         assert result["data"]["agents"] == ["one", "two"]
         assert all(identity in result["error"] for identity in ("one", "two"))
         assert not project_tasks(await store.journal("bot").snapshot("bot"))
+        unavailable = await execution.delegate("bot", {**arguments, "agent": "ghost"})
+        assert unavailable["code"] == "EXTERNAL_UNAVAILABLE"
+        assert "未安装" in unavailable["error"]
         assert (await execution.delegate("bot", {**arguments, "agent": "missing"}))["code"] == "EXTERNAL_AGENT_NOT_FOUND"
-        assert (await execution.delegate("bot", {**arguments, "agent": "two"}))["ok"]
+        execution.registry.save(ExternalAgents(agents=[one, two], default="two"))
+        assert (await execution.delegate("bot", arguments))["ok"]
         task = project_tasks(await store.journal("bot").snapshot("bot"))["dispatch"]
         assert task.agent == "two" and task.directory == str(tmp_path)
         assert task.for_web()["directory"] == str(tmp_path)
+        assert (await execution.delegate("bot", {**arguments, "agent": "one", "command_id": "explicit"}))["ok"]
+        assert project_tasks(await store.journal("bot").snapshot("bot"))["explicit"].agent == "one"
         execution.registry.save(ExternalAgents(agents=[one, two.model_copy(update={"enabled": False})]))
         assert (await execution.delegate("bot", {**arguments, "command_id": "single"}))["ok"]
         assert project_tasks(await store.journal("bot").snapshot("bot"))["single"].agent == "one"
     asyncio.run(scenario())
+
+
+def test_registry_discovery_default_mutations_and_no_phantom_catalog(tmp_path, monkeypatch):
+    """Ensure empty machines expose no tool, agy discovery omits --agent, and disabling default never silently switches quota."""
+    import konden.external_execution.registry as registry_mod
+
+    monkeypatch.setattr(registry_mod, "CODEX_ENTRY", tmp_path / "missing-codex.js")
+    reg = ExternalAgentRegistry(tmp_path / "external_agents.json")
+    empty_env = {"PATH": "", "LOCALAPPDATA": str(tmp_path / "empty-local"), "HOME": str(tmp_path / "empty-home")}
+    assert reg.read(env=empty_env) == ExternalAgents(agents=[], default=None)
+    assert reg.catalog(env=empty_env) == {"agents": [], "default": None}
+
+    async def verify_empty_catalog_commits_nothing():
+        store = SessionStore(tmp_path / "sessions")
+        await store.create("bot", directory=tmp_path)
+        runtime = AgentRuntime(store.journal("bot"), None, {})
+        await observe_catalog(runtime, "bot", reg, env=empty_env)
+        assert schemas(await runtime.snapshot("bot")) == []
+    asyncio.run(verify_empty_catalog_commits_nothing())
+
+    if os.name == "nt":
+        fake_agy = tmp_path / "local" / "agy" / "bin" / "agy.exe"
+    else:
+        fake_agy = tmp_path / "home" / ".local" / "bin" / "agy"
+    fake_agy.parent.mkdir(parents=True)
+    fake_agy.write_text("stub", encoding="utf-8")
+    agy_env = {"PATH": "", "LOCALAPPDATA": str(tmp_path / "local"), "HOME": str(tmp_path / "home")}
+
+    discovered = reg.read(env=agy_env)
+    assert [a.id for a in discovered.agents] == ["antigravity"]
+    assert discovered.default == "antigravity"
+    agy_agent = discovered.agents[0]
+    assert agy_agent.command == [str(fake_agy), "acp", "--process-per-session"]
+    assert agy_agent.mode == "accept-edits"
+    assert "--agent" not in agy_agent.command
+
+    # Existing user file is strictly respected; newly discovered agy is surfaced under web_view()["discovered"].
+    custom = ExternalAgent(id="custom", name="Custom", command=[sys.executable], mode=None)
+    reg.save(ExternalAgents(agents=[custom], default="custom"))
+    view = reg.web_view(env=agy_env)
+    assert [a["id"] for a in view["agents"]] == ["custom"]
+    assert [d["id"] for d in view["discovered"]] == ["antigravity"]
+
+    added = reg.add_discovered("antigravity", env=agy_env)
+    assert [a.id for a in added.agents] == ["custom", "antigravity"]
+    assert added.default == "custom"
+
+    # Disabling the current default clears default instead of silently moving quota to another agent.
+    after_disable = reg.set_enabled("custom", False, env=agy_env)
+    assert after_disable.default is None
+    with pytest.raises(ExternalAgentNotFound):
+        reg.set_default("custom", env=agy_env)
+    with pytest.raises(ValueError):
+        ExternalAgents(agents=[custom.model_copy(update={"enabled": False})], default="custom")
+
+    # Missing executable cannot be set as default or required.
+    broken = ExternalAgent(id="broken", name="Broken", command=["nonexistent-acp-bin"])
+    reg.save(ExternalAgents(agents=[broken], default=None))
+    with pytest.raises(ExternalAgentUnavailable):
+        reg.set_default("broken", env=agy_env)
+    with pytest.raises(ExternalAgentUnavailable):
+        reg.require("broken", env=agy_env)
+
+
+def test_windows_file_path_normalization_deduplicates_leading_slash():
+    """agy acp emits both E:\\... and /E:/... on Windows; ensure task.files deduplicates them."""
+    if os.name == "nt":
+        assert _normalize_file_path("/E:/myCard/konden/hello.txt") == os.path.normpath("E:/myCard/konden/hello.txt")
+        assert _normalize_file_path("E:/myCard/konden/hello.txt") == os.path.normpath("E:/myCard/konden/hello.txt")
+    else:
+        assert _normalize_file_path("/tmp/hello.txt") == "/tmp/hello.txt"
