@@ -194,8 +194,8 @@ function TraceWorkspace({ entries, scope, openBranch, selection, select, locate 
   </>;
 }
 
-export default function ExecutionTrace({anchor}:{anchor?:string}){
-  const [path,setPath]=useState<{trail:string;pages:Page[];selected?:string}[]>([{trail:"",pages:[]}]);
+export default function ExecutionTrace({anchor,selfTrace=false}:{anchor?:string;selfTrace?:boolean}){
+  const [path,setPath]=useState<{trail:string;pages:Page[];selected?:string}[]>([{trail:selfTrace?"self":"",pages:[]}]);
   const current=path[path.length-1];
   const {trail,pages}=current;
   const [loading,setLoading]=useState(false);
@@ -246,8 +246,8 @@ export default function ExecutionTrace({anchor}:{anchor?:string}){
   const last=pages[pages.length-1];
   return <div className="trace-workspace">
     <div className="trace-navigation">
-      {trail&&<button className="trace-link" onClick={back}><IconChevronLeft size={14}/>返回上级轨迹</button>}
-      {last&&<span>{trail?"子轨迹":"主线"} · {first===1&&last.end===last.last?"全部记录":`已载入 #${first}–${last.end} / ${last.last} · 按载入范围统计`}</span>}
+      {path.length>1&&<button className="trace-link" onClick={back}><IconChevronLeft size={14}/>返回上级轨迹</button>}
+      {last&&<span>{path.length>1?"子轨迹 · ":""}{first===1&&last.end===last.last?"全部记录":`已载入 #${first}–${last.end} / ${last.last} · 按载入范围统计`}</span>}
       {loading?<><span role="status">读取执行轨迹…</span>
         {last&&<button className="trace-link" onClick={()=>{pending.current?.abort();setLoading(false)}}>取消加载</button>}</>:<>
         {first>1&&<><button className="trace-link" onClick={()=>fetchPages("older")}>加载更早</button>

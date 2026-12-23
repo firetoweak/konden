@@ -9,8 +9,30 @@ from konden.config import AssistantConfig
 from konden.paths import KondenHome
 from tests.assistant.test_fork import result
 from tests.assistant.test_main_session import reply
+from tests.assistant.test_session_commands_process import action
 
 pytestmark = pytest.mark.usefixtures("manual_self")
+
+
+def test_self_trace_resolves_its_own_calls_and_model_archives(tmp_path):
+    llm = AsyncMock()
+    llm.chat.side_effect = [action("update_personal_memory", version=0, content="内我修订"), action("rest")]
+    app = create_app(KondenHome(tmp_path), AssistantConfig("openai/test", 200000, llm), tmp_path)
+    with TestClient(app, base_url="http://localhost", headers={"X-Konden": "1"}) as client:
+        client.post("/api/dream", json={"delivery_id": "review"}).raise_for_status()
+        client.portal.call(app.state.main._host.workers.wait_idle, "self")
+        rows = client.get("/api/trace?trail=self").json()["entries"]
+        assert any(r["title"] == "手动回顾" for r in rows)
+        seq = next(r["sequence"] for r in rows if r["title"] == "update_personal_memory")
+        call = client.get(f"/api/trace/detail?trail=self&seq={seq}&command=0").json()
+        assert call["arguments"]["content"] == "内我修订"
+        assert call["outcome"]["value"]["code"] == "PERSONAL_MEMORY_UPDATED"
+        archive = client.get(f"/api/trace/archive?trail=self&seq={seq}").json()
+        assert "你的通信地址是 self" in archive["request"]["messages"][0]["content"]
+        assert archive["response"]["calls"][0]["name"] == "update_personal_memory"
+        assert not any(r["title"] == "手动回顾" for r in client.get("/api/trace").json()["entries"])
+        assert client.get("/api/trace?trail=self.1").status_code == 422
+        assert llm.chat.await_count == 2
 
 
 def test_failed_delivery_is_filterable_and_its_correction_is_a_separate_call(tmp_path):

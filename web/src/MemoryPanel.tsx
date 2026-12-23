@@ -3,7 +3,14 @@ import { IconMoon } from "@tabler/icons-react";
 import { createClientId } from "./index";
 import "./memory.css";
 
-type Memory = { version: number; ref: string | null; content: string; tokens: number; limit: number; running: boolean };
+type Postponement = { id: number; checked_at: string; next_due: string; purpose: string };
+type Memory = {
+  version: number; ref: string | null; content: string; tokens: number; limit: number;
+  running: boolean; failure: string | null;
+  last_wake: { at: string; reason: string } | null;
+  next_check: { at: string; purpose: string } | null;
+  postponements: Postponement[];
+};
 type Source = {
   session: string;
   sequence: number | null;
@@ -25,7 +32,38 @@ async function api<T>(path: string, body?: object): Promise<T> {
   return response.json();
 }
 
-export function MemoryPanel() {
+function when(at: string) {
+  return new Date(at).toLocaleString("zh-CN", {hour12: false});
+}
+
+function Postponements({recent}: {recent: Postponement[]}) {
+  const [older, setOlder] = useState<Postponement[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [end, setEnd] = useState(recent.length < 10);
+  const rows = [...recent, ...older];
+  async function more() {
+    setLoading(true);
+    setFailed(false);
+    try {
+      const page = await api<Postponement[]>("dream/postponements?before=" + rows[rows.length - 1].id);
+      setOlder([...older, ...page]);
+      setEnd(page.length < 10);
+    } catch { setFailed(true); }
+    finally { setLoading(false); }
+  }
+  return <details className="dream-skips">
+    <summary>顺延记录 · 最近 {when(recent[0].checked_at)}</summary>
+    <p>检查时没有新经历，未唤醒内我。</p>
+    <ol>{rows.map(row => <li key={row.id}>
+      {when(row.checked_at)} → {when(row.next_due)}
+      <small>{row.purpose}</small>
+    </li>)}</ol>
+    {!end && <button disabled={loading} onClick={more}>{failed ? "读取失败，重试" : loading ? "读取中…" : "加载更早"}</button>}
+  </details>;
+}
+
+export function MemoryPanel({openTrace}: {openTrace: () => void}) {
   const [data, setData] = useState<Memory>();
   const [source, setSource] = useState<{ ref: string; value: Source }>();
   const [error, setError] = useState("");
@@ -125,7 +163,21 @@ export function MemoryPanel() {
         <button className="dream-start" disabled={pending || data.running} onClick={() => void requestReview()}>
           <IconMoon />{data.running ? "正在整理" : "立即回顾"}</button>
       </div>
-      <p>内我自行安排下次回顾。你也可以随时请它回顾近期经历，整理长期记忆。</p>
+      <div className="dream-status">
+        <div className="dream-heading">
+          <strong>内我 · {data.running ? "运行中" : data.failure ? "运行失败" : data.last_wake ? "休眠中" : "尚无运行记录"}</strong>
+          <button onClick={openTrace}>查看内我轨迹 →</button>
+        </div>
+        {data.failure && <p role="alert">{data.failure}</p>}
+        <dl>
+          <dt>上次唤醒</dt>
+          <dd>{data.last_wake ? `${when(data.last_wake.at)} · ${data.last_wake.reason}` : "暂无"}</dd>
+          <dt>下次检查</dt>
+          <dd>{data.next_check ? <>{when(data.next_check.at)}<small>{data.next_check.purpose}</small></> : "尚未安排"}</dd>
+        </dl>
+        {data.next_check && <small>到点有新经历才会唤醒，否则按原间隔顺延。</small>}
+        {data.postponements.length > 0 && <Postponements key={data.postponements[0].id} recent={data.postponements}/>}
+      </div>
       {requested && <small role="status">已向内我提出回顾请求。</small>}
     </>}
     {error && <p role="alert">{error}</p>}

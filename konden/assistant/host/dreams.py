@@ -3,13 +3,35 @@ import asyncio
 from collections.abc import Mapping
 from uuid import uuid4
 
-from konden.assistant.experience import REVIEW, is_dream, revision_window
+from konden.assistant.experience import REVIEW, START, revision_window
 from konden.assistant.memory import LIMIT, UpdateMemory, token_count
 from konden.assistant.personal_memory import personal_memory_store
+from konden.automation.once import TIME_REACHED
 from konden.runtime import (
     CommandOutcomeReceived,
+    DomainFactCommitted,
+    StepCommitted,
     UserMessageReceived,
 )
+
+WAKE_LABELS = {
+    START: "启动回顾",
+    REVIEW: "手动回顾",
+    TIME_REACHED: "定时提醒",
+    "session.message": "会话来信",
+}
+
+
+def _last_wake(events):
+    # A queued request (e.g. before model setup) is not proof that self ran.
+    consumed = set()
+    for event in reversed(events):
+        payload = event.payload
+        if isinstance(payload, StepCommitted):
+            consumed.update(payload.step.trigger_event_ids)
+        elif isinstance(payload, DomainFactCommitted) and event.event_id in consumed and payload.requests_decision:
+            return {"at": event.occurred_at.isoformat(), "reason": WAKE_LABELS.get(payload.fact_type, payload.fact_type)}
+    return None
 
 
 class DreamSettings:
@@ -34,14 +56,25 @@ class DreamSettings:
 
     async def view(self):
         current = self.memory.read()
+        events = await self.host.store.journal("self").snapshot("self")
+        schedules = self.host.clock.schedules
+        reminder = schedules.next_pending("self")
+        worker = self.host.workers.live.get("self")
         return {
             "version": current.version,
             "content": current.content,
             "ref": current.ref,
             "tokens": await asyncio.to_thread(token_count, current.content),
             "limit": LIMIT,
-            "running": any(is_dream(s) and a.busy for s, a in self.host.workers.live.items()),
+            "running": worker is not None and worker.busy,
+            "failure": self.host.failures.get("self"),
+            "last_wake": _last_wake(events),
+            "next_check": {"at": reminder.due_at.isoformat(), "purpose": reminder.purpose} if reminder else None,
+            "postponements": schedules.postponements("self"),
         }
+
+    def earlier_postponements(self, before):
+        return self.host.clock.schedules.postponements("self", before)
 
     async def source(self, ref):
         origin = self.memory.origin(ref)

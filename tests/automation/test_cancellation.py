@@ -41,6 +41,13 @@ class CancellationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(restored.cancel("cancel", "session", "check"), "CANCELLED")
         self.assertEqual(restored.cancel("cancel-again", "session", "check"), "CANCELLED")
 
+    def test_cancel_during_empty_check_leaves_no_phantom_postponement(self):
+        check = self.store.register("check", "self", 30, "review")
+        self.store.cancel("cancel", "self", "check")
+        self.store.postpone(check)
+        self.assertEqual(self.store.postponements("self"), [])
+        self.assertIsNone(self.store.next_pending())
+
     def test_trigger_wins_even_before_delivery_finishes(self):
         self.store.register("check", "session", 30, "observe")
         fired = self.store.firing_time("check")

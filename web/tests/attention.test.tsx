@@ -414,8 +414,10 @@ test("首次问候到达时保留正在输入的草稿，新话题不再请求�
 test("设置不预读轨迹，离开时取消尚未返回的查询", async () => {
   mockViewport();
   const calls:AbortSignal[]=[];
+  const trails:string[]=[];
   vi.stubGlobal("fetch", async (url:string, init:RequestInit) => {
     if(url.startsWith("/api/trace")){
+      trails.push(new URL(url,location.href).searchParams.get("trail")!);
       calls.push(init.signal!);
       return new Promise<Response>((_,reject)=>init.signal!.addEventListener("abort",()=>reject(init.signal!.reason)));
     }
@@ -423,13 +425,17 @@ test("设置不预读轨迹，离开时取消尚未返回的查询", async () =>
   });
   render(<App/>);
   fireEvent.click(await screen.findByRole("button",{name:"设置"}));
-  const trace=await screen.findByRole("button",{name:"执行轨迹"});
+  const trace=await screen.findByRole("button",{name:"主线执行轨迹"});
+  const self=screen.getByRole("button",{name:"内我执行轨迹"});
   expect(calls).toHaveLength(0);
   fireEvent.click(trace);
   await waitFor(()=>expect(calls).toHaveLength(1));
   expect(calls[0].aborted).toBe(false);
-  fireEvent.click(screen.getByRole("button",{name:"书签"}));
+  fireEvent.click(self);
+  await waitFor(()=>expect(trails).toEqual(["","self"]));
   expect(calls[0].aborted).toBe(true);
+  fireEvent.click(screen.getByRole("button",{name:"书签"}));
+  expect(calls[1].aborted).toBe(true);
 });
 
 test("待看收件箱允许用户直接忽略或放行给主线", async () => {
