@@ -17,6 +17,8 @@ from konden.runtime import DomainFactCommitted
 from tests.assistant.test_fork import assignment, result
 from tests.assistant.test_session_commands_process import action
 
+pytestmark = pytest.mark.usefixtures("manual_self")
+
 
 def test_attachment_selection_is_scoped_and_survives_reopen(tmp_path):
     async def run():
@@ -55,7 +57,7 @@ def test_attachment_selection_is_scoped_and_survives_reopen(tmp_path):
             with pytest.raises(InputConflict):
                 await main.send("check", delivery_id="a", artifact_refs=(second, first, picture))
         sessions = SessionStore(home.runtime_sessions_root)
-        identity, = [s for s in await sessions.identities() if s != "main"]
+        identity, = [s for s in await sessions.identities() if s.startswith("main/")]
         events = await sessions.journal(identity).snapshot(identity)
         shared, = [e for e in events if isinstance(e.payload, DomainFactCommitted)
                    and e.payload.fact_type == "session.fork"]

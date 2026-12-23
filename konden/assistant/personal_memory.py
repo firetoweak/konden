@@ -4,7 +4,14 @@ import asyncio
 from pydantic import ValidationError
 
 from konden.assistant.delivery import delivery_outcome
-from konden.assistant.experience import READ, ExperienceQuery, is_dream, read_experience
+from konden.assistant.experience import (
+    DIRECTORY,
+    READ,
+    ExperienceQuery,
+    directory,
+    is_dream,
+    read_experience,
+)
 from konden.assistant.memory import (
     LIMIT,
     KeepQuestion,
@@ -28,14 +35,6 @@ from konden.tools.spec import PydanticParameters
 READ_PERSONAL_MEMORY = "read_personal_memory"
 UPDATE_PERSONAL_MEMORY = "update_personal_memory"
 KEEP_QUESTION = "keep_question"
-REQUEST_REVIEW = "request_review"
-
-
-REQUEST_REVIEW_SCHEMA = {"type": "function", "function": {
-    "name": REQUEST_REVIEW,
-    "description": "请负责回顾经历的 self 检查近期新增对话与任务，按需整理共享记忆。近期无新经历时不会空转。",
-    "parameters": PydanticParameters(ReadMemory).schema(),
-}}
 
 
 KEEP_QUESTION_SCHEMA = {"type": "function", "function": {
@@ -75,31 +74,19 @@ def personal_memory_store(home):
     return MemoryStore(home.state_root / "agent_memory.sqlite")
 
 
-async def recover_memory_attempts(journal, identity, store, *, sessions=None):
+async def recover_memory_attempts(journal, identity, store):
     events = await journal.snapshot(identity)
     for item in replay(identity, events).state.commands:
         command = item.command
         if item.phase is not CommandPhase.UNKNOWN or command.effect.name not in (
-            READ_PERSONAL_MEMORY, UPDATE_PERSONAL_MEMORY, READ, KEEP_QUESTION, REQUEST_REVIEW,
+            READ_PERSONAL_MEMORY, UPDATE_PERSONAL_MEMORY, READ, KEEP_QUESTION,
         ):
             continue
-        if command.effect.name == REQUEST_REVIEW:
-            sent = (
-                sessions is not None
-                and sessions.path("self").is_file()
-                and await sessions.journal("self").has_delivery("self", "main", command.command_id)
-            )
-            result = (
-                {"ok": True, "code": "REVIEW_REQUESTED", "data": {"already_sent": True}}
-                if sent
-                else {"ok": False, "code": "INTERRUPTED", "error": "操作中断，回顾请求未确认送达。如需回顾请重试。"}
-            )
+        saved = store.committed(identity, command.command_id)
+        if saved:
+            result = {"ok": True, "code": "PERSONAL_MEMORY_UPDATED", "data": saved.model_dump()}
         else:
-            saved = store.committed(identity, command.command_id)
-            if saved:
-                result = {"ok": True, "code": "PERSONAL_MEMORY_UPDATED", "data": saved.model_dump()}
-            else:
-                result = {"ok": False, "code": "INTERRUPTED", "error": "操作中断，未修改记忆。请核对最新版。"}
+            result = {"ok": False, "code": "INTERRUPTED", "error": "操作中断，未修改记忆。请核对最新版。"}
         attempt, = item.attempts
         await journal.record_attempt_fact(EventDraft(
             event_id=f"memory-recovered:{command.command_id}", session_id=identity,
@@ -110,7 +97,7 @@ async def recover_memory_attempts(journal, identity, store, *, sessions=None):
         ))
 
 
-def personal_memory_bindings(store, author, sessions, *, inbox=None, review_transport=None):
+def personal_memory_bindings(store, author, sessions, *, inbox=None):
     async def read(_context, arguments):
         try:
             ReadMemory.model_validate(dict(arguments))
@@ -137,19 +124,12 @@ def personal_memory_bindings(store, author, sessions, *, inbox=None, review_tran
             request = ExperienceQuery.model_validate(dict(arguments))
         except ValidationError as error:
             return {"ok": False, "code": "INVALID_ARGUMENT", "error": str(error)}
+        if is_dream(author) and not arguments:
+            return {"ok": True, "code": DIRECTORY, "data": {"sessions": await directory(sessions)}}
         return await read_experience(sessions, store, request, inbox=inbox)
-
-    async def request_review(context, arguments):
-        try:
-            ReadMemory.model_validate(dict(arguments))
-        except ValidationError as error:
-            return {"ok": False, "code": "INVALID_ARGUMENT", "error": str(error)}
-        return await review_transport(REQUEST_REVIEW, author, {"command_id": context.command_id})
 
     bindings = {READ_PERSONAL_MEMORY: ToolBinding(read), UPDATE_PERSONAL_MEMORY: ToolBinding(change),
                 READ: ToolBinding(lookup)}
     if author == "main":
         bindings[KEEP_QUESTION] = ToolBinding(keep, ends_step=True)
-        if review_transport is not None:
-            bindings[REQUEST_REVIEW] = ToolBinding(request_review)
     return bindings

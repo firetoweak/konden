@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import asyncio
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import AsyncMock
 
-from konden.automation.once import OneShotSchedules
+from konden.automation.once import OneShotClock, OneShotSchedules
 from konden.automation.recovery import recover_schedule_attempts
 from konden.automation.tool import CANCEL_SCHEDULE, cancel_schedule_binding
 from konden.runtime import (
@@ -47,6 +49,25 @@ class CancellationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.firing_time("check"), fired)
         self.store.delivered("check")
         self.assertEqual(self.store.cancel("cancel-again", "session", "check"), "ALREADY_FIRED")
+
+    async def test_restart_cannot_postpone_an_already_firing_reminder(self):
+        self.store.register("check", "self", 30, "review", started_at=datetime.now(UTC) - timedelta(minutes=1))
+        fired = self.store.firing_time("check")
+        clock = OneShotClock(OneShotSchedules(self.store.path))
+        received = asyncio.Event()
+
+        async def deliver(schedule, fired_at):
+            self.assertEqual((schedule.schedule_id, fired_at), ("check", fired))
+            received.set()
+
+        task = asyncio.create_task(clock.run(deliver, postpone_if=AsyncMock(return_value=True)))
+        try:
+            await asyncio.wait_for(received.wait(), 2)
+            self.assertIsNone(self.store.next_pending())
+        finally:
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
 
     def test_cancel_cannot_affect_another_session(self):
         self.store.register("check", "owner", 30, "observe")

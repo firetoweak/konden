@@ -13,6 +13,8 @@ from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
 from konden.paths import KondenHome
 from tests.assistant.test_fork import assignment, result
 
+pytestmark = pytest.mark.usefixtures("manual_self")
+
 
 def reply(text):
     return LLMCallResult(
@@ -77,7 +79,7 @@ def test_topic_changes_and_restart_preserve_one_history_and_deduplicate_input(tm
             messages = str(config.llm.chat.await_args.args[0])
             assert messages.index("先记住青柠") < messages.index("哪天开会") < messages.index("回到水果")
         assert [call.args[2] for call in sink.call_args_list] == ["记住了", "周五", "青柠"]
-        assert await SessionStore(home.runtime_sessions_root).identities() == (MAIN_SESSION_ID,)
+        assert set(await SessionStore(home.runtime_sessions_root).identities()) == {MAIN_SESSION_ID, "self"}
 
     asyncio.run(asyncio.wait_for(run(), timeout=30))
 

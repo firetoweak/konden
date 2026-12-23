@@ -25,7 +25,7 @@ async function api<T>(path: string, body?: object): Promise<T> {
   return response.json();
 }
 
-export function MemoryPanel({ onOpenPlans }: { onOpenPlans?: () => void } = {}) {
+export function MemoryPanel() {
   const [data, setData] = useState<Memory>();
   const [source, setSource] = useState<{ ref: string; value: Source }>();
   const [error, setError] = useState("");
@@ -125,13 +125,7 @@ export function MemoryPanel({ onOpenPlans }: { onOpenPlans?: () => void } = {}) 
         <button className="dream-start" disabled={pending || data.running} onClick={() => void requestReview()}>
           <IconMoon />{data.running ? "正在整理" : "立即回顾"}</button>
       </div>
-      <p>
-        请内我回顾近期经历并整理长期记忆。定期回顾由 Konden 自主安排，可在
-        {onOpenPlans
-          ? <button className="inline-link" onClick={onOpenPlans}>「节律与计划」</button>
-          : "「节律与计划」"}
-        中随时编辑或暂停。
-      </p>
+      <p>内我自行安排下次回顾。你也可以随时请它回顾近期经历，整理长期记忆。</p>
       {requested && <small role="status">已向内我提出回顾请求。</small>}
     </>}
     {error && <p role="alert">{error}</p>}

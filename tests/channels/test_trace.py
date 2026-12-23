@@ -2,12 +2,15 @@ import json
 from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
+import pytest
 
 from konden.channels.web import create_app
 from konden.config import AssistantConfig
 from konden.paths import KondenHome
 from tests.assistant.test_fork import result
 from tests.assistant.test_main_session import reply
+
+pytestmark = pytest.mark.usefixtures("manual_self")
 
 
 def test_failed_delivery_is_filterable_and_its_correction_is_a_separate_call(tmp_path):

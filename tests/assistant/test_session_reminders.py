@@ -13,6 +13,8 @@ from konden.runtime import DomainFactCommitted
 from tests.assistant.test_fork import assignment, result
 from tests.assistant.test_session_commands_process import action
 
+pytestmark = pytest.mark.usefixtures("manual_self")
+
 
 class Tomorrow(datetime):
     @classmethod

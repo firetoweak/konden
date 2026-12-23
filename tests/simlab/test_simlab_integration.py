@@ -315,6 +315,8 @@ def test_llm_driven_simulated_user_replies_and_respects_no_reply(tmp_path):
             return None
 
         async def chat(self, messages, model, tools, **kwargs):
+            if "你的通信地址是 self" in messages[0]["content"]:
+                return LLMCallResult(LLMResponse(calls=(ToolCall("rest", "rest", "{}"),)), LLMUsage(20, 5))
             # Distinguish simulated user prompt (tool_choice='none') from Agent prompt.
             if kwargs.get("tool_choice") == "none":
                 self.user_calls += 1

@@ -84,6 +84,9 @@ class ScriptedAutonomyDemoLLM:
         tools: list[dict[str, Any]],
         **kwargs,
     ) -> LLMCallResult:
+        if _find_tool(tools, "read_experience") and not _find_tool(tools, "send_message"):
+            # The scripted scenarios exercise main, not the independent memory worker.
+            return _tool_call_response(("rest", {}))
         self.calls += 1
         blob = _all_text(messages)
         ci_list = _find_tool(tools, "ci_list_runs")

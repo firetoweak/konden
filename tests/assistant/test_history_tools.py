@@ -3,6 +3,8 @@ from io import BytesIO
 import json
 from unittest.mock import AsyncMock
 
+import pytest
+
 from konden.assistant.builtin_tools import command_identity_scope
 from konden.assistant.compact.store import CompactStore
 from konden.assistant.history_tools import tools
@@ -13,6 +15,8 @@ from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage
 from konden.paths import KondenHome
 from tests.assistant.test_fork import result
 from tests.assistant.test_session_commands_process import action
+
+pytestmark = pytest.mark.usefixtures("manual_self")
 
 
 def test_return_after_compaction_can_recover_source_and_execution_without_memory(tmp_path):

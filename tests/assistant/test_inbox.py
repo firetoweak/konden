@@ -22,6 +22,8 @@ from konden.runtime import DeliveryConflictError, DomainFactCommitted
 from tests.assistant.test_fork import assignment, result
 from tests.assistant.test_session_commands_process import action
 
+pytestmark = pytest.mark.usefixtures("manual_self")
+
 
 def test_pending_inbox_seals_deterministically_folds_plain_events_and_preserves_attachments(tmp_path):
     store = PendingInboxStore(tmp_path / "inbox.sqlite")

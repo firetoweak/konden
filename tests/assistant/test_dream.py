@@ -1,18 +1,26 @@
 import asyncio
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from konden.assistant.experience import REVIEW, ExperienceQuery, read_experience
+from konden.assistant.experience import (
+    REVIEW,
+    ExperienceQuery,
+    directory,
+    read_experience,
+)
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.main import open_main_session
 from konden.assistant.personal_memory import personal_memory_store
+from konden.automation import once
 from konden.config import AssistantConfig
 from konden.paths import KondenHome
 from konden.runtime import CommandOutcomeReceived, DomainFactCommitted
 from tests.assistant.test_session_commands_process import action
 
 
+@pytest.mark.usefixtures("manual_self")
 def test_inner_self_keeps_history_can_answer_and_has_no_external_tools(tmp_path):
     async def run():
         home = KondenHome(tmp_path)
@@ -26,7 +34,8 @@ def test_inner_self_keeps_history_can_answer_and_has_no_external_tools(tmp_path)
             if "你的通信地址是 self" in messages[0]["content"]:
                 dreams.append(messages)
                 assert {t["function"]["name"] for t in tools} == {
-                    "rest", "read_experience", "read_personal_memory", "update_personal_memory", "send"}
+                    "rest", "read_experience", "read_personal_memory", "update_personal_memory", "send",
+                    "schedule_once", "cancel_schedule"}
                 if len(dreams) == 1:
                     return action("read_experience", query="violet")
                 if len(dreams) == 2:
@@ -68,31 +77,71 @@ def test_inner_self_keeps_history_can_answer_and_has_no_external_tools(tmp_path)
     asyncio.run(asyncio.wait_for(run(), 30))
 
 
-def test_request_review_skips_empty_history_and_wakes_self_when_needed(tmp_path):
-    """Protect against idle self wakeups when nothing new happened, while allowing main and manual reviews."""
+def test_self_schedules_skips_empty_intervals_and_reviews_after_restart(tmp_path, monkeypatch):
     async def run():
         home = KondenHome(tmp_path)
+        now = datetime.now(UTC)
+        monkeypatch.setattr(once, "_now_utc", lambda: now)
         llm = AsyncMock()
-        llm.chat.return_value = action("rest")
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        calls = []
+
+        async def chat(messages, model, tools, **kwargs):
+            if "你的通信地址是 self" not in messages[0]["content"]:
+                return action("rest")
+            calls.append(messages)
+            if len(calls) in (1, 4):
+                return action("read_experience")
+            if len(calls) in (2, 5):
+                return action("schedule_once", delay_seconds=600, purpose="回顾")
+            if len(calls) == 7:
+                return action("cancel_schedule", schedule_id=second.schedule_id)
+            return action("rest")
+
+        llm.chat.side_effect = chat
         async with open_main_session(home, config, None) as main:
-            skipped = await main._host.route("request_review", "main", {"command_id": "empty-1"})
-            assert skipped == {"ok": True, "code": "NOTHING_TO_REVIEW", "data": {"sessions": 0}}
-            assert llm.chat.await_count == 0
-            await main.send("今天聊了串口调试", delivery_id="m1")
-            await main.wait_idle()
-            sent = await main._host.route("request_review", "main", {"command_id": "has-1"})
-            assert sent["ok"] and sent["code"] == "REVIEW_REQUESTED"
             await main._host.workers.wait_idle("self")
-            assert REVIEW in str(llm.chat.await_args.args[0])
-            assert set(await SessionStore(home.runtime_sessions_root).identities()) == {"main", "self"}
+            assert len(calls) == 3 and "dream.start" in str(calls[0])
+            clock = main._host.clock
+            first = clock.schedules.next_pending("self")
+            now = first.due_at
+            clock.changed.set()
+            while (postponed := clock.schedules.next_pending("self")) == first:
+                await asyncio.sleep(.02)
+            assert postponed.schedule_id == first.schedule_id
+            assert postponed.due_at == now + timedelta(seconds=600)
+            assert len(calls) == 3
+        async with open_main_session(home, config, None) as main:
+            await main.send("串口调试", delivery_id="m1")
+            await main.wait_idle()
+            assert len(calls) == 3
+            clock = main._host.clock
+            now = postponed.due_at
+            clock.changed.set()
+            while len(calls) < 6:
+                await asyncio.sleep(.02)
+            await main._host.workers.wait_idle("self")
+            assert once.TIME_REACHED in str(calls[3]) and "串口调试" in str(calls[4])
+            second = clock.schedules.next_pending("self")
+            assert second.schedule_id != first.schedule_id
+            await main.dreams.request("manual")
+            await main._host.workers.wait_idle("self")
+            assert len(calls) == 8 and REVIEW in str(calls[6])
+            assert clock.schedules.next_pending("self") is None
+        async with open_main_session(home, config, None) as main:
+            await main._host.workers.wait_idle("self")
+            assert len(calls) == 9
+            assert not await directory(main._host.store)
+            with pytest.raises(ValueError, match="内我"):
+                await main._host.route("save_routine", "self", {})
             updated = await main.dreams.update(0, "用户手动补充的长期记忆")
             assert updated["ok"]
             assert (await main.dreams.source("D1"))["session"] == "user"
 
-    asyncio.run(asyncio.wait_for(run(), timeout=30))
+    asyncio.run(asyncio.wait_for(run(), timeout=60))
 
 
+@pytest.mark.usefixtures("manual_self")
 def test_review_sources_only_include_evidence_from_current_review(tmp_path):
     async def run():
         llm = AsyncMock()

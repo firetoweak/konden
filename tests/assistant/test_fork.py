@@ -27,6 +27,8 @@ from konden.runtime import (
     DomainFactCommitted,
 )
 
+pytestmark = pytest.mark.usefixtures("manual_self")
+
 MAIN_TOOLS = {"ask_user", "send_message", "send_file", "write_note", "keep_question"}
 
 
@@ -128,7 +130,7 @@ def test_fork_copies_only_request_while_main_remains_available(tmp_path):
         def common_tools(call):
             return [t for t in call.kwargs["tools"] if t["function"]["name"] not in MAIN_TOOLS]
         assert all(common_tools(c) == common_tools(llm.chat.await_args_list[0]) for c in llm.chat.await_args_list)
-        assert len(await SessionStore(home.runtime_sessions_root).identities()) == 2
+        assert len(await SessionStore(home.runtime_sessions_root).identities()) == 3
 
     asyncio.run(asyncio.wait_for(run(), timeout=30))
 
@@ -184,14 +186,14 @@ def test_tools_match_delegation_depth_and_sleeping_child_reopens(tmp_path):
         assert "已核对" in str(llm.chat.await_args.args[0])
         assert "不能继续委派" in assignments[1]["instruction"]
         assert "read_content" in assignments[0]["instruction"] and "parent" in assignments[0]["instruction"]
-        assert len(await store.identities()) == 3
+        assert len(await store.identities()) == 4
         phase = 1
         finished.clear()
         async with open_main_session(home, config, sink) as main:
             await main.send("再次唤醒", delivery_id="next")
             await finished.wait()
             await main.wait_idle()
-        assert len(await store.identities()) == 3
+        assert len(await store.identities()) == 4
         assert "已续上" in str(llm.chat.await_args.args[0])
         cache_ids = {call.kwargs["session_id"] for call in llm.chat.await_args_list}
         assert len(cache_ids) == 1 and all(cache_ids)
@@ -242,7 +244,7 @@ def test_recovery_reuses_created_child_and_accepted_message_after_lost_acknowled
         async with open_main_session(home, config, sink) as main:
             await main.wait_idle()
         store = SessionStore(home.runtime_sessions_root)
-        identities = await store.identities()
+        identities = set(await store.identities()) - {"self"}
         assert len(identities) == 2
         events, _ = await store.projected("main")
         assert sum(isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == "session.message"
@@ -509,7 +511,7 @@ def test_explicit_project_is_pinned_and_fork_never_creates_or_escapes_it(tmp_pat
                     await asyncio.sleep(.02)
         assert children == [project.resolve(), module.resolve()]
         store = SessionStore(home.runtime_sessions_root)
-        for identity in await store.identities():
+        for identity in set(await store.identities()) - {"self"}:
             observed = memory_observations(await store.journal(identity).snapshot(identity))
             assert set(observed) == {"agent.memory"}
         async with open_main_session(home, config, Mock()):

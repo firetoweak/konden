@@ -2,6 +2,8 @@ import asyncio
 import json
 from unittest.mock import AsyncMock, Mock
 
+import pytest
+
 from konden.assistant.main import open_main_session
 from konden.assistant.memory import INITIAL_MEMORY, KeepQuestion, MemoryStore
 from konden.assistant.personal_memory import personal_memory_store
@@ -9,6 +11,8 @@ from konden.config import AssistantConfig
 from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
 from konden.paths import KondenHome
 from tests.assistant.test_main_session import reply
+
+pytestmark = pytest.mark.usefixtures("manual_self")
 
 
 def act(name, **arguments):

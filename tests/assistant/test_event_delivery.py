@@ -3,12 +3,16 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, Mock
 
+import pytest
+
 from konden.assistant.main import open_main_session
 from konden.config import AssistantConfig
 from konden.paths import KondenHome
 from konden.runtime import DomainFactCommitted
 from tests.assistant.test_fork import result
 from tests.assistant.test_session_commands_process import action
+
+pytestmark = pytest.mark.usefixtures("manual_self")
 
 
 def message(identity, sender):

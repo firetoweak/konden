@@ -2,6 +2,8 @@ import asyncio
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, Mock
 
+import pytest
+
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.subscriptions import Subscriptions
 from konden.assistant.main import open_main_session
@@ -14,6 +16,8 @@ from konden.runtime import DomainFactCommitted
 from tests.assistant.test_fork import assignment, result
 from tests.assistant.test_session_commands_process import action
 from tests.events.test_ingress import Mail
+
+pytestmark = pytest.mark.usefixtures("manual_self")
 
 # Both recovery scenarios boot the host twice. Allow for slow process startup on shared runners.
 RECOVERY_TIMEOUT = 90

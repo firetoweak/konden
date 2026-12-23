@@ -21,6 +21,8 @@ from konden.paths import KondenHome
 from tests.assistant.test_fork import assignment, rest, result
 from tests.assistant.test_session_commands_process import action
 
+pytestmark = pytest.mark.usefixtures("manual_self")
+
 
 def test_recent_suffix_counts_new_messages_and_never_splits_an_event(monkeypatch):
     # Charge each message one token to pin exact boundaries without a tokenizer fixture.

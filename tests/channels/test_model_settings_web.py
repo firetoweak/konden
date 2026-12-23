@@ -4,6 +4,7 @@ from threading import Event
 from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
+import pytest
 
 from konden.channels.web import create_app
 from konden.config import INITIAL_CONFIG, AssistantConfig, write_json
@@ -11,6 +12,7 @@ from konden.llm.config import ModelConfig, initial_connections
 from konden.mcp.bundled import IMAGE_SERVER_ID, OPENAI_SERVER_ID, create_bundled_servers
 from konden.paths import KondenHome
 from tests.assistant.test_main_session import reply
+from tests.assistant.test_session_commands_process import action
 from thinllm.errors import ChatGPTReauthorizationRequired
 
 API = "/api/model-settings"
@@ -26,8 +28,12 @@ def test_first_setup_then_switch_during_request_and_restart(tmp_path):
     write_json(home.config_path, INITIAL_CONFIG)
     started, release = Event(), Event()
     llm = AsyncMock()
+    reviews = []
 
     async def chat(messages, model, **options):
+        if "你的通信地址是 self" in messages[0]["content"]:
+            reviews.append(model)
+            return action("rest")
         if model == "vllm/first":
             started.set()
             assert await asyncio.to_thread(release.wait, 10)
@@ -40,6 +46,8 @@ def test_first_setup_then_switch_during_request_and_restart(tmp_path):
         assert client.post("/api/send", json=message).status_code == 400
         config = {"model": {"default": first["model"], "candidates": [first, second]}}
         assert client.post(API, json=config).json()["selected"] == first
+        client.portal.call(client.app.state.main._host.workers.wait_idle, "self")
+        assert reviews == ["vllm/first"]
         assert client.post("/api/send", json=message).status_code == 204
         assert started.wait(10)
         try:
@@ -51,12 +59,16 @@ def test_first_setup_then_switch_during_request_and_restart(tmp_path):
     with browser(home, llm) as client:
         assert client.post("/api/send", json={**message, "delivery_id": "two"}).status_code == 204
         client.portal.call(client.app.state.main.wait_idle)
-        assert [call.args[1] for call in llm.chat.await_args_list] == ["vllm/first", "vllm/second"]
+        client.portal.call(client.app.state.main._host.workers.wait_idle, "self")
+        assert reviews == ["vllm/first", "vllm/first"]
+        assert [call.args[1] for call in llm.chat.await_args_list
+                if "你的通信地址是 self" not in call.args[0][0]["content"]] == ["vllm/first", "vllm/second"]
         config["model"]["candidates"] = [first]
         assert client.post(API, json=config).json()["selected"] is None
         assert client.post("/api/send", json={**message, "delivery_id": "three"}).status_code == 400
 
 
+@pytest.mark.usefixtures("manual_self")
 def test_expired_chatgpt_authorization_allows_switching_model_and_retrying(tmp_path):
     home = KondenHome(tmp_path)
     expired, usable = [ModelConfig(model, 50000).to_dict() for model in ("openai-chatgpt/expired", "vllm/usable")]
