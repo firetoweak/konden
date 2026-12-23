@@ -27,7 +27,7 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 .shell .meta .pin{padding:6px}
 .shell article{margin-block:14px 22px}
 .shell .meta{gap:8px;margin-top:4px}
-.shell footer>form{max-width:640px;margin-inline:auto;flex-wrap:wrap;align-items:center;gap:2px 4px;padding:7px 10px;border-radius:20px}
+.shell footer>form{flex-wrap:wrap;align-items:center;gap:2px 4px;padding:7px 10px;border-radius:20px}
 @media(min-width:601px){
  .shell footer>form textarea{flex-basis:100%;padding:3px 6px;line-height:22px}
  .shell footer .composer-actions{margin-right:auto}
