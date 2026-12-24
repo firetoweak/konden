@@ -9,6 +9,7 @@ import pytest
 from konden.assistant.artifacts import FileArtifactGateway
 from konden.assistant.clarification import DEADLINE_REACHED
 from konden.assistant.compact.core import load_document
+from konden.assistant.context.projection import SYSTEM_EVENT_TAG, unwrap_xml
 from konden.assistant.control import project_control
 from konden.assistant.experience import ExperienceQuery, directory, read_experience
 from konden.assistant.host.session_store import SessionStore
@@ -134,8 +135,11 @@ def test_deadline_can_prompt_after_topic_change_and_answer_remains_bound_to_the_
             while llm.chat.await_count < 3:
                 await asyncio.sleep(.02)
             await main.wait_idle()
-            deadline = next(json.loads(m["content"])["data"] for m in llm.chat.await_args.args[0]
-                            if DEADLINE_REACHED in str(m["content"]))
+            deadline = next(
+                json.loads(unwrap_xml(m["content"], SYSTEM_EVENT_TAG))["data"]
+                for m in llm.chat.await_args.args[0]
+                if DEADLINE_REACHED in str(m["content"])
+            )
             assert deadline["question_id"] == card["id"]
             assert deadline["reply_to"] == next(iter(view["messages"].values()))["sequence"]
             reached = await main.conversation()

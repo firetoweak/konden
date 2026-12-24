@@ -66,12 +66,19 @@ from konden.runtime.model import (
     argument_rejection,
 )
 
-PROJECTOR_VERSION = 40
+PROJECTOR_VERSION = 41
 MESSAGE_EXTENSIONS = "message_extensions"
 DECISION_TIME = "decision_time"
 DEFAULT_SIZE_EXTERNALIZE_CHARS = 32_000
 DEFAULT_PREVIEW_CHARS = 2_000
 DEFAULT_MAX_TOOL_IMAGES = 5
+SYSTEM_EVENT_TAG = "system_event"
+LATE_TOOL_RESULT_TAG = "late_tool_result"
+TOOL_IMAGES_TAG = "tool_images"
+ATTACHMENTS_TAG = "attachments"
+CONVERSATION_CONTEXT_TAG = "conversation_context"
+QUESTION_CONTEXT_TAG = "question_context"
+HANDOFF_SUMMARY_TAG = "handoff_summary"
 
 _INTERNAL_FACT_TYPES = frozenset({
     *RETIRED_MEMORY_FACTS, BOOKMARK, BOOKMARK_TITLE, EXTERNAL_CATALOG,
@@ -82,7 +89,43 @@ _INTERNAL_FACT_TYPES = frozenset({
     RESUME_REQUESTED,
 })
 _IMAGE_EVICTED_HINT = "\n这张图片已不再内嵌显示；用 read_image 和上面的 id 可以再次查看。"
-_USER_ATTACHMENT_HINT = "\n（图片附件 id：{ids}；用 read_image 可以再次查看。）"
+_USER_ATTACHMENT_HINT = "图片附件 id：{ids}；用 read_image 可以再次查看。"
+
+
+def wrap_xml(tag: str, body: str) -> str:
+    return f"<{tag}>\n{body}\n</{tag}>"
+
+
+def unwrap_xml(text: str, tag: str) -> str | None:
+    prefix = f"<{tag}>\n"
+    suffix = f"\n</{tag}>"
+    if text.startswith(prefix) and text.endswith(suffix):
+        return text[len(prefix):-len(suffix)]
+    return None
+
+
+def system_event_content(fact_type: str, data: object) -> str:
+    return wrap_xml(
+        SYSTEM_EVENT_TAG,
+        json.dumps({"fact": fact_type, "data": data}, ensure_ascii=False),
+    )
+
+
+def _wrap_system_event(content: object) -> object:
+    if isinstance(content, str):
+        return wrap_xml(SYSTEM_EVENT_TAG, content)
+    if isinstance(content, list) and content and isinstance(content[0], dict) and content[0].get("type") == "text":
+        return [{"type": "text", "text": wrap_xml(SYSTEM_EVENT_TAG, content[0]["text"])}, *content[1:]]
+    raise TypeError("system event content must be text or text-led blocks")
+
+
+def parse_tool_payload(content: object) -> dict[str, object] | None:
+    if isinstance(content, str):
+        inner = unwrap_xml(content, LATE_TOOL_RESULT_TAG)
+        payload = json.loads(content if inner is None else inner)
+    else:
+        payload = content
+    return payload if isinstance(payload, dict) else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,19 +251,21 @@ def _user_content(
             })
         else:
             images.append(attachments.inspect(ref).to_block())
+    notes: list[str] = []
     if files:
-        text += (
-            f"\n{source}的文件材料：\n" + json.dumps(files, ensure_ascii=False)
+        notes.append(
+            f"{source}的文件材料：\n" + json.dumps(files, ensure_ascii=False)
             + "\n以上路径可用 read_file 或 execute_command 读取。"
             "以上文件只读；要修改先复制到工作区再改。"
         )
+    if images:
+        identifiers = ", ".join(image["id"] for image in images)
+        notes.append(_USER_ATTACHMENT_HINT.format(ids=identifiers))
+    if notes:
+        text = f"{text}\n{wrap_xml(ATTACHMENTS_TAG, chr(10).join(notes))}"
     if not images:
         return text
-    identifiers = ", ".join(image["id"] for image in images)
-    return [
-        {"type": "text", "text": f"{text}{_USER_ATTACHMENT_HINT.format(ids=identifiers)}"},
-        *images,
-    ]
+    return [{"type": "text", "text": text}, *images]
 
 
 def conversation_history(events):
@@ -238,7 +283,11 @@ def user_text(event, history):
     ref = history.question_reference(question_id)
     _, _, sequence = history.questions[question_id]
     asked = history.rows[sequence]["text"]
-    return f"针对你的提问 {json.dumps(ref, ensure_ascii=False)}：\n{asked}\n\n我的回答：\n{event.payload.content}"
+    context = wrap_xml(
+        QUESTION_CONTEXT_TAG,
+        f"针对你的提问 {json.dumps(ref, ensure_ascii=False)}：\n{asked}",
+    )
+    return f"{context}\n{event.payload.content}"
 
 
 def visible_fact(payload, history, controls):
@@ -392,7 +441,11 @@ def _translate_visible_events(
                     excerpt = excerpt[:120] + "…"
                 if excerpt:
                     quote = json.dumps(excerpt, ensure_ascii=False)
-                    text = f"该对话上条消息片段（{author}，仅供参考）：{quote}\n本次发言：{text}"
+                    clue_block = wrap_xml(
+                        CONVERSATION_CONTEXT_TAG,
+                        f"该对话上条消息片段（{author}，仅供参考）：{quote}",
+                    )
+                    text = f"{clue_block}\n{text}"
             items.append(_received_at(event, event.event_id in switches))
             items.append(
                 _Projected(
@@ -415,18 +468,23 @@ def _translate_visible_events(
                 ref, = event.artifact_refs
                 shown_data["attachment"]["path"] = str(attachments.files.materialize(ref))
                 shown_data["notice"] = "来信附带的文件只读。需要向用户转交原件时，由 main 使用 send_file 的 attachment_id。"
-            content = json.dumps(
-                {"fact": payload.fact_type, "data": shown_data},
-                ensure_ascii=False,
-            )
-            if payload.fact_type == "session.fork" and event.artifact_refs:
-                content = _user_content(event, content, attachments, source="本次委派附带")
             if payload.fact_type == "assistant.catalog":
-                content = "<capability_catalog>\n" + content + "\n</capability_catalog>"
+                content: object = wrap_xml(
+                    "capability_catalog",
+                    json.dumps({"fact": payload.fact_type, "data": shown_data}, ensure_ascii=False),
+                )
             elif payload.fact_type == PERSONAL_MEMORY:
                 content = memory_message(shown_data)["content"]
             elif payload.fact_type == "bot.proactive_records":
                 continue
+            else:
+                content = json.dumps(
+                    {"fact": payload.fact_type, "data": shown_data},
+                    ensure_ascii=False,
+                )
+                if payload.fact_type == "session.fork" and event.artifact_refs:
+                    content = _user_content(event, content, attachments, source="本次委派附带")
+                content = _wrap_system_event(content)
             items.append(_Projected(
                 {"role": "user", "content": content},
                 "fact",
@@ -542,10 +600,15 @@ def _project_step(
             late[result_id] = [
                 _Projected({
                     "role": "user",
-                    "content": f"此时才收到此前 {effect.name} 调用（{command_id}）的结果。以下是工具输出。",
+                    "content": (
+                        f"<system_notice>此时才收到此前 {effect.name} 调用（{command_id}）的结果。"
+                        "以下是工具输出。</system_notice>"
+                    ),
                 }, "notice", sequence=result_at),
-                _Projected({"role": "user", "content": outcome_text(state.outcome, effect.name)},
-                           "late_result", command_id, result_at, externalizable=effect.name != READ_CONTENT),
+                _Projected({
+                    "role": "user",
+                    "content": wrap_xml(LATE_TOOL_RESULT_TAG, outcome_text(state.outcome, effect.name)),
+                }, "late_result", command_id, result_at, externalizable=effect.name != READ_CONTENT),
             ]
             result_at = 0
         if result_at:
@@ -574,8 +637,8 @@ def _project_step(
 def _images_of(content: object) -> list[dict[str, object]]:
     if not isinstance(content, str):
         return []
-    payload = json.loads(content)
-    if not isinstance(payload, dict):
+    payload = parse_tool_payload(content)
+    if payload is None:
         raise TypeError("projected tool content must be a JSON object")
     return payload.get("images") or []
 
@@ -585,9 +648,10 @@ def _image_message(
     images: list[dict[str, object]],
 ) -> dict[str, object]:
     identifiers = "、".join(image["id"] for image in images)
-    text = (
+    text = wrap_xml(
+        TOOL_IMAGES_TAG,
         f"这 {len(images)} 张图片是工具调用 {command_id} 的观察结果。"
-        f"图片 id：{identifiers}"
+        f"图片 id：{identifiers}",
     )
     return {"role": "user", "content": [{"type": "text", "text": text}, *images]}
 
@@ -629,8 +693,8 @@ def _hoist_tool_images(items: list[_Projected]) -> list[_Projected]:
 
 
 def _externalized_meta(content: object) -> dict[str, object] | None:
-    payload = json.loads(content) if isinstance(content, str) else content
-    if not isinstance(payload, dict):
+    payload = parse_tool_payload(content)
+    if payload is None:
         return None
     return _journaled_externalized_meta(payload.get("data"))
 
@@ -844,7 +908,11 @@ class ModelContextProjector:
                 break
             content = item.message["content"]
             remaining -= len(content) - 1
-            item.message["content"] = content[0]["text"] + _IMAGE_EVICTED_HINT
+            caption = content[0]["text"]
+            inner = unwrap_xml(caption, TOOL_IMAGES_TAG)
+            if inner is None:
+                raise ValueError("tool image observation lacks expected wrapper")
+            item.message["content"] = wrap_xml(TOOL_IMAGES_TAG, inner + _IMAGE_EVICTED_HINT)
             evicted.append(item.command_id)
         return evicted
 
@@ -864,13 +932,15 @@ class ModelContextProjector:
             meta = _externalized_meta(content)
             if meta is not None:
                 continue
-            if _content_char_length(content) <= self._settings.size_externalize_chars:
+            raw = unwrap_xml(content, LATE_TOOL_RESULT_TAG) if isinstance(content, str) else None
+            inner = content if raw is None else raw
+            if _content_char_length(inner) <= self._settings.size_externalize_chars:
                 continue
             original = (
-                content
-                if isinstance(content, str)
+                inner
+                if isinstance(inner, str)
                 else json.dumps(
-                    thaw_value(content),
+                    thaw_value(inner),
                     ensure_ascii=False,
                 )
             )
@@ -880,12 +950,13 @@ class ModelContextProjector:
                 original,
                 store,
             )
-            item.message["content"] = _stub_content(
+            stub = _stub_content(
                 original,
                 len(original),
                 artifact_id,
                 original[: self._settings.preview_chars],
             )
+            item.message["content"] = wrap_xml(LATE_TOOL_RESULT_TAG, stub) if raw is not None else stub
             changed.append(item.command_id)
         return changed
 

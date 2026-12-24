@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from konden.assistant.commands import COMMAND_FINISHED, background_commands
+from konden.assistant.context.projection import SYSTEM_EVENT_TAG, unwrap_xml
 from konden.assistant.conversation import Page
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.supervisor import WorkerExited
@@ -64,8 +65,11 @@ def test_late_command_returns_to_original_message_once_across_restart(tmp_path):
             while sink.call_count < 2:
                 await asyncio.sleep(.05)
             await main.wait_idle()
-            completion, = (json.loads(m["content"])["data"] for m in llm.chat.await_args.args[0]
-                           if m["role"] == "user" and COMMAND_FINISHED in str(m["content"]))
+            completion, = (
+                json.loads(unwrap_xml(m["content"], SYSTEM_EVENT_TAG))["data"]
+                for m in llm.chat.await_args.args[0]
+                if m["role"] == "user" and COMMAND_FINISHED in str(m["content"])
+            )
             assert completion["state"] == "completed" and completion["stdout"]["content"].strip() == "finished"
         async with open_main_session(home, config, sink) as main:
             await main.wait_idle()

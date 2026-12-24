@@ -7,6 +7,7 @@ import pytest
 
 from konden.assistant import history_tools
 from konden.assistant.context.memory import memory_observations
+from konden.assistant.context.projection import SYSTEM_EVENT_TAG, unwrap_xml
 from konden.assistant.conversation import Page
 from konden.assistant.host.session_host import SessionHost
 from konden.assistant.host.session_store import SessionStore
@@ -33,9 +34,12 @@ MAIN_TOOLS = {"ask_user", "send_message", "send_file", "write_note", "keep_quest
 
 
 def assignment(messages):
-    return next((json.loads(m["content"])["data"] for m in reversed(messages)
-                 if m["role"] == "user" and isinstance(m["content"], str)
-                 and m["content"].startswith('{"fact": "session.fork"')), None)
+    for m in reversed(messages):
+        if m["role"] == "user" and isinstance(m["content"], str):
+            inner = unwrap_xml(m["content"], SYSTEM_EVENT_TAG)
+            if inner is not None and inner.startswith('{"fact": "session.fork"'):
+                return json.loads(inner)["data"]
+    return None
 
 
 def result(name, /, **arguments):
@@ -156,8 +160,12 @@ def test_tools_match_delegation_depth_and_sleeping_child_reopens(tmp_path):
                 if "再次唤醒" in str(messages) and "已续上" not in str(messages):
                     return result("send", target=assignments[0]["address"], text="继续之前的事")
                 return result("send_message", recipient="user", text="完成")
-            facts = [json.loads(m["content"]) for m in messages if m["role"] == "user"
-                     and isinstance(m["content"], str) and m["content"].startswith('{"fact": "session.')]
+            facts = [
+                json.loads(inner) for m in messages if m["role"] == "user"
+                and isinstance(m["content"], str)
+                and (inner := unwrap_xml(m["content"], SYSTEM_EVENT_TAG)) is not None
+                and inner.startswith('{"fact": "session.')
+            ]
             origin = next(f["data"] for f in reversed(facts) if f["fact"] == "session.fork")
             if facts[-1]["fact"] == "session.fork":
                 assignments.append(origin)

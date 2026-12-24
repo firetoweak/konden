@@ -10,7 +10,11 @@ import unittest
 
 from pydantic import BaseModel, ConfigDict
 
-from konden.assistant.context.projection import ModelContextProjector
+from konden.assistant.context.projection import (
+    SYSTEM_EVENT_TAG,
+    ModelContextProjector,
+    unwrap_xml,
+)
 from konden.assistant.control import (
     CONTROL_APPROVED,
     CONTROL_EXECUTION_STARTED,
@@ -438,7 +442,7 @@ class ConversationalControlTest(unittest.IsolatedAsyncioTestCase):
             events, runtime.projector.project_visible(SESSION_ID, events), "sys",
         )
         fact = next(
-            json.loads(message["content"])["data"]
+            json.loads(unwrap_xml(message["content"], SYSTEM_EVENT_TAG))["data"]
             for message in messages
             if message["role"] == "user" and CONTROL_PROPOSED in message["content"]
         )
@@ -543,7 +547,7 @@ class ConversationalControlTest(unittest.IsolatedAsyncioTestCase):
             events, runtime.projector.project_visible(SESSION_ID, events), "sys",
         )
         model_facts = [
-            json.loads(message["content"])["data"]
+            json.loads(unwrap_xml(message["content"], SYSTEM_EVENT_TAG))["data"]
             for message in messages
             if message["role"] == "user"
             and any(kind in message["content"] for kind in (CONTROL_EXECUTION_STARTED, CONTROL_SUCCEEDED))

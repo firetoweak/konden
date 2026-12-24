@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from konden.assistant.context.projection import SYSTEM_EVENT_TAG, unwrap_xml
 from konden.assistant.conversation import Page
 from konden.assistant.host.data_root import DataRootInUse
 from konden.assistant.host.session_store import SessionStore
@@ -38,7 +39,7 @@ def test_first_visit_is_one_real_reply_across_tabs_and_restart(tmp_path):
             config.llm.chat.assert_awaited_once()
             messages = config.llm.chat.await_args.args[0]
             visit, = (m["content"] for m in messages if "第一次见面" in m["content"])
-            assert json.loads(visit)["data"] == {"notice": FIRST_VISIT_NOTICE}
+            assert json.loads(unwrap_xml(visit, SYSTEM_EVENT_TAG))["data"] == {"notice": FIRST_VISIT_NOTICE}
             view = await main.conversation()
             first, = view["messages"].values()
             assert not first["user"] and first["text"] == "今天想从哪儿聊起？"
