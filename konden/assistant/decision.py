@@ -48,13 +48,14 @@ from konden.assistant.skills import SkillToolAdapter
 from konden.assistant.toolsets import ToolSurface
 from konden.assistant.work_plan import WORK_PLAN_CONTEXT
 from konden.automation.tool import CANCEL_SCHEDULE_SCHEMA, SCHEDULE_ONCE_SCHEMA
+from konden.config import AssistantConfig
 from konden.llm.api import (
     InvalidLLMResponse,
-    LLMApi,
     LLMResponse,
     ToolCall,
     encode_images,
 )
+from konden.model_settings import MODEL_REQUIRED, ModelConfigurationError
 from konden.runtime import (
     InvokeTool,
     ModelDecision,
@@ -231,8 +232,7 @@ class JournalBackedLlmDecisionMaker:
     def __init__(
         self,
         journal,
-        llm: LLMApi,
-        model: str,
+        current_config: Callable[[], AssistantConfig],
         *,
         surface: ToolSurface,
         skill_tools: SkillToolAdapter,
@@ -245,8 +245,6 @@ class JournalBackedLlmDecisionMaker:
         read_attachment: Callable[[str], bytes] | None = None,
         cache_session_id: str | None = None,
         projector: ModelContextProjector,
-        compact_threshold_tokens: int,
-        reasoning_effort: str | None = None,
         context_usage_sink: Callable[[str, int, int], None] | None = None,
         compact: CompactContext | None = None,
         loop_guard: LoopGuard,
@@ -257,9 +255,7 @@ class JournalBackedLlmDecisionMaker:
         self._external_execution = external_execution
         self._event_subscriptions = event_subscriptions
         self._journal = journal
-        self._llm = llm
-        self._model = model
-        self._reasoning_effort = reasoning_effort
+        self._current_config = current_config
         self._system_prompt = system_prompt
         self._inherited_messages = inherited_messages
         self._read_attachment = read_attachment
@@ -272,23 +268,9 @@ class JournalBackedLlmDecisionMaker:
         self._control = control
         self._management = management
         self._context_usage_sink = context_usage_sink
-        self._compact_threshold_tokens = compact_threshold_tokens
         self._compact = compact
         self._loop_guard = loop_guard
         self._preview = preview
-
-    def set_model(self, model: str, compact_threshold_tokens: int, reasoning_effort: str | None = None) -> None:
-        self._model = model
-        self._compact_threshold_tokens = compact_threshold_tokens
-        self._reasoning_effort = reasoning_effort
-
-    @property
-    def model(self) -> str:
-        return self._model
-
-    @property
-    def reasoning_effort(self) -> str | None:
-        return self._reasoning_effort
 
     def schemas_for(self, state, events=(), *, offer_activity=False) -> list[dict[str, object]]:
         if is_dream(state.session_id):
@@ -410,24 +392,8 @@ class JournalBackedLlmDecisionMaker:
             None if self._compact is None or self._compact.window is None
             else self._compact.window["id"]
         )
-        model = (
-            self._compact.request["model"]
-            if self._compact is not None and self._compact.is_reader
-            else self._model
-        )
-        effort = (
-            self._compact.request["reasoning_effort"]
-            if self._compact is not None and self._compact.is_reader
-            else self._reasoning_effort
-        )
-        options = {} if effort is None else {"reasoning_effort": effort}
-        if self._cache_session_id is not None:
-            options["session_id"] = self._cache_session_id
         reading = self._compact is not None and self._compact.is_reader
         requires_call = REST in allowed_tool_names and not reading
-        native_required = requires_call and supports_required_tool_choice(model, effort)
-        if native_required:
-            options["tool_choice"] = "required"
         output_id = frame.trigger_event.event_id
         session_id = frame.state.session_id
         show_preview = self._preview.enabled and not reading
@@ -441,19 +407,27 @@ class JournalBackedLlmDecisionMaker:
                 frame.state.session_id, output_id, text
             )
 
-        if show_preview:
-            options.update(on_content_delta=on_content_delta, on_reasoning_delta=on_reasoning_delta)
         current_time = f"<current_time>{local_now().isoformat(timespec='seconds')}</current_time>"
         messages = [*prepared.messages, {"role": "user", "content": current_time}]
-        max_attempts = 2 if requires_call and not native_required else 1
-        for attempt in range(max_attempts):
+        for attempt in range(2):
+            config = self._current_config()
+            model, effort = config.model_name, config.reasoning_effort
+            if not model:
+                raise ModelConfigurationError(MODEL_REQUIRED)
+            options = {} if effort is None else {"reasoning_effort": effort}
+            if self._cache_session_id is not None:
+                options["session_id"] = self._cache_session_id
+            native_required = requires_call and supports_required_tool_choice(model, effort)
+            if native_required:
+                options["tool_choice"] = "required"
             if show_preview:
+                options.update(on_content_delta=on_content_delta, on_reasoning_delta=on_reasoning_delta)
                 await self._preview.start(session_id, output_id)
             try:
                 request = messages
                 if self._read_attachment and any(isinstance(m.get("content"), list) for m in messages):
                     request = await asyncio.to_thread(encode_images, messages, self._read_attachment)
-                result = await self._llm.chat(request, model, tools=schemas or None, **options)
+                result = await config.llm.chat(request, model, tools=schemas or None, **options)
             except BaseException as error:
                 try:
                     await self._preview.abort(session_id)
@@ -470,7 +444,7 @@ class JournalBackedLlmDecisionMaker:
             if not requires_call or result.response.calls:
                 break
             await self._preview.abort(session_id)
-            will_correct = attempt + 1 < max_attempts
+            will_correct = attempt == 0 and not native_required
             await record_rejected_response(
                 self._journal, self._projector.gateway, frame, manifest, correcting=will_correct,
             )
@@ -487,7 +461,7 @@ class JournalBackedLlmDecisionMaker:
             self._context_usage_sink(
                 frame.state.session_id,
                 usage.input_tokens,
-                self._compact_threshold_tokens,
+                config.compact_threshold_tokens,
             )
         if self._compact is not None and self._compact.is_reader:
             calls = result.response.calls

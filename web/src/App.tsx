@@ -14,7 +14,7 @@ import {MessageBody, QuoteBar} from "./features/conversation/MessageBody";
 import {splitQuote, withQuote, type Quote} from "./features/conversation/quote";
 import "./main.css";
 import { useDictation } from "./features/conversation/DictationControls";
-import { useModelSelector } from "./features/models/ModelSelector";
+import { useModelSettingsState } from "./features/models/ModelSettingsState";
 import { Settings, type Section } from "./Settings";
 import { MessageIndex, QuickLinks } from "./MessageIndex";
 import { MantineProvider } from "@mantine/core";
@@ -95,9 +95,8 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
   },[]);
   const [dark, setDark] = useState(() => localStorage.getItem("konden.theme") === "dark");
   const configure = useCallback(() => setSection("models"), []);
-  const models = useModelSelector(!!data.modelSettings, configure);
+  const models = useModelSettingsState(!!data.modelSettings, configure);
   const mobile = useMediaQuery("(max-width: 600px)");
-  const headerPicker = mobile && models.ready;
   useEffect(() => {
     if (!side) return;
     const dismiss = (event:KeyboardEvent) => {
@@ -379,7 +378,7 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
     finally { setSending(false); }
   }
   const empty = !voice.recording && !text.trim() && !files.length;
-  const sendDisabled = (!start && !view) || (voice.active && !voice.recording) || empty || models.saving || sending || uploading;
+  const sendDisabled = (!start && !view) || (voice.active && !voice.recording) || empty || sending || uploading;
   async function send() {
     if (sendDisabled) return;
     setSending(true);
@@ -436,9 +435,8 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
   <div className={"shell"+(start?" landing":"")}>
     <header>{!start && <button type="button" className="brand" disabled={!head} aria-label="主页" onClick={()=>{
       if (head) navigate(NEW_CONVERSATION, true);
-    }}><Logo/>{!headerPicker && "konden"}</button>}
+    }}><Logo/>{!mobile && "konden"}</button>}
       {start && <button title="返回最近对话" aria-label="返回最近对话" onClick={()=>navigate(null)}><IconArrowBackUp/></button>}
-      {headerPicker && models.picker}
       {!!data.agents?.length && <AgentIndicators items={data.agents} offline={offline}/>}
       {head && !start && <button type="button" className="new-chat" title="新对话" aria-label="新对话"
         disabled={sending || uploading} onClick={()=>navigate(NEW_CONVERSATION,true)}><IconPlus/></button>}
@@ -456,7 +454,7 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
       <button aria-label="切换主题" title="切换主题" onClick={()=>{
         localStorage.setItem("konden.theme", dark?"light":"dark");setDark(!dark);
       }}>{dark?<IconSun/>:<IconMoon/>}</button>
-      <button disabled={models.saving} aria-label="设置" title="设置" onClick={()=>{setNoteOpen(false);configure();}}><IconAdjustments/></button>
+      <button aria-label="设置" title="设置" onClick={()=>{setNoteOpen(false);configure();}}><IconAdjustments/></button>
       </div>
     </header>
     {side && <>
@@ -545,6 +543,7 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
     <footer>
       {start && <h1 className="greeting"><Logo/>konden</h1>}
       <Approvals controls={data.controls} approvals={data.approvals}/>
+      {models.error && <div role="alert">{models.error} <button onClick={models.refresh}>重试</button></div>}
       {data.failure && <Retry message={data.failure} busy={data.busy}/>}
       {(error || pageError || offline) && <div role="alert">{error || pageError || "本地服务未连接，正在重试…"}
         {pageError && !view && <button onClick={()=>retryLoad(n=>n+1)}>重新加载</button>}
@@ -593,9 +592,8 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
           {returnTo !== undefined ? <button type="button" className="bottom" title="返回引用处" aria-label="返回引用处" onClick={()=>jumpToQuote(returnTo)}><IconArrowBackUp/></button>
             : head && !start && (!following || view?.newer) && <button type="button" className="bottom" title="回到底部" aria-label="回到底部" onClick={scrollToBottom}><IconArrowDown/></button>}
         </div>
-        {data.modelSettings && !headerPicker && models.picker}
         {voice.controls}
-        <button className="send" hidden={mobile && empty} title="发送" aria-label="发送" disabled={sendDisabled}><IconArrowUp/></button>
+        <button className="send" hidden={empty} title="发送" aria-label="发送" disabled={sendDisabled}><IconArrowUp/></button>
       </form>
     </footer>
     <dialog onClose={() => setHistory(false)} ref={popup} aria-label="历史" onClick={e => {

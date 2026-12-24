@@ -338,6 +338,7 @@ class WindowTest(unittest.IsolatedAsyncioTestCase):
         runtime = AgentRuntime(MemoryJournal(), Decision(), {})
         await runtime.create_session("b")
         transport = AsyncMock(return_value="continue")
+        threshold = 200000
 
         async def check(expected):
             # Reconstruct the context each time: usage must survive Worker restarts.
@@ -345,7 +346,7 @@ class WindowTest(unittest.IsolatedAsyncioTestCase):
             context = CompactContext("b", events, projector, None)
             boundary = CompactBoundary(
                 runtime, None, context,
-                SimpleNamespace(compact_threshold_tokens=200000), transport,
+                lambda: SimpleNamespace(compact_threshold_tokens=threshold), transport,
             )
             self.assertTrue(await boundary.before_advance())
             transport.assert_awaited_with("compact_boundary", "b", {"pressure": expected})
@@ -359,6 +360,10 @@ class WindowTest(unittest.IsolatedAsyncioTestCase):
         await runtime.receive_user_message("b", "next", delivery_id="two")
         await runtime.advance("b")
         boundary = await check(True)  # Includes cached input and uses >=, not >.
+        threshold = 300000
+        self.assertTrue(await boundary.before_advance())
+        transport.assert_awaited_with("compact_boundary", "b", {"pressure": False})
+        threshold = 200000
         events = await runtime.snapshot("b")
         material = save_document(gateway, "b", {"messages": [{"role": "user", "content": "handoff"}]})
         await boundary.publish({

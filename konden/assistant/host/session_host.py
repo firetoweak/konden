@@ -82,7 +82,7 @@ from konden.automation.tool import CANCEL_SCHEDULE, SCHEDULE_ONCE
 from konden.events.ingress import EVENT_FACT
 from konden.events.tool import TOOLS as EVENT_TOOLS
 from konden.filesystem.workspace import FileWorkspace
-from konden.model_settings import ModelConfigurationError, ModelSettings
+from konden.model_settings import ModelSettings
 from konden.runtime import (
     AgentRuntime,
     CommandPhase,
@@ -100,9 +100,7 @@ class SessionHost:
         self.enable_external_events = enable_external_events
         self.models = None
         if config.use_model_settings:
-            self.models = ModelSettings(home, home.runtime_sessions_root, path=home.config_path)
-            self.models.initialize_session(MAIN_SESSION_ID)
-            self.models.select_first_default(MAIN_SESSION_ID)
+            self.models = ModelSettings(home)
         self.sink = sink
         self.resources = resources
         self.store = SessionStore(home.runtime_sessions_root)
@@ -251,11 +249,9 @@ class SessionHost:
 
     async def wake(self, identity, *, cancel_before=0):
         if self.ready:
-            if is_dream(identity) and self.models is not None:
-                # First setup can leave the startup fact waiting for a model.
-                if self.models.selected(MAIN_SESSION_ID) is None:
-                    return
-                self.models.initialize_session("self", parent=MAIN_SESSION_ID)
+            # First setup can leave the startup fact waiting for a model.
+            if is_dream(identity) and self.models is not None and self.models.config().default is None:
+                return
             self.interactions.track(identity)
             self.failures.pop(identity, None)
             await self.workers.wake(identity, cancel_before=cancel_before)
@@ -427,17 +423,10 @@ class SessionHost:
 
     async def route(self, operation, identity, arguments):
         if is_dream(identity) and operation not in (
-            SCHEDULE_ONCE, CANCEL_SCHEDULE, "model_settings", "model_failure", "deliver",
+            SCHEDULE_ONCE, CANCEL_SCHEDULE, "model_failure", "deliver",
             "compact_boundary", "compact_complete",
         ):
             raise ValueError("内我仅能处理内部经历和通信。")
-        if operation == "model_settings":
-            self.models.initialize_session(identity)
-            try:
-                return self.models.for_decision(identity, apply=arguments["apply"])
-            except ModelConfigurationError as error:
-                await self.route("model_failure", identity, {"text": str(error)})
-                return None
         if operation == "output":
             if identity != MAIN_SESSION_ID:
                 raise ValueError("只有主线能直接回复用户。")
@@ -700,8 +689,6 @@ class SessionHost:
                 directory = delegation_directory(bind_files(FileWorkspace(root)), cwd)
                 if isinstance(directory, dict):
                     return directory
-            if self.models is not None:
-                self.models.initialize_session(identity, parent=parent)
             await self.store.create(identity, directory=directory, initial_fact={
                 "fact_type": FORK_FACT, "source": parent, "delivery_id": command_id,
                 "causation_id": await self._origin(parent, command_id),

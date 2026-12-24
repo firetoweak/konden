@@ -23,9 +23,6 @@ export function catalogFailure(cause: unknown) {
   if (cause instanceof Error && cause.name === "reauthorize") return "请在「供应商连接」重新授权 ChatGPT 订阅。";
   return cause instanceof Error ? cause.message : String(cause);
 }
-export function effortName(model: CatalogModel, value: string | null) {
-  return model.efforts.find((choice) => choice.value === (value ?? model.defaultEffort))?.label ?? "供应商默认";
-}
 export function catalogModels(catalog: ModelCatalog): CatalogModel[] {
   return catalog.map((item) => ({id:item.model, provider:item.model.split("/")[0], name:item.name,
     description: "", efforts:item.reasoning_levels.map((value) => ({value,label:EFFORTS[value] ?? value})),

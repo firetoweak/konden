@@ -28,6 +28,7 @@ def test_title_prefix_follows_only_the_selected_path_until_rollover():
 
 def test_title_removes_wrapping_and_caps_characters_without_splitting_code_points():
     llm = AsyncMock()
+    config = AssistantConfig("openai/test", 200000, llm, reasoning_effort="high")
     messages = {"m": {"text": "怎么防止 OFFSET 分页重复", "parent": None, "user": True}}
     for content, expected in [
         ("“分页  去重。”", "分页 去重"),
@@ -35,7 +36,8 @@ def test_title_removes_wrapping_and_caps_characters_without_splitting_code_point
         ("标题\n额外解释", None),
     ]:
         llm.chat.return_value = LLMCallResult(LLMResponse(content=content), LLMUsage(20, 15))
-        assert asyncio.run(_title(llm, "openai/test", "titles", messages, "m")) == expected
+        assert asyncio.run(_title(config, "titles", messages, "m")) == expected
+        assert llm.chat.await_args.kwargs["reasoning_effort"] == "high"
 
 
 def test_restart_only_retries_missing_titles_and_keeps_them_out_of_main(tmp_path):

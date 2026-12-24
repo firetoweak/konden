@@ -321,7 +321,7 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
     @app.post("/api/send", status_code=204)
     async def send(body: Send):
         if managed:
-            app.state.main.models.require_ready("main")
+            app.state.main.models.require_ready()
         if not body.text.strip() and not body.artifact_refs:
             raise HTTPException(422, "消息不能为空。")
         await app.state.main.send(body.text if body.text.strip() else "［附件］", delivery_id=body.delivery_id,

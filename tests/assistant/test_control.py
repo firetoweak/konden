@@ -37,6 +37,7 @@ from konden.assistant.experience import ExperienceQuery, read_experience
 from konden.assistant.loop_guard import LoopGuard
 from konden.assistant.sessions import AssistantSessions
 from konden.assistant.toolsets import ToolSurface
+from konden.config import AssistantConfig
 from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
 from konden.runtime import (
     AgentRuntime,
@@ -174,9 +175,7 @@ def _operation(propose, handler: ApprovalHandler | None = None) -> ControlOperat
 def _decision_maker(journal, llm, control, *, projector=None):
     return JournalBackedLlmDecisionMaker(
         journal,
-        llm,
-        "test-model",
-        compact_threshold_tokens=200000,
+        lambda: AssistantConfig("test-model", 200000, llm),
         environment="<environment />",
         surface=ToolSurface(base_schemas=[{"type": "function", "function": {
             "name": "read_file", "description": "读取文件", "parameters": {"type": "object"},
@@ -410,7 +409,7 @@ class ConversationalControlTest(unittest.IsolatedAsyncioTestCase):
                 boundary_calls.append((operation, arguments))
                 return "continue"
 
-            boundary = CompactBoundary(runtime, decision, context, config, transport)
+            boundary = CompactBoundary(runtime, decision, context, lambda: config, transport)
             self.assertTrue(await boundary.before_advance())
             self.assertEqual(boundary_calls, [("compact_boundary", {"pressure": True})])
             snapshot = await boundary.snapshot()

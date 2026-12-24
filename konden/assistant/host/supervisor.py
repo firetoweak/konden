@@ -161,8 +161,6 @@ class Worker:
             self.process.close()
             if code and self.failure is None and not self.owner.closed:
                 self.failure = WorkerExited(self.identity, ProcessFailure("ProcessExit", f"exit code {code}", ""))
-            if self.owner.host.models is not None:
-                self.owner.host.models.release_worker(self.identity)
             del self.owner.live[self.identity]
             if self.failure is not None and not self.owner.closed:
                 self.owner.failures[self.identity] = self.failure

@@ -20,14 +20,18 @@ from konden.config import AssistantConfig
 from konden.llm.api import LLMTransientError
 from konden.mcp.secrets import McpSecretStore
 from konden.paths import KondenHome
-from konden.runtime import StepCommitted
+from konden.runtime import SIM_CLOCK_FILE_ENV, StepCommitted
+from scripts.simlab.clock import SimClock
 from tests.assistant.test_fork import rest, result
 from tests.assistant.test_session_commands_process import action
 
 pytestmark = pytest.mark.usefixtures("manual_self")
 
 
-def test_retry_reuses_the_trigger_and_new_input_also_clears_a_known_failure(tmp_path):
+def test_retry_reuses_the_trigger_and_new_input_also_clears_a_known_failure(tmp_path, monkeypatch):
+    clock = SimClock(tmp_path / "clock.txt", "2026-12-24T03:59:37+00:00")
+    monkeypatch.setenv(SIM_CLOCK_FILE_ENV, str(clock.path))
+
     async def run():
         llm, sink = AsyncMock(), Mock()
         llm.chat.side_effect = [
@@ -41,9 +45,18 @@ def test_retry_reuses_the_trigger_and_new_input_also_clears_a_known_failure(tmp_
             before = await main.conversation()
             assert before["failure"] and not before["busy"]
             sink.assert_not_called()
+            first_time = clock.now
+            clock.advance_by("1s")
             await asyncio.gather(main.retry(), main.retry())
             assert not (await main.wait_idle()).last_error
-            assert llm.chat.await_args_list[0].args == llm.chat.await_args_list[1].args
+            first, retry = llm.chat.await_args_list
+            original, model = first.args
+            repeated, retry_model = retry.args
+            assert retry_model == model
+            assert repeated[:-1] == original[:-1]
+            for messages, instant in ((original, first_time), (repeated, clock.now)):
+                timestamp = instant.astimezone().isoformat(timespec="seconds")
+                assert messages[-1] == {"role": "user", "content": f"<current_time>{timestamp}</current_time>"}
             await main.send("还有呢", delivery_id="more")
             assert (await main.wait_idle()).last_error
             await main.send("先做另一件事", delivery_id="next")
