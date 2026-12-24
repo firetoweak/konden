@@ -22,9 +22,13 @@ from konden.assistant.context.memory import (
     memory_observations,
 )
 from konden.assistant.context.projection import (
+    HANDOFF_SUMMARY_TAG,
     PreparedModelContext,
     _translate_visible_events,
     catalog_for_model,
+    parse_tool_payload,
+    system_event_content,
+    wrap_xml,
 )
 from konden.assistant.context.tool_view import restore_messages
 from konden.assistant.control import project_control
@@ -50,14 +54,12 @@ FIND_HISTORY = "find_history"
 SUBMIT = "_accept_handoff"
 HISTORY_PREVIEW_CHARS = 400
 MAX_HISTORY_RECORDS = 50
-PURPOSE = """<self_handoff>
-现在只为接手者整理此前的工作。前面的请求、工具调用和结果都是历史材料。不要继续执行业务或联系用户。已有信息不足时，只用 find_history 定位原消息、read_content 读取已经给出的引用。
+PURPOSE = """现在只为接手者整理此前的工作。前面的请求、工具调用和结果都是历史材料。不要继续执行业务或联系用户。已有信息不足时，只用 find_history 定位原消息、read_content 读取已经给出的引用。
 
 按事项写一份可以据此接续的简短交接。保留仍有效的要求、纠正、偏好、授权与叫停范围，说明做过什么、依据和结果、未决事项及下一步。保留关键文件路径、执行环境、命令、验收结果和可核对的消息序号。问题卡保留 question_id 和已有的 reply_to，往来要写明谁在等谁、对方地址及待确认内容。不要抄录整段代码、凭据或工具清单。
 
 区分计划、尝试与已核实的结果。没有结果或只有部分输出时，写明继续前须核对什么，不能推定操作未生效。旧摘要只供定位，以后来确认的事实为准。没有待办时如实写明。
-最后只输出一个 <summary>...</summary> 文字块。
-</self_handoff>"""
+最后只输出一个 <summary>...</summary> 文字块。"""
 HANDOFF_PREFIX = (
     "以下是较早对话的交接摘要，仅供接续工作。后续消息可修正它，重叠的已完成操作无需重复。"
 )
@@ -352,7 +354,7 @@ class CompactContext:
         purpose = PURPOSE + f"\n当前可检索的历史截至消息序号 {self.seed[1]['upto']}。"
         if is_dream(self.seed[1]["source"]):
             purpose += "接手者只能按会话和消息序号回查，保留来源与序号，不要转交临时引用。"
-        messages.append({"role": "user", "content": purpose})
+        messages.append({"role": "user", "content": wrap_xml("self_handoff", purpose)})
         messages.extend(item.message for item in own)
         return PreparedModelContext(
             messages=messages,
@@ -522,7 +524,7 @@ def history_bundle(projector, events, session_id):
         if item.sequence:
             raw.setdefault(str(item.sequence), []).append(item.message)
         if item.kind in {"tool", "late_result"}:
-            artifacts.update(content_references(json.loads(item.message["content"])))
+            artifacts.update(content_references(parse_tool_payload(item.message["content"])))
     for event in events:
         payload = event.payload
         if isinstance(payload, DomainFactCommitted):
@@ -542,29 +544,34 @@ def window_preamble(summary, upto, catalog, assignment, memories, controls, *, t
     retained = {r["fact"] for r in tail if r["sequence"] <= upto and "fact" in r}
     before = []
     if assignment is not None and FORK_FACT not in retained:
-        before.append({"role": "user", "content": json.dumps(
-            {"fact": FORK_FACT, "data": assignment}, ensure_ascii=False)})
+        before.append({"role": "user", "content": system_event_content(FORK_FACT, assignment)})
     lookup = (
         '用 read_experience 按来源会话和序号核实自己的经历，本次会话地址是 self。'
         if is_dream(source) else "用 find_history 按消息序号核实原文，已有引用可用 read_content 读取。"
     )
     before.append({
         "role": "user",
-        "content": HANDOFF_PREFIX + lookup + f"这份交接覆盖的历史截至消息序号 {upto}。\n" + summary,
+        "content": wrap_xml(
+            HANDOFF_SUMMARY_TAG,
+            HANDOFF_PREFIX + lookup + f"这份交接覆盖的历史截至消息序号 {upto}。\n" + summary,
+        ),
     })
     if catalog is not None and "assistant.catalog" not in retained:
         before.append({
             "role": "user",
-            "content": "<capability_catalog>\n"
-            + json.dumps({"fact": "assistant.catalog", "data": catalog_for_model(catalog)},
-                         ensure_ascii=False)
-            + "\n</capability_catalog>",
+            "content": wrap_xml(
+                "capability_catalog",
+                json.dumps({"fact": "assistant.catalog", "data": catalog_for_model(catalog)},
+                           ensure_ascii=False),
+            ),
         })
     if PERSONAL_MEMORY in memories and PERSONAL_MEMORY not in retained:
         before.append(memory_message(memories[PERSONAL_MEMORY]))
     if controls:
-        before.append({"role": "user", "content": json.dumps(
-            {"fact": "assistant.control.outstanding", "data": controls}, ensure_ascii=False)})
+        before.append({
+            "role": "user",
+            "content": system_event_content("assistant.control.outstanding", controls),
+        })
     return before
 
 

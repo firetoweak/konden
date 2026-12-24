@@ -54,6 +54,8 @@ def test_handoff_keeps_main_responsive_and_replays_tail_once_after_restart(tmp_p
         async def chat(messages, model, tools, **kwargs):
             if any(PURPOSE in m["content"] for m in messages if m["role"] == "user"):
                 assert messages[:len(requests[0])] == requests[0]
+                reader_prompt = next(m["content"] for m in messages if m["role"] == "user" and PURPOSE in m["content"])
+                assert reader_prompt.startswith("<self_handoff>\n") and reader_prompt.endswith("\n</self_handoff>")
                 started.set()
                 await release.wait()
                 return LLMCallResult(LLMResponse(content="HANDOVER"), LLMUsage(input_tokens=120, output_tokens=8))

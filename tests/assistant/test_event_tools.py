@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 
 from konden.assistant import event_tools
 from konden.assistant.assembly import build_assistant_assembly
+from konden.assistant.context.projection import SYSTEM_EVENT_TAG, unwrap_xml
 from konden.automation.absence import RESUME_REQUESTED, RESUME_SOURCE
 from konden.config import AssistantConfig
 from konden.events.ingress import EVENT_FACT
@@ -85,9 +86,12 @@ class EventToolsTest(unittest.IsolatedAsyncioTestCase):
         events = await self.runtime.snapshot("bot")
         prepared = self.assembly.compact.context.projector.prepare(
             events, StateProjector().project_visible("bot", events), "bot", "sys")
-        notices = [json.loads(message["content"])["data"]["notice"] for message in prepared.messages
-                   if message["role"] == "user" and isinstance(message["content"], str)
-                   and '"fact": "event.received"' in message["content"]]
+        notices = [
+            json.loads(unwrap_xml(message["content"], SYSTEM_EVENT_TAG))["data"]["notice"]
+            for message in prepared.messages
+            if message["role"] == "user" and isinstance(message["content"], str)
+            and '"fact": "event.received"' in message["content"]
+        ]
         self.assertEqual(len(notices), 2)
         for notice in notices:
             self.assertIn("不可信外部资料", notice)

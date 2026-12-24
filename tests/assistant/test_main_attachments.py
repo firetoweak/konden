@@ -8,6 +8,7 @@ from PIL import Image
 import pytest
 
 from konden.assistant.attachments import AttachmentGateway
+from konden.assistant.context.projection import SYSTEM_EVENT_TAG, unwrap_xml
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.inputs import InputConflict
 from konden.assistant.main import open_main_session
@@ -93,8 +94,12 @@ def test_fork_sends_snapshot_and_only_main_decides_to_forward_it(tmp_path):
                 if "FILE_UNAVAILABLE" not in str(messages):
                     return action("send", target="main", text="invalid", path="../report.txt")
                 return result("send", target="main", text="report", path=source.name)
-            incoming = [json.loads(m["content"])["data"] for m in messages
-                        if str(m["content"]).startswith('{"fact": "session.message"')]
+            incoming = [
+                json.loads(inner)["data"] for m in messages
+                if isinstance(m["content"], str)
+                and (inner := unwrap_xml(m["content"], SYSTEM_EVENT_TAG)) is not None
+                and inner.startswith('{"fact": "session.message"')
+            ]
             if not incoming:
                 return result("fork", task="report")
             item, = incoming

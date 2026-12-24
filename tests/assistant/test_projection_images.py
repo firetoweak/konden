@@ -104,6 +104,8 @@ class ToolImageProjectionTest(unittest.IsolatedAsyncioTestCase):
         observation = messages[messages.index(tool) + 1]
         self.assertEqual(observation["role"], "user")
         self.assertEqual(observation["content"][0]["type"], "text")
+        self.assertTrue(observation["content"][0]["text"].startswith("<tool_images>\n"))
+        self.assertTrue(observation["content"][0]["text"].endswith("\n</tool_images>"))
         self.assertIn("的观察结果", observation["content"][0]["text"])
         self.assertEqual(observation["content"][1], image)
 
@@ -145,6 +147,8 @@ class ToolImageProjectionTest(unittest.IsolatedAsyncioTestCase):
         ]
         self.assertEqual(len(observations), 2)
         self.assertIsInstance(observations[0]["content"], str)
+        self.assertTrue(observations[0]["content"].startswith("<tool_images>\n"))
+        self.assertTrue(observations[0]["content"].endswith("\n</tool_images>"))
         self.assertIn(first["id"], observations[0]["content"])
         self.assertEqual(observations[1]["content"][1], second)
         self.assertTrue(prepared.evicted_image_command_ids)

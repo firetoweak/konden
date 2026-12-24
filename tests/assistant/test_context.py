@@ -11,11 +11,20 @@ from unittest.mock import patch
 from konden.assistant.artifacts import (
     FileArtifactStore,
 )
-from konden.assistant.compact.core import CompactContext
+from konden.assistant.compact.core import (
+    CompactContext,
+    window_preamble,
+)
 from konden.assistant.context.projection import (
+    ATTACHMENTS_TAG,
+    CONVERSATION_CONTEXT_TAG,
+    HANDOFF_SUMMARY_TAG,
+    LATE_TOOL_RESULT_TAG,
+    SYSTEM_EVENT_TAG,
     ModelContextProjector,
     ModelContextSettings,
     externalize_payload,
+    unwrap_xml,
 )
 from konden.assistant.context.tool_view import restore_messages
 from konden.assistant.decision import bind_executor_tools
@@ -491,8 +500,12 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn(received, stamp["content"])
         tool, = self._tool_messages(prepared.messages)
         self.assertEqual(json.loads(tool["content"])["code"], "NO_RESULT_YET")
+        self.assertTrue(notice["content"].startswith("<system_notice>"))
+        self.assertTrue(notice["content"].endswith("</system_notice>"))
         self.assertIn(tool["tool_call_id"], notice["content"])
-        self.assertEqual(json.loads(result["content"]), _result("LATE_RESULT"))
+        inner = unwrap_xml(result["content"], LATE_TOOL_RESULT_TAG)
+        self.assertIsNotNone(inner)
+        self.assertEqual(json.loads(inner), _result("LATE_RESULT"))
 
     async def test_failed_result_before_latest_user_stays(self):
         async def boom(_context, _arguments):
@@ -796,3 +809,89 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
         stored = json.loads(store.read(artifact_id, 0, head.total_chars).content)
         self.assertEqual(stored["ok"], True)
         self.assertEqual(stored["data"]["tree"], blob)
+
+    async def test_oversized_late_tool_result_externalizes_raw_json_and_keeps_xml_wrapper(self):
+        started, release = asyncio.Event(), asyncio.Event()
+        blob = "L" * 200
+
+        async def work(_context, _arguments):
+            started.set()
+            await release.wait()
+            return _result(blob)
+
+        runtime = AgentRuntime(MemoryJournal(), ScriptedDecisionMaker((
+            lambda _: ModelDecision(command_requests=(InvokeTool("work"),)),
+            lambda _: ModelDecision(content="interim"),
+        )), {"work": ToolBinding(work)}, SequentialIds())
+        self.addAsyncCleanup(runtime.dispatcher.close)
+        await runtime.receive_user_message(self.SESSION, "start", delivery_id="start")
+        await runtime.advance(self.SESSION)
+        await started.wait()
+        await runtime.receive_user_message(self.SESSION, "interject", delivery_id="q1")
+        await runtime.advance(self.SESSION)
+        release.set()
+        while runtime.dispatcher.active_count:
+            await asyncio.sleep(0)
+
+        events = await runtime.snapshot(self.SESSION)
+        gateway = MemoryArtifactGateway()
+        prepared = ModelContextProjector(
+            gateway=gateway,
+            settings=ModelContextSettings(size_externalize_chars=80, preview_chars=20),
+        ).prepare(events, StateProjector().project_visible(self.SESSION, events), self.SESSION, "sys")
+        late_message = prepared.messages[-1]
+        inner = unwrap_xml(late_message["content"], LATE_TOOL_RESULT_TAG)
+        self.assertIsNotNone(inner)
+        stub = json.loads(inner)
+        self.assertTrue(stub["data"]["externalized"])
+        stored = json.loads(
+            gateway.for_session(self.SESSION).read(stub["data"]["reference"], 0, 1000).content
+        )
+        self.assertEqual(stored, _result(blob))
+
+    async def test_system_injected_user_messages_are_wrapped_with_xml_tags(self):
+        from io import BytesIO
+
+        from konden.assistant.attachments import AttachmentGateway
+
+        with TemporaryDirectory() as directory:
+            attachments = AttachmentGateway(Path(directory))
+            store = attachments.for_session(self.SESSION)
+            file_ref = store.save_file_stream(BytesIO(b"hello"), "notes.txt").attachment_id
+            runtime = AgentRuntime(MemoryJournal(), None, {}, SequentialIds())
+            await runtime.create_session(self.SESSION)
+            first = await runtime.receive_user_message(
+                self.SESSION, "原始话题", delivery_id="m1", artifact_refs=(file_ref,),
+            )
+            await runtime.receive_user_message(
+                self.SESSION, "新话题", delivery_id="m2", new_conversation=True,
+            )
+            await runtime.receive_user_message(
+                self.SESSION, "回到旧话题", delivery_id="m3", reply_to=first.event_id,
+            )
+            await runtime.receive_domain_fact(
+                self.SESSION, "session.fork", {"task": "check"},
+                source="session", delivery_id="fork-1", artifact_refs=(file_ref,),
+            )
+            events = await runtime.snapshot(self.SESSION)
+            prepared = ModelContextProjector(
+                gateway=MemoryArtifactGateway(), attachments=attachments,
+            ).prepare(events, StateProjector().project_visible(self.SESSION, events), self.SESSION, "sys")
+            user_messages = [m["content"] for m in prepared.messages if m["role"] == "user"]
+            # First user message keeps raw human text separated from system <attachments> block.
+            self.assertIn(f"<{ATTACHMENTS_TAG}>\n", user_messages[0])
+            self.assertIn(f"\n</{ATTACHMENTS_TAG}>", user_messages[0])
+            # Topic switch puts system excerpt inside <conversation_context> before raw human text.
+            self.assertTrue(user_messages[2].startswith(f"<{CONVERSATION_CONTEXT_TAG}>\n"))
+            self.assertIn(f"\n</{CONVERSATION_CONTEXT_TAG}>\n回到旧话题", user_messages[2])
+            # Domain fact with attachments is wrapped in <system_event> containing <attachments>.
+            fork_inner = unwrap_xml(user_messages[3], SYSTEM_EVENT_TAG)
+            self.assertIsNotNone(fork_inner)
+            self.assertIn(f"<{ATTACHMENTS_TAG}>\n", fork_inner)
+
+        preamble = window_preamble(
+            "<summary>摘要</summary>", 42, None, {"task": "t"}, {}, [{"id": "c1"}],
+        )
+        self.assertIsNotNone(unwrap_xml(preamble[0]["content"], SYSTEM_EVENT_TAG))
+        self.assertIsNotNone(unwrap_xml(preamble[1]["content"], HANDOFF_SUMMARY_TAG))
+        self.assertIsNotNone(unwrap_xml(preamble[2]["content"], SYSTEM_EVENT_TAG))
