@@ -4,7 +4,8 @@ from collections.abc import Callable
 import json
 from typing import Protocol
 
-from konden.llm.api import LLMApi
+from konden.config import AssistantConfig
+from konden.model_settings import MODEL_REQUIRED
 from konden.skills.models import SkillUpdateCandidate
 
 
@@ -25,9 +26,8 @@ class SkillDiffSummarizer(Protocol):
 class LlmSkillDiffSummarizer:
     """无工具权限的独立更新概括调用。"""
 
-    def __init__(self, llm_client: LLMApi, model: str | Callable[[], str]) -> None:
-        self.llm_client = llm_client
-        self.model = model
+    def __init__(self, current_config: Callable[[], AssistantConfig]) -> None:
+        self.current_config = current_config
 
     async def summarize(
         self,
@@ -35,7 +35,11 @@ class LlmSkillDiffSummarizer:
         old_main_instructions: str,
         new_main_instructions: str,
     ) -> str:
-        result = await self.llm_client.chat(
+        config = self.current_config()
+        if not config.model_name:
+            raise InvalidSkillSummaryResponse(MODEL_REQUIRED)
+        options = {} if config.reasoning_effort is None else {"reasoning_effort": config.reasoning_effort}
+        result = await config.llm.chat(
             [
                 {
                     "role": "system",
@@ -62,8 +66,9 @@ class LlmSkillDiffSummarizer:
                     }, ensure_ascii=False),
                 },
             ],
-            self.model() if callable(self.model) else self.model,
+            config.model_name,
             tools=None,
+            **options,
         )
         if result.response.calls:
             raise InvalidSkillSummaryResponse(

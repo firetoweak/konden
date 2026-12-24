@@ -7,9 +7,12 @@ from konden.llm.api import (
     LLMProviderError,
     LLMTransientError,
 )
+from konden.model_settings import ModelConfigurationError
 
 
 def assistant_failure_message(error: BaseException) -> str | None:
+    if isinstance(error, ModelConfigurationError):
+        return str(error)
     if isinstance(error, LLMAuthenticationError):
         return (
             "模型认证失败：登录凭据无效，或当前账号无权访问配置的模型。"

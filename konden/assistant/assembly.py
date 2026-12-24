@@ -115,7 +115,7 @@ from konden.automation.tool import (
     schedule_once_binding,
 )
 from konden.cli.composition import CliAssembly, build_cli
-from konden.config import AssistantConfig
+from konden.config import AssistantConfig, assistant_config_from_app, load_app_config
 from konden.events.tool import TOOLS as EVENT_TOOLS
 from konden.events.tool import bindings as event_bindings
 from konden.external_execution.registry import ExternalAgentRegistry
@@ -196,7 +196,6 @@ async def build_assistant_assembly(
     external_transport=None,
     session_tools: SessionTools | None = None,
     history_store=None,
-    model_selection_source=None,
     home: KondenHome | None = None,
 ) -> AssistantAssembly:
     sessions_root = runtime_data_root() if home is None else home.runtime_sessions_root
@@ -230,12 +229,15 @@ async def build_assistant_assembly(
         if session_id == MAIN_SESSION_ID or is_dream(session_id) else None,
     )
     mcp = build_mcp(home, task_root=workspace.task_root)
+
+    def current_config() -> AssistantConfig:
+        if config.use_model_settings:
+            return assistant_config_from_app(load_app_config(home.config_path), config.llm)
+        return config
+
     skills = build_skills(
         home,
-        diff_summarizer=LlmSkillDiffSummarizer(
-            config.llm,
-            lambda: decision.model,
-        ),
+        diff_summarizer=LlmSkillDiffSummarizer(current_config),
     )
     cli = build_cli(home)
     operations = (
@@ -403,8 +405,7 @@ async def build_assistant_assembly(
     }
     decision = JournalBackedLlmDecisionMaker(
         journal,
-        config.llm,
-        config.model_name,
+        current_config,
         system_prompt=DEFAULT_ASSISTANT_PROMPT + ("\n\n" + SESSION_GUIDANCE if session_tools else ""),
         inherited_messages=session_tools.prefix if session_tools else None,
         read_attachment=compact_context.read_attachment if compact_context.is_reader else (
@@ -420,8 +421,6 @@ async def build_assistant_assembly(
         projector=projector,
         control=control,
         management=management,
-        compact_threshold_tokens=config.compact_threshold_tokens,
-        reasoning_effort=config.reasoning_effort,
         context_usage_sink=context_usage_sink,
         compact=compact_context,
         external_execution=external_transport is not None, event_subscriptions=event_transport is not None,
@@ -445,8 +444,7 @@ async def build_assistant_assembly(
     compact = None
     if compact_transport is not None:
         compact = CompactBoundary(
-            runtime, decision, compact_context, config, compact_transport,
-            model_selection_source=model_selection_source,
+            runtime, decision, compact_context, current_config, compact_transport,
         )
         compact.scheduler = scheduler
 
@@ -462,12 +460,6 @@ async def build_assistant_assembly(
 
     async def before_advance():
         if is_dream(session_id):
-            if model_selection_source is not None:
-                profile = await model_selection_source(True)
-                if profile is None:
-                    return False
-                decision.set_model(profile["model"], profile["compact_threshold_tokens"],
-                                   profile.get("reasoning_effort"))
             await memory.observe(runtime, session_id)
             return True if compact is None else await compact.before_advance()
         if (not compact_context.is_reader

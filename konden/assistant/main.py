@@ -135,7 +135,7 @@ class MainSession:
             if view["space"] != space or not view.get("firstVisit"):
                 return
             if self.models is not None:
-                self.models.require_ready(MAIN_SESSION_ID)
+                self.models.require_ready()
             await self._host.fact(
                 MAIN_SESSION_ID, FIRST_VISIT, {
                     "notice": FIRST_VISIT_NOTICE,

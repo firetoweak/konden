@@ -4,6 +4,7 @@ import json
 
 from konden.assistant.attention import BOOKMARK_TITLE
 from konden.assistant.session_tools import MAIN_SESSION_ID
+from konden.config import assistant_config_from_app
 from konden.llm.api import (
     InvalidLLMResponse,
     LLMContextLengthError,
@@ -29,11 +30,11 @@ async def generate_titles(host, projection, changed, notify):
                 continue
             if changed.is_set():
                 break  # Refresh removals and new creations before the next request.
-            model = host.models.selected(MAIN_SESSION_ID) if host.models else host.config.model_name
-            if not model:
+            config = assistant_config_from_app(host.models.config(), host.config.llm) if host.models else host.config
+            if not config.model_name:
                 break
             after = created
-            title = await _title(host.config.llm, model, cache_id, history.messages, key)
+            title = await _title(config, cache_id, history.messages, key)
             if title:
                 await host.fact(
                     MAIN_SESSION_ID, BOOKMARK_TITLE,
@@ -74,13 +75,14 @@ def title_request(messages, key):
     ]
 
 
-async def _title(llm, model, cache_id, messages, key):
+async def _title(config, cache_id, messages, key):
     request = title_request(messages, key)
     if not request:
         return None
     try:
         async with asyncio.timeout(30):
-            result = await llm.chat(request, model, tools=None, session_id=cache_id)
+            options = {} if config.reasoning_effort is None else {"reasoning_effort": config.reasoning_effort}
+            result = await config.llm.chat(request, config.model_name, tools=None, session_id=cache_id, **options)
     except (TimeoutError, InvalidLLMResponse, LLMContextLengthError, LLMProviderError, LLMTransientError):
         return None
     title = result.response.content.strip()

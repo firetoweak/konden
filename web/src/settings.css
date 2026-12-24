@@ -27,25 +27,12 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 .shell .meta .pin{padding:6px}
 .shell article{margin-block:14px 22px}
 .shell .meta{gap:8px;margin-top:4px}
-.shell footer>form{flex-wrap:wrap;align-items:center;gap:2px 4px;padding:7px 10px;border-radius:20px}
-@media(min-width:601px){
- .shell footer>form textarea{flex-basis:100%;padding:3px 6px;line-height:22px}
- .shell footer .composer-actions{margin-right:auto}
- .shell footer .model-picker-trigger,.shell footer .configure{width:36px;height:36px;padding:0;color:var(--muted)}
- .shell footer :is(.composer-actions,.model-bar,.dictation,.send) svg{width:16px;height:16px}
-}
+.shell footer>form:not(.credentials){flex-wrap:wrap;align-items:center;gap:3px;padding:5px 7px;border-radius:24px}
 .shell footer>form:focus-within{border-color:var(--accent)}
 .shell footer>form>.quote-bar{order:-2;flex-basis:100%}
-@media(max-width:600px){
- .shell footer .composer-actions{order:-1}
- .shell footer>form textarea{flex:1 1 64px;padding-inline:2px}
-}
+.shell footer .composer-actions{order:-1}
+.shell footer>form textarea{flex:1 1 64px;padding-inline:2px}
 .shell footer .send[hidden]{display:none}
-.shell header:has(.model-bar) .brand{margin-right:0}
-.shell header .model-bar{flex:1;min-width:0;margin:0}
-.shell header .composer-model-controls{max-width:100%}
-.shell footer .model-bar{margin:0;min-width:0;justify-content:flex-end}
-.shell footer .composer-model-controls{max-width:100%;background:var(--paper);border-radius:18px}
 .shell footer .send{border-radius:50%;width:36px;height:36px}
 .dictation{display:flex;align-items:center;gap:4px}
 .dictation button{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;color:var(--muted)}
@@ -182,10 +169,6 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 @media(max-height:580px){.settings-body{overflow-y:auto}.settings-grid{min-height:485px}.settings-grid nav button:nth-child(n){margin-block:0}}
 
 @media(max-width:600px){
- .shell footer>form{gap:3px;padding:5px 7px;border-radius:24px}
- .shell header .current-model-effort{display:none}
- .shell header .model-picker-trigger{padding:0 4px;height:36px}
- .shell header .model-picker-trigger .current-model-name{font-size:14px}
  .shell .viewport article{margin:6px 0 10px}
  .shell .viewport .meta{margin-top:0;gap:3px}
  .shell .viewport .meta .pin{padding:5px}

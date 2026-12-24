@@ -12,7 +12,7 @@ from konden.assistant.host.session_host import SessionHost
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.supervisor import Worker
 from konden.assistant.main import open_main_session
-from konden.config import AssistantConfig
+from konden.config import AssistantConfig, write_json
 from konden.llm.api import (
     LLMCallResult,
     LLMResponse,
@@ -169,7 +169,9 @@ def test_tools_match_delegation_depth_and_sleeping_child_reopens(tmp_path):
                 )), LLMUsage(input_tokens=100, output_tokens=20))
             return result("send", target=origin["parent"], text="已续上" if phase else "已核对")
 
-        config = AssistantConfig("openai-chatgpt/gpt-6.3-astra", 200000, llm)
+        first = {"model": "vllm/first", "compact_threshold_tokens": 200000}
+        write_json(home.config_path, {"model": {"default": first["model"], "candidates": [first]}})
+        config = AssistantConfig("", 50000, llm, use_model_settings=True)
         llm.chat.side_effect = chat
         async with open_main_session(home, config, sink) as main:
             await main.send("开始", delivery_id="first")
@@ -189,6 +191,9 @@ def test_tools_match_delegation_depth_and_sleeping_child_reopens(tmp_path):
         assert "read_content" in assignments[0]["instruction"] and "parent" in assignments[0]["instruction"]
         assert len(await store.identities()) == 4
         phase = 1
+        second = {"model": "vllm/second", "compact_threshold_tokens": 64000, "reasoning_effort": "high"}
+        write_json(home.config_path, {"model": {"default": second["model"], "candidates": [second]}})
+        prior = len(llm.chat.await_args_list)
         finished.clear()
         async with open_main_session(home, config, sink) as main:
             await main.send("再次唤醒", delivery_id="next")
@@ -196,6 +201,10 @@ def test_tools_match_delegation_depth_and_sleeping_child_reopens(tmp_path):
             await main.wait_idle()
         assert len(await store.identities()) == 4
         assert "已续上" in str(llm.chat.await_args.args[0])
+        resumed = llm.chat.await_args_list[prior:]
+        assert any(assignment(call.args[0]) for call in resumed)
+        assert all(call.args[1] == second["model"] and call.kwargs["reasoning_effort"] == "high"
+                   for call in resumed)
         cache_ids = {call.kwargs["session_id"] for call in llm.chat.await_args_list}
         assert len(cache_ids) == 1 and all(cache_ids)
         assert [c.args[0] for c in sink.call_args_list] == ["main", "main"]

@@ -48,30 +48,17 @@ def mount_settings(app, home, llm):
 
     @api.get("")
     async def settings():
-        return {**models().view(), **models().selection("main")}
+        return models().view()
 
     @api.post("")
     async def save(body: dict):
-        await models().save_config(body)
-        first_setup = models().selected("main") is None
-        models().select_first_default("main")
-        if first_setup and models().selected("main") is not None:
+        if await models().save_config(body):
             await app.state.main.dreams.resume_after_setup()
         return await settings()
 
     @api.get("/catalog/{provider}")
     async def catalog(provider: str):
         return await models().catalog(provider)
-
-    @api.post("/select")
-    async def select(body: ModelChoice):
-        models().require_candidate(body.model)
-        await models().test_profile(body.model, body.reasoning_effort)
-        first_setup = models().selected("main") is None
-        models().select("main", body.model, body.reasoning_effort)
-        if first_setup:
-            await app.state.main.dreams.resume_after_setup()
-        return await settings()
 
     @api.post("/test")
     async def test(body: ModelChoice):

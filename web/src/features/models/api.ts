@@ -1,11 +1,9 @@
 import {request} from "../../request";
-import {catalogModels, type ModelCatalog, type ModelConfig, type ModelProfile} from "./modelUi";
+import {catalogModels, type ModelCatalog, type ModelConfig} from "./modelUi";
 
 export type Settings = {
   providers: {provider:string; configured:boolean; missing:string|null}[];
   config: ModelConfig;
-  selected: ModelProfile | null;
-  pending: boolean;
 };
 
 export async function settingsRequest<T>(path = "", body?: object): Promise<T> {
