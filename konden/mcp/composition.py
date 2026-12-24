@@ -41,6 +41,7 @@ def build_mcp(
     *,
     client_manager: McpClientManager | None = None,
     task_root: Path | None = None,
+    include_interactive_browser: bool = True,
 ) -> McpAssembly:
     registry = McpRegistry.from_home(home)
     secret_store = McpSecretStore.from_home(home)
@@ -57,7 +58,11 @@ def build_mcp(
         registry,
         secret_store,
         manager,
-        bundled_servers=create_bundled_servers(home, task_root),
+        bundled_servers=create_bundled_servers(
+            home,
+            task_root,
+            include_interactive_browser=include_interactive_browser,
+        ),
     )
     control_operations = (
         ControlOperation(

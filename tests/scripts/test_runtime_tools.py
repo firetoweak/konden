@@ -148,8 +148,9 @@ def test_browser_uses_application_install_even_when_system_chrome_exists(tmp_pat
 
     def install_browser(root, name, package):
         install.append(name)
-        browser.parent.mkdir(parents=True)
+        browser.parent.mkdir(parents=True, exist_ok=True)
         browser.touch()
+        (browser.parent / ".konden-version").write_text(str(package["version"]), encoding="utf-8")
 
     monkeypatch.setattr(tools, "install_package", install_browser)
     tools.prepare(tmp_path, include_browser=False)
@@ -160,6 +161,29 @@ def test_browser_uses_application_install_even_when_system_chrome_exists(tmp_pat
     assert install == ["chrome"]
     if platform.system() == "Darwin":
         assert (browser.parent / "chrome").samefile(browser)
+
+
+def test_browser_reinstalls_cleanly_when_pinned_version_changes(tmp_path, monkeypatch):
+    """Upgrading Chrome must replace an older runtime directory instead of reusing stale binaries."""
+    old_data = archive()
+    old_record = {**package(old_data), "version": "156"}
+    monkeypatch.setattr(tools, "packages", lambda root: {"chrome": old_record})
+    monkeypatch.setattr(tools, "urlopen", lambda *args, **kwargs: io.BytesIO(old_data))
+    tools.prepare(tmp_path)
+    chrome_dir = tools.tool_directory(tmp_path, "chrome")
+    assert (chrome_dir / ".konden-version").read_text(encoding="utf-8") == "156"
+
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w") as bundle:
+        bundle.writestr("tool/tool.exe", b"chrome-159")
+    new_data = stream.getvalue()
+    new_record = {**package(new_data), "version": "159"}
+    monkeypatch.setattr(tools, "packages", lambda root: {"chrome": new_record})
+    monkeypatch.setattr(tools, "urlopen", lambda *args, **kwargs: io.BytesIO(new_data))
+    tools.prepare(tmp_path)
+    assert (chrome_dir / "tool.exe").read_bytes() == b"chrome-159"
+    assert (chrome_dir / ".konden-version").read_text(encoding="utf-8") == "159"
+    assert not (chrome_dir / "tool").exists()
 
 
 def test_missing_tools_are_prepared_before_setup_preflight(monkeypatch):

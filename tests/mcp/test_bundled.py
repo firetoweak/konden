@@ -13,7 +13,9 @@ from konden.mcp.bundled import (
     BROWSER_SERVER_IDS,
     BUILTIN_SERVER_IDS,
     DOCUMENT_SERVER_ID,
+    INTERACTIVE_BROWSER_SERVER_ID,
     OFFICECLI_SERVER_ID,
+    browser_servers,
 )
 from konden.mcp.client_manager import McpClientError
 from konden.mcp.composition import build_mcp
@@ -28,11 +30,35 @@ def test_bundled_catalog_is_available_without_installation_or_connection(tmp_pat
     assembly = build_mcp(home)
     provider = assembly.toolset_provider
     assert {item.id for item in provider.descriptors()} == {
-        "mcp:builtin-chrome-devtools", "mcp:builtin-playwright", "mcp:builtin-officecli", "mcp:builtin-documents",
+        "mcp:builtin-chrome-devtools",
+        f"mcp:{INTERACTIVE_BROWSER_SERVER_ID}",
+        "mcp:builtin-playwright",
+        "mcp:builtin-officecli",
+        "mcp:builtin-documents",
     }
     assert provider.descriptors(read_only_only=True) == ()
     assert assembly.service.registry.snapshot() == ()
     assert assembly.client_manager._connections == {}
+
+
+def test_interactive_browser_is_main_session_only_and_uses_persistent_profile(tmp_path):
+    """Subagents must not share the persistent interactive profile directory concurrently."""
+    home = KondenHome(tmp_path)
+    subagent_ids = {item.id for item in build_mcp(home, include_interactive_browser=False).toolset_provider.descriptors()}
+    assert f"mcp:{INTERACTIVE_BROWSER_SERVER_ID}" not in subagent_ids
+    assert {"mcp:builtin-chrome-devtools", "mcp:builtin-playwright"} <= subagent_ids
+
+    servers = {server.id: server for server in browser_servers(tmp_path, interactive_profile=home.browser_profile_dir)}
+    headless_args = servers["builtin-chrome-devtools"].transport_config.args
+    assert "--headless" in headless_args
+    assert "--isolated" in headless_args
+    assert "--no-devtools-comments" in headless_args
+
+    interactive_args = servers[INTERACTIVE_BROWSER_SERVER_ID].transport_config.args
+    assert "--headless" not in interactive_args
+    assert "--isolated" not in interactive_args
+    assert "--no-devtools-comments" not in interactive_args
+    assert f"--user-data-dir={home.browser_profile_dir}" in interactive_args
 
 
 def test_deepseek_catalog_tracks_the_existing_connection_without_installation_or_restart(tmp_path):

@@ -102,6 +102,9 @@ def install_package(root: Path, name: str, package: dict) -> None:
         # Windows can refuse a directory rename; shutil.move then uses a copy.
         assert source.resolve().is_relative_to(staging.resolve())
         assert destination.resolve().is_relative_to((root / ".tools/runtime").resolve())
+        (source / ".konden-version").write_text(str(package["version"]), encoding="utf-8")
+        if destination.exists():
+            shutil.rmtree(destination)
         shutil.move(source, destination)
 
 
@@ -130,6 +133,9 @@ def prepare(root: Path, *, include_browser: bool = True) -> None:
             if ready and package.get("format") in {"binary", "binary-archive"}:
                 with executable.open("rb") as stream:
                     ready = hashlib.file_digest(stream, "sha256").hexdigest() == package.get("executable_sha256", package["sha256"])
+            elif ready and name == "chrome":
+                version_file = tool_directory(root, name) / ".konden-version"
+                ready = version_file.is_file() and version_file.read_text(encoding="utf-8").strip() == str(package["version"])
         elif name == "node":
             ready = supported_node() and shutil.which("npm.cmd" if os.name == "nt" else "npm")
         else:

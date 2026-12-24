@@ -41,9 +41,9 @@
       "executable": "officecli.exe"
     },
     "chrome": {
-      "version": "156.0.8078.47",
-      "url": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.47/win64/chrome-win64.zip",
-      "sha256": "a4e0d57245e167e98a9d465af1e3774d2b4ec9f04e483d19bcd97a6f63cf46dd",
+      "version": "159.0.8154.112",
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/win64/chrome-win64.zip",
+      "sha256": "15213afbf51b58d415731ad42d53fac7e2151b534c4325c2b14c5899e9ca9f31",
       "root": "chrome-win64",
       "bin": ".",
       "executable": "chrome.exe"
@@ -93,9 +93,9 @@
       "executable": "officecli"
     },
     "chrome": {
-      "version": "156.0.8078.47",
-      "url": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.47/linux64/chrome-linux64.zip",
-      "sha256": "e6c94490f0b6b337225aeb2d2a5034858516b7017356980ba94f5176d8774a50",
+      "version": "159.0.8154.112",
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux64/chrome-linux64.zip",
+      "sha256": "6b10f4a9d82f26bff4c2ad4884f3ff955245de7cd8c9ec0745eee485fdd2f4eb",
       "root": "chrome-linux64",
       "bin": ".",
       "executable": "chrome"
@@ -145,12 +145,12 @@
       "executable": "officecli"
     },
     "chrome": {
-      "version": "156.0.8078.47",
-      "url": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.47/mac-arm64/chrome-mac-arm64.zip",
+      "version": "159.0.8154.112",
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/mac-arm64/chrome-mac-arm64.zip",
       "root": "chrome-mac-arm64",
       "bin": "Google Chrome for Testing.app/Contents/MacOS",
       "executable": "Google Chrome for Testing",
-      "sha256": "ad7f2b49a4dc679af286b1b1b386670d93ca7868079f69012d21ba0ac8293df3"
+      "sha256": "5e17989f49537c43cc79c976d395f59fdae24d3e5c819922fd7ead662d9ad743"
     },
     "anymd": {
       "version": "8.5.11",

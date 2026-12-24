@@ -57,6 +57,10 @@ class KondenHome:
         return self.root / "state"
 
     @property
+    def browser_profile_dir(self) -> Path:
+        return self.root / "browser/profile"
+
+    @property
     def runtime_sessions_root(self) -> Path:
         return self.root / "runtime_sessions"
 
