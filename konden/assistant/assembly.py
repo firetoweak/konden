@@ -73,8 +73,6 @@ from konden.assistant.management import (
 )
 from konden.assistant.mcp import McpToolsetAdapter
 from konden.assistant.personal_memory import (
-    KEEP_QUESTION,
-    KEEP_QUESTION_SCHEMA,
     PERSONAL_MEMORY_SCHEMAS,
     delegated_memory_schemas,
     personal_memory_bindings,
@@ -83,7 +81,6 @@ from konden.assistant.personal_memory import (
 from konden.assistant.rest import REST, REST_SCHEMA, rest_binding
 from konden.assistant.runner import SessionScheduler
 from konden.assistant.session_tools import (
-    CHOOSE_ACTIVITY,
     FORK,
     MAIN_SESSION_ID,
     SEND,
@@ -318,7 +315,6 @@ async def build_assistant_assembly(
             *([ask_user_schema(question_model), *MESSAGE_SCHEMAS] if user_contact else []),
             *((FILE_SCHEMA,) if user_contact and session_tools else ()),
             *(session_tools.schemas if session_tools else [REST_SCHEMA]),
-            *([KEEP_QUESTION_SCHEMA] if session_tools and session_id == MAIN_SESSION_ID else []),
             READ_CONTENT_SCHEMA,
             READ_IMAGE_SCHEMA,
         ],
@@ -332,8 +328,6 @@ async def build_assistant_assembly(
             SEND_MESSAGE,
             SEND_FILE,
             WRITE_NOTE,
-            CHOOSE_ACTIVITY,
-            KEEP_QUESTION,
             FORK,
             SEND,
             FIND_HISTORY,

@@ -9,7 +9,6 @@ import logging
 from time import perf_counter
 from typing import Protocol
 
-from konden.assistant.agent_messages import activity_opportunity
 from konden.assistant.artifacts import ArtifactGateway
 from konden.assistant.cli import CliToolAdapter
 from konden.assistant.compact.core import (
@@ -40,10 +39,7 @@ from konden.assistant.model_trace import (
 )
 from konden.assistant.personal_memory import PERSONAL_MEMORY_SCHEMAS
 from konden.assistant.rest import REST, REVIEW_REST_SCHEMA
-from konden.assistant.session_tools import (
-    CHOOSE_ACTIVITY,
-    INTERNAL_SEND_SCHEMA,
-)
+from konden.assistant.session_tools import INTERNAL_SEND_SCHEMA
 from konden.assistant.skills import SkillToolAdapter
 from konden.assistant.toolsets import ToolSurface
 from konden.assistant.work_plan import WORK_PLAN_CONTEXT
@@ -272,7 +268,7 @@ class JournalBackedLlmDecisionMaker:
         self._loop_guard = loop_guard
         self._preview = preview
 
-    def schemas_for(self, state, events=(), *, offer_activity=False) -> list[dict[str, object]]:
+    def schemas_for(self, state, events=()) -> list[dict[str, object]]:
         if is_dream(state.session_id):
             return deepcopy([
                 *PERSONAL_MEMORY_SCHEMAS, REVIEW_SCHEDULE_SCHEMA, CANCEL_SCHEDULE_SCHEMA,
@@ -281,8 +277,6 @@ class JournalBackedLlmDecisionMaker:
         if self._compact is not None and self._compact.is_reader:
             return self._compact.schemas()
         schemas = self._surface.base_schemas()
-        if not offer_activity:
-            schemas = [s for s in schemas if _schema_name(s) != CHOOSE_ACTIVITY]
         if self._external_execution:
             schemas.extend(external_schemas(events))
         schemas = [*schemas, *self._skill_tools.schemas()]
@@ -366,7 +360,7 @@ class JournalBackedLlmDecisionMaker:
                 if event.sequence <= frame.observed_journal_position
             )
             prompt = self._prompt_for(frame)
-            schemas = self.schemas_for(frame.state, events, offer_activity=activity_opportunity(frame, events))
+            schemas = self.schemas_for(frame.state, events)
             allowed_tool_names = _tool_names(schemas)
             visible = frame.state
             if self._compact is not None and self._compact.is_reader:
