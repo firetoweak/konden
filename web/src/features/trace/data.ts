@@ -6,7 +6,7 @@ type Usage = {input_tokens?:number;output_tokens?:number;cached_input_tokens?:nu
 export type TraceEntry = {
   id:string;kind:"input"|"model"|"user"|"tool"|"compact"|"catalog"|"subtask"|"fact";
   sequence:number;at:number;start:number;end?:number|null;title:string;step?:number;user?:boolean;
-  command?:number;users?:number[];on_axis?:boolean;usage?:Usage;preview?:string;result?:string;branch?:string;
+  command?:number;users?:number[];on_axis?:boolean;usage?:Usage;preview?:string;result?:string;branch?:string;target?:string;
   status?:"passed"|"failed"|"unknown"|"pending"|"not_applicable";
 };
 export type TraceMessage = {role:string;content:unknown};

@@ -270,7 +270,7 @@ export function TraceChart({ axis, window: viewport, setWindow, range, setRange,
         })}
         {sampled.map(({ mark, ...mix }) => {
           const entry = mark.entry;
-          const active = selected === entry.id;
+          const active = selected === entry.id || (entry.target !== undefined && selected === entry.target);
           const muted = brush !== null && !overlaps(interval(entry), brush);
           const layer = layers.rows.get(entry.id);
           const miss = cacheMiss(entry);
@@ -287,7 +287,8 @@ export function TraceChart({ axis, window: viewport, setWindow, range, setRange,
             "trace-mark", entry.kind, entry.status, active && "selected", muted && "muted",
             entry.user && "has-user", mixed && "mixed", unreported && "cache-unreported",
           ].filter(Boolean).join(" ");
-          const content = entry.user ? <IconMessageFilled size={11} aria-hidden="true" /> : entry.kind === "subtask" ? <span>↳</span> : null;
+          const content = entry.user ? <IconMessageFilled size={11} aria-hidden="true" />
+            : entry.kind === "subtask" ? <span>{entry.branch !== undefined ? "↳" : "↗"}</span> : null;
           if (dense && !active && entry.kind !== "subtask" && entry.kind !== "catalog") {
             return <span key={entry.id} className={className} style={style} aria-hidden="true">{content}</span>;
           }

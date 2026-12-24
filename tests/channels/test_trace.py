@@ -1,4 +1,7 @@
 import json
+from pathlib import Path
+import sys
+import time
 from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
@@ -6,6 +9,11 @@ import pytest
 
 from konden.channels.web import create_app
 from konden.config import AssistantConfig
+from konden.external_execution.registry import (
+    ExternalAgent,
+    ExternalAgentRegistry,
+    ExternalAgents,
+)
 from konden.paths import KondenHome
 from tests.assistant.test_fork import result
 from tests.assistant.test_main_session import reply
@@ -93,3 +101,43 @@ def test_trace_reads_the_original_exchange_without_replaying_or_exposing_unrelat
         assert client.get("/api/trace?trail=../other").status_code == 422
         assert client.get("/api/trace").json() == recent
         assert sum(call.kwargs["tools"] is not None for call in llm.chat.await_args_list) == 1
+
+
+def test_trace_projects_external_agent_nodes_labels_and_omits_internal_catalog(tmp_path):
+    """Ensure external delegations appear as subtask nodes pointing to their call without leaking internal catalog facts."""
+    home = KondenHome(tmp_path)
+    home.initialize()
+    fixture = str(Path(__file__).resolve().parents[1] / "fixtures/acp_agent.py")
+    ExternalAgentRegistry(home.state_root / "external_agents.json").save(ExternalAgents(
+        default="antigravity",
+        agents=[ExternalAgent(id="antigravity", name="Antigravity", command=[sys.executable, "-u", fixture], mode=None)],
+    ))
+    llm = AsyncMock()
+    llm.chat.side_effect = [
+        action("delegate_external", brief="核对外部执行轨迹展示"),
+        action("rest"),
+        reply("外部任务已完成"),
+    ]
+    app = create_app(home, AssistantConfig("openai/test", 200000, llm), tmp_path)
+    with TestClient(app, base_url="http://localhost", headers={"X-Konden": "1"}) as client:
+        client.post("/api/send", json={"text": "派给外部助手", "delivery_id": "ext"}).raise_for_status()
+        main = client.app.state.main
+        client.portal.call(main.wait_idle)
+        # Wait until the external round finishes and wakes main to reply.
+        for _ in range(150):
+            rows = client.get("/api/trace").json()["entries"]
+            if any(r["kind"] == "fact" and r["title"] == "外部任务完成" for r in rows):
+                break
+            time.sleep(0.05)
+        client.portal.call(main.wait_idle)
+        rows = client.get("/api/trace").json()["entries"]
+        call = next(r for r in rows if r["kind"] == "tool" and r["title"] == "delegate_external")
+        assert "核对外部执行轨迹展示" in call["preview"]
+        node = next(r for r in rows if r["kind"] == "subtask" and r["title"] == "Antigravity")
+        assert node["target"] == call["id"]
+        assert "branch" not in node
+        assert "核对外部执行轨迹展示" in node["preview"]
+        titles = {r["title"] for r in rows if r["kind"] == "fact"}
+        assert "外部派单" in titles
+        assert "外部任务完成" in titles
+        assert "external.execution.catalog" not in titles
