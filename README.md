@@ -15,6 +15,8 @@ konden 是在本机运行、长期服务于一个人的个人助手。你可以�
 
 ## 理解架构
 
+第一次读，可以跟着[一次会场改期](架构/总览.md#顺着这次改期往下读)，从人说出一句更正，读到几条会话分别怎样接手。如果想讨论设计为什么变了，再读[从分叉到独立委派](历史/从分叉到独立委派.md)。那里保留了原来的假设、没达到预期的地方和改动后仍待验证的问题。
+
 | 关心的问题 | 相关专题 |
 | --- | --- |
 | 回到旧书签，为什么后来的更正还有效？ | [对话与阅读](架构/入口/Web.md) · [运行语义](架构/运行语义.md) |
@@ -28,6 +30,8 @@ konden 是在本机运行、长期服务于一个人的个人助手。你可以�
 
 ## 版本与历史
 
-正文对照 [konden 的 9d60e0ae 版本](https://github.com/firetoweak/konden/tree/9d60e0ae10137dcd4fe12987c886e2638596c12d) 整理。实际行为以[当前源码](https://github.com/firetoweak/konden/tree/main/konden)为准。文档独立维护，供人阅读。
+委派、人格与记忆相关章节对照 [913f073d](https://github.com/firetoweak/konden/tree/913f073d80fef57baedb9063f9455e1528f16722)，是否进入主线见 [konden #451](https://github.com/firetoweak/konden/pull/451)。试用这个版本请使用新数据目录；它不迁移旧版分身会话和记忆。改动缘由与实测见[从分叉到独立委派](历史/从分叉到独立委派.md)。
+
+其余正文对照 [konden 的 9d60e0ae 版本](https://github.com/firetoweak/konden/tree/9d60e0ae10137dcd4fe12987c886e2638596c12d) 整理。实际行为以[当前源码](https://github.com/firetoweak/konden/tree/main/konden)为准。文档独立维护，供人阅读。
 
 [尚未解决的问题](架构/未开始/README.md)单列讨论。[历史记录](历史/README.md)收录旧版团队设计、早期实验和当时的取舍。
