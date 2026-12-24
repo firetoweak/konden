@@ -3,7 +3,6 @@ import asyncio
 
 from pydantic import ValidationError
 
-from konden.assistant.delivery import delivery_outcome
 from konden.assistant.experience import (
     DIRECTORY,
     READ,
@@ -14,7 +13,6 @@ from konden.assistant.experience import (
 )
 from konden.assistant.memory import (
     LIMIT,
-    KeepQuestion,
     MemoryStore,
     ReadMemory,
     UpdateMemory,
@@ -26,7 +24,6 @@ from konden.runtime import (
     EventDraft,
     OutcomeStatus,
     ToolBinding,
-    ToolTerminal,
     replay,
     utc_now,
 )
@@ -34,14 +31,6 @@ from konden.tools.spec import PydanticParameters
 
 READ_PERSONAL_MEMORY = "read_personal_memory"
 UPDATE_PERSONAL_MEMORY = "update_personal_memory"
-KEEP_QUESTION = "keep_question"
-
-
-KEEP_QUESTION_SCHEMA = {"type": "function", "function": {
-    "name": KEEP_QUESTION,
-    "description": "把一个新问题追加到共享 MEMORY 并休息。单独使用，不定时唤醒，不重复已有问题。",
-    "parameters": PydanticParameters(KeepQuestion).schema(),
-}}
 
 
 PERSONAL_MEMORY_SCHEMAS = [
@@ -79,7 +68,7 @@ async def recover_memory_attempts(journal, identity, store):
     for item in replay(identity, events).state.commands:
         command = item.command
         if item.phase is not CommandPhase.UNKNOWN or command.effect.name not in (
-            READ_PERSONAL_MEMORY, UPDATE_PERSONAL_MEMORY, READ, KEEP_QUESTION,
+            READ_PERSONAL_MEMORY, UPDATE_PERSONAL_MEMORY, READ,
         ):
             continue
         saved = store.committed(identity, command.command_id)
@@ -91,7 +80,6 @@ async def recover_memory_attempts(journal, identity, store):
         await journal.record_attempt_fact(EventDraft(
             event_id=f"memory-recovered:{command.command_id}", session_id=identity,
             payload=CommandOutcomeReceived(command.command_id, attempt.attempt_id,
-                                           delivery_outcome(result) if command.effect.name == KEEP_QUESTION else
                                            CommandOutcome(OutcomeStatus.SUCCEEDED, value=result)),
             occurred_at=utc_now(), causation_id=attempt.started_event_id,
         ))
@@ -106,16 +94,13 @@ def personal_memory_bindings(store, author, sessions, *, inbox=None):
         current = store.read()
         return {"ok": True, "code": "PERSONAL_MEMORY_READ", "data": current.model_dump()}
 
-    async def change(context, arguments, model=UpdateMemory):
+    async def change(context, arguments):
         try:
-            update = model.model_validate(dict(arguments))
+            update = UpdateMemory.model_validate(dict(arguments))
         except ValidationError as error:
             return {"ok": False, "code": "INVALID_ARGUMENT", "error": str(error)}
         return await asyncio.to_thread(store.update, update, author=author, source=author,
                                        operation_id=context.command_id)
-
-    async def keep(context, arguments):
-        return ToolTerminal(delivery_outcome(await change(context, arguments, KeepQuestion)))
 
     async def lookup(_context, arguments):
         if author != "main" and not is_dream(author):
@@ -128,8 +113,8 @@ def personal_memory_bindings(store, author, sessions, *, inbox=None):
             return {"ok": True, "code": DIRECTORY, "data": {"sessions": await directory(sessions)}}
         return await read_experience(sessions, store, request, inbox=inbox)
 
-    bindings = {READ_PERSONAL_MEMORY: ToolBinding(read), UPDATE_PERSONAL_MEMORY: ToolBinding(change),
-                READ: ToolBinding(lookup)}
-    if author == "main":
-        bindings[KEEP_QUESTION] = ToolBinding(keep, ends_step=True)
-    return bindings
+    return {
+        READ_PERSONAL_MEMORY: ToolBinding(read),
+        UPDATE_PERSONAL_MEMORY: ToolBinding(change),
+        READ: ToolBinding(lookup),
+    }

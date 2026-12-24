@@ -52,11 +52,6 @@ class UpdateMemory(ReadMemory):
     content: str = Field(description="替换整篇 Markdown。追加时保留仍有效的原文，明确要清空时才传空字符串。")
 
 
-class KeepQuestion(ReadMemory):
-    version: int = Field(ge=0, description="与最新 MEMORY 正文一起看到的版本。")
-    question: str = Field(min_length=1, pattern=r"\S", description="下次空闲时还想追问的一个问题。")
-
-
 def _memory(row):
     version, content, author = row
     return Memory(version=version, content=content, updated_by=author,
@@ -135,7 +130,7 @@ class MemoryStore:
                     return row[1], row[2]
         return None
 
-    def update(self, change: UpdateMemory | KeepQuestion, *, author: str, source: str, operation_id: str):
+    def update(self, change: UpdateMemory, *, author: str, source: str, operation_id: str):
         if author not in ("main", "self", "user"):
             return {"ok": False, "code": "READ_ONLY", "error": "共享记忆只读。需要更正时用 send 告知 main。"}
         with closing(sqlite3.connect(self.path)) as db, db:
@@ -148,12 +143,6 @@ class MemoryStore:
             if not previous and current.version != change.version:
                 return {"ok": False, "code": "PERSONAL_MEMORY_CHANGED", "data": current.model_dump(),
                         "error": "文档已变化，请核对最新内容再修改。"}
-            if isinstance(change, KeepQuestion):
-                base = current.content
-                if previous:
-                    base, = db.execute("SELECT content FROM documents WHERE version=?", (previous[4],)).fetchone()
-                note = "我还想弄明白的问题：" + change.question.strip()
-                change = UpdateMemory(version=change.version, content=base + ("\n\n" if base else "") + note)
             if previous:
                 if previous[1:] != ("MEMORY", change.content, author, change.version):
                     raise ValueError("同一次记忆修改的文档、内容、版本或修改者不一致。")

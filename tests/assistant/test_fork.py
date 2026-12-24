@@ -30,7 +30,7 @@ from konden.runtime import (
 
 pytestmark = pytest.mark.usefixtures("manual_self")
 
-MAIN_TOOLS = {"ask_user", "send_message", "send_file", "write_note", "keep_question"}
+MAIN_TOOLS = {"ask_user", "send_message", "send_file", "write_note"}
 
 
 def assignment(messages):
@@ -130,7 +130,7 @@ def test_fork_copies_only_request_while_main_remains_available(tmp_path):
         assert "切到新话题" not in str(inherited)
         assert "研究青柠" in str(inherited)
         assert {"fork", "send", "rest"} <= names
-        assert names.isdisjoint(MAIN_TOOLS | {"choose_activity"})
+        assert names.isdisjoint(MAIN_TOOLS)
         assert "都只用 send 发给 main" in assignment(inherited)["instruction"]
         def common_tools(call):
             return [t for t in call.kwargs["tools"] if t["function"]["name"] not in MAIN_TOOLS]
