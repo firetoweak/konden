@@ -1,9 +1,11 @@
 """Read-only windows into the original Session journals."""
+import asyncio
 from collections.abc import Mapping
 import json
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from konden.assistant.attachments import AttachmentGateway
 from konden.assistant.clarification import QUESTION_SENT, question_text
 from konden.assistant.context.memory import PERSONAL_MEMORY, SOUL
 from konden.assistant.context.projection import (
@@ -15,6 +17,7 @@ from konden.assistant.context.projection import (
 )
 from konden.assistant.control import project_control
 from konden.assistant.delivery import USER_MESSAGE_SENT
+from konden.assistant.experience_attachments import attachment_list, message_refs
 from konden.assistant.host.inbox import INBOX_BATCH_FACT
 from konden.assistant.host.session_store import SessionStore
 from konden.automation.once import TIME_REACHED
@@ -103,7 +106,7 @@ def _record(event, history, controls, inbox, lookups, tools):
     return None
 
 
-async def read_experience(sessions, memory, request, *, inbox=None):
+async def read_experience(sessions, memory, request, *, inbox=None, for_self=False):
     if request.session is None and request.ref is None:
         if not request.query.strip():
             return {"ok": False, "code": "INVALID_ARGUMENT", "error": "请提供会话、引用或全局关键词。"}
@@ -115,7 +118,8 @@ async def read_experience(sessions, memory, request, *, inbox=None):
             params = {"session": identity}
             if identity != request.resume:
                 params.update(start=None, offset=0)
-            page = await read_experience(sessions, memory, request.model_copy(update=params), inbox=inbox)
+            page = await read_experience(sessions, memory, request.model_copy(update=params),
+                                         inbox=inbox, for_self=for_self)
             data = page["data"]
             if data["records"]:
                 if data["next"]:
@@ -162,7 +166,11 @@ async def read_experience(sessions, memory, request, *, inbox=None):
             more = {"start": event.sequence, "offset": 0}
             break
         part = text[offset:offset + remaining]
-        records.append({"sequence": event.sequence, "at": event.occurred_at.isoformat(), "kind": kind, "text": part})
+        row = {"sequence": event.sequence, "at": event.occurred_at.isoformat(), "kind": kind, "text": part}
+        if for_self and identity == "main" and (refs := message_refs(event)):
+            store = AttachmentGateway(sessions.root).for_session(identity)
+            row["attachments"] = await asyncio.to_thread(attachment_list, store, refs)
+        records.append(row)
         remaining -= len(part)
         if offset + len(part) < len(text):
             more = {"start": event.sequence, "offset": offset + len(part)}
@@ -212,7 +220,10 @@ async def directory(sessions: SessionStore):
             if e.sequence < start:
                 continue
             if isinstance(e.payload, UserMessageReceived):
-                hints.append(user_text(e, history)[:120])
+                hint = user_text(e, history)[:120]
+                if e.artifact_refs:
+                    hint += f"（消息 {e.sequence} 有 {len(e.artifact_refs)} 个附件）"
+                hints.append(hint)
             elif isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == "session.delegated":
                 hints.append(e.payload.data["task"][:120])
         entry = {"session": identity, "start": start, "end": events[-1].sequence,

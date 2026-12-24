@@ -874,7 +874,7 @@ class ModelContextProjector:
         ]
         store = self._gateway.for_session(session_id)
         size_ids = self._externalize_oversized(items, session_id, store)
-        evicted_ids = self._evict_images(items)
+        evicted_ids = self._evict_images(items, session_id)
         messages = [
             items[0].message,
             *(prefix or []),
@@ -902,7 +902,7 @@ class ModelContextProjector:
             work_plan_context=plan_text,
         )
 
-    def _evict_images(self, items: list[_Projected]) -> list[str]:
+    def _evict_images(self, items: list[_Projected], session_id: str) -> list[str]:
         """工具图片超出预算时，先移除最早的内嵌图片。
 
         纯资源规则：不判断旧图是否已被新图取代，那属于模型的语义判断。
@@ -922,7 +922,9 @@ class ModelContextProjector:
             inner = unwrap_xml(caption, TOOL_IMAGES_TAG)
             if inner is None:
                 raise ValueError("tool image observation lacks expected wrapper")
-            item.message["content"] = wrap_xml(TOOL_IMAGES_TAG, inner + _IMAGE_EVICTED_HINT)
+            hint = ("\n图片已不再显示。用原消息的 sequence 和附件 index 再次调用 read_attachment。"
+                    if session_id == "self" else _IMAGE_EVICTED_HINT)
+            item.message["content"] = wrap_xml(TOOL_IMAGES_TAG, inner + hint)
             evicted.append(item.command_id)
         return evicted
 
