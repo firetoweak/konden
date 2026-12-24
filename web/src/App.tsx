@@ -21,6 +21,8 @@ import { MantineProvider } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 
 import { Approvals, InboxQuoteBlock, QuestionCard, Retry, ReviewInbox } from "./Interactions";
+import { DocumentPane } from "./features/document/DocumentPane";
+import { formatDocumentCitation } from "./features/document/preview";
 import { request } from "./request";
 
 const NEW_CONVERSATION = "new";
@@ -84,8 +86,22 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
   const replyTo = start ? null : selected ?? (topic?.user ? current : null);
   const [section, setSection] = useState<Section|null>(null);
   const [history, setHistory] = useState(false);
+  const [previewFile, setPreviewFile] = useState<Attachment | null>(null);
+  const [paneWidth, setPaneWidth] = useState(() => {
+    const saved = Number(localStorage.getItem("konden.docPane.width"));
+    return Number.isFinite(saved) && saved >= 30 && saved <= 68 ? saved : 48;
+  });
+  const resizePane = useCallback((nextWidth: number) => {
+    setPaneWidth(nextWidth);
+    localStorage.setItem("konden.docPane.width", String(nextWidth));
+  }, []);
+  const openPreview = useCallback((file: Attachment) => {
+    setSide(false);
+    setPreviewFile(file);
+  }, []);
+  const closePreview = useCallback(() => setPreviewFile(null), []);
   const [sideOpen, setSide] = useState<boolean>();
-  const side = sideOpen ?? (!!data.markCount && !start && window.innerWidth > 1100);
+  const side = sideOpen ?? (!!data.markCount && !start && !previewFile && window.innerWidth > 1100);
   useEffect(()=>{
     const screen = window.matchMedia("(max-width:1100px)");
     const collapse = () => { if (screen.matches) setSide(false); };
@@ -153,6 +169,11 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
   function changeQuote(next?: Quote) {
     if (sending) return;
     changeDraft(withQuote(text, next));
+    input.current?.focus({preventScroll:true});
+  }
+  function citeDocument(fileName: string, excerpt: string) {
+    if (sending) return;
+    changeText(formatDocumentCitation(fileName, excerpt, text));
     input.current?.focus({preventScroll:true});
   }
   const popup = useRef<HTMLDialogElement>(null);
@@ -435,7 +456,11 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
         aria-label="便签" title="便签" aria-expanded={noteOpen} aria-controls="note"
         onClick={() => { setInboxOpen(false); setNoteOpen(!noteOpen); }}><IconNote/></button>}
       <button className={hasUpdates ? "has-update" : ""} title="历史" aria-label="历史" onClick={openHistory}><IconHistory/></button>
-      <button className={hasUpdates ? "has-update" : ""} title="书签" aria-label="打开书签" aria-expanded={side} onClick={()=>setSide(!side)}><IconBookmark/></button>
+      <button className={hasUpdates ? "has-update" : ""} title="书签" aria-label="打开书签" aria-expanded={side} onClick={()=>{
+        const next = !side;
+        if (next) setPreviewFile(null);
+        setSide(next);
+      }}><IconBookmark/></button>
       <button aria-label="切换主题" title="切换主题" onClick={()=>{
         localStorage.setItem("konden.theme", dark?"light":"dark");setDark(!dark);
       }}>{dark?<IconSun/>:<IconMoon/>}</button>
@@ -457,6 +482,8 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
         <button aria-label="收起便签" title="收起便签" onClick={() => setNoteOpen(false)}><IconChevronUp/></button></div>
       <div className="note-body">{note.text}</div>
     </section>}
+    <div className="workspace">
+    <div className="conversation-pane">
     <Virtuoso key={draft+":"+generation+":"+view?.initialStart} className="viewport" ref={list} data={path}
       firstItemIndex={first}
       onScroll={event=>{
@@ -495,7 +522,7 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
             <div className="body">
               {!m.user && unread(m) && <i data-unread={m.id} aria-hidden="true"/>}
               {!!m.attachments?.length && <div className="materials">
-                {m.attachments.map((file, i) => <Material key={file.id+i} file={file}/>)}
+                {m.attachments.map((file, i) => <Material key={file.id+i} file={file} onPreview={openPreview}/>)}
               </div>}
               {m.text && (!m.user || !m.attachments?.length || m.text !== "［附件］") && messageBody(m,m.user)}
               <div className="meta"><time title={time.full}>{time.short}</time>{bookmark(m.id)}
@@ -516,7 +543,7 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
         {pageError && !view && <button onClick={()=>retryLoad(n=>n+1)}>重新加载</button>}
       </div>}
       {(files.length > 0 || uploading) && <div className="materials pending">
-        {files.map((file,i) => <Material key={file.id+i} file={file}
+        {files.map((file,i) => <Material key={file.id+i} file={file} onPreview={openPreview}
           remove={sending || uploading ? undefined : () => changeFiles(files.filter((_,j) => i !== j))}/>)}
         {uploading && <span>正在上传…</span>}
       </div>}
@@ -563,6 +590,9 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
         <button className="send" hidden={empty} title="发送" aria-label="发送" disabled={sendDisabled}><IconArrowUp/></button>
       </form>
     </footer>
+    </div>
+    {previewFile && <DocumentPane file={previewFile} width={paneWidth} onResize={resizePane} onClose={closePreview} onCite={citeDocument}/>}
+    </div>
     <dialog onClose={() => setHistory(false)} ref={popup} aria-label="历史" onClick={e => {
       if (e.target === e.currentTarget) popup.current?.close();
     }}>

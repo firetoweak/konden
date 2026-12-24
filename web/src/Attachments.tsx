@@ -28,7 +28,11 @@ async function load(id: string, mime?: string | null) {
   return URL.createObjectURL(mime ? blob.slice(0, blob.size, mime) : blob);
 }
 
-export function Material({file, remove}: {file: Attachment; remove?: () => void}) {
+export function Material({file, remove, onPreview}: {
+  file: Attachment;
+  remove?: () => void;
+  onPreview?: (file: Attachment) => void;
+}) {
   const [url, setUrl] = useState("");
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -55,8 +59,13 @@ export function Material({file, remove}: {file: Attachment; remove?: () => void}
 
   return <span className={file.image ? "material photo" : "material"}>
     {file.image ? (url ? <AttachmentTile src={url} name={file.name}/> : file.name)
-      : <button type="button" onClick={download}><IconFile/><span>{file.name}</span>
-        {file.size !== undefined && <small>{file.size < 1024 ? file.size + " B" : Math.ceil(file.size / 1024) + " KB"}</small>}</button>}
+      : <button type="button" onClick={() => onPreview ? onPreview(file) : void download()}
+        title={onPreview ? `预览 ${file.name}` : `下载 ${file.name}`}>
+        <IconFile/><span>{file.name}</span>
+        {file.size !== undefined && <small>{file.size < 1024 ? file.size + " B" : Math.ceil(file.size / 1024) + " KB"}</small>}
+      </button>}
+    {!file.image && onPreview && !remove && <button type="button" className="file-download"
+      title={`下载 ${file.name}`} aria-label={`下载 ${file.name}`} onClick={download}><IconDownload size={16}/></button>}
     {file.image && url && !remove && <a className="download" href={url} download={file.name}
       title="下载原图" aria-label={"下载 " + file.name}><IconDownload size={18}/></a>}
     {failed && <span role="alert">无法读取</span>}
