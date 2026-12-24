@@ -1,6 +1,6 @@
 # 收件箱接纳与恢复
 
-源码同步提交：本次改动移除了 `PendingInboxStore` 对前端的暴露与 `dismiss` 路径，同步从模型中移除 `Dismiss` 与 `DismissalFinal`。
+源码同步提交：`863286bb`，`in sync`。本次移除 `PendingInboxStore` 对前端的暴露与 `dismiss` 路径，同步从模型中移除 `Dismiss` 与 `DismissalFinal`。
 
 ## 范围与对应
 
@@ -12,6 +12,8 @@
 
 ## 复核
 
-待运行 `python scripts/ci.py formal --model 10` 更新状态数与复核结果。
+`python scripts/ci.py formal --model 10` 通过（Temurin JDK 21.0.13.1，TLC 2.19），176 个生成状态、67 个不同状态、深度 8、无死锁；全量 `python scripts/ci.py formal` 通过。本机未安装 `$statechart`（`pstack`），状态图解读部分标记为 `blocked`。
+
+在独立临时副本中分别允许并发取件、入箱时忽略直写回执、外部事件直写、补投时换批次号，4 项模型负对照依次命中 `OneConsumer`、`OneRoute`、`EventViaInbox`、`StablePublication`（exit 12）。
 
 消费入口或冻结协议移除时删除失效部分。
