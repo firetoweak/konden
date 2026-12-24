@@ -50,7 +50,8 @@ def _topic(h, root):
     m = h.messages[root]
     rows = h.by_topic.get(root)
     latest = h.rows[rows[-1]] if rows else m
-    return {"id": root, "title": m.get("bookmarkTitle") or _preview(m)["text"],
+    title = m.get("bookmarkTitle") or (m.get("inboxQuote") or {}).get("title") or _preview(m)["text"]
+    return {"id": root, "title": title,
             "user": m["user"], "tail": h.topic_tails.get(root, root), "latest": _preview(latest),
             "source": _summary(h, h.last_reply.get(root, root))}
 

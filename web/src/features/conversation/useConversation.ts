@@ -4,15 +4,9 @@ import type {Interactions} from "../../Interactions";
 import {request} from "../../request";
 import {applyDelta, insertPage, windowKey, type Windows, type Directory, type Page, type Delta} from "./pages";
 
-type InboxItem = {
-  id: string; source: string; fact_type: string; summary: string;
-  created_at: string; deadline_at: string | null;
-};
-
 type Status = Interactions & {
   modelSettings?:boolean;
   agents?: AgentActivity[];
-  inbox?: InboxItem[];
   space: string; revision: number; busy: boolean; failure?: string;
 };
 
@@ -39,7 +33,6 @@ export function useConversation() {
       if (old && old.space === next.space && old.revision === next.revision) {
         if (old.busy === next.busy && old.failure === next.failure &&
             JSON.stringify(old.agents) === JSON.stringify(next.agents) &&
-            JSON.stringify(old.inbox ?? []) === JSON.stringify(next.inbox ?? []) &&
             JSON.stringify(old.approvals) === JSON.stringify(next.approvals) &&
             JSON.stringify(old.controls) === JSON.stringify(next.controls) &&
             JSON.stringify(old.questions) === JSON.stringify(next.questions)) return old;

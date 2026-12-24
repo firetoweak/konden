@@ -187,9 +187,10 @@ class OneShotSchedules:
                     "SELECT 'deleted:' || schedule_id, session_id, schedule_id, 'CANCELLED' "
                     "FROM schedules WHERE session_id = ? AND delivered_at IS NULL", (session_id,))
 
-    def postpone(self, schedule: ScheduledCheck) -> None:
+    def postpone(self, schedule: ScheduledCheck, *, max_delay_seconds: int | None = None) -> None:
         checked = _now_utc()
-        due = checked + timedelta(seconds=schedule.delay_seconds)
+        delay = schedule.delay_seconds if max_delay_seconds is None else min(schedule.delay_seconds, max_delay_seconds)
+        due = checked + timedelta(seconds=delay)
         with closing(sqlite3.connect(self.path)) as connection, connection:
             updated = connection.execute(
                 """UPDATE schedules SET due_at = ?
@@ -297,6 +298,7 @@ class OneShotClock:
         changed: Callable[[str], Awaitable[None]] | None = None,
         *,
         postpone_if: Callable[[ScheduledCheck], Awaitable[bool]] | None = None,
+        max_postpone_seconds: int | None = None,
     ) -> None:
         while True:
             schedule = self.schedules.next_pending()
@@ -314,7 +316,7 @@ class OneShotClock:
                     continue
             # Once claimed, retry the original delivery even if the experience was read meanwhile.
             if schedule.fired_at is None and postpone_if is not None and await postpone_if(schedule):
-                self.schedules.postpone(schedule)
+                self.schedules.postpone(schedule, max_delay_seconds=max_postpone_seconds)
                 continue
             fired_at = self.schedules.firing_time(schedule.schedule_id)
             if fired_at is None:

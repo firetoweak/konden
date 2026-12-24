@@ -92,6 +92,8 @@ from konden.runtime import (
 )
 from konden.runtime.state import TURN_STOPPED, last_stop
 
+MAX_REVIEW_POSTPONE_SECONDS = 3 * 60 * 60
+
 
 class SessionHost:
     def __init__(self, home, config, sink, resources, *, enable_external_events: bool = True):
@@ -115,7 +117,6 @@ class SessionHost:
         self.inbox = PendingInboxStore(home.state_root / "inbox.sqlite")
         self.wake_gate = WakeGate()
         self._inbox_flush_lock = asyncio.Lock()
-        self.on_inbox_changed = None
         self.clock = OneShotClock(OneShotSchedules(home.state_root / "automation.sqlite"))
         self.routines = RoutineClock(RoutineStore(home.state_root / "routines.sqlite"))
         self.subscriptions = Subscriptions(self) if enable_external_events else None
@@ -191,7 +192,11 @@ class SessionHost:
             await self.flush_inbox(MAIN_SESSION_ID)
         await self._start_self()
         background_tasks = [
-            self.clock.run(self._remind, postpone_if=self._skip_empty_review),
+            self.clock.run(
+                self._remind,
+                postpone_if=self._skip_empty_review,
+                max_postpone_seconds=MAX_REVIEW_POSTPONE_SECONDS,
+            ),
             self.routines.run(self._routine_due),
             self._run_inbox_flusher(),
         ]
@@ -269,10 +274,6 @@ class SessionHost:
         worker = self.workers.live.get(MAIN_SESSION_ID)
         return worker is not None and worker.busy
 
-    def _notify_inbox_changed(self) -> None:
-        if self.on_inbox_changed is not None:
-            self.on_inbox_changed()
-
     async def deliver(
         self,
         target: str,
@@ -292,8 +293,8 @@ class SessionHost:
             raise ValueError(f"invalid urgency: {urgency}")
         fork_event = target.startswith("main/") and fact_type == EVENT_FACT
         if fact_type != EVENT_FACT and target == MAIN_SESSION_ID and self.inbox.has_delivery(delivery_id, source=source):
-            # Already accepted by PendingInbox (pending, sealed, delivered, or user-dismissed).
-            # Never bypass the inbox on replay/recovery to create a duplicate or resurrect dismissed items.
+            # Already accepted by PendingInbox (pending, sealed, or delivered).
+            # Never bypass the inbox on replay/recovery to create a duplicate.
             return False
         worker = self.workers.live.get(target)
         busy = worker is not None and worker.busy
@@ -324,7 +325,6 @@ class SessionHost:
                 return True
             if inserted:
                 self.wake_gate.changed.set()
-                self._notify_inbox_changed()
             return False
         await self.fact(
             target,
@@ -352,7 +352,6 @@ class SessionHost:
                 urgent=delivered_now(payload["fact_type"], payload["data"]),
             )
         self.inbox.mark_delivered(batch.batch_id)
-        self._notify_inbox_changed()
 
     async def _recover_sealed_inbox(self) -> None:
         """Replay any batch that was sealed before a crash using its original batch_id."""
@@ -384,13 +383,6 @@ class SessionHost:
                 if delivery_ids is not None:
                     break
             return released
-
-    def dismiss_inbox(self, delivery_id: str) -> bool:
-        dismissed = self.inbox.dismiss(delivery_id)
-        if dismissed:
-            self.wake_gate.changed.set()
-            self._notify_inbox_changed()
-        return dismissed
 
     async def _run_inbox_flusher(self) -> None:
         while True:

@@ -281,8 +281,7 @@ def user_text(event, history):
     if is_retired_question_id(question_id):
         return event.payload.content
     ref = history.question_reference(question_id)
-    _, _, sequence = history.questions[question_id]
-    asked = history.rows[sequence]["text"]
+    asked = history.question_text(question_id)
     context = wrap_xml(
         QUESTION_CONTEXT_TAG,
         f"针对你的提问 {json.dumps(ref, ensure_ascii=False)}：\n{asked}",
@@ -308,8 +307,7 @@ def visible_fact(payload, history, controls):
         if is_retired_question_id(question_id):
             return None
         shown_data.update(history.question_reference(question_id))
-        _, _, sequence = history.questions[question_id]
-        shown_data["question"] = history.rows[sequence]["text"]
+        shown_data["question"] = history.question_text(question_id)
         shown_data["notice"] = "等待已到期，未答复不表示同意。用户仍可补答。结合最新对话与卡片上说明的打算决定下一步。"
     elif payload.fact_type == ROUTINE_DUE:
         shown_data = {key: shown_data[key] for key in ("routine_id", "name", "intent", "planned_at", "fired_at")}
@@ -446,7 +444,10 @@ def _translate_visible_events(
                         f"该对话上条消息片段（{author}，仅供参考）：{quote}",
                     )
                     text = f"{clue_block}\n{text}"
-            items.append(_received_at(event, event.event_id in switches))
+            addressable = not (event.delivery and event.delivery.source == ANSWER_SOURCE) or (
+                history is not None and history.is_inbox_answer(event)
+            )
+            items.append(_received_at(event, event.event_id in switches, addressable=addressable))
             items.append(
                 _Projected(
                     {
@@ -500,10 +501,10 @@ def _translate_visible_events(
     return _hoist_tool_images(items)
 
 
-def _received_at(event, switched=False) -> _Projected:
+def _received_at(event, switched=False, *, addressable=True) -> _Projected:
     """Keep the original arrival time across long conversations."""
     address = ""
-    if isinstance(event.payload, UserMessageReceived) and not (event.delivery and event.delivery.source == ANSWER_SOURCE):
+    if isinstance(event.payload, UserMessageReceived) and addressable:
         address = f" 用户发言编号 {event.sequence}"
         if switched:
             address += "，已切换对话"

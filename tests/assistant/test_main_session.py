@@ -265,7 +265,7 @@ def test_background_completion_waits_for_current_reasoning_but_not_for_the_quiet
             await main.wait_idle()
             assert [call.args[2] for call in sink.call_args_list] == ["先答这件", "后台也好了"]
             assert llm.chat.await_count == 2
-            assert (await main.conversation())["inbox"] == []
+            assert main._host.inbox.list_pending("main") == []
 
     asyncio.run(asyncio.wait_for(run(), timeout=30))
 

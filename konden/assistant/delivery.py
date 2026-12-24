@@ -7,6 +7,7 @@ from typing import Literal
 
 from konden.runtime import (
     CommandOutcome,
+    DomainFactCommitted,
     OutcomeStatus,
     StepCommitted,
     ToolBinding,
@@ -43,10 +44,19 @@ async def check_reply(journal, session_id, command_id, sequence):
     events = await journal.snapshot(session_id)
     if sequence <= command_cutoff(events, command_id):
         target = events[sequence - 1]
-        if isinstance(target.payload, UserMessageReceived) and not (
-            target.delivery and target.delivery.source == ANSWER_SOURCE
-        ):
-            return None
+        if isinstance(target.payload, UserMessageReceived):
+            if not (target.delivery and target.delivery.source == ANSWER_SOURCE):
+                return None
+            qid = target.delivery.delivery_id
+            if any(
+                isinstance(event.payload, DomainFactCommitted)
+                and event.payload.fact_type == "clarification.question_sent"
+                and event.delivery is not None
+                and event.delivery.delivery_id == qid
+                and event.payload.data.get("in_inbox")
+                for event in events[:sequence]
+            ):
+                return None
     return {"ok": False, "code": "INVALID_ARGUMENT", "error": "请使用对应请求的用户发言编号。"}
 
 

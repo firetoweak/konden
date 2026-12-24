@@ -95,17 +95,31 @@ h2{margin:0;font-size:19px}
 .note-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.85;max-height:48dvh;overflow:auto}
 .note-body::first-line{font-size:18px;font-weight:600}
 .inbox-tab{gap:4px;padding-inline:10px;font-size:13px;font-weight:600;background:var(--pale);color:var(--ink)}
-#inbox{position:fixed;z-index:4;top:87px;left:50%;transform:translateX(-50%);width:min(610px,calc(100% - 32px));padding:14px 20px 18px;border:1px solid var(--line);border-radius:14px;box-shadow:0 16px 50px #00000024;background:var(--surface);color:var(--ink)}
-.inbox-head{display:flex;align-items:center;gap:10px;font-size:13px;margin-bottom:10px}
+#inbox{position:fixed;z-index:4;top:87px;left:50%;transform:translateX(-50%);width:min(620px,calc(100% - 28px));padding:14px 18px 18px;border:1px solid var(--line);border-radius:14px;box-shadow:0 16px 50px #00000024;background:var(--surface);color:var(--ink)}
+.inbox-head{display:flex;align-items:center;gap:10px;font-size:13.5px;margin-bottom:10px}
 .inbox-head span{font-weight:600;margin-right:auto}
-.inbox-head button,.inbox-actions button{font-size:12px;padding:4px 10px;border:1px solid var(--line);border-radius:8px;background:transparent;color:inherit;cursor:pointer}
-.inbox-list{display:flex;flex-direction:column;gap:8px;max-height:44dvh;overflow:auto}
-.inbox-item{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px}
-.inbox-info{min-width:0;flex:1}
-.inbox-summary{font-size:13.5px;overflow-wrap:anywhere}
-.inbox-info time{font-size:12px;opacity:.7}
-.inbox-actions{display:flex;gap:6px;flex-shrink:0}
-@media(max-width:600px){#note,#inbox{top:73px;padding:12px 18px 20px}.shell:has(.note-tab) header{gap:2px;padding-inline:10px}}
+.inbox-head button{padding:4px 8px;border:1px solid var(--line);border-radius:8px;background:transparent;color:inherit;cursor:pointer}
+.inbox-list{display:flex;flex-direction:column;gap:12px;max-height:60dvh;overflow:auto}
+.review-item{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--pale)}
+.review-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.review-title{font-size:14.5px;font-weight:600;overflow-wrap:anywhere}
+.review-head time{font-size:12px;color:var(--muted);flex-shrink:0}
+.review-body{font-size:14px;line-height:1.6;overflow-wrap:anywhere}
+.review-body p:first-child{margin-top:0}.review-body p:last-child{margin-bottom:0}
+.review-deadline{font-size:12.5px;color:var(--muted);line-height:1.5}
+.review-options{display:flex;flex-wrap:wrap;gap:6px}
+.review-options button{font-size:13px;padding:6px 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--accent);text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;cursor:pointer}
+#inbox .review-reply{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:4px 6px 4px 10px;background:var(--surface);box-shadow:none}
+#inbox .review-reply textarea{flex:1;min-width:0;font:inherit;font-size:14px;line-height:1.5;padding:4px 0;max-height:16dvh;resize:none;border:0;outline:0;background:none;color:inherit}
+#inbox .review-reply button{font-size:13px;font-weight:600;padding:5px 11px;border-radius:8px;color:var(--accent);background:transparent;border:1px solid var(--line);cursor:pointer;flex-shrink:0}
+.review-options button:disabled,.review-reply button:disabled{opacity:.5;cursor:default}
+.inbox-quote{margin-bottom:8px;padding:8px 11px;border-left:3px solid var(--accent);border-radius:0 8px 8px 0;background:var(--pale);font-size:13px;color:var(--ink)}
+.inbox-quote-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:3px}
+.inbox-quote-head strong{font-size:12.5px;color:var(--accent);overflow-wrap:anywhere}
+.inbox-quote-head button{font-size:12px;padding:2px 6px;border-radius:6px;color:var(--muted);background:transparent;cursor:pointer;flex-shrink:0}
+.inbox-quote-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;opacity:.88}
+.inbox-quote-body.expanded{display:block;-webkit-line-clamp:unset;overflow:visible}
+@media(max-width:600px){#note,#inbox{top:73px;padding:12px 14px 16px}.shell:has(.note-tab) header{gap:2px;padding-inline:10px}}
 @media(max-width:365px){.shell:has(.note-tab) header button{gap:3px;padding-inline:5px}.shell:has(.note-tab) .brand{font-size:20px;gap:3px}}
 
 .approvals{max-height:34dvh;overflow:auto;margin-bottom:10px;border:1px solid #dcc5a8;border-radius:14px;background:#fffaf1;font-size:14px;overflow-wrap:anywhere}

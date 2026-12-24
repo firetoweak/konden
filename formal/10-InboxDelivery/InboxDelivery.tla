@@ -40,10 +40,6 @@ LoseReceipt ==
     /\ readers # {} /\ readers' = {} /\ returned' = FALSE
     /\ UNCHANGED <<external, complete, inbox, direct, batch, journal>>
 
-Dismiss ==
-    /\ inbox = "pending" /\ inbox' = "dismissed"
-    /\ UNCHANGED <<external, readers, returned, complete, direct, batch, journal>>
-
 \* Another foldable event may be present. Its own delivery is outside this slice.
 Seal ==
     /\ inbox = "pending" /\ inbox' = "sealed" /\ batch' \in (IF external THEN {"single", "folded"} ELSE {"single"})
@@ -59,16 +55,15 @@ MarkDelivered ==
     /\ UNCHANGED <<external, readers, returned, complete, direct, batch, journal>>
 
 Done ==
-    /\ complete /\ inbox \in {"none", "delivered", "dismissed"}
+    /\ complete /\ inbox \in {"none", "delivered"}
     /\ UNCHANGED vars
 
 Next == ReadPending \/ DirectCommit \/ Defer \/ ReuseReceipt \/ Complete \/ LoseReceipt
-        \/ Dismiss \/ Seal \/ Publish \/ MarkDelivered \/ Done
+        \/ Seal \/ Publish \/ MarkDelivered \/ Done
 Spec == Init /\ [][Next]_vars
 
 OneConsumer == Cardinality(readers) <= 1
 EventViaInbox == external => ~direct
-DismissalFinal == [][inbox = "dismissed" => inbox' = "dismissed"]_vars
 OneRoute == ~(direct /\ inbox # "none")
 StablePublication == Cardinality(journal) <= 1
 ====

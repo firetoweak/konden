@@ -256,22 +256,13 @@ def test_localhost_push_crm_and_web_inbox_controls(tmp_path):
 
         assert llm.chat.await_count == 0
         snap = client.get("/api/conversation", headers={"x-konden": "1"}).json()
-        assert len(snap["inbox"]) == 1
-        item_id = snap["inbox"][0]["id"]
+        assert "inbox" not in snap
+        assert len(app.state.main._host.inbox.list_pending("main")) == 1
+        assert client.post("/api/inbox/dismiss", json={"delivery_id": "x"}, headers={"x-konden": "1"}).status_code == 405
+        assert client.post("/api/inbox/flush", json={}, headers={"x-konden": "1"}).status_code == 405
 
-        dismissed = client.post("/api/inbox/dismiss", json={"delivery_id": item_id}, headers={"x-konden": "1"})
-        assert dismissed.status_code == 200 and dismissed.json()["dismissed"] is True
-        assert client.get("/api/conversation", headers={"x-konden": "1"}).json()["inbox"] == []
-        assert llm.chat.await_count == 0
-
-        event_body2 = {**event_body, "event_id": "lead-901"}
-        assert client.post(
-            "/api/internal/events", json=event_body2, headers={"Authorization": f"Bearer {token}"},
-        ).status_code == 200
-        snap2 = client.get("/api/conversation", headers={"x-konden": "1"}).json()
-        assert len(snap2["inbox"]) == 1
-        flushed = client.post("/api/inbox/flush", json={}, headers={"x-konden": "1"})
-        assert flushed.status_code == 200 and flushed.json()["released"] == 1
+        released = client.portal.call(app.state.main._host.flush_inbox, "main")
+        assert released == 1
 
 
 def test_concurrent_push_does_not_redeliver_while_waiting_for_receipt(tmp_path):
