@@ -17,6 +17,7 @@ function SelectedModelRow({ model, favorite, isDefault, saving, onChange, onRemo
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<ModelTestResult | null>(null);
   const label = `${providerName(model.provider)} ${model.name}`;
+  const defaultEffort = model.efforts.find(choice => choice.value === model.defaultEffort)?.label;
 
   async function test() {
     setTesting(true); setResult(null);
@@ -27,7 +28,7 @@ function SelectedModelRow({ model, favorite, isDefault, saving, onChange, onRemo
 
   return <div role="listitem" aria-label={label} className="selected-model-row">
     <div className="catalog-model">
-      <Group gap={8} wrap="nowrap"><Text fw={550} size="sm">{model.name}</Text>{isDefault ? <span className="default-model-label">默认</span> : null}</Group>
+      <Group gap={8} wrap="nowrap"><Text fw={550} size="sm">{model.name}</Text>{isDefault ? <span className="default-model-label">当前</span> : null}</Group>
       <Text className="model-id" size="xs" c="dimmed">
         {providerName(model.provider)} · {model.contextTokens === null
           ? "上下文容量未知"
@@ -35,8 +36,8 @@ function SelectedModelRow({ model, favorite, isDefault, saving, onChange, onRemo
       </Text>
     </div>
     <div className="catalog-effort selected-model-effort">
-      {model.efforts.length ? <Select label="推理强度" aria-label={`${label} 默认推理强度`}
-        data={[{ value: "default", label: "供应商默认" }, ...model.efforts]} value={favorite.effort ?? "default"}
+      {model.efforts.length ? <Select label="推理强度" aria-label={`${label} 推理强度`}
+        data={[{ value: "default", label: defaultEffort ? `供应商默认（${defaultEffort}）` : "供应商默认" }, ...model.efforts]} value={favorite.effort ?? "default"}
         allowDeselect={false} disabled={saving || testing} size="xs"
         onChange={(value) => onChange({ effort: value === "default" ? null : value })} />
         : <Text size="xs" c="dimmed">暂无推理档位</Text>}
@@ -45,7 +46,7 @@ function SelectedModelRow({ model, favorite, isDefault, saving, onChange, onRemo
       loading={testing} disabled={saving} leftSection={<IconPlayerPlay size={13} />}
       onClick={() => void test()}>{result?.ok === false ? "重试" : "测试"}</Button>
     <Group gap={4} wrap="nowrap" className="selected-model-actions">
-      <Tooltip label={isDefault ? "请先更换默认模型" : "删除模型"}><span>
+      <Tooltip label={isDefault ? "请先更换当前模型" : "删除模型"}><span>
         <ActionIcon variant="subtle" color="gray" aria-label={`删除 ${label}`} disabled={isDefault || saving} onClick={onRemove}>
           <IconTrash size={16} /></ActionIcon>
       </span></Tooltip>
@@ -68,9 +69,9 @@ export function SelectedModelsPanel({ models, preferences, saving, onChange, onR
   testModel: ModelSettingsApi["testModel"];
 }) {
   return <>
-    <div className="selected-models-intro"><Text size="sm" c="dimmed">测试不更改会话设置，移除模型会保留历史。</Text></div>
+    <div className="selected-models-intro"><Text size="sm" c="dimmed">测试不会切换当前模型，移除模型会保留历史。</Text></div>
     <div className="selected-models-scroll">
-      <div className="selected-models-column-head" aria-hidden="true"><span>模型</span><span>默认推理强度</span><span>连接测试</span><span /></div>
+      <div className="selected-models-column-head" aria-hidden="true"><span>模型</span><span>推理强度</span><span>连接测试</span><span /></div>
       <div role="list" aria-label="已选模型">
         {models.map((model) => <SelectedModelRow key={`${model.id}:${preferences.favorites[model.id].effort ?? "default"}`}
           model={model} favorite={preferences.favorites[model.id]} isDefault={model.id === preferences.defaultModel}
@@ -78,8 +79,8 @@ export function SelectedModelsPanel({ models, preferences, saving, onChange, onR
       </div>
     </div>
     <div className="selected-models-default catalog-default">
-      <div><Text size="sm" fw={550}>默认模型</Text><Text size="xs" c="dimmed" mt={4}>不改变主线已选的模型。</Text></div>
-      <Select aria-label="默认模型" searchable allowDeselect={false} disabled={saving}
+      <div><Text size="sm" fw={550}>当前模型</Text><Text size="xs" c="dimmed" mt={4}>保存后，所有会话从下一次请求起使用此模型。</Text></div>
+      <Select aria-label="当前模型" searchable allowDeselect={false} disabled={saving}
         value={preferences.defaultModel} data={models.map((item) => ({ value: item.id, label: `${providerName(item.provider)} · ${item.name}` }))}
         onChange={(value) => onDefaultChange(value!)} />
     </div>

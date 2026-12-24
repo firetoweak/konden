@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import replace
 from datetime import datetime
 import json
 
@@ -37,7 +36,6 @@ from konden.llm.api import InvalidLLMResponse
 from konden.runtime import (
     CommandOutcomeReceived,
     DomainFactCommitted,
-    RuntimeStatus,
     StepCommitted,
     ToolBinding,
 )
@@ -591,11 +589,10 @@ def projected_tail(records, p, q, target):
 
 
 class CompactBoundary:
-    def __init__(self, runtime, decision, context, config, transport, *, model_selection_source=None):
+    def __init__(self, runtime, decision, context, current_config, transport):
         self.runtime, self.decision, self.context = runtime, decision, context
-        self.config, self.transport = config, transport
+        self.current_config, self.transport = current_config, transport
         self.scheduler = None
-        self.model_selection_source = model_selection_source
 
     async def snapshot(self):
         sid = self.context.session_id
@@ -629,7 +626,7 @@ class CompactBoundary:
         return {
             "safe": True,
             "position": state.journal_position,
-            "tail_target": self.config.compact_threshold_tokens // 10,
+            "tail_target": self.current_config().compact_threshold_tokens // 10,
             "window": None
             if self.context.window is None
             else self.context.window["id"],
@@ -637,11 +634,7 @@ class CompactBoundary:
             "inherited": save_document(
                 self.context.projector.gateway,
                 sid,
-                {
-                    "model": self.config.model_name,
-                    "reasoning_effort": self.config.reasoning_effort,
-                    "messages": prepared.messages,
-                },
+                {"messages": prepared.messages},
             ),
             "catalog": catalog,
             "assignment": next((thaw_value(e.payload.data) for e in events
@@ -680,22 +673,11 @@ class CompactBoundary:
         state = self.runtime.projector.project(sid, events).state
         if state.waiting_command_ids:
             return True
-        if self.model_selection_source is not None:
-            applying = state.status is RuntimeStatus.RUNNABLE
-            profile = await self.model_selection_source(applying)
-            if applying and profile is None:
-                return False
-            if profile is not None:
-                self.config = replace(self.config, model_name=profile["model"],
-                                      compact_threshold_tokens=profile["compact_threshold_tokens"],
-                                      reasoning_effort=profile.get("reasoning_effort"))
-                self.decision.set_model(profile["model"], profile["compact_threshold_tokens"],
-                                        profile.get("reasoning_effort"))
         used = latest_input_tokens(events)
         response = await self.transport(
             "compact_boundary",
             sid,
-            {"pressure": used is not None and used >= self.config.compact_threshold_tokens},
+            {"pressure": used is not None and used >= self.current_config().compact_threshold_tokens},
         )
         if response == "wait":
             return False

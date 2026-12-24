@@ -24,5 +24,4 @@
   .shell header .agent-indicators{gap:6px;padding-inline:4px}
   .shell header:has(.agent-indicators) .toolbar{gap:0}
   .shell header:has(.agent-indicators) .toolbar button{padding-inline:6px}
-  .shell header:has(.agent-indicators) .model-bar{min-width:30px}
 }

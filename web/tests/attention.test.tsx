@@ -19,14 +19,24 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
 });
 
-test("手机隐藏刻度和空草稿的发送键，输入文字后仍能发送", async () => {
+test.each([true, false])("空草稿隐藏发送键，输入文字后可发送（手机布局：%s）", async mobile => {
   mockViewport();
   const media = window.matchMedia;
-  vi.stubGlobal("matchMedia", (query:string) => Object.assign(media(query), {matches:query === "(max-width: 600px)"}));
-  vi.stubGlobal("fetch", async () => conversationResponse({space:"mobile", revision:1, head:null, messages:{}, marks:[]}));
+  vi.stubGlobal("matchMedia", (query:string) => Object.assign(media(query), {matches:mobile && query === "(max-width: 600px)"}));
+  const greet = vi.fn();
+  vi.stubGlobal("fetch", async (url:string) => {
+    if (url.includes("model-settings")) return Response.json({
+      config:{model:{default:"openai/test",candidates:[{model:"openai/test",compact_threshold_tokens:50000}]}},
+      providers:[{provider:"openai",configured:true,missing:null}],
+    });
+    if (url.includes("greet?")) {greet(); return Response.json({});}
+    return conversationResponse({space:"mobile", revision:1, head:null, messages:{}, marks:[], modelSettings:true, firstVisit:true});
+  });
   render(<App/>);
   const field = await screen.findByLabelText("消息");
-  await waitFor(() => expect(screen.queryByRole("navigation", {name:"对话刻度"})).toBeNull());
+  await waitFor(() => expect(greet).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole("button", {name:/模型设置|选择模型/})).toBeNull();
+  if (mobile) await waitFor(() => expect(screen.queryByRole("navigation", {name:"对话刻度"})).toBeNull());
   expect(screen.queryByRole("button", {name:"发送"})).toBeNull();
   fireEvent.change(field, {target:{value:"继续"}});
   expect(screen.getByRole("button", {name:"发送"})).toBeEnabled();

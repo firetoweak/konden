@@ -32,7 +32,7 @@ def test_first_setup_then_switch_during_request_and_restart(tmp_path):
 
     async def chat(messages, model, **options):
         if "你的通信地址是 self" in messages[0]["content"]:
-            reviews.append(model)
+            reviews.append((model, options.get("reasoning_effort")))
             return action("rest")
         if model == "vllm/first":
             started.set()
@@ -40,32 +40,40 @@ def test_first_setup_then_switch_during_request_and_restart(tmp_path):
         return reply("收到")
 
     llm.chat.side_effect = chat
-    first, second = [ModelConfig("vllm/" + name, 50000).to_dict() for name in ("first", "second")]
+    first = ModelConfig("vllm/first", 50000).to_dict()
+    second = ModelConfig("vllm/second", 64000, "high").to_dict()
     message = {"text": "你好", "delivery_id": "one"}
     with browser(home, llm) as client:
         assert client.post("/api/send", json=message).status_code == 400
-        config = {"model": {"default": first["model"], "candidates": [first, second]}}
-        assert client.post(API, json=config).json()["selected"] == first
+        config = {"model": {"default": first["model"], "candidates": [first]}}
+        state = client.post(API, json=config).json()
+        assert state.keys() == {"config", "providers"} and state["config"] == config
+        assert client.get(API).json() == state
+        assert client.post(API + "/select", json={"model": first["model"]}).status_code in (404, 405)
         client.portal.call(client.app.state.main._host.workers.wait_idle, "self")
-        assert reviews == ["vllm/first"]
+        assert reviews == [("vllm/first", None)]
         assert client.post("/api/send", json=message).status_code == 204
         assert started.wait(10)
         try:
-            state = client.post(API + "/select", json={"model": second["model"]}).json()
-            assert state["effective"] == first and state["selected"] == second
+            client.app.state.main.models.catalog = AsyncMock(return_value=[
+                {"model": second["model"], "reasoning_levels": ["high"]},
+            ])
+            config = {"model": {"default": second["model"], "candidates": [second]}}
+            assert client.post(API, json=config).json()["config"] == config
         finally:
             release.set()
         client.portal.call(client.app.state.main.wait_idle)
-    with browser(home, llm) as client:
         assert client.post("/api/send", json={**message, "delivery_id": "two"}).status_code == 204
         client.portal.call(client.app.state.main.wait_idle)
+        assert [(call.args[1], call.kwargs.get("reasoning_effort")) for call in llm.chat.await_args_list
+                if "你的通信地址是 self" not in call.args[0][0]["content"]] == [
+                    ("vllm/first", None), ("vllm/second", "high")]
+    with browser(home, llm) as client:
         client.portal.call(client.app.state.main._host.workers.wait_idle, "self")
-        assert reviews == ["vllm/first", "vllm/first"]
-        assert [call.args[1] for call in llm.chat.await_args_list
-                if "你的通信地址是 self" not in call.args[0][0]["content"]] == ["vllm/first", "vllm/second"]
-        config["model"]["candidates"] = [first]
-        assert client.post(API, json=config).json()["selected"] is None
+        assert reviews == [("vllm/first", None), ("vllm/second", "high")]
+        assert client.post(API, json=INITIAL_CONFIG).json()["config"] == INITIAL_CONFIG
         assert client.post("/api/send", json={**message, "delivery_id": "three"}).status_code == 400
+        assert not (home.runtime_sessions_root / "models.json").exists()
 
 
 @pytest.mark.usefixtures("manual_self")
@@ -86,7 +94,7 @@ def test_expired_chatgpt_authorization_allows_switching_model_and_retrying(tmp_p
         client.portal.call(partial(main.send, "你好", delivery_id="one"))
         client.portal.call(main.wait_idle)
         assert "供应商连接" in client.get("/api/conversation").json()["failure"]
-        assert client.post(API + "/select", json={"model": usable["model"]}).status_code == 200
+        assert client.post(API, json={"model": {"default": usable["model"], "candidates": [usable]}}).status_code == 200
         assert client.post("/api/retry").status_code == 204
         client.portal.call(main.wait_idle)
         view = client.get("/api/conversation").json()

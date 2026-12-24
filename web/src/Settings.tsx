@@ -5,7 +5,7 @@ import { MemoryPanel } from "./MemoryPanel";
 import { Connections } from "./features/models/Connections";
 import { useChatGPTAuthorization } from "./features/models/useChatGPTAuthorization";
 import { ModelSettings } from "./features/models/ModelSettings";
-import type { useModelSelector } from "./features/models/ModelSelector";
+import type { useModelSettingsState } from "./features/models/ModelSettingsState";
 import { formatSchedule } from "./index";
 import { request } from "./request";
 import "./settings.css";
@@ -28,7 +28,7 @@ const sectionGroups: readonly { label: string; items: readonly Section[] }[] = [
 
 export function Settings({speechContextKey, page, anchor, select, close, models, managed, children}: {
   speechContextKey:string; page:Section; anchor?:string; select(page:Section):void; close():void;
-  models:ReturnType<typeof useModelSelector>; managed:boolean; children:ReactNode;
+  models:ReturnType<typeof useModelSettingsState>; managed:boolean; children:ReactNode;
 }) {
   const [target, setTarget] = useState<string>();
   const chatGPT = useChatGPTAuthorization(models.refresh);

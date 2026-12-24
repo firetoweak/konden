@@ -163,12 +163,12 @@ export function ModelSettingsPanel({ context, configure, active, connected, pref
                 const favorite = draft.favorites[item.id];
                 const isDefault = item.id === draft.defaultModel;
                 return <div key={item.id} role="listitem" className={`catalog-row${favorite ? " is-favorite" : ""}`}>
-                  <div className="catalog-check"><Tooltip label={isDefault ? "请先在“已选模型”页更换默认模型" : "显示在聊天输入框"}>
-                    <Checkbox aria-label={`在输入框显示 ${providerName(item.provider)} ${item.name}`} checked={favorite !== undefined}
+                  <div className="catalog-check"><Tooltip label={isDefault ? "请先在“已选模型”页更换当前模型" : "加入或移出已选模型"}>
+                    <Checkbox aria-label={`选择模型 ${providerName(item.provider)} ${item.name}`} checked={favorite !== undefined}
                       disabled={isDefault || saving} onChange={(event) => toggle(item, event.currentTarget.checked)} />
                   </Tooltip></div>
                   <div className="catalog-model">
-                    <Group gap={8} wrap="nowrap"><Text fw={550} size="sm">{item.name}</Text>{isDefault ? <span className="default-model-label">默认</span> : null}</Group>
+                    <Group gap={8} wrap="nowrap"><Text fw={550} size="sm">{item.name}</Text>{isDefault ? <span className="default-model-label">当前</span> : null}</Group>
                     <Text className="model-id" size="xs" c="dimmed">{item.id.slice(item.id.indexOf("/") + 1)}</Text>
                     <Text className="model-description" size="xs" c="dimmed">{item.description}</Text>
                   </div>
@@ -195,7 +195,7 @@ export function ModelSettingsPanel({ context, configure, active, connected, pref
       {saveError ? <Text c="red" size="xs" role="alert">{saveError}</Text> : null}
       <div className="catalog-actions">
         <Text size="xs" c={savedNotice ? "teal" : "dimmed"} role="status">
-          {savedNotice ? <span className="saved-notice"><IconCheck size={13} />常用模型已保存</span>
+          {savedNotice ? <span className="saved-notice"><IconCheck size={13} />模型配置已保存</span>
             : changed ? "有未保存的修改" : null}
         </Text>
         <Group gap="xs" wrap="nowrap">
