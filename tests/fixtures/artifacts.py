@@ -1,6 +1,7 @@
 """进程内 Artifact 存储替身，只供测试。"""
 from __future__ import annotations
 
+from copy import deepcopy
 from uuid import uuid4
 
 from konden.assistant.artifacts import (
@@ -10,6 +11,7 @@ from konden.assistant.artifacts import (
     ArtifactRef,
     _validate_read_request,
 )
+from konden.assistant.model_trace import ModelTraceNotFoundError, is_valid_trace_id
 
 
 class MemoryArtifactStore:
@@ -56,3 +58,31 @@ class MemoryArtifactGateway:
 
     def for_session(self, session_id: str) -> MemoryArtifactStore:
         return self._stores.setdefault(session_id, MemoryArtifactStore())
+
+
+class MemoryModelTraceStore:
+    def __init__(self) -> None:
+        self.manifests: dict[str, dict[str, object]] = {}
+
+    def save(self, manifest: dict[str, object]) -> str:
+        trace_id = f"trc_{uuid4().hex}"
+        self.manifests[trace_id] = deepcopy(manifest)
+        return trace_id
+
+    def load(self, trace_id: str) -> dict[str, object]:
+        if not is_valid_trace_id(trace_id):
+            raise ValueError("trace_id 格式无效")
+        if trace_id not in self.manifests:
+            raise ModelTraceNotFoundError(trace_id)
+        return deepcopy(self.manifests[trace_id])
+
+    def load_response(self, trace_id: str) -> dict[str, object]:
+        return self.load(trace_id)["response"]
+
+
+class MemoryModelTraceGateway:
+    def __init__(self) -> None:
+        self._stores: dict[str, MemoryModelTraceStore] = {}
+
+    def for_session(self, session_id: str) -> MemoryModelTraceStore:
+        return self._stores.setdefault(session_id, MemoryModelTraceStore())

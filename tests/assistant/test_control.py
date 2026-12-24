@@ -56,7 +56,7 @@ from konden.tools.control import (
     ControlPreparationFailure,
 )
 from konden.tools.spec import PydanticParameters, ToolSpec
-from tests.fixtures.artifacts import MemoryArtifactGateway
+from tests.fixtures.artifacts import MemoryArtifactGateway, MemoryModelTraceGateway
 from tests.fixtures.memory_journal import MemoryJournal
 from tests.fixtures.output import output_bindings
 from tests.fixtures.projection import project_chat_messages
@@ -189,6 +189,7 @@ def _decision_maker(journal, llm, control, *, projector=None):
             if projector is None
             else projector
         ),
+        trace_gateway=MemoryModelTraceGateway(),
         loop_guard=LoopGuard(),
         preview=PreviewEmitter(),
     )

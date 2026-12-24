@@ -9,9 +9,8 @@ import multiprocessing
 import threading
 
 from konden.assistant import history_tools
-from konden.assistant.artifacts import FileArtifactGateway
 from konden.assistant.assembly import build_assistant_assembly
-from konden.assistant.compact.core import compact_seed, load_document
+from konden.assistant.compact.core import compact_seed
 from konden.assistant.context.tool_view import restore_messages
 from konden.assistant.experience import is_dream
 from konden.assistant.host.ipc import PipePeer, ProcessFailure
@@ -23,6 +22,7 @@ from konden.assistant.host.spawn import (
     reclaim_worker_tree,
 )
 from konden.assistant.management import project_management_activations
+from konden.assistant.model_trace import SqliteModelTraceGateway
 from konden.assistant.session_tools import MAIN_SESSION_ID, SessionTools
 from konden.assistant.toolsets import project_toolset_activations
 from konden.assistant.workspaces import UnboundSessionError, bound_directory
@@ -43,7 +43,7 @@ async def session_tools(store, identity, deliver):
                       and any(c.command_id == command_id for c in event.payload.step.commands))
         if current == identity:
             (ref,) = origin.artifact_refs
-            messages = load_document(FileArtifactGateway(store.root), parent, ref)["request"]["messages"]
+            messages = SqliteModelTraceGateway(store.root).existing_session(parent).load(ref)["request"]["messages"]
             restore_messages(messages)
             for message in messages:
                 if isinstance(message.get("content"), list):

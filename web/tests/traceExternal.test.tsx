@@ -1,8 +1,9 @@
 import { MantineProvider } from "@mantine/core";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { AgentIndicators } from "../src/AgentActivity";
 import { TraceChart } from "../src/features/trace/TraceChart";
+import { TraceDetail } from "../src/features/trace/TraceDetail";
 import type { TraceEntry } from "../src/features/trace/data";
 import { buildAxis } from "../src/features/trace/traceAxis";
 
@@ -65,4 +66,31 @@ test("顶部活动指示器为 Antigravity 渲染专属图标", () => {
     </MantineProvider>,
   );
   expect(container.querySelector("svg.antigravity-icon")).not.toBeNull();
+});
+
+test("点击模型节点直接展示 detail 返回的 response，不再拉取整份请求 archive", async () => {
+  const urls: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    urls.push(url);
+    return new Response(JSON.stringify({
+      archive: true,
+      response: {
+        content: "已核对完毕",
+        calls: [{ id: "c1", name: "rest", arguments: {} }],
+        message_extensions: { reasoning_content: "轻量思考摘要" },
+      },
+      triggers: [],
+      decision: null,
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }));
+  const entry: TraceEntry = {
+    id: "model:7", kind: "model", sequence: 7, at: 100, start: 100, end: 101, title: "第 1 步",
+  };
+  render(<TraceDetail entry={entry} scope={{ trail: "" }} jump={vi.fn()} close={vi.fn()} />);
+  await waitFor(() => expect(screen.getByText("轻量思考摘要")).toBeInTheDocument());
+  expect(screen.getByText(/已核对完毕/)).toBeInTheDocument();
+  expect(urls).toHaveLength(1);
+  expect(urls[0]).toContain("trace/detail?");
+  expect(urls.some((url) => url.includes("trace/archive"))).toBe(false);
 });

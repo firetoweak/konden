@@ -34,6 +34,7 @@ from konden.assistant.external_execution import schemas as external_schemas
 from konden.assistant.loop_guard import NOTICE, LoopGuard
 from konden.assistant.management import ManagementSurface
 from konden.assistant.model_trace import (
+    ModelTraceGateway,
     model_manifest,
     record_rejected_response,
     save_model_manifest,
@@ -245,6 +246,7 @@ class JournalBackedLlmDecisionMaker:
         read_attachment: Callable[[str], bytes] | None = None,
         cache_session_id: str | None = None,
         projector: ModelContextProjector,
+        trace_gateway: ModelTraceGateway,
         context_usage_sink: Callable[[str, int, int], None] | None = None,
         compact: CompactContext | None = None,
         loop_guard: LoopGuard,
@@ -262,6 +264,7 @@ class JournalBackedLlmDecisionMaker:
         self._cache_session_id = cache_session_id
         self._environment = environment
         self._projector = projector
+        self._trace_gateway = trace_gateway
         self._surface = surface
         self._skill_tools = skill_tools
         self._cli_tools = cli_tools
@@ -448,7 +451,7 @@ class JournalBackedLlmDecisionMaker:
             await self._preview.abort(session_id)
             will_correct = attempt == 0 and not native_required
             await record_rejected_response(
-                self._journal, self._projector.gateway, frame, manifest, correcting=will_correct,
+                self._journal, self._trace_gateway, frame, manifest, correcting=will_correct,
             )
             if not will_correct:
                 raise InvalidLLMResponse("missing_tool_call", "Bot step returned no tool call")
@@ -490,7 +493,7 @@ class JournalBackedLlmDecisionMaker:
             )
             if show_preview and not decision.content.strip():
                 await self._preview.abort(frame.state.session_id)
-        artifact_ref = save_model_manifest(self._projector.gateway, session_id, manifest)
+        artifact_ref = save_model_manifest(self._trace_gateway, session_id, manifest)
         metadata = {
             MODEL_USAGE: {"window": window, **manifest["usage"]},
             DECISION_TIME: current_time,

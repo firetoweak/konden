@@ -15,7 +15,12 @@ from konden.assistant.artifacts import FileArtifactStore
 from konden.assistant.attachments import AttachmentGateway, is_image_attachment_id
 from konden.assistant.host.dreams import WAKE_LABELS
 from konden.assistant.host.session_store import journal_path
-from konden.assistant.model_trace import MODEL_RESPONSE_REJECTED
+from konden.assistant.model_trace import (
+    MODEL_RESPONSE_REJECTED,
+    ModelTraceNotFoundError,
+    SqliteModelTraceStore,
+    is_valid_trace_id,
+)
 from konden.assistant.session_tools import MAIN_SESSION_ID
 from konden.paths import KondenHome
 
@@ -355,6 +360,14 @@ def _page(root, session, before, anchor):
     }
 
 
+def _trace_store(root, session):
+    return SqliteModelTraceStore(journal_path(root, session).parent / "model_trace.sqlite", create=False)
+
+
+def _trace_ref(refs):
+    return next((ref for ref in refs if is_valid_trace_id(ref)), None)
+
+
 def _detail(root, session, seq, command=None, *, archive=False):
     with _open(root, session) as db:
         row = _event(db, session, seq)
@@ -365,19 +378,26 @@ def _detail(root, session, seq, command=None, *, archive=False):
         if archive:
             if fact == "compact.handoff_created":
                 ref = payload["data"]["artifact"]
-            elif (step or fact == MODEL_RESPONSE_REJECTED) and refs:
-                ref = refs[0]
-            else:
-                raise HTTPException(404, "此记录没有模型请求存档")
-            return FileArtifactStore(journal_path(root, session).parent / "artifacts", create=False), ref
+                return ("artifact", FileArtifactStore(journal_path(root, session).parent / "artifacts", create=False), ref)
+            if step or fact == MODEL_RESPONSE_REJECTED:
+                ref = _trace_ref(refs)
+                if ref is None:
+                    raise HTTPException(404, "此记录没有模型请求存档")
+                try:
+                    return ("manifest", _trace_store(root, session).load(ref))
+                except ModelTraceNotFoundError:
+                    raise HTTPException(404, "此记录没有模型请求存档") from None
+            raise HTTPException(404, "此记录没有模型请求存档")
         if command is not None:
             if not step or command >= len(step["commands"]):
                 raise HTTPException(404, "未找到这次调用")
             return _call(db, step["commands"][command], _time(row), detail=True)
         if step or fact == MODEL_RESPONSE_REJECTED:
+            ref = _trace_ref(refs)
+            response = _trace_store(root, session).load_response(ref) if ref is not None else None
             triggers = (
                 []
-                if refs or not step
+                if ref is not None or not step
                 else [
                     {
                         "sequence": t["sequence"],
@@ -388,9 +408,10 @@ def _detail(root, session, seq, command=None, *, archive=False):
                 ]
             )
             return {
-                "archive": bool(refs),
+                "archive": ref is not None,
+                "response": response,
                 "triggers": triggers,
-                "decision": step["decision"] if step and not refs else None,
+                "decision": step["decision"] if step and ref is None else None,
             }
         if row["event_type"] == "user.message.received":
             return {
@@ -463,7 +484,10 @@ def mount_trace(app: FastAPI, home: KondenHome):
 
     @app.get("/api/trace/archive")
     async def archive(seq: Position, trail: Trail = ""):
-        artifacts, ref = await query(_detail, trail, seq, archive=True)
+        loaded = await query(_detail, trail, seq, archive=True)
+        if loaded[0] == "manifest":
+            return JSONResponse(loaded[1])
+        _, artifacts, ref = loaded
         loop = asyncio.get_running_loop()
 
         def block(offset):

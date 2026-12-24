@@ -1,5 +1,7 @@
+from contextlib import closing
 import json
 from pathlib import Path
+import sqlite3
 import sys
 import time
 from unittest.mock import AsyncMock
@@ -92,10 +94,21 @@ def test_trace_reads_the_original_exchange_without_replaying_or_exposing_unrelat
         tool = client.get(f"/api/trace/detail?seq={seq}&command=0").json()
         assert tool["arguments"]["text"] == "一次回复" and tool["outcome"]["status"] == "succeeded"
         assert client.get(f"/api/trace/detail?seq={seq}&command=500").status_code == 404
+        step_detail = client.get(f"/api/trace/detail?seq={seq}").json()
+        assert step_detail["archive"] is True
+        assert step_detail["response"]["calls"][0]["name"] == "send_message"
         archive = client.get(f"/api/trace/archive?seq={seq}").json()
         assert text in json.dumps(archive["request"]["messages"], ensure_ascii=False)
+        assert "visible_event_ids" not in archive["decision_basis"]
         assert archive["response"]["calls"][0]["name"] == "send_message"
         assert archive["usage"]["input_tokens"] == 100
+        # Model trace must live in model_trace.sqlite, never written into artifacts/contents.sqlite.
+        session_dir = next(p for p in home.runtime_sessions_root.iterdir() if p.is_dir() and (p / "model_trace.sqlite").is_file())
+        assert (session_dir / "model_trace.sqlite").is_file()
+        contents_db = session_dir / "artifacts" / "contents.sqlite"
+        if contents_db.exists():
+            with closing(sqlite3.connect(contents_db)) as db:
+                assert db.execute("SELECT COUNT(*) FROM artifacts").fetchone()[0] == 0
         assert client.get(f"/api/trace/archive?seq={sent}").status_code == 404
         assert client.get(f"/api/trace?trail={seq}").status_code == 404
         assert client.get("/api/trace?trail=../other").status_code == 422
