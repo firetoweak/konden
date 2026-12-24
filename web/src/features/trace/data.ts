@@ -54,11 +54,13 @@ async function readDetail(trail:string,entry:TraceEntry,signal:AbortSignal):Prom
   const query=new URLSearchParams({trail,seq:String(entry.sequence)});
   if(entry.kind==="tool")query.set("command",String(entry.command));
   const data=await (await request("trace/detail?"+query,undefined,signal)).json();
-  if(entry.kind==="input" || entry.kind==="model"){
+  if(entry.kind==="input"){
     const manifest=data.archive?await (await request("trace/archive?"+query,undefined,signal)).json():null;
-    if(entry.kind==="input")return {kind:"input",request:manifest?.request??null,triggers:data.triggers};
-    const response=manifest?.response;
-    return {kind:"model",output:response??data.decision,output_source:manifest?"recorded":"committed",
+    return {kind:"input",request:manifest?.request??null,triggers:data.triggers};
+  }
+  if(entry.kind==="model"){
+    const response=data.response??null;
+    return {kind:"model",output:response??data.decision,output_source:response?"recorded":"committed",
       reasoning:response?.message_extensions?.reasoning_content};
   }
   if(data.kind==="compact"&&!data.published){

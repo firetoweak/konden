@@ -11,9 +11,8 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
-from konden.assistant.artifacts import FileArtifactGateway
-from konden.assistant.compact.core import load_document
 from konden.assistant.host.session_store import SessionStore
+from konden.assistant.model_trace import SqliteModelTraceGateway
 from konden.assistant.session_tools import MAIN_SESSION_ID
 from konden.automation.once import TIME_REACHED
 from konden.automation.routines import ROUTINE_DUE
@@ -807,7 +806,7 @@ async def inspect_run(
 
     home = KondenHome(home_dir)
     store = SessionStore(home.runtime_sessions_root)
-    gateway = FileArtifactGateway(store.root)
+    trace_gateway = SqliteModelTraceGateway(store.root)
     events = await store.journal(session_id).snapshot(session_id)
     by_id = {ev.event_id: ev for ev in events}
 
@@ -863,7 +862,7 @@ async def inspect_run(
 
     manifest: dict[str, Any] | None = None
     if target_ev.artifact_refs:
-        raw_manifest = load_document(gateway, session_id, target_ev.artifact_refs[0])
+        raw_manifest = trace_gateway.existing_session(session_id).load(target_ev.artifact_refs[0])
         req = dict(raw_manifest.get("request", {}))
         if not include_messages:
             req.pop("messages", None)

@@ -6,15 +6,14 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from konden.assistant.artifacts import FileArtifactGateway
 from konden.assistant.clarification import DEADLINE_REACHED
-from konden.assistant.compact.core import load_document
 from konden.assistant.context.projection import SYSTEM_EVENT_TAG, unwrap_xml
 from konden.assistant.control import project_control
 from konden.assistant.experience import ExperienceQuery, directory, read_experience
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.inputs import InputConflict
 from konden.assistant.main import open_main_session
+from konden.assistant.model_trace import SqliteModelTraceGateway
 from konden.cli.registry import CliRegistry
 from konden.config import AssistantConfig
 from konden.llm.api import LLMTransientError
@@ -188,7 +187,7 @@ def test_mcp_private_input_stays_out_of_decisions_and_only_reaches_the_approved_
         home = KondenHome(tmp_path)
         marker = "synthetic-private-test-marker"
         store = SessionStore(home.runtime_sessions_root)
-        gateway = FileArtifactGateway(home.runtime_sessions_root)
+        trace_gateway = SqliteModelTraceGateway(home.runtime_sessions_root)
         payload = {
             "server_id": "fixture", "display_name": "测试服务", "source": "user_input",
             "transport": "stdio", "command": sys.executable,
@@ -219,7 +218,7 @@ def test_mcp_private_input_stays_out_of_decisions_and_only_reaches_the_approved_
             assert marker not in str(llm.chat.await_args_list)
             for e in events:
                 if isinstance(e.payload, StepCommitted):
-                    manifest = load_document(gateway, "main", e.artifact_refs[0])
+                    manifest = trace_gateway.existing_session("main").load(e.artifact_refs[0])
                     assert marker not in str(manifest)
             recalled = await read_experience(store, None, ExperienceQuery(session="main", query=marker))
             assert not recalled["data"]["records"]

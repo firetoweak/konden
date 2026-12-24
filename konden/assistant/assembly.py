@@ -72,6 +72,7 @@ from konden.assistant.management import (
     ResidentTool,
 )
 from konden.assistant.mcp import McpToolsetAdapter
+from konden.assistant.model_trace import SqliteModelTraceGateway
 from konden.assistant.personal_memory import (
     PERSONAL_MEMORY_SCHEMAS,
     delegated_memory_schemas,
@@ -212,6 +213,7 @@ async def build_assistant_assembly(
 
     settings = ModelContextSettings()
     gateway = FileArtifactGateway(sessions_root)
+    trace_gateway = SqliteModelTraceGateway(sessions_root)
     projector = ModelContextProjector(
         gateway=gateway,
         attachments=attachment_gateway,
@@ -413,6 +415,7 @@ async def build_assistant_assembly(
         skill_tools=skill_tools,
         cli_tools=cli_tools,
         projector=projector,
+        trace_gateway=trace_gateway,
         control=control,
         management=management,
         context_usage_sink=context_usage_sink,
