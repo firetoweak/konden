@@ -41,6 +41,11 @@ def _keys_named(node: object, wanted: str) -> list[object]:
     found: list[object] = []
     if isinstance(node, dict):
         for key, value in node.items():
+            # `properties` 的键名是工具参数名（例如 ask_user 的 title 参数），不是 JSON Schema 注解键。
+            if key == "properties" and isinstance(value, dict):
+                for prop_schema in value.values():
+                    found.extend(_keys_named(prop_schema, wanted))
+                continue
             if key == wanted:
                 found.append(value)
             found.extend(_keys_named(value, wanted))

@@ -448,38 +448,65 @@ test("设置不预读轨迹，离开时取消尚未返回的查询", async () =>
   expect(calls[1].aborted).toBe(true);
 });
 
-test("待看收件箱允许用户直接忽略或放行给主线", async () => {
+test("待你过目仅展示后台待看项，表态通过 answer 回流且回复以引用形式展示", async () => {
   mockViewport();
-  let inbox = [
-    {id:"ev-1", source:"events", fact_type:"event.received", summary:"飞书 · 普通消息", created_at:"2026-12-18T08:00:00Z", deadline_at:null},
-    {id:"ev-2", source:"events", fact_type:"event.received", summary:"GitHub · 新 PR", created_at:"2026-12-18T08:01:00Z", deadline_at:null},
+  let questions = [
+    {
+      owner:"main", id:"q-inline", question:"当前聊的选哪项？", options:["A"],
+      in_inbox:false, title:null, at:"2026-12-18T07:59:00Z", deadline:null,
+    },
+    {
+      owner:"main", id:"q-1", title:"发现一处重复超时",
+      question:"最近两次 CI 都在同一个慢用例超时，要不要顺手排查？",
+      options:["有意思，展开聊聊", "不用，先不管"],
+      in_inbox:true, at:"2026-12-18T08:00:00Z",
+      deadline:{at:"2026-12-19T08:00:00Z", plan:"保持现状", reached:false},
+    },
+    {
+      owner:"main", id:"q-2", title:"整理脚本提议",
+      question:"要不要加个自动诊断？", options:[],
+      in_inbox:true, at:"2026-12-18T08:05:00Z", deadline:null,
+    },
   ];
+  let messages: Record<string, unknown> = {};
+  let head: string | null = null;
+  let revision = 1;
   const actions: [string, unknown][] = [];
   vi.stubGlobal("fetch", async (url:string, init?:RequestInit) => {
     if (init?.method === "POST") {
       const body = JSON.parse(String(init.body));
       actions.push([url, body]);
-      if (url === "/api/inbox/dismiss") {
-        inbox = inbox.filter(item => item.id !== body.delivery_id);
-        return conversationResponse({dismissed: true});
-      }
-      if (url === "/api/inbox/flush") {
-        inbox = body.delivery_id ? inbox.filter(item => item.id !== body.delivery_id) : [];
-        return conversationResponse({released: 1});
+      if (url === "/api/answer") {
+        const target = questions.find(q => q.id === body.question)!;
+        questions = questions.filter(q => q.id !== body.question);
+        revision += 1;
+        head = "ans-1";
+        messages = {
+          "ans-1": {
+            id:"ans-1", topic:"ans-1", sequence:revision, parent:null, user:true,
+            text:body.text, at:"2026-12-18T08:10:00Z", keepTail:false, saved:false,
+            inboxQuote:{id:target.id, title:target.title, text:target.question},
+          },
+        };
+        return new Response(null, {status:204});
       }
     }
-    return conversationResponse({space:"main", revision:1, busy:false, messages:{}, head:null, marks:[], inbox});
+    return conversationResponse({space:"main", revision, busy:false, messages, head, marks:[], questions});
   });
-  render(<App/>);
-  const tab = await screen.findByRole("button", {name:"待看收件箱（2）"});
+  render(<VirtuosoMockContext.Provider value={{viewportHeight:600,itemHeight:120}}><App/></VirtuosoMockContext.Provider>);
+  // 只计入 in_inbox=true 的 2 条，不计入 inline 的 q-inline。
+  const tab = await screen.findByRole("button", {name:"待你过目（2）"});
   fireEvent.click(tab);
-  expect(screen.getByText("飞书 · 普通消息")).toBeVisible();
-  fireEvent.click(screen.getAllByRole("button", {name:"忽略"})[0]);
-  await waitFor(() => expect(actions[0]).toEqual(["/api/inbox/dismiss", {delivery_id:"ev-1"}]));
-  await screen.findByRole("button", {name:"待看收件箱（1）"});
-  fireEvent.click(screen.getByRole("button", {name:"全部交给主线"}));
-  await waitFor(() => expect(actions[1]).toEqual(["/api/inbox/flush", {}]));
-  await waitFor(() => expect(screen.queryByRole("button", {name:/待看收件箱/})).toBeNull());
+  expect(screen.getByText("发现一处重复超时")).toBeVisible();
+  expect(screen.queryByRole("button", {name:"忽略"})).toBeNull();
+  fireEvent.click(screen.getByRole("button", {name:"有意思，展开聊聊"}));
+  await waitFor(() => expect(actions[0]).toEqual(["/api/answer", {
+    owner:"main", question:"q-1", text:"有意思，展开聊聊",
+  }]));
+  await screen.findByRole("button", {name:"待你过目（1）"});
+  // 回复落入聊天后以引用待你过目的形式呈现。
+  expect(await screen.findByText("待你过目 · 发现一处重复超时")).toBeInTheDocument();
+  expect(screen.getByText("最近两次 CI 都在同一个慢用例超时，要不要顺手排查？")).toBeInTheDocument();
 });
 
 test("引用只发送选中的原文，换话题和重试都不把引用变成接续", async () => {

@@ -1,8 +1,10 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { restoreComposerText, saveComposerText } from "./index";
+import { IconChevronUp } from "@tabler/icons-react";
+import { formatMessageTime, restoreComposerText, saveComposerText } from "./index";
 import { useDictation, type Dictation } from "./features/conversation/DictationControls";
+import { MarkdownMessage } from "./features/conversation/MarkdownMessage";
 import { request } from "./request";
-import type { Reply } from "./ConversationRail";
+import type { InboxQuote, Reply } from "./ConversationRail";
 
 type Approval = {
   owner: string; request: string; agent: string; directory: string; reason: string | null;
@@ -19,8 +21,9 @@ type Control = {
   credential_transport?: "stdio" | "streamable_http";
 };
 
-type Question = {
+export type Question = {
   owner: string; id: string; question: string; options: string[];
+  in_inbox?: boolean; title?: string | null; at?: string;
   deadline: {at: string; plan: string; reached: boolean} | null;
 };
 
@@ -188,4 +191,79 @@ function QuestionForm({mic, card, draft}: {mic: Dictation; card: Question; draft
       {" · "}{deadline.plan}</small>}
     {error}
   </section>;
+}
+
+function ReviewInboxItem({item, draft, onAnswered}: {item: Question; draft: string; onAnswered: () => void}) {
+  const {sending, post, error} = useSubmission();
+  const [text, setText] = useState(() => restoreComposerText(draft));
+  async function answer(value: string) {
+    if (await post("answer", {owner: item.owner, question: item.id, text: value})) {
+      saveComposerText(draft, "");
+      setText("");
+      onAnswered();
+    }
+  }
+  const time = item.at ? formatMessageTime(item.at) : null;
+  return <div className="review-item">
+    {(item.title || time) && <div className="review-head">
+      {item.title && <strong className="review-title">{item.title}</strong>}
+      {time && <time dateTime={item.at} title={time.full}>{time.short}</time>}
+    </div>}
+    <div className="review-body"><MarkdownMessage text={item.question}/></div>
+    {item.deadline && <small className="review-deadline">
+      {item.deadline.reached ? "等待时间已到，仍可表态" :
+        "若 " + new Date(item.deadline.at).toLocaleString("zh-CN", {dateStyle: "short", timeStyle: "short"}) + " 前未答"}
+      {" · "}{item.deadline.plan}
+    </small>}
+    {item.options.length > 0 && <div className="review-options">
+      {item.options.map(option => <button type="button" key={option} disabled={sending}
+        onClick={() => void answer(option)}>{option}</button>)}
+    </div>}
+    <form className="review-reply" onSubmit={e => {
+      e.preventDefault();
+      if (text.trim() && !sending) void answer(text.trim());
+    }}>
+      <textarea rows={1} aria-label="回复待你过目" placeholder="或直接回复你的想法…"
+        value={text} readOnly={sending}
+        onChange={e => { setText(e.target.value); saveComposerText(draft, e.target.value); }}
+        onKeyDown={e => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            if (text.trim() && !sending) void answer(text.trim());
+          }
+        }}/>
+      <button type="submit" disabled={sending || !text.trim()}>回复</button>
+    </form>
+    {error}
+  </div>;
+}
+
+export function ReviewInbox({items, space, onAnswered, onClose}: {
+  items: Question[]; space: string; onAnswered: () => void; onClose: () => void;
+}) {
+  return <section id="inbox" aria-label="待你过目">
+    <div className="inbox-head">
+      <span>待你过目（{items.length}）</span>
+      <button type="button" aria-label="收起待你过目" title="收起待你过目" onClick={onClose}><IconChevronUp/></button>
+    </div>
+    <div className="inbox-list">
+      {items.map(item => <ReviewInboxItem key={JSON.stringify([item.owner, item.id])} item={item}
+        draft={JSON.stringify([space, item.owner, item.id])} onAnswered={onAnswered}/>)}
+    </div>
+  </section>;
+}
+
+export function InboxQuoteBlock({quote}: {quote: InboxQuote}) {
+  const [expanded, setExpanded] = useState(false);
+  const heading = quote.title ? `待你过目 · ${quote.title}` : "待你过目";
+  const collapsible = quote.text.length > 100 || quote.text.includes("\n");
+  return <div className="inbox-quote" aria-label={`引用${heading}`}>
+    <div className="inbox-quote-head">
+      <strong>{heading}</strong>
+      {collapsible && <button type="button" onClick={() => setExpanded(v => !v)}>
+        {expanded ? "收起" : "展开全文"}
+      </button>}
+    </div>
+    <div className={"inbox-quote-body" + (expanded ? " expanded" : "")}>{quote.text}</div>
+  </div>;
 }

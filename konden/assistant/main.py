@@ -64,7 +64,6 @@ class MainSession:
             "space": events[0].event_id, "revision": len(events),
             "busy": worker is not None and worker.busy, "failure": failure,
             "approvals": approvals,
-            "inbox": [item.for_web() for item in host.inbox.list_pending(MAIN_SESSION_ID)],
             **interactions,
         }
         if space == status["space"] and after == status["revision"]:
@@ -165,16 +164,6 @@ class MainSession:
 
     def note_typing(self) -> None:
         self._host.wake_gate.note_typing()
-
-    async def flush_inbox(self, delivery_id: str | None = None) -> int:
-        ids = (delivery_id,) if delivery_id is not None else None
-        return await self._host.flush_inbox(MAIN_SESSION_ID, delivery_ids=ids)
-
-    def dismiss_inbox(self, delivery_id: str) -> bool:
-        return self._host.dismiss_inbox(delivery_id)
-
-    def set_inbox_listener(self, callback) -> None:
-        self._host.on_inbox_changed = callback
 
     def verify_push_token(self, token: str | None) -> bool:
         if self._host.subscriptions is None:

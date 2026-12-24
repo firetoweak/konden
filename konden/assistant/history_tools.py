@@ -70,6 +70,8 @@ def _message(h, events, attachments, number):
             "at": row["at"], "text": row["text"]}
     if card := row.get("question"):
         item.update(h.question_reference(card["id"]), answer=card.get("answer"))
+    if quote := row.get("inboxQuote"):
+        item["quoted_item"] = quote
     if row["attachments"]:
         item["attachments"] = row["attachments"]
     if row["user"] and (refs := events[number - 1].artifact_refs):

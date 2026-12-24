@@ -8,7 +8,12 @@ import type {Summary} from "./features/conversation/topics";
 import {splitQuote} from "./features/conversation/quote";
 import "./rail.css";
 
-export type Reply = {text: string; attachments?: Attachment[]; question?: {owner: string; id: string; answer?: string}};
+export type InboxQuote = {id: string; title?: string | null; text: string};
+export type Reply = {
+  text: string; attachments?: Attachment[];
+  question?: {owner: string; id: string; answer?: string};
+  inboxQuote?: InboxQuote;
+};
 
 export function excerpt(reply: Reply) {
   return splitQuote(reply.text).body || reply.attachments?.[0]?.name || "";

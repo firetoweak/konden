@@ -42,20 +42,12 @@ def test_pending_inbox_seals_deterministically_folds_plain_events_and_preserves_
             fact_type="event.received", data={"source": "feishu", "fields": {"text": "tampered"}},
         )
 
-    store.enqueue(
-        delivery_id="d2", target_session_id="main", source="feishu",
-        fact_type="event.received", data={"source": "feishu", "fields": {"text": "noise"}},
-    )
-    assert store.dismiss("d2")
-    assert not store.dismiss("d2")
-    assert store.has_delivery("d2", source="feishu")
-    assert not store.has_delivery("d2", source="other")
-
     # 冻结 batch 后进程若崩溃，重启时即使有新消息到达，也必须先重放原 batch_id 与原成员。
     sealed = store.seal_batch("main")
     assert sealed is not None
     assert [item.delivery_id for item in sealed.items] == ["d1"]
-    assert not store.dismiss("d1")
+    assert store.has_delivery("d1", source="feishu")
+    assert not store.has_delivery("d1", source="other")
 
     store.enqueue(
         delivery_id="d3", target_session_id="main", source="feishu",
@@ -130,7 +122,7 @@ def test_wake_gate_tracks_quiet_window_and_typing_deterministically():
     assert not gate.should_defer("main", worker_busy=False)
 
 
-def test_main_quiet_window_defers_normal_allows_urgent_dismiss_and_external_isolation(tmp_path):
+def test_main_quiet_window_defers_normal_allows_urgent_and_hides_internal_buffer_from_web(tmp_path):
     async def run():
         home = KondenHome(tmp_path)
         llm = AsyncMock()
@@ -172,14 +164,15 @@ def test_main_quiet_window_defers_normal_allows_urgent_dismiss_and_external_isol
 
             await normal_sent.wait()
             for _ in range(40):
-                view = await main.conversation()
-                if view["inbox"]:
+                if main._host.inbox.list_pending("main"):
                     break
                 await asyncio.sleep(0.05)
-            view = await main.conversation()
-            assert len(view["inbox"]) == 1
-            normal_id = view["inbox"][0]["id"]
-            assert "常规文档已整理好" in view["inbox"][0]["summary"]
+            pending = main._host.inbox.list_pending("main")
+            assert len(pending) == 1
+            normal_id = pending[0].delivery_id
+            assert "常规文档已整理好" in pending[0].summary
+            # Host 内部缓冲不向 Web 界面暴露。
+            assert "inbox" not in await main.conversation()
 
             # 紧急投递直接突破静默窗唤醒主线。
             delivered = await main._host.deliver(
@@ -196,13 +189,7 @@ def test_main_quiet_window_defers_normal_allows_urgent_dismiss_and_external_isol
                 "main", "session.message", {"sender": "main/urgent", "text": "发现致命错误"},
                 source="session.message:main/urgent", delivery_id="urg-1",
             )
-            assert [item["id"] for item in (await main.conversation())["inbox"]] == [normal_id]
-
-            # 用户直接在前端忽略那条常规消息，主线模型永远不会因它被调用。
-            calls_before = llm.chat.await_count
-            assert main.dismiss_inbox(normal_id) is True
-            assert (await main.conversation())["inbox"] == []
-            assert llm.chat.await_count == calls_before
+            assert [item.delivery_id for item in main._host.inbox.list_pending("main")] == [normal_id]
 
             # 带 deadline 的条目到期自动突破静默窗交付。
             await main._host.deliver(
@@ -220,13 +207,12 @@ def test_main_quiet_window_defers_normal_allows_urgent_dismiss_and_external_isol
                 await asyncio.sleep(0.05)
             events, _ = await SessionStore(home.runtime_sessions_root).projected("main")
             assert any(e.delivery and e.delivery.delivery_id == "due-1" for e in events)
-            assert not any(e.delivery and e.delivery.delivery_id == normal_id for e in events)
 
     asyncio.run(asyncio.wait_for(run(), timeout=30))
 
 
-def test_plain_text_send_recovery_never_duplicates_or_resurrects_dismissed_inbox_item(tmp_path, monkeypatch):
-    """P1-1: 静默窗内进入 PendingInbox 的普通文本发信在丢回执重启或被忽略后，绝不重复投递或复活。"""
+def test_plain_text_send_recovery_never_duplicates_deferred_inbox_item(tmp_path, monkeypatch):
+    """P1-1: 静默窗内进入 PendingInbox 的普通文本发信在丢回执重启后，绝不重复投递。"""
     async def run():
         home = KondenHome(tmp_path)
         llm = AsyncMock()
@@ -241,7 +227,7 @@ def test_plain_text_send_recovery_never_duplicates_or_resurrects_dismissed_inbox
                 if child_calls == 1:
                     return action("send", target="main", text="first-deferred")
                 if child_calls == 2:
-                    return result("send", target="main", text="second-dismissed")
+                    return result("send", target="main", text="second-lost-ack")
                 return action("rest")
             if not forked and "发起任务" in str(messages):
                 forked = True
@@ -274,11 +260,8 @@ def test_plain_text_send_recovery_never_duplicates_or_resurrects_dismissed_inbox
                 await asyncio.wait_for(lost_receipt.wait(), timeout=20)
                 items = main._host.inbox.list_pending("main")
                 assert len(items) == 2
-                second = next(i for i in items if "second-dismissed" in i.summary)
-                # 用户在崩溃前已手动忽略第二条。
-                assert main.dismiss_inbox(second.delivery_id) is True
 
-        # 重启恢复（无 Web 活跃静默窗）：第一条只进 Journal 一次，被忽略的第二条绝不复活。
+        # 重启恢复（无 Web 活跃静默窗）：两条各自只进 Journal 一次，不重复投递。
         async with open_main_session(home, config, Mock(), enable_external_events=False) as main:
             await main.wait_idle()
         events, _ = await SessionStore(home.runtime_sessions_root).projected("main")
@@ -286,12 +269,12 @@ def test_plain_text_send_recovery_never_duplicates_or_resurrects_dismissed_inbox
             e.payload.data["text"] for e in events
             if isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == "session.message"
         ]
-        assert delivered_texts == ["first-deferred"]
+        assert delivered_texts == ["first-deferred", "second-lost-ack"]
 
     asyncio.run(asyncio.wait_for(run(), timeout=35))
 
 
-def test_main_search_includes_pending_and_omitted_events_but_excludes_dismissed(tmp_path):
+def test_main_search_includes_pending_and_omitted_events(tmp_path):
     async def run():
         home = KondenHome(tmp_path)
         llm = AsyncMock()
@@ -310,14 +293,12 @@ def test_main_search_includes_pending_and_omitted_events_but_excludes_dismissed(
             await deliver("mail", "early")
             for i in range(MAX_INLINE_ITEMS_PER_SOURCE):
                 await deliver("github", f"ci-{i}")
-            await deliver("mail", "ignored")
-            assert main.dismiss_inbox("ignored")
-            await main.flush_inbox()
+            await host.flush_inbox("main")
             await main.wait_idle()
             first, second = llm.chat.await_args_list
             assert "search_events" in {s["function"]["name"] for s in first.kwargs["tools"]}
             assert "Contract early" not in str(first.args[0])
-            assert "Contract early" in str(second.args[0]) and "Contract ignored" not in str(second.args[0])
+            assert "Contract early" in str(second.args[0])
             batch = next(e.payload.data["batch_id"] for e in await host.store.journal("main").snapshot("main")
                          if isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == INBOX_BATCH_FACT)
 
@@ -343,7 +324,6 @@ def test_main_search_includes_pending_and_omitted_events_but_excludes_dismissed(
             assert scoped["data"]["items"] == page["items"]
             recalled = await read_experience(host.store, None, ExperienceQuery(query="contract EARLY"), inbox=host.inbox)
             assert recalled["data"]["records"][0]["kind"] == INBOX_BATCH_FACT
-            assert "Contract ignored" not in str(recalled)
             assert (await search(batch_id=batch, query="no-such-subject"))["data"]["items"] == []
             assert (await search(limit=True))["code"] == "INVALID_ARGUMENT"
             assert (await host.route("search_events", "main/child", {}))["code"] == "UNKNOWN_SESSION"

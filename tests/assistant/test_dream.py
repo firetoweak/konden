@@ -150,6 +150,43 @@ def test_self_schedules_skips_empty_intervals_and_reviews_after_restart(tmp_path
     asyncio.run(asyncio.wait_for(run(), timeout=60))
 
 
+def test_self_empty_postpone_caps_at_three_hours(tmp_path, monkeypatch):
+    """保护 self 空档顺延上限：睡前排了 9 小时提醒，早起空档顺延不超过 3 小时，避免错过整个白天。"""
+    async def run():
+        home = KondenHome(tmp_path)
+        now = datetime.now(UTC)
+        monkeypatch.setattr(once, "_now_utc", lambda: now)
+        llm = AsyncMock()
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        self_calls = 0
+
+        async def chat(messages, model, tools, **kwargs):
+            nonlocal self_calls
+            if "你的通信地址是 self" not in messages[0]["content"]:
+                return action("rest")
+            self_calls += 1
+            if self_calls == 1:
+                return action("read_experience")
+            if self_calls == 2:
+                return action("schedule_once", delay_seconds=9 * 3600, purpose="长间隔回顾")
+            return action("rest")
+
+        llm.chat.side_effect = chat
+        async with open_main_session(home, config, None) as main:
+            await main._host.workers.wait_idle("self")
+            clock = main._host.clock
+            first = clock.schedules.next_pending("self")
+            assert first is not None and first.delay_seconds == 9 * 3600
+            now = first.due_at
+            clock.changed.set()
+            while (postponed := clock.schedules.next_pending("self")) == first:
+                await asyncio.sleep(.02)
+            assert postponed.due_at == now + timedelta(seconds=3 * 3600)
+            assert self_calls == 3
+
+    asyncio.run(asyncio.wait_for(run(), timeout=30))
+
+
 @pytest.mark.usefixtures("manual_self")
 def test_review_sources_only_include_evidence_from_current_review(tmp_path):
     async def run():

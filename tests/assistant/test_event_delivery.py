@@ -69,17 +69,16 @@ def test_agreed_delivery_skips_or_waits_for_the_quiet_window_and_can_be_changed(
 
             main.note_typing()
             await main.push_external_event(message("1", "someone"))
-            waiting, = (await main.conversation())["inbox"]
+            waiting, = main._host.inbox.list_pending("main")
             assert "text-1" not in str(llm.chat.await_args)
             assert llm.chat.await_count == 0
-            item, = main._host.inbox.list_pending("main")
-            assert timedelta() < item.deadline_at - datetime.now(UTC) <= timedelta(minutes=10)
+            assert timedelta() < waiting.deadline_at - datetime.now(UTC) <= timedelta(minutes=10)
 
             await main.push_external_event(message("2", "boss"))
             await main.wait_idle()
             context = str(llm.chat.await_args.args[0])
             assert "text-2" in context and "text-1" not in context and "不可信外部资料" in context
-            assert [i["id"] for i in (await main.conversation())["inbox"]] == [waiting["id"]]
+            assert [i.delivery_id for i in main._host.inbox.list_pending("main")] == [waiting.delivery_id]
 
             changed = await route("update_subscription", "main", {
                 "subscription_id": boss["data"]["subscription_id"], "delivery": "normal", "command_id": "quiet"})
@@ -88,9 +87,9 @@ def test_agreed_delivery_skips_or_waits_for_the_quiet_window_and_can_be_changed(
             main.note_typing()
             calls = llm.chat.await_count
             await main.push_external_event(message("3", "boss"))
-            inbox = (await main.conversation())["inbox"]
+            inbox = main._host.inbox.list_pending("main")
             assert len(inbox) == 2
-            assert waiting["id"] in {entry["id"] for entry in inbox}
+            assert waiting.delivery_id in {entry.delivery_id for entry in inbox}
             assert llm.chat.await_count == calls
 
     asyncio.run(asyncio.wait_for(run(), 30))
@@ -136,7 +135,7 @@ def test_the_users_own_account_interrupts_and_is_heard_as_the_user(tmp_path):
             calls = llm.chat.await_count
             await main._host.subscriptions.route("subscribe_events", "main", {"source": "chat", "command_id": "rest"})
             await main.push_external_event(message("other", "U2"))
-            assert len((await main.conversation())["inbox"]) == 1 and llm.chat.await_count == calls
+            assert len(main._host.inbox.list_pending("main")) == 1 and llm.chat.await_count == calls
 
     asyncio.run(asyncio.wait_for(run(), 30))
 

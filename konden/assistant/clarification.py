@@ -52,7 +52,15 @@ class Deadline(BaseModel):
 class Question(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     reply_to: int | None = Field(default=None, ge=1, description=REPLY_DESCRIPTION)
-    question: Nonblank = Field(description="用户可以直接回答的一个具体问题，带上必要背景。")
+    in_inbox: bool = Field(
+        default=False,
+        description="设为 true 时放进右上角「待你过目」清单，不打断当前对话；适合后台发现、提议、值得聊的议题或非紧急确认。用户空闲表态后答复仍会回流给你。",
+    )
+    title: Nonblank | None = Field(
+        default=None,
+        description="可选短标题，放进「待你过目」时用于列表首行概括，方便用户一眼扫读。",
+    )
+    question: Nonblank = Field(description="要请用户判断、确认或过目的内容，带上必要背景与你的观察或建议。")
     options: list[Nonblank] = Field(
         default_factory=list, json_schema_extra={"uniqueItems": True},
         description="可选择的答复。去除首尾空白后不得重复。需要说明时，首行写短标题，换行写完整说明。开放式问题可省略。",
@@ -73,7 +81,12 @@ class TimedQuestion(Question):
 def ask_user_schema(model: type[Question]):
     return {"type": "function", "function": {
         "name": ASK_USER, "parameters": PydanticParameters(model).schema(),
-        "description": "在私聊中发一张可以点选或自由回答的澄清卡片。必要的引导写在卡片里，同批消息和卡片的展示顺序不保证。确认发出后，可继续处理不依赖答案的工作。只剩待答事项时用 rest 等待。",
+        "description": (
+            "向用户发出一项可点选或自由回答的确认、提议或发现。"
+            "默认在当前对话中发出澄清卡片；设 in_inbox=true 时放进右上角「待你过目」清单，不打断当前对话，"
+            "适合后台自主探索的发现、改进提议、待过目成果或非紧急确认。"
+            "必要的背景与判断写在正文里，同批消息和卡片的展示顺序不保证。确认发出后，可继续处理不依赖答复的工作。只剩待答事项时用 rest 等待。"
+        ),
     }}
 
 
@@ -92,7 +105,8 @@ def is_retired_question_id(question_id: str) -> bool:
 
 def question_text(event: Event) -> str:
     data = event.payload.data
-    return "\n".join((data["question"], *(f"- {option}" for option in data["options"])))
+    header = f"{data['title']}\n{data['question']}" if data.get("title") else data["question"]
+    return "\n".join((header, *(f"- {option}" for option in data["options"])))
 
 
 def has_answer(events, question_id: str) -> bool:
@@ -105,7 +119,13 @@ async def _complete_delivery(event: Event, transport, sink):
     if sink is not None:
         await emit_delivery(sink, event.session_id, question_id, event.payload.data["question"])
     deadline = event.payload.data.get("deadline")
-    result = {"question_id": question_id, "message": "问题已发出。继续处理不依赖答案的工作。只剩待答事项时就休息，答复到达会叫醒你。"}
+    in_inbox = bool(event.payload.data.get("in_inbox"))
+    message = (
+        "已放进「待你过目」清单，不会打断当前对话。继续处理不依赖答复的工作；只剩待答事项时就休息，用户表态到达后会叫醒你。"
+        if in_inbox
+        else "问题已发出。继续处理不依赖答案的工作。只剩待答事项时就休息，答复到达会叫醒你。"
+    )
+    result = {"question_id": question_id, "message": message}
     if deadline is not None:
         registered = await transport("schedule_once", event.session_id, {
             "schedule_id": SCHEDULE_PREFIX + question_id, "delay_seconds": deadline["after_seconds"],
@@ -127,8 +147,11 @@ def clarification_binding(journal, model: type[Question], transport, sink):
                     "hint": "修正问题和选项后重新提问。"}
         if error := await check_reply(journal, context.session_id, context.command_id, question.reply_to):
             return error
+        data = question.model_dump(exclude_none=True)
+        if not question.in_inbox:
+            data.pop("in_inbox", None)
         event = await runtime.receive_domain_fact(
-            context.session_id, QUESTION_SENT, question.model_dump(exclude_none=True),
+            context.session_id, QUESTION_SENT, data,
             source=ASK_USER, delivery_id=context.command_id,
         )
         return await _complete_delivery(event, transport, sink)

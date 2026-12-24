@@ -66,16 +66,6 @@ class InboxItem:
     batch_id: str | None
     created_at: datetime
 
-    def for_web(self) -> dict[str, object]:
-        return {
-            "id": self.delivery_id,
-            "source": self.source,
-            "fact_type": self.fact_type,
-            "summary": self.summary,
-            "created_at": self.created_at.isoformat(),
-            "deadline_at": None if self.deadline_at is None else self.deadline_at.isoformat(),
-        }
-
 
 @dataclass(frozen=True, slots=True)
 class SealedBatch:
@@ -125,7 +115,7 @@ class PendingInboxStore:
                     artifact_refs_json TEXT NOT NULL,
                     summary TEXT NOT NULL,
                     deadline_at TEXT,
-                    status TEXT NOT NULL CHECK (status IN ('pending', 'sealed', 'delivered', 'dismissed')),
+                    status TEXT NOT NULL CHECK (status IN ('pending', 'sealed', 'delivered')),
                     batch_id TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
@@ -248,17 +238,6 @@ class PendingInboxStore:
             return None
         return datetime.fromisoformat(row[0])
 
-    def dismiss(self, delivery_id: str) -> bool:
-        now = _now_iso()
-        with closing(self._connect()) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            cursor = db.execute(
-                "UPDATE inbox_items SET status = 'dismissed', updated_at = ? "
-                "WHERE delivery_id = ? AND target_session_id = ? AND status = 'pending'",
-                (now, delivery_id, MAIN_SESSION_ID),
-            )
-            return cursor.rowcount == 1
-
     def seal_batch(
         self,
         target_session_id: str,
@@ -322,7 +301,7 @@ class PendingInboxStore:
         """Search accepted facts independently of notification progress."""
         with closing(self._connect()) as db:
             rows = db.execute(
-                "SELECT data_json FROM inbox_items WHERE target_session_id = ? AND status != 'dismissed' "
+                "SELECT data_json FROM inbox_items WHERE target_session_id = ? "
                 "AND fact_type = 'event.received' AND (? = '' OR batch_id = ?) ORDER BY rowid",
                 (target, batch_id, batch_id),
             )

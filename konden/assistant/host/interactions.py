@@ -40,8 +40,12 @@ def pending(events):
             continue
         view = ClarificationView.from_event(event, None, key in reached)
         deadline = view.deadline
+        data = event.payload.data
         questions.append({
-            "owner": owner, "id": key, "question": event.payload.data["question"], "options": view.options,
+            "owner": owner, "id": key, "question": data["question"], "options": view.options,
+            "in_inbox": bool(data.get("in_inbox", False)),
+            "title": data.get("title"),
+            "at": event.occurred_at.isoformat(),
             "deadline": None if deadline is None else {
                 "at": deadline.at.isoformat(), "plan": deadline.plan, "reached": deadline.reached,
             },

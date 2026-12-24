@@ -96,6 +96,8 @@ class ConversationProjection:
 class _History:
     def __init__(self):
         self.questions = {}
+        self.question_texts = {}
+        self.inbox_questions = {}
         self.edits = {}
         self.rows = {}
         self.by_topic = {}
@@ -120,6 +122,16 @@ class _History:
         if owner is not None and self.messages[owner]["user"]:
             ref["reply_to"] = self.messages[owner]["sequence"]
         return ref
+
+    def question_text(self, question_id):
+        return self.question_texts[question_id]
+
+    def is_inbox_answer(self, event):
+        return bool(
+            event.delivery
+            and event.delivery.source == ANSWER_SOURCE
+            and event.delivery.delivery_id in self.inbox_questions
+        )
 
     def _row(self, message):
         sequence = message["sequence"]
@@ -157,27 +169,42 @@ class _History:
                 continue
             attachments = []
             question = {}
+            inbox_quote = {}
             keep_tail = False
             if isinstance(payload, UserMessageReceived):
                 self.users.add(key)
                 if event.delivery and event.delivery.source == ANSWER_SOURCE:
-                    # A late answer belongs with the card even when the user has changed topics.
-                    card, owners[key], sequence = questions[event.delivery.delivery_id]
+                    ref = event.delivery.delivery_id
+                    card, owner, sequence = questions[ref]
                     card["answer"] = payload.content
-                    self.edits[sequence] = event.sequence
-                    continue
-                anchor = event.causation_id
-                if payload.new_conversation or (not self.has_user and not anchor):
-                    topic = key
-                    parent = None if payload.new_conversation else head
-                    marks[key] = event.sequence
+                    if card.get("in_inbox"):
+                        # An answered inbox item starts its own conversation topic quoting the item.
+                        topic = key
+                        parent = None
+                        owners[key] = key
+                        tails[key] = head = key
+                        questions[ref] = (card, key, event.sequence)
+                        text = payload.content
+                        user = True
+                        inbox_quote = {"inboxQuote": dict(self.inbox_questions[ref])}
+                    else:
+                        # A late answer belongs with the card even when the user has changed topics.
+                        owners[key] = owner
+                        self.edits[sequence] = event.sequence
+                        continue
                 else:
-                    topic = anchor or messages[head]["topic"]
-                    parent = self.topic_tails.get(topic, topic)
-                owners[key] = key
-                tails[key] = head = key
-                text = payload.content
-                user = True
+                    anchor = event.causation_id
+                    if payload.new_conversation or (not self.has_user and not anchor):
+                        topic = key
+                        parent = None if payload.new_conversation else head
+                        marks[key] = event.sequence
+                    else:
+                        topic = anchor or messages[head]["topic"]
+                        parent = self.topic_tails.get(topic, topic)
+                    owners[key] = key
+                    tails[key] = head = key
+                    text = payload.content
+                    user = True
             elif isinstance(payload, DomainFactCommitted):
                 data = payload.data
                 if _work_result(payload.fact_type):
@@ -216,12 +243,22 @@ class _History:
                     continue
                 if payload.fact_type not in (USER_MESSAGE_SENT, QUESTION_SENT):
                     continue
+                if payload.fact_type == QUESTION_SENT:
+                    ref = event.delivery.delivery_id
+                    self.question_texts[ref] = question_text(event)
+                    if data.get("in_inbox"):
+                        card = {"owner": event.session_id, "id": ref, "in_inbox": True}
+                        questions[ref] = card, None, None
+                        self.inbox_questions[ref] = {
+                            "id": ref, "title": data.get("title"), "text": data["question"],
+                        }
+                        continue
                 command = event.causation_id or event.delivery.delivery_id
                 if "reply_to" in data:
                     commands[command] = self.rows[data["reply_to"]]["id"]
                 owner = commands.get(command, head)
                 parent = tails.get(owner, owner)
-                text = question_text(event) if payload.fact_type == QUESTION_SENT else data["text"]
+                text = self.question_texts[event.delivery.delivery_id] if payload.fact_type == QUESTION_SENT else data["text"]
                 if payload.fact_type == QUESTION_SENT:
                     ref = event.delivery.delivery_id
                     card = {"owner": event.session_id, "id": ref}
@@ -245,7 +282,8 @@ class _History:
             messages[key] = {
                 "topic": topic, "sequence": event.sequence,
                 "id": key, "parent": parent, "text": text, "user": user,
-                "at": event.occurred_at.isoformat(), "keepTail": keep_tail, "attachments": attachments, **question,
+                "at": event.occurred_at.isoformat(), "keepTail": keep_tail, "attachments": attachments,
+                **question, **inbox_quote,
             }
             self._row(messages[key])
             if not keep_tail:
