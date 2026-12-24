@@ -1,10 +1,12 @@
 """What the user agreed in conversation decides how an outside message arrives."""
 import asyncio
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from konden.assistant.host.inbox import WakeGate
 from konden.assistant.main import open_main_session
 from konden.config import AssistantConfig
 from konden.paths import KondenHome
@@ -51,7 +53,10 @@ def test_only_an_answered_question_lets_an_account_speak_for_the_user(tmp_path):
     asyncio.run(asyncio.wait_for(run(), 30))
 
 
-def test_agreed_delivery_skips_or_waits_for_the_quiet_window_and_can_be_changed(tmp_path):
+def test_agreed_delivery_skips_or_waits_for_the_quiet_window_and_can_be_changed(tmp_path, monkeypatch):
+    # Keep the typing lease active even when starting the urgent worker takes longer than the lease.
+    monkeypatch.setattr("konden.assistant.host.session_host.WakeGate", partial(WakeGate, clock=lambda: 100.0))
+
     async def run():
         llm = AsyncMock()
         llm.chat.return_value = action("rest")
@@ -83,7 +88,10 @@ def test_agreed_delivery_skips_or_waits_for_the_quiet_window_and_can_be_changed(
             main.note_typing()
             calls = llm.chat.await_count
             await main.push_external_event(message("3", "boss"))
-            assert len((await main.conversation())["inbox"]) == 2 and llm.chat.await_count == calls
+            inbox = (await main.conversation())["inbox"]
+            assert len(inbox) == 2
+            assert waiting["id"] in {entry["id"] for entry in inbox}
+            assert llm.chat.await_count == calls
 
     asyncio.run(asyncio.wait_for(run(), 30))
 
