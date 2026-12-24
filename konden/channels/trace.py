@@ -78,6 +78,7 @@ def _preview(value):
 def _argument_preview(arguments):
     for key in (
         "text",
+        "brief",
         "task",
         "purpose",
         "command",
@@ -92,6 +93,16 @@ def _argument_preview(arguments):
         if text := _preview(arguments.get(key)):
             return text
     return ""
+
+
+def _external_agent(outcome):
+    if not outcome or outcome["status"] != "succeeded":
+        return None
+    value = outcome["value"]
+    if not isinstance(value, dict) or value.get("code") != "EXTERNAL_ACCEPTED":
+        return None
+    data = value.get("data")
+    return _preview(data.get("agent")) if isinstance(data, dict) else None
 
 
 def _result_preview(outcome):
@@ -168,13 +179,14 @@ def _call(db, command, issued, *, detail=False):
             value = outcome["value"]
             status = "failed" if isinstance(value, dict) and value.get("ok") is False else "passed"
     branch = str(row["sequence"]) if row and _child(row, payload) else None
+    external = _external_agent(outcome)
     return {
         "start": start or issued,
         "end": end if dispatch else None,
         "status": status,
         "preview": _argument_preview(args),
         "result": _result_preview(outcome),
-    }, branch
+    }, branch, external
 
 
 def _triggers(db, step, *, include_text=False):
@@ -223,7 +235,7 @@ def _entries(db, row, payload):
         )
         yield entry("model", "模型决策", preview=preview, usage=meta.get("model_usage"))
         for i, command in enumerate(step["commands"]):
-            call, branch = _call(db, command, at)
+            call, branch, external = _call(db, command, at)
             name = command["effect"]["name"]
             yield entry("tool", name, command=i, suffix=f":{i}", **call)
             if branch:
@@ -233,6 +245,15 @@ def _entries(db, row, payload):
                     start=call["start"],
                     suffix=f":{i}",
                     branch=branch,
+                    preview=call["preview"],
+                )
+            elif external:
+                yield entry(
+                    "subtask",
+                    external,
+                    start=call["start"],
+                    suffix=f":{i}",
+                    target=f"tool:{seq}:{i}",
                     preview=call["preview"],
                 )
     elif fact == MODEL_RESPONSE_REJECTED:
@@ -264,6 +285,7 @@ def _entries(db, row, payload):
         "session.workspace",
         "agent.memory",
         "bot.proactive_records",
+        "external.execution.catalog",
     ):
         data = payload["data"]
         label = {
@@ -272,11 +294,27 @@ def _entries(db, row, payload):
             "bot.user_message_sent": "发送消息",
             "clarification.question_sent": "向用户提问",
             "attention.note": "便签",
+            "external.execution.delegated": "外部派单",
+            "external.execution.input": "外部指令",
+            "external.execution.started": "外部已启动",
+            "external.execution.permission": "外部权限请求",
+            "external.execution.decision": "外部权限决定",
+            "external.execution.expired": "外部审批过期",
+            "external.execution.stop": "停止外部任务",
+            "external.execution.finished": "外部任务完成",
+            "external.execution.unknown": "外部任务结果未知",
+            "external.execution.unavailable": "外部助手不可用",
         }
         yield entry(
             "fact",
             label.get(fact, fact),
-            preview=_preview(data.get("text") or data.get("task") or data.get("purpose")),
+            preview=_preview(
+                data.get("text")
+                or data.get("brief")
+                or data.get("agent_name")
+                or data.get("task")
+                or data.get("purpose")
+            ),
         )
 
 

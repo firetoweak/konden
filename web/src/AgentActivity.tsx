@@ -20,10 +20,16 @@ function CodexIcon({size = 21}: {size?: number}) {
   return <img className="codex-icon" src={chatgptIcon} width={size} height={size} alt=""/>;
 }
 
-function ClaudeIcon() {
-  return <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+function ClaudeIcon({size = 20}: {size?: number}) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
     {Array.from({length:12}, (_, i) =>
       <path key={i} transform={`rotate(${i * 30} 12 12)`} d="M11 12 10.6 1h2.8L13 12Z"/>)}
+  </svg>;
+}
+
+function AntigravityIcon({size = 20}: {size?: number}) {
+  return <svg className="antigravity-icon" width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+    <path d="M12 2.5C9.4 2.5 5.6 13.8 3.6 19.3c-.4 1.1.7 2 1.8 1.5 2.4-1.1 4.4-4 6.6-4s4.2 2.9 6.6 4c1.1.5 2.2-.4 1.8-1.5C18.4 13.8 14.6 2.5 12 2.5Zm0 5.4c1 2.5 2.1 5.6 2.9 7.6-.9-.5-1.9-.8-2.9-.8s-2 .3-2.9.8c.8-2 1.9-5.1 2.9-7.6Z"/>
   </svg>;
 }
 
@@ -31,6 +37,7 @@ function icon(agent: string | null) {
   if (agent === null) return IconGitFork;
   if (/codex/i.test(agent)) return CodexIcon;
   if (/claude/i.test(agent)) return ClaudeIcon;
+  if (/antigravity|agy/i.test(agent)) return AntigravityIcon;
   return IconRobot;
 }
 

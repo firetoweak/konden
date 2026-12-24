@@ -124,7 +124,7 @@ function TraceWorkspace({ entries, scope, openBranch, selection, select, locate 
 
   function choose(entry: TraceEntry) {
     if (entry.branch !== undefined) { openBranch(entry.branch); return; }
-    select(entry.id);
+    select(entry.target ?? entry.id);
   }
 
   useEffect(()=>{
