@@ -28,6 +28,8 @@ konden 是在本机运行、长期服务于一个人的个人助手。你可以�
 
 ## 版本与历史
 
-正文对照 [konden 的 9d60e0ae 版本](https://github.com/firetoweak/konden/tree/9d60e0ae10137dcd4fe12987c886e2638596c12d) 整理。实际行为以[当前源码](https://github.com/firetoweak/konden/tree/main/konden)为准。文档独立维护，供人阅读。
+委派、人格与记忆相关章节对照 [913f073d](https://github.com/firetoweak/konden/tree/913f073d80fef57baedb9063f9455e1528f16722)，是否进入主线见 [konden #451](https://github.com/firetoweak/konden/pull/451)。试用这个版本请使用新数据目录；它不迁移旧版分身会话和记忆。改动缘由与实测见[从分叉到独立委派](历史/从分叉到独立委派.md)。
+
+其余正文对照 [konden 的 9d60e0ae 版本](https://github.com/firetoweak/konden/tree/9d60e0ae10137dcd4fe12987c886e2638596c12d) 整理。实际行为以[当前源码](https://github.com/firetoweak/konden/tree/main/konden)为准。文档独立维护，供人阅读。
 
 [尚未解决的问题](架构/未开始/README.md)单列讨论。[历史记录](历史/README.md)收录旧版团队设计、早期实验和当时的取舍。
