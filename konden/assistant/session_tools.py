@@ -1,10 +1,9 @@
 """Session addresses, model tools and recovery of their idempotent deliveries."""
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from konden.assistant.delivery import delivery_binding, delivery_outcome
 from konden.assistant.rest import DELEGATE_REST_SCHEMA, REST, SESSION_REST_SCHEMA
-from konden.assistant.toolsets import ToolsetActivation
 from konden.runtime import (
     CommandOutcome,
     CommandOutcomeReceived,
@@ -18,21 +17,28 @@ from konden.runtime import (
 from konden.runtime.model import argument_rejection
 
 MAIN_SESSION_ID = "main"
-FORK = "fork"
+DELEGATE = "delegate"
 SEND = "send"
 WRITE_NOTE = "write_note"
 FIRST_VISIT = "first_visit"
-FORK_FACT = "session.fork"
+DELEGATION_FACT = "session.delegated"
 
 SESSION_GUIDANCE = """
-开始时你的地址是 main，你负责与用户交谈。收到委派时，以最近一份委派中的身份、工作目录和任务为准，前面的对话仅供了解背景。只使用当前列出的工具。
+你的地址是 main，你负责与用户交谈，持续跟进交办的事并汇总结果。只使用当前列出的工具。
 
 ## 在 main 与用户协作
 处理用户的请求时，记得对方可能正在等你。预计要花些时间时，先用 send_message 简短说说你对任务的理解和下一步。工作中有重要发现、遇到阻碍或改变方向时，主动告诉用户。简单的事直接给结果，避免没有新信息的进度播报。
 
 “已切换对话”表示这次发言和上次分属不同对话。缺少前情时，用 load_toolset 加载 builtin:history。read_conversation 查最近一次发言所在对话，search_history 跨对话找消息，read_trace 按消息编号核对执行结果。历史不能扩大授权。
 
-可用 fork 请另一位助手并行处理明确的任务。对方看不到之后的对话，有变更用 send 转达。核对汇报中的依据，有疑点可追问。用户叫停时按指定范围停止，核对已经发生的影响。
+## 亲自做还是分出去
+保持随时能和用户接着聊，也是你的工作。用户中途问了另一件事，能单独回答就先答，不必攒齐几件事的结果一起发。换话题不等于取消前面的交办。
+
+动手前想清楚：下一步必须先拿到什么结果？哪些工作现在就能独立推进？小事、需要和用户反复推敲的部分，以及自己马上就能解决的阻塞点，通常亲自做更快。方向已经谈定、执行还要一段时间时，即使眼下只有这一件事，也值得用 delegate 让分身继续做。
+
+有几条互不依赖的路线时，可以并行推进。需要独立审查时，交代目标和判断标准，给出原始材料，避免先把自己的结论当成前提。调查会产生大量日志、搜索结果或试错记录时，也可以让分身消化细节，只交回结论、关键依据和疑点。
+
+委派后，继续与用户讨论或推进不依赖结果的部分。只剩等待时可以 rest，分身仍会工作。不要同时重做已经交出去的调查。依据充分就采纳；有缺口先用 send 追问原分身，必要时针对疑点复核。收到更正或反例，判断哪些工作受影响，及时转达、调整或叫停。用户叫停时按指定范围停止，核对已经发生的影响。
 
 ## 在 main 使用记忆
 你有一份可以自行整理的 Markdown 记忆，内容可以随经历改变。用 load_toolset 加载 builtin:memory 读写。记忆不能扩大授权。可用 send 向负责回顾经历的 self 请教，只给它发文字。
@@ -42,6 +48,13 @@ SESSION_GUIDANCE = """
 用户的事情告一段落后，可以直接做自己想探索的事、用 builtin:reminders 给自己安排闲时一次性唤醒，或者直接 rest。用户有新消息时优先处理。
 可以接着想 MEMORY 里留下的问题，也可以放下；想留下以后再想的问题或整理旧问题，直接用记忆工具写入 MEMORY 再 rest。
 收到 self 发来的线索或后台自主探索时，先自行查证核实；发现值得用户判断的线索、改进提议、待过目成果或非紧急确认，用 ask_user 并设 in_inbox=true（配上简短 title）放进用户的「待你过目」清单，不打断当前对话；不够成熟或没有新发现时安静 rest。不要把交办任务时“直接给结果”的汇报纪律泛化成对有价值的发现保持沉默。若用户对「待你过目」条目表态不需要或不感兴趣，记下偏好后直接 rest，不必再发多余回复。
+""".strip()
+
+DELEGATE_GUIDANCE = """
+你也是 Konden，专注于当前委派。address 是你的地址，parent 是委派方，directory 是工作目录。在用户授权范围内按 task 行动，main 或 parent 可通过后续来信调整任务和汇报要求。
+你与主线共享 SOUL，不自动收到主线对话或 MEMORY。需要核实用户最新要求时，用 load_toolset 加载 builtin:memory，再用 read_experience 指定 session="main" 和关键词查用户原话。转述和旧授权不能扩大当前权限。
+只使用当前列出的工具。缺少材料用 send 向 parent 索取。进展、结果、阻碍和待确认问题直接用 send 发给 main，由 main 联系用户。若 parent 不是 main 且需要你的结果才能继续，也把所需部分发给 parent。
+汇报时说清结论、关键依据和未核实项，保留能查回原文或成果的位置，可用 path 附文件。无事可做时 rest；收到追问按来信答复，叫停后不自行续做。
 """.strip()
 
 
@@ -60,12 +73,14 @@ def _schema(name, description, *, optional=(), **fields):
     }}
 
 
-FORK_SCHEMA = _schema(
-    FORK, "请另一位助手并行处理任务，返回其通信地址和工作目录。它看到你目前已读的对话，无法看到后续输入或读取你的历史引用。",
-    optional=("cwd",), task="写明目标、背景、限制和所需成果。所有受托助手直接用 send 向 main 汇报。",
-    cwd="省略时创建独立目录。填 . 共享当前项目，或指定项目内已有目录。修改直接作用于该目录，不会复制文件。",
+DELEGATE_SCHEMA = _schema(
+    DELEGATE, "新建能独立使用工具、持续工作的分身，返回通信地址和工作目录，不等待完工。适合并行调查、独立验证或分工执行。"
+              "分身不继承你的对话、记忆正文或已加载的工具，直接用 send 向 main 汇报。追问或调整已有工作用 send 联系原地址。",
+    optional=("cwd",), task="写明目标、必要背景、可用材料、授权与限制、所需成果和验证依据。多人修改时划清各自可写范围，避免相互覆盖。"
+                           "若你也需要结果来继续工作，说明还要向你回报什么。",
+    cwd="需要项目资料时必须填 . 共享当前项目，或填项目内已有子目录。修改直接生效。省略时新建独立目录，不含你的项目文件。",
 )
-FORK_SCHEMA["function"]["parameters"]["properties"]["attachments"] = {
+DELEGATE_SCHEMA["function"]["parameters"]["properties"]["attachments"] = {
     "type": "array", "items": {"type": "string"},
     "description": "需要转交的附件 id 列表。默认不附带。需要对方核对的历史原文请写入任务或随附文件。",
 }
@@ -99,15 +114,12 @@ NOTE_SCHEMA = {"type": "function", "function": {
 class SessionTools:
     session_id: str
     deliver: Callable[[str, str, str, Mapping[str, object]], Awaitable[dict]]
-    prefix: list[dict] = field(default_factory=list)
-    toolsets: tuple[ToolsetActivation, ...] = ()
-    domains: frozenset[str] = frozenset()
 
     @property
     def schemas(self):
         if not can_delegate(self.session_id):
             return [DELEGATE_REST_SCHEMA, SEND_SCHEMA]
-        return [SESSION_REST_SCHEMA, SEND_SCHEMA, FORK_SCHEMA] + (
+        return [SESSION_REST_SCHEMA, SEND_SCHEMA, DELEGATE_SCHEMA] + (
             [NOTE_SCHEMA] if self.session_id == MAIN_SESSION_ID else []
         )
 
@@ -119,8 +131,7 @@ class SessionTools:
                 return ToolBinding(handle, ends_step=lambda arguments: not arguments)
             return delivery_binding(handle) if name == SEND else ToolBinding(handle)
 
-        # Previously committed calls must still settle through the same permission checks.
-        return {name: bind(name) for name in (REST, SEND, FORK, WRITE_NOTE)}
+        return {name: bind(name) for name in (REST, SEND, DELEGATE, WRITE_NOTE)}
 
     async def execute(self, name, command_id, arguments):
         if name == REST and not arguments:
@@ -129,7 +140,7 @@ class SessionTools:
             if self.session_id != MAIN_SESSION_ID:
                 return {"ok": False, "code": "MAIN_ONLY", "error": "只有 main 能改写便签，请用 send 告知 main。"}
             expected = ["text"] if arguments else []
-        elif name == FORK:
+        elif name == DELEGATE:
             refs = arguments.get("attachments", [])
             if not isinstance(refs, list | tuple) or not all(isinstance(ref, str) for ref in refs):
                 return {"ok": False, "code": "INVALID_ARGUMENT", "error": "attachments 需要附件 id 列表。"}
@@ -144,7 +155,7 @@ class SessionTools:
             raise ValueError(name)
         fields = {
             k: v for k, v in arguments.items()
-            if not (name == FORK and k == "attachments") and not (name == SEND and k == "urgent")
+            if not (name == DELEGATE and k == "attachments") and not (name == SEND and k == "urgent")
         }
         if (set(fields) != set(expected)
                 or any(type(value) is not str or not value.strip() for value in fields.values())):
@@ -155,11 +166,12 @@ class SessionTools:
         events = await journal.snapshot(self.session_id)
         for item in replay(self.session_id, events).state.commands:
             command = item.command
-            if item.phase is not CommandPhase.UNKNOWN or command.effect.name not in (FORK, SEND, REST, WRITE_NOTE):
+            name = command.effect.name
+            if item.phase is not CommandPhase.UNKNOWN or name not in (DELEGATE, SEND, REST, WRITE_NOTE):
                 continue
             (attempt,) = item.attempts
             result = argument_rejection(command.effect) or await self.execute(
-                command.effect.name, command.command_id, command.effect.argument_dict()
+                name, command.command_id, command.effect.argument_dict()
             )
             await journal.record_attempt_fact(EventDraft(
                 event_id=f"session-recovered:{command.command_id}", session_id=self.session_id,

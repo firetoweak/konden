@@ -18,8 +18,10 @@ from konden.assistant.content import (
 )
 from konden.assistant.context.memory import (
     PERSONAL_MEMORY,
+    SOUL,
     memory_message,
     memory_observations,
+    soul_message,
 )
 from konden.assistant.context.projection import (
     HANDOFF_SUMMARY_TAG,
@@ -34,7 +36,7 @@ from konden.assistant.context.tool_view import restore_messages
 from konden.assistant.control import project_control
 from konden.assistant.experience import is_dream
 from konden.assistant.memory import token_count
-from konden.assistant.session_tools import FORK_FACT
+from konden.assistant.session_tools import DELEGATION_FACT
 from konden.assistant.workspaces import SESSION_DIRECTORY_FACT, SESSION_WORKSPACE_FACT
 from konden.llm.api import InvalidLLMResponse
 from konden.runtime import (
@@ -543,8 +545,8 @@ def window_preamble(summary, upto, catalog, assignment, memories, controls, *, t
     """Restate observations only when the original is outside the retained suffix."""
     retained = {r["fact"] for r in tail if r["sequence"] <= upto and "fact" in r}
     before = []
-    if assignment is not None and FORK_FACT not in retained:
-        before.append({"role": "user", "content": system_event_content(FORK_FACT, assignment)})
+    if assignment is not None and DELEGATION_FACT not in retained:
+        before.append({"role": "user", "content": system_event_content(DELEGATION_FACT, assignment)})
     lookup = (
         '用 read_experience 按来源会话和序号核实自己的经历，本次会话地址是 self。'
         if is_dream(source) else "用 find_history 按消息序号核实原文，已有引用可用 read_content 读取。"
@@ -565,7 +567,9 @@ def window_preamble(summary, upto, catalog, assignment, memories, controls, *, t
                            ensure_ascii=False),
             ),
         })
-    if PERSONAL_MEMORY in memories and PERSONAL_MEMORY not in retained:
+    if SOUL in memories and SOUL not in retained:
+        before.append(soul_message(memories[SOUL]))
+    if source in ("main", "self") and PERSONAL_MEMORY in memories and PERSONAL_MEMORY not in retained:
         before.append(memory_message(memories[PERSONAL_MEMORY]))
     if controls:
         before.append({
@@ -616,7 +620,7 @@ class CompactBoundary:
             visible,
             sid,
             prompt,
-            prefix=self.decision.context_prefix(),
+            prefix=self.context.prefix,
         )
         bundle = frozen_bundle(
             self.context.projector, events, sid, self.context, prepared
@@ -645,7 +649,7 @@ class CompactBoundary:
             ),
             "catalog": catalog,
             "assignment": next((thaw_value(e.payload.data) for e in events
-                                if isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == FORK_FACT), None),
+                                if isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == DELEGATION_FACT), None),
         }
 
     async def publish(self, arguments):

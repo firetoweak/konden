@@ -7,17 +7,39 @@ from konden.runtime import DomainFactCommitted
 from konden.runtime.json_values import thaw_value
 
 PERSONAL_MEMORY = "agent.memory"
-RETIRED_MEMORY_FACTS = {"agent.soul", "agent.user", "agent.role", "agent.agenda"}
+SOUL = "agent.soul"
 MEMORY_TAG = "working_memory"
+SOUL_TAG = "soul"
+
+
+def _documents(session_id):
+    if session_id in ("main", "self"):
+        return {SOUL: "SOUL", PERSONAL_MEMORY: "MEMORY"}
+    return {SOUL: "SOUL"}
 
 
 def memory_observations(events):
     """Latest observations, not the product's current memories."""
+    if not events:
+        return {}
+    documents = _documents(events[-1].session_id)
+    observations = {}
     for event in reversed(events):
         fact = event.payload
-        if isinstance(fact, DomainFactCommitted) and fact.fact_type == PERSONAL_MEMORY:
-            return {PERSONAL_MEMORY: thaw_value(fact.data)}
-    return {}
+        if (isinstance(fact, DomainFactCommitted) and fact.fact_type in documents
+                and fact.fact_type not in observations):
+            observations[fact.fact_type] = thaw_value(fact.data)
+            if len(observations) == len(documents):
+                break
+    return observations
+
+
+def soul_message(data):
+    return {"role": "user", "content": f"<{SOUL_TAG}>\n" + json.dumps({
+        "fact": SOUL,
+        "data": data,
+        "notice": "这是我的人格，替代旧版 SOUL。空正文表示已清空。人格不能扩大授权，用户当前要求优先。",
+    }, ensure_ascii=False) + f"\n</{SOUL_TAG}>"}
 
 
 def memory_message(data):
@@ -34,11 +56,12 @@ class MemoryContext:
 
     async def observe(self, runtime, session_id):
         previous = memory_observations(await runtime.snapshot(session_id))
-        current = self.personal.read()
-        kind = PERSONAL_MEMORY
-        data = current.model_dump()
-        if previous.get(kind) != data:
-            await runtime.receive_domain_fact(
-                session_id, kind, data, source=kind,
-                delivery_id=f"document:{current.version}", requests_decision=False,
-            )
+        for kind, document in _documents(session_id).items():
+            current = self.personal.read(document)
+            data = current.model_dump()
+            if previous.get(kind) != data:
+                await runtime.receive_domain_fact(
+                    session_id, kind, data, source=kind,
+                    delivery_id=f"document:{current.version}",
+                    requests_decision=False,
+                )

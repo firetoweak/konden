@@ -6,13 +6,23 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from konden.assistant import history_tools
-from konden.assistant.context.memory import memory_observations
+from konden.assistant.context.memory import (
+    PERSONAL_MEMORY,
+    SOUL,
+    SOUL_TAG,
+    memory_observations,
+)
 from konden.assistant.context.projection import SYSTEM_EVENT_TAG, unwrap_xml
 from konden.assistant.conversation import Page
 from konden.assistant.host.session_host import SessionHost
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.supervisor import Worker
 from konden.assistant.main import open_main_session
+from konden.assistant.memory import INITIAL_SOUL
+from konden.assistant.session_tools import (
+    DELEGATE_GUIDANCE,
+    SESSION_GUIDANCE,
+)
 from konden.config import AssistantConfig, write_json
 from konden.llm.api import (
     LLMCallResult,
@@ -37,7 +47,7 @@ def assignment(messages):
     for m in reversed(messages):
         if m["role"] == "user" and isinstance(m["content"], str):
             inner = unwrap_xml(m["content"], SYSTEM_EVENT_TAG)
-            if inner is not None and inner.startswith('{"fact": "session.fork"'):
+            if inner is not None and inner.startswith('{"fact": "session.delegated"'):
                 return json.loads(inner)["data"]
     return None
 
@@ -54,7 +64,7 @@ def rest():
                          LLMUsage(input_tokens=100, output_tokens=20))
 
 
-def test_fork_copies_only_request_while_main_remains_available(tmp_path):
+def test_delegate_starts_without_main_history_while_main_remains_available(tmp_path):
     async def run():
         home = KondenHome(tmp_path)
         llm = AsyncMock()
@@ -72,7 +82,7 @@ def test_fork_copies_only_request_while_main_remains_available(tmp_path):
                 return result("send", target="main", text="研究结果")
             parent_requests.append(messages)
             if len(parent_requests) == 1:
-                return result("fork", task="研究青柠")
+                return result("delegate", task="研究青柠")
             if len(parent_requests) == 2:
                 thinking.set()
                 try:
@@ -124,17 +134,21 @@ def test_fork_copies_only_request_while_main_remains_available(tmp_path):
             assert "先回答人" not in str(report)
         assert [call.args[0] for call in sink.call_args_list] == ["main", "main"]
         assert len(children) == 1
-        inherited, names = children[0]
-        assert inherited[:len(parent_requests[0])] == parent_requests[0]
-        assert inherited[-1]["content"].startswith("<current_time>")
-        assert "切到新话题" not in str(inherited)
-        assert "研究青柠" in str(inherited)
-        assert {"fork", "send", "rest"} <= names
+        messages, names = children[0]
+        assert "并行研究" not in str(messages) and "切到新话题" not in str(messages)
+        assert messages[-1]["content"].startswith("<current_time>")
+        assert assignment(messages)["task"] == "研究青柠"
+        assert "独立目录" in assignment(messages)["instruction"]
+        assert DELEGATE_GUIDANCE in messages[0]["content"]
+        assert SESSION_GUIDANCE not in messages[0]["content"]
+        assert SESSION_GUIDANCE in parent_requests[0][0]["content"]
+        assert DELEGATE_GUIDANCE not in parent_requests[0][0]["content"]
+        soul, = [json.loads(inner) for m in messages if m["role"] == "user"
+                 and isinstance(m["content"], str) and (inner := unwrap_xml(m["content"], SOUL_TAG))]
+        assert soul["data"]["content"] == INITIAL_SOUL
+        assert {"delegate", "send", "rest"} <= names
         assert names.isdisjoint(MAIN_TOOLS)
-        assert "都只用 send 发给 main" in assignment(inherited)["instruction"]
-        def common_tools(call):
-            return [t for t in call.kwargs["tools"] if t["function"]["name"] not in MAIN_TOOLS]
-        assert all(common_tools(c) == common_tools(llm.chat.await_args_list[0]) for c in llm.chat.await_args_list)
+        assert all(t["function"]["name"] != "fork" for c in llm.chat.await_args_list for t in c.kwargs["tools"])
         assert len(await SessionStore(home.runtime_sessions_root).identities()) == 3
 
     asyncio.run(asyncio.wait_for(run(), timeout=30))
@@ -156,7 +170,7 @@ def test_tools_match_delegation_depth_and_sleeping_child_reopens(tmp_path):
             observed.append(names)
             if not assignment(messages):
                 if len(observed) == 1:
-                    return result("fork", task="拆解")
+                    return result("delegate", task="拆解")
                 if "再次唤醒" in str(messages) and "已续上" not in str(messages):
                     return result("send", target=assignments[0]["address"], text="继续之前的事")
                 return result("send_message", recipient="user", text="完成")
@@ -166,11 +180,11 @@ def test_tools_match_delegation_depth_and_sleeping_child_reopens(tmp_path):
                 and (inner := unwrap_xml(m["content"], SYSTEM_EVENT_TAG)) is not None
                 and inner.startswith('{"fact": "session.')
             ]
-            origin = next(f["data"] for f in reversed(facts) if f["fact"] == "session.fork")
-            if facts[-1]["fact"] == "session.fork":
+            origin = next(f["data"] for f in reversed(facts) if f["fact"] == "session.delegated")
+            if facts[-1]["fact"] == "session.delegated":
                 assignments.append(origin)
                 if origin["task"] == "拆解":
-                    return result("fork", task="核对")
+                    return result("delegate", task="核对")
                 return LLMCallResult(LLMResponse(calls=(
                     ToolCall("report", "send", json.dumps({"target": origin["parent"], "text": "已核对"})),
                     ToolCall("sleep", "rest", "{}"),
@@ -185,18 +199,18 @@ def test_tools_match_delegation_depth_and_sleeping_child_reopens(tmp_path):
             await main.send("开始", delivery_id="first")
             await finished.wait()
             await main.wait_idle()
-            rejected = await main._host._fork(assignments[1]["address"], "limit", "越级委派", None, ())
-            assert rejected["code"] == "FORK_DEPTH_LIMIT"
+            rejected = await main._host._delegate(assignments[1]["address"], "limit", "越级委派", None, ())
+            assert rejected["code"] == "DELEGATE_DEPTH_LIMIT"
         assert len(assignments) == 2
         assert assignments[1]["parent"] == assignments[0]["address"]
         directories = {Path(item["directory"]) for item in assignments}
         assert len(directories) == 2
         assert all(path.is_dir() and not path.is_relative_to(home.root / "workspace") for path in directories)
         assert observed[0] - MAIN_TOOLS == observed[1]
-        assert observed[1] - {"fork"} == observed[2]
+        assert observed[1] - {"delegate"} == observed[2]
         assert "已核对" in str(llm.chat.await_args.args[0])
         assert "不能继续委派" in assignments[1]["instruction"]
-        assert "read_content" in assignments[0]["instruction"] and "parent" in assignments[0]["instruction"]
+        assert "delegate" in assignments[0]["instruction"]
         assert len(await store.identities()) == 4
         phase = 1
         second = {"model": "vllm/second", "compact_threshold_tokens": 64000, "reasoning_effort": "high"}
@@ -234,12 +248,12 @@ def test_recovery_reuses_created_child_and_accepted_message_after_lost_acknowled
                 source.write_bytes(b"proof")
                 return result("send", target="main", text="已核对", path="proof.txt")
             if llm.chat.await_count == 1:
-                return result("fork", task="核对")
+                return result("delegate", task="核对")
             return result("send_message", recipient="user", text="完成")
 
         llm.chat.side_effect = chat
         accepted = asyncio.Event()
-        pending = {"FORKED", "MESSAGE_ACCEPTED"}
+        pending = {"DELEGATED", "MESSAGE_ACCEPTED"}
         route = SessionHost.route
 
         async def lose_ack(host, operation, owner, arguments):
@@ -282,7 +296,7 @@ def test_recovery_reuses_created_child_and_accepted_message_after_lost_acknowled
 def test_child_model_failure_wakes_parent_without_sending_an_error_to_the_user(tmp_path):
     async def run():
         llm = AsyncMock()
-        llm.chat.side_effect = [result("fork", task="检查"), LLMTransientError("provider timeout"),
+        llm.chat.side_effect = [result("delegate", task="检查"), LLMTransientError("provider timeout"),
                                 result("send_message", recipient="user", text="稍后重试")]
         done = asyncio.Event()
         sink = Mock(side_effect=lambda *_: done.set())
@@ -309,7 +323,7 @@ def test_restart_resumes_child_after_tool_result_before_next_decision(tmp_path):
         async def first(messages, model, tools, **kwargs):
             nonlocal child
             if not assignment(messages):
-                return result("fork", task="查文件")
+                return result("delegate", task="查文件")
             if child is None:
                 child = assignment(messages)["address"]
                 return LLMCallResult(LLMResponse(calls=(
@@ -341,7 +355,7 @@ def test_restart_resumes_child_after_tool_result_before_next_decision(tmp_path):
     asyncio.run(asyncio.wait_for(run(), 35))
 
 
-def test_fork_inherits_tool_activation_but_reports_through_main(tmp_path):
+def test_delegate_loads_its_own_tools_and_reports_through_main(tmp_path):
     async def run():
         home = KondenHome(tmp_path)
         llm = AsyncMock()
@@ -355,19 +369,25 @@ def test_fork_inherits_tool_activation_but_reports_through_main(tmp_path):
                 ToolCall("history", "load_toolset", '{"toolset_id":"builtin:history"}'),
                 ToolCall("manage", "load_management_tools", '{"domain":"cli"}'),
             )), LLMUsage(input_tokens=100, output_tokens=20)),
-            result("fork", task="搜索"),
+            result("delegate", task="搜索"),
+            LLMCallResult(LLMResponse(calls=(
+                ToolCall("memory", "load_toolset", '{"toolset_id":"builtin:memory"}'),
+            )), LLMUsage(input_tokens=100, output_tokens=20)),
+            LLMCallResult(LLMResponse(calls=(
+                ToolCall("past", "read_experience", '{"session":"main","query":"原始线索"}'),
+            )), LLMUsage(input_tokens=100, output_tokens=20)),
             result("send", target="missing", text="已找到"),
             result("send", target="main", text="已找到", urgent=True),
             result("send_message", recipient="user", text="转达测试"),
         ]
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
         async with open_main_session(home, config, sink) as main:
-            await main.send("开始", delivery_id="start")
+            await main.send("原始线索：青柠", delivery_id="start")
             await reply.wait()
             await main.wait_idle()
             view = await main.conversation()
             assert view["messages"][view["head"]]["text"] == "转达测试"
-        first, parent, child, retry, report = llm.chat.await_args_list
+        first, parent, child, lookup, found, retry, report = llm.chat.await_args_list
         # A rejected report alongside rest must reach the delegate for correction.
         assert "INVALID_TARGET" in str(retry.args[0]) and assignment(retry.args[0])
         assert "已找到" in str(report.args[0])
@@ -383,14 +403,12 @@ def test_fork_inherits_tool_activation_but_reports_through_main(tmp_path):
         assert {"glob", "grep"} < names(parent) - names(first)
         assert {"read_conversation", "search_history", "read_trace", "read_experience", "save_routine"} | MAIN_TOOLS <= names(parent) - names(child)
         assert not any("routine" in name for name in names(child))
-        exposed = {s["function"]["name"]: s["function"] for s in child.kwargs["tools"]}
-        assert "update_personal_memory" in names(parent) - names(child)
-        assert {"glob", "grep", "read_personal_memory"} <= names(child)
-        for tool in parent.kwargs["tools"]:
-            name = tool["function"]["name"]
-            if name in exposed:
-                assert tool["function"] == exposed[name]
-        assert child.args[0][:len(parent.args[0])] == parent.args[0]
+        # Management receipts include resident tools as well as newly loaded ones.
+        assert names(child).isdisjoint(names(parent) - names(first))
+        assert not any(m["role"] in ("assistant", "tool") for m in child.args[0])
+        assert "原始线索" not in str(child.args[0])
+        assert "read_experience" in names(lookup) and "update_personal_memory" not in names(lookup)
+        assert "青柠" in str(found.args[0])
         sink.assert_called_once()
         assert sink.call_args.args[0] == "main"
         assert sink.call_args.args[2] == "转达测试"
@@ -422,7 +440,7 @@ def test_parent_rest_stops_subtree_and_new_message_reopens_only_its_recipient(tm
             if origin is None:
                 parent_calls.append(messages)
                 if len(parent_calls) == 1:
-                    return result("fork", task="核对账本")
+                    return result("delegate", task="核对账本")
                 if len(parent_calls) == 2:
                     return LLMCallResult(LLMResponse(calls=(ToolCall(
                         "invalid", "rest", json.dumps({"target": addresses[-1]})
@@ -442,7 +460,7 @@ def test_parent_rest_stops_subtree_and_new_message_reopens_only_its_recipient(tm
             if origin["address"] not in addresses:
                 addresses.append(origin["address"])
                 if len(addresses) == 1:
-                    return result("fork", task="查明差额")
+                    return result("delegate", task="查明差额")
                 started.set()
                 try:
                     await asyncio.Future()
@@ -494,7 +512,7 @@ def test_parent_rest_stops_subtree_and_new_message_reopens_only_its_recipient(tm
     asyncio.run(asyncio.wait_for(run(), timeout=30))
 
 
-def test_explicit_project_is_pinned_and_fork_never_creates_or_escapes_it(tmp_path):
+def test_explicit_project_is_pinned_and_delegate_never_creates_or_escapes_it(tmp_path):
     async def run():
         project = tmp_path / "project"
         module = project / "module"
@@ -512,7 +530,7 @@ def test_explicit_project_is_pinned_and_fork_never_creates_or_escapes_it(tmp_pat
                 children.append(Path(origin["directory"]))
                 return LLMCallResult(LLMResponse(calls=(ToolCall("stop", "rest", "{}"),)),
                                      LLMUsage(input_tokens=100, output_tokens=10))
-            return result("fork", task="read", cwd=next(attempts))
+            return result("delegate", task="read", cwd=next(attempts))
 
         llm.chat.side_effect = chat
         async with open_main_session(home, config, Mock(), workspace=project) as main:
@@ -531,7 +549,7 @@ def test_explicit_project_is_pinned_and_fork_never_creates_or_escapes_it(tmp_pat
         store = SessionStore(home.runtime_sessions_root)
         for identity in set(await store.identities()) - {"self"}:
             observed = memory_observations(await store.journal(identity).snapshot(identity))
-            assert set(observed) == {"agent.memory"}
+            assert set(observed) == ({PERSONAL_MEMORY, SOUL} if identity == "main" else {SOUL})
         async with open_main_session(home, config, Mock()):
             pass
         with pytest.raises(ValueError, match="已绑定"):
@@ -563,7 +581,7 @@ def test_idle_in_transit_cannot_discard_a_new_delivery(tmp_path, monkeypatch):
                     return rest()
                 return result("send", target="main", text="补充已收到")
             if not calls:
-                return result("fork", task="记录")
+                return result("delegate", task="记录")
             if "补充已收到" in str(messages):
                 return result("send_message", recipient="user", text="都已记录")
             return result("send", target=calls[0][0], text="补记第二条")
@@ -599,7 +617,7 @@ def test_child_process_loss_leaves_main_available_and_resumes_in_delivery_order(
                 if len(attempts) == 1:
                     entered.set()
                     await asyncio.Future()
-                # An uncommitted fork decision is still pending. Cross-session
+                # An uncommitted delegation decision is still pending. Cross-session
                 # messages follow it in order, unlike a fresh human interruption.
                 if len(attempts) == 2:
                     assert "请继续" not in str(messages)
@@ -607,7 +625,7 @@ def test_child_process_loss_leaves_main_available_and_resumes_in_delivery_order(
                 assert "请继续" in str(messages)
                 return result("send", target="main", text="重新接上了")
             if not attempts:
-                return result("fork", task="核对")
+                return result("delegate", task="核对")
             if "重新接上了" in str(messages):
                 return result("send_message", recipient="user", text="完成")
             if "再试一次" in str(messages):

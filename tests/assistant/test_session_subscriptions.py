@@ -159,7 +159,7 @@ def test_subscription_rejects_delivery_override_before_contacting_source(tmp_pat
 
         async def chat(messages, model, tools, **kwargs):
             if not assignment(messages):
-                return result("fork", task="assess")
+                return result("delegate", task="assess")
             calls.append(messages)
             if len(calls) == 1:
                 return action("load_toolset", toolset_id="builtin:events")

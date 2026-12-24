@@ -48,6 +48,7 @@ from konden.assistant.context.projection import (
 )
 from konden.assistant.context.prompt import (
     DEFAULT_ASSISTANT_PROMPT,
+    DELEGATE_PROMPT,
     environment_prompt,
 )
 from konden.assistant.control import AssistantControlPlane
@@ -82,11 +83,10 @@ from konden.assistant.personal_memory import (
 from konden.assistant.rest import REST, REST_SCHEMA, rest_binding
 from konden.assistant.runner import SessionScheduler
 from konden.assistant.session_tools import (
-    FORK,
+    DELEGATE_GUIDANCE,
     MAIN_SESSION_ID,
     SEND,
     SESSION_GUIDANCE,
-    WRITE_NOTE,
     SessionTools,
 )
 from konden.assistant.sessions import AssistantSessions
@@ -152,7 +152,7 @@ def _builtin_toolsets(
         BoundToolset(ToolsetDescriptor("builtin:edit", "创建、覆盖文件，局部或批量替换文本。"),
                      [files[name] for name in ("write_file", "apply_patch", "replace_all")]),
         BoundToolset(ToolsetDescriptor("builtin:memory", (
-            "读取共享记忆。需要核实往事时用 send 向 self 询问。"
+            "读取共享记忆，按会话或关键词回查经历。"
             if delegated else "读写共享记忆，按需回查经历。"
         )), delegated_memory_schemas() if delegated else PERSONAL_MEMORY_SCHEMAS),
     ]
@@ -224,8 +224,7 @@ async def build_assistant_assembly(
     memory = MemoryContext(personal_memory)
     memory_tools = personal_memory_bindings(
         personal_memory, session_id, SessionStore(sessions_root),
-        inbox=PendingInboxStore(home.state_root / "inbox.sqlite")
-        if session_id == MAIN_SESSION_ID or is_dream(session_id) else None,
+        inbox=PendingInboxStore(home.state_root / "inbox.sqlite"),
     )
     mcp = build_mcp(home, task_root=workspace.task_root)
 
@@ -277,7 +276,6 @@ async def build_assistant_assembly(
         ),
         gateway,
         settings,
-        inherited_domains=session_tools.domains if session_tools else frozenset(),
     )
     skill_tools = SkillToolAdapter(skills, gateway, settings,
                                   project_root=workspace.task_root)
@@ -304,9 +302,9 @@ async def build_assistant_assembly(
             ToolsetDescriptor(history_tools.TOOLSET, "查当前或指定对话的最近交流、跨对话搜索消息、从消息追溯工具执行和其他助手的汇报。"),
             [tool.schema() for tool in history],
         ))
+    session_bindings = session_tools.bindings() if session_tools else rest_binding()
     surface = ToolSurface(
         bound_toolsets=groups,
-        inherited=session_tools.toolsets if session_tools else (),
         providers=(McpToolsetAdapter(mcp, attachments),
                    *((event_tools.EventToolsetProvider(event_transport, session_id),) if event_transport is not None else ())),
         toolset_owners={
@@ -326,12 +324,9 @@ async def build_assistant_assembly(
             READ_CONTENT,
             "read_image",
             ASK_USER,
-            REST,
+            *session_bindings,
             SEND_MESSAGE,
             SEND_FILE,
-            WRITE_NOTE,
-            FORK,
-            SEND,
             FIND_HISTORY,
             SUBMIT,
             *management.names(),
@@ -359,7 +354,7 @@ async def build_assistant_assembly(
             **message_bindings(journal, sink)} if user_contact else {}),
         **({SEND_FILE: file_binding(journal, sink, attachments, workspace.task_root)}
            if user_contact and session_tools else {}),
-        **(session_tools.bindings() if session_tools else rest_binding()),
+        **session_bindings,
         **bind_executor_tools(
             builtin_tools,
             gateway,
@@ -399,11 +394,15 @@ async def build_assistant_assembly(
         name: binding if name in (REST, SUBMIT) else replace(binding, decision_on_outcome=True)
         for name, binding in bindings.items()
     }
+    prompt = DEFAULT_ASSISTANT_PROMPT
+    if session_tools and user_contact:
+        prompt += "\n\n" + SESSION_GUIDANCE
+    elif session_tools and not is_dream(session_id):
+        prompt = DELEGATE_PROMPT + "\n\n" + DELEGATE_GUIDANCE
     decision = JournalBackedLlmDecisionMaker(
         journal,
         current_config,
-        system_prompt=DEFAULT_ASSISTANT_PROMPT + ("\n\n" + SESSION_GUIDANCE if session_tools else ""),
-        inherited_messages=session_tools.prefix if session_tools else None,
+        system_prompt=prompt,
         read_attachment=compact_context.read_attachment if compact_context.is_reader else (
             attachments.read if session_tools else None),
         cache_session_id=home.runtime_sessions_root.as_uri() if session_tools or compact_context.is_reader else None,

@@ -40,10 +40,10 @@ def test_attachment_selection_is_scoped_and_survives_reopen(tmp_path):
             async def chat(messages, model, tools, **kwargs):
                 calls.append(messages)
                 if len(calls) == 1:
-                    return result("fork", task="invalid", attachments=[draft])
+                    return result("delegate", task="invalid", attachments=[draft])
                 if len(calls) == 2:
                     assert "INVALID_ATTACHMENT" in str(messages)
-                    return result("fork", task="check", attachments=[first])
+                    return result("delegate", task="check", attachments=[first])
                 child.set()
                 return action("rest")
 
@@ -61,7 +61,7 @@ def test_attachment_selection_is_scoped_and_survives_reopen(tmp_path):
         identity, = [s for s in await sessions.identities() if s.startswith("main/")]
         events = await sessions.journal(identity).snapshot(identity)
         shared, = [e for e in events if isinstance(e.payload, DomainFactCommitted)
-                   and e.payload.fact_type == "session.fork"]
+                   and e.payload.fact_type == "session.delegated"]
         ref, = shared.artifact_refs
         materials = AttachmentGateway(home.runtime_sessions_root).for_session(identity)
         assert materials.read(ref) == b"original"
@@ -101,7 +101,7 @@ def test_fork_sends_snapshot_and_only_main_decides_to_forward_it(tmp_path):
                 and inner.startswith('{"fact": "session.message"')
             ]
             if not incoming:
-                return result("fork", task="report")
+                return result("delegate", task="report")
             item, = incoming
             attachment = item["attachment"]
             source.write_bytes(b"changed")

@@ -35,7 +35,7 @@ def test_inner_self_keeps_history_can_answer_and_has_no_external_tools(tmp_path)
                 dreams.append(messages)
                 assert {t["function"]["name"] for t in tools} == {
                     "rest", "read_experience", "read_personal_memory", "update_personal_memory", "send",
-                    "schedule_once", "cancel_schedule"}
+                    "update_soul", "schedule_once", "cancel_schedule"}
                 if len(dreams) == 1:
                     return action("read_experience", query="violet")
                 if len(dreams) == 2:

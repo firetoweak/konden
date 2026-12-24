@@ -8,11 +8,8 @@ from dataclasses import replace
 import multiprocessing
 import threading
 
-from konden.assistant import history_tools
 from konden.assistant.assembly import build_assistant_assembly
 from konden.assistant.compact.core import compact_seed
-from konden.assistant.context.tool_view import restore_messages
-from konden.assistant.experience import is_dream
 from konden.assistant.host.ipc import PipePeer, ProcessFailure
 from konden.assistant.host.llm_port import WorkerLlmPort
 from konden.assistant.host.session_store import SessionStore
@@ -21,45 +18,10 @@ from konden.assistant.host.spawn import (
     exit_worker_tree_with_parent,
     reclaim_worker_tree,
 )
-from konden.assistant.management import project_management_activations
-from konden.assistant.model_trace import SqliteModelTraceGateway
 from konden.assistant.session_tools import MAIN_SESSION_ID, SessionTools
-from konden.assistant.toolsets import project_toolset_activations
 from konden.assistant.workspaces import UnboundSessionError, bound_directory
 from konden.filesystem.workspace import FileWorkspace
-from konden.runtime import StepCommitted
 from konden.runtime.state import TURN_STOPPED
-
-
-async def session_tools(store, identity, deliver):
-    messages = []
-    toolsets = {}
-    domains = set()
-    current = identity
-    while current != MAIN_SESSION_ID and not is_dream(current):
-        parent, command_id = current.rsplit("/", 1)
-        events = await store.journal(parent).snapshot(parent)
-        origin = next(event for event in events if isinstance(event.payload, StepCommitted)
-                      and any(c.command_id == command_id for c in event.payload.step.commands))
-        if current == identity:
-            (ref,) = origin.artifact_refs
-            messages = SqliteModelTraceGateway(store.root).existing_session(parent).load(ref)["request"]["messages"]
-            restore_messages(messages)
-            for message in messages:
-                if isinstance(message.get("content"), list):
-                    message["content"] = [
-                        {"type": "text", "text": "历史图片未随对话转交，以本次委派附带的材料为准。"}
-                        if block["type"] == "image" else block for block in message["content"]
-                    ]
-        # Only capabilities already active at this decision belong to the fork.
-        # The nearest activation wins. Parent commands never run in the child.
-        seen = tuple(e for e in events if e.sequence <= origin.payload.step.observed_journal_position)
-        for activation in project_toolset_activations(seen):
-            if activation.toolset_id != history_tools.TOOLSET:
-                toolsets.setdefault(activation.toolset_id, activation)
-        domains.update(a.domain for a in project_management_activations(seen))
-        current = parent
-    return SessionTools(identity, deliver, messages, tuple(toolsets.values()), frozenset(domains))
 
 
 async def assemble(home, config, identity, peer, command_environment, *, enable_external_events: bool = True):
@@ -94,12 +56,12 @@ async def assemble(home, config, identity, peer, command_environment, *, enable_
     if identity == MAIN_SESSION_ID:
         personal = directory if directory == home.root / "workspace" else home.state_root / "main"
     else:
-        personal = home.state_root / "forks" / store.path(identity).parent.name
+        personal = home.state_root / "delegates" / store.path(identity).parent.name
     personal.mkdir(parents=True, exist_ok=True)
     return await build_assistant_assembly(
         config, sink, journal, session_id=identity, home=home, workspace=workspace,
         history_store=store if identity == MAIN_SESSION_ID else None,
-        session_tools=await session_tools(store, identity, deliver), personal_directory=personal,
+        session_tools=SessionTools(identity, deliver), personal_directory=personal,
         compact_transport=peer.request,
         external_transport=peer.request, automation_transport=peer.request,
         event_transport=peer.request if enable_external_events else None,

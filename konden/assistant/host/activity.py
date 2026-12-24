@@ -3,7 +3,7 @@
 from datetime import UTC, datetime, timedelta
 
 from konden.assistant.external_execution import SOURCE, project_tasks
-from konden.assistant.session_tools import FORK_FACT
+from konden.assistant.session_tools import DELEGATION_FACT
 from konden.runtime import DomainFactCommitted
 
 
@@ -14,7 +14,7 @@ def activity_facts(events):
         fact = event.payload
         if not isinstance(fact, DomainFactCommitted):
             continue
-        if fact.fact_type == FORK_FACT:
+        if fact.fact_type == DELEGATION_FACT:
             assignment = event
         elif fact.fact_type.startswith(SOURCE + ".") and "task" in fact.data:
             updated[event.causation_id] = event.occurred_at

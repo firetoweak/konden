@@ -345,7 +345,7 @@ def test_urgent_report_does_not_steal_new_user_topic(tmp_path):
                 await unblock.wait()
                 return result("send", target="main", text="FROM_A", urgent=True)
             if "USER_B" not in str(messages):
-                return result("fork", task="watch_A")
+                return result("delegate", task="watch_A")
             if not unblock.is_set():
                 unblock.set()
                 await asyncio.Future()
