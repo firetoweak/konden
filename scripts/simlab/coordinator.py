@@ -97,7 +97,7 @@ async def wait_global_quiescence(
     timeout_seconds: float = 120.0,
     settle_seconds: float = 0.05,
 ) -> None:
-    """Wait until main, every fork worker, background commands, and inbox are all idle."""
+    """Wait until main, all delegates, background commands, and inbox are idle."""
     host = main._host
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout_seconds

@@ -25,8 +25,9 @@ from konden.assistant.commands import COMMAND_FINISHED
 from konden.assistant.content import CONTENT_HINT, READ_CONTENT
 from konden.assistant.context.memory import (
     PERSONAL_MEMORY,
-    RETIRED_MEMORY_FACTS,
+    SOUL,
     memory_message,
+    soul_message,
 )
 from konden.assistant.context.prompt import DEFAULT_ASSISTANT_PROMPT
 from konden.assistant.context.tool_view import (
@@ -42,6 +43,7 @@ from konden.assistant.external_execution import fact_for_model
 from konden.assistant.file_attachments import is_file_attachment_id
 from konden.assistant.host.inbox import INBOX_BATCH_FACT
 from konden.assistant.model_trace import MODEL_RESPONSE_REJECTED
+from konden.assistant.session_tools import DELEGATION_FACT
 from konden.assistant.work_plan import WORK_PLAN_CONTEXT, render_work_plan
 from konden.assistant.workspaces import SESSION_DIRECTORY_FACT, SESSION_WORKSPACE_FACT
 from konden.automation.absence import RESUME_REQUESTED
@@ -66,7 +68,7 @@ from konden.runtime.model import (
     argument_rejection,
 )
 
-PROJECTOR_VERSION = 41
+PROJECTOR_VERSION = 42
 MESSAGE_EXTENSIONS = "message_extensions"
 DECISION_TIME = "decision_time"
 DEFAULT_SIZE_EXTERNALIZE_CHARS = 32_000
@@ -81,7 +83,7 @@ QUESTION_CONTEXT_TAG = "question_context"
 HANDOFF_SUMMARY_TAG = "handoff_summary"
 
 _INTERNAL_FACT_TYPES = frozenset({
-    *RETIRED_MEMORY_FACTS, BOOKMARK, BOOKMARK_TITLE, EXTERNAL_CATALOG,
+    BOOKMARK, BOOKMARK_TITLE, EXTERNAL_CATALOG,
     SESSION_WORKSPACE_FACT,
     SESSION_DIRECTORY_FACT,
     "compact.task", "compact.handoff_created", "compact.window_rolled_over",
@@ -289,6 +291,13 @@ def user_text(event, history):
     return f"{context}\n{event.payload.content}"
 
 
+def assignment_content(event, data, attachments):
+    content = json.dumps({"fact": DELEGATION_FACT, "data": data}, ensure_ascii=False)
+    if event.artifact_refs:
+        content = _user_content(event, content, attachments, source="本次委派附带")
+    return _wrap_system_event(content)
+
+
 def visible_fact(payload, history, controls):
     """Render only the observable fields at the time of this fact, including in history."""
     if payload.fact_type in _INTERNAL_FACT_TYPES:
@@ -474,18 +483,18 @@ def _translate_visible_events(
                     "capability_catalog",
                     json.dumps({"fact": payload.fact_type, "data": shown_data}, ensure_ascii=False),
                 )
+            elif payload.fact_type == SOUL:
+                content = soul_message(shown_data)["content"]
             elif payload.fact_type == PERSONAL_MEMORY:
+                if state.session_id not in ("main", "self"):
+                    continue
                 content = memory_message(shown_data)["content"]
             elif payload.fact_type == "bot.proactive_records":
                 continue
+            elif payload.fact_type == DELEGATION_FACT:
+                content = assignment_content(event, shown_data, attachments)
             else:
-                content = json.dumps(
-                    {"fact": payload.fact_type, "data": shown_data},
-                    ensure_ascii=False,
-                )
-                if payload.fact_type == "session.fork" and event.artifact_refs:
-                    content = _user_content(event, content, attachments, source="本次委派附带")
-                content = _wrap_system_event(content)
+                content = system_event_content(payload.fact_type, shown_data)
             items.append(_Projected(
                 {"role": "user", "content": content},
                 "fact",

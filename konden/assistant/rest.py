@@ -48,12 +48,12 @@ SESSION_REST_SCHEMA = {"type": "function", "function": {
     "description": (
         "不填参数时自己休息，已委派的任务继续。休息不会代你汇报。同批调用照常执行，需要看结果时先不要休息。"
         "新消息和后台结果会提醒你。若需要定时跟进，先加载 builtin:reminders 安排提醒。"
-        "填写 target 时叫停你直接委派的助手和它委派的所有助手，你自己继续工作。可用 reason 说明原因。"
-        "叫停不能撤销已有影响。之后可用 send 询问或重新委派。"
+        "填写 target 时叫停你直接委派的分身及其下级分身，你自己继续工作。可用 reason 说明原因。"
+        "叫停不能撤销已有影响。之后可用 send 向原地址追问，或明确要求继续工作。"
         + _DELIVERY
     ),
     "parameters": {"type": "object", "additionalProperties": False, "properties": {
-        "target": {"type": "string", "minLength": 1, "description": "自己直接委派的助手地址"},
+        "target": {"type": "string", "minLength": 1, "description": "自己直接委派的分身地址"},
         "reason": {"type": "string", "minLength": 1, "description": "叫停原因，仅与 target 一起填写"},
     }},
 }}

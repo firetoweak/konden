@@ -148,7 +148,7 @@ def test_main_quiet_window_defers_normal_allows_urgent_and_hides_internal_buffer
                 return result("send_message", recipient="user", text="已收到紧急告警")
             if not forked and "我们来讨论架构" in text:
                 forked = True
-                return result("fork", task="后台整理")
+                return result("delegate", task="后台整理")
             return result("send_message", recipient="user", text="继续聊架构")
 
         llm.chat.side_effect = chat
@@ -231,7 +231,7 @@ def test_plain_text_send_recovery_never_duplicates_deferred_inbox_item(tmp_path,
                 return action("rest")
             if not forked and "发起任务" in str(messages):
                 forked = True
-                return result("fork", task="测试普通文本恢复")
+                return result("delegate", task="测试普通文本恢复")
             return result("send_message", recipient="user", text="主线已收到")
 
         llm.chat.side_effect = chat
@@ -347,7 +347,7 @@ def test_fork_owns_multiple_subscriptions_and_search_is_session_scoped(tmp_path)
                     created.set()
                     await release.wait()
             elif llm.chat.await_count == 1:
-                return action("fork", task="关注两个来源")
+                return action("delegate", task="关注两个来源")
             return action("rest")
 
         llm.chat.side_effect = chat

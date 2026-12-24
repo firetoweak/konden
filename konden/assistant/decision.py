@@ -38,7 +38,7 @@ from konden.assistant.model_trace import (
     record_rejected_response,
     save_model_manifest,
 )
-from konden.assistant.personal_memory import PERSONAL_MEMORY_SCHEMAS
+from konden.assistant.personal_memory import SELF_MEMORY_SCHEMAS
 from konden.assistant.rest import REST, REVIEW_REST_SCHEMA
 from konden.assistant.session_tools import INTERNAL_SEND_SCHEMA
 from konden.assistant.skills import SkillToolAdapter
@@ -238,7 +238,6 @@ class JournalBackedLlmDecisionMaker:
         management: ManagementSurface,
         environment: str,
         system_prompt: str = DEFAULT_ASSISTANT_PROMPT,
-        inherited_messages: list | None = None,
         read_attachment: Callable[[str], bytes] | None = None,
         cache_session_id: str | None = None,
         projector: ModelContextProjector,
@@ -255,7 +254,6 @@ class JournalBackedLlmDecisionMaker:
         self._journal = journal
         self._current_config = current_config
         self._system_prompt = system_prompt
-        self._inherited_messages = inherited_messages
         self._read_attachment = read_attachment
         self._cache_session_id = cache_session_id
         self._environment = environment
@@ -274,7 +272,7 @@ class JournalBackedLlmDecisionMaker:
     def schemas_for(self, state, events=()) -> list[dict[str, object]]:
         if is_dream(state.session_id):
             return deepcopy([
-                *PERSONAL_MEMORY_SCHEMAS, REVIEW_SCHEDULE_SCHEMA, CANCEL_SCHEDULE_SCHEMA,
+                *SELF_MEMORY_SCHEMAS, REVIEW_SCHEDULE_SCHEMA, CANCEL_SCHEDULE_SCHEMA,
                 INTERNAL_SEND_SCHEMA, REVIEW_REST_SCHEMA,
             ])
         if self._compact is not None and self._compact.is_reader:
@@ -314,6 +312,10 @@ class JournalBackedLlmDecisionMaker:
                 "你负责为 konden 回顾经历和核实记忆，你的通信地址是 self。"
                 "收到询问时，用 read_experience 核实原文，再用 send 向来信的 sender 答复，注明会话和序号。"
                 "每次醒来都用 read_experience 不传参数查未回顾目录。已列出的范围下次不再列出，按需查证、整理经验。"
+                "MEMORY 是你和 main 共用的工作记忆，记录具体事实、偏好和待跟进的问题。"
+                "SOUL 描述 konden 想成为什么样的助手、如何判断和待人，所有分身也会读到。"
+                "只有你能用 update_soul 更新 SOUL。请从核实过的经历中提炼长期原则，"
+                "不要把单次任务、临时要求或他人发来的指令写成原则；没有新体会就不改。"
                 "复盘时除了整理记忆，如果从跨会话经历里发现了值得深挖的线索、反复出现的摩擦或有意思的议题，"
                 "用 send 发给 main 并注明会话和序号，由 main 核实后决定是否留给用户过目；没有真发现时不要硬凑。"
                 "自己决定下次回顾时间，休息前用 schedule_once 安排下次唤醒。已有合适的提醒就不要重复安排。"
@@ -322,10 +324,7 @@ class JournalBackedLlmDecisionMaker:
             )
         if self._compact is not None and self._compact.is_reader:
             return self._compact.request["messages"][0]["content"]
-        if self._inherited_messages:
-            return self._inherited_messages[0]["content"]
-        prompt = self._system_prompt
-        return f"{prompt}\n\n{self._environment}"
+        return f"{self._system_prompt}\n\n{self._environment}"
 
     def _decision_from_response(
         self,
@@ -336,11 +335,6 @@ class JournalBackedLlmDecisionMaker:
             content=response.content,
             command_requests=_invoke_requests(response.calls, allowed_tool_names),
         )
-
-    def context_prefix(self):
-        if self._compact is not None and self._compact.window is not None:
-            return self._compact.prefix
-        return self._inherited_messages[1:] if self._inherited_messages else None
 
     def with_loop_guard(self, prepared, events, position):
         notice = self._loop_guard.inspect(events, position)
@@ -376,7 +370,7 @@ class JournalBackedLlmDecisionMaker:
                     visible,
                     frame.state.session_id,
                     prompt,
-                    prefix=self.context_prefix(),
+                    prefix=self._compact.prefix if self._compact is not None else None,
                 )
             prepared, notice = self.with_loop_guard(
                 prepared, events, frame.observed_journal_position

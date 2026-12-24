@@ -267,7 +267,7 @@ def test_main_asks_for_child_and_answer_is_visible_after_reopen(tmp_path):
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
         asked, received = asyncio.Event(), asyncio.Event()
         llm.chat.side_effect = [
-            result("fork", task="核实偏好"),
+            result("delegate", task="核实偏好"),
             result("send", target="main", text="请确认日期", urgent=True),
             result("ask_user", question="选哪天？", options=["周六", "周日"]),
             result("send_message", recipient="user", text="收到"),

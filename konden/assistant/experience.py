@@ -5,7 +5,7 @@ import json
 from pydantic import BaseModel, ConfigDict, Field
 
 from konden.assistant.clarification import QUESTION_SENT, question_text
-from konden.assistant.context.memory import PERSONAL_MEMORY, RETIRED_MEMORY_FACTS
+from konden.assistant.context.memory import PERSONAL_MEMORY, SOUL
 from konden.assistant.context.projection import (
     conversation_history,
     outcome_text,
@@ -61,7 +61,7 @@ def revision_window(events, command_id):
         payload = event.payload
         if isinstance(payload, UserMessageReceived) or (
             isinstance(payload, DomainFactCommitted)
-            and payload.fact_type in (START, REVIEW, TIME_REACHED, "session.message", "session.fork")
+            and payload.fact_type in (START, REVIEW, TIME_REACHED, "session.message", "session.delegated")
         ):
             starts[event.event_id] = event.sequence
         elif isinstance(payload, StepCommitted):
@@ -88,7 +88,7 @@ def _record(event, history, controls, inbox, lookups, tools):
             return None
         return "工具", outcome_text(p.outcome, tools[p.command_id])
     if isinstance(p, DomainFactCommitted):
-        if p.fact_type in (*RETIRED_MEMORY_FACTS, PERSONAL_MEMORY, "assistant.catalog", "bot.proactive_records"):
+        if p.fact_type in (SOUL, PERSONAL_MEMORY, "assistant.catalog", "bot.proactive_records"):
             return None
         if p.fact_type == QUESTION_SENT:
             return "助手", json.dumps(history.question_reference(event.delivery.delivery_id)) + "\n" + question_text(event)
@@ -132,6 +132,8 @@ async def read_experience(sessions, memory, request, *, inbox=None):
         if not origin:
             return {"ok": False, "code": "UNKNOWN_REFERENCE", "error": "请核对记忆引用。"}
         identity, command_id = origin
+        if identity == "user":
+            return {"ok": False, "code": "NO_SESSION", "error": "这是用户直接修改的记忆，没有对应的会话记录。"}
     elif not (identity in ("main", "self") or identity.startswith(("main/", DREAM))) or not sessions.path(identity).is_file():
         return {"ok": False, "code": "UNKNOWN_SESSION", "error": "请核对会话地址。"}
     events = await sessions.journal(identity).snapshot(identity)
@@ -211,7 +213,7 @@ async def directory(sessions: SessionStore):
                 continue
             if isinstance(e.payload, UserMessageReceived):
                 hints.append(user_text(e, history)[:120])
-            elif isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == "session.fork":
+            elif isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == "session.delegated":
                 hints.append(e.payload.data["task"][:120])
         entry = {"session": identity, "start": start, "end": events[-1].sequence,
                  "through": events[-1].occurred_at.isoformat(), "topics": hints}

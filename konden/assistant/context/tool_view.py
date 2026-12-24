@@ -1,4 +1,4 @@
-"""Tool calls and receipts, as visible in live, historical and inherited messages."""
+"""Tool calls and receipts, as visible in live and historical messages."""
 import json
 
 from konden.mcp.approval import CONFIGURATION_TOOLS, public_configuration

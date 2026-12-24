@@ -10,8 +10,15 @@ from konden.assistant.compact.core import (
     load_document,
     projected_tail,
     window_fact,
+    window_preamble,
 )
 from konden.assistant.compact.store import CompactStore
+from konden.assistant.context.memory import (
+    PERSONAL_MEMORY,
+    SOUL,
+    memory_message,
+    soul_message,
+)
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.supervisor import SessionWorkers
 from konden.assistant.main import open_main_session
@@ -22,6 +29,20 @@ from tests.assistant.test_fork import assignment, rest, result
 from tests.assistant.test_session_commands_process import action
 
 pytestmark = pytest.mark.usefixtures("manual_self")
+
+
+@pytest.mark.parametrize("source", ["main", "self", "main/worker"])
+def test_window_restates_only_missing_observations_at_snapshot(source):
+    soul = {"version": 1, "content": "principle"}
+    memory = {"version": 2, "content": "working notes"}
+    observations = {SOUL: soul, PERSONAL_MEMORY: memory}
+    # A later observation after the snapshot must not suppress the earlier version.
+    later = {"sequence": 4, "fact": SOUL}
+    for retained in (SOUL, PERSONAL_MEMORY):
+        tail = [{"sequence": 2, "fact": retained}, later]
+        before = window_preamble("summary", 3, None, None, observations, [], tail=tail, source=source)
+        assert before.count(soul_message(soul)) == int(retained != SOUL)
+        assert before.count(memory_message(memory)) == int(source in ("main", "self") and retained != PERSONAL_MEMORY)
 
 
 def test_recent_suffix_counts_new_messages_and_never_splits_an_event(monkeypatch):
@@ -120,6 +141,9 @@ def test_reader_can_look_up_originals_and_hands_off_a_usable_source(tmp_path, so
                 return LLMCallResult(LLMResponse(content=f"<summary>证据 {link}</summary>"),
                                      LLMUsage(input_tokens=50, output_tokens=8))
             requests.append(messages)
+            assert ("update_soul" in names) == (source == "self")
+            if source == "self":
+                assert "update_soul" in messages[0]["content"]
             if len(requests) == 1:
                 return LLMCallResult(rest().response, LLMUsage(input_tokens=500, output_tokens=8))
             if len(requests) == 2:
@@ -247,7 +271,7 @@ def test_reader_cannot_send_and_failure_keeps_old_window_without_retry(tmp_path)
     asyncio.run(asyncio.wait_for(run(), 20))
 
 
-def test_child_reader_inherits_parent_prefix_without_replaying_fork(tmp_path):
+def test_child_reader_keeps_only_own_request_and_assignment(tmp_path):
     async def run():
         home = KondenHome(tmp_path)
         llm = AsyncMock()
@@ -264,7 +288,7 @@ def test_child_reader_inherits_parent_prefix_without_replaying_fork(tmp_path):
                 requests.append(messages)
                 return LLMCallResult(action("rest").response, LLMUsage(input_tokens=20000, output_tokens=5))
             if llm.chat.await_count == 1:
-                return result("fork", task="check")
+                return result("delegate", task="check")
             return action("rest")
 
         llm.chat.side_effect = chat
@@ -280,12 +304,14 @@ def test_child_reader_inherits_parent_prefix_without_replaying_fork(tmp_path):
             window = window_fact(await sessions.journal(child).snapshot(child))
             context = load_document(FileArtifactGateway(sessions.root), child, window["context"])
             assert assignment(context["messages"]) == assignment(requests[0])
-            assert str(context["messages"]).count("session.fork") == 1
-            assert "PARENT_CONTEXT" not in str(context["messages"])
+            assert str(context["messages"]).count("session.delegated") == 1
+            for messages in (requests[0], inherited[0], context["messages"]):
+                assert "PARENT_CONTEXT" not in str(messages)
+                assert str(messages).count("<soul>") == 1
+                assert "<working_memory>" not in str(messages)
             assert any(m["role"] == "tool" for m in context["messages"])
             assert len(requests) == 1
             assert inherited[0][:len(requests[0])] == requests[0]
-            assert "PARENT_CONTEXT" in str(inherited[0])
             assert store.job("main") is None
 
     asyncio.run(asyncio.wait_for(run(), 20))

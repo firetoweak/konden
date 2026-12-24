@@ -53,8 +53,8 @@ from konden.assistant.personal_memory import (
 )
 from konden.assistant.rest import REST, recover_rest_attempts, stopped_commands
 from konden.assistant.session_tools import (
-    FORK,
-    FORK_FACT,
+    DELEGATE,
+    DELEGATION_FACT,
     MAIN_SESSION_ID,
     SEND,
     WRITE_NOTE,
@@ -211,8 +211,8 @@ class SessionHost:
             and self.store.path(identity).parent.is_dir()
         )
 
-    def _fork_directory(self, identity):
-        return self.home.state_root / "forks" / self.store.path(identity).parent.name
+    def _personal_directory(self, identity):
+        return self.home.state_root / "delegates" / self.store.path(identity).parent.name
 
     async def _recover_unknown(self, identity, state):
         # Only an unknown attempt can need an operation-specific receipt.
@@ -604,9 +604,9 @@ class SessionHost:
                 sender, NOTE, {"text": text}, source=WRITE_NOTE, delivery_id=command_id,
             )
             return {"ok": True, "code": "NOTE_UPDATED" if text else "NOTE_CLEARED", "data": None}
-        if name == FORK:
-            return await self._fork(sender, command_id, arguments["task"], arguments.get("cwd"),
-                                    tuple(arguments.get("attachments", ())))
+        if name == DELEGATE:
+            return await self._delegate(sender, command_id, arguments["task"], arguments.get("cwd"),
+                                        tuple(arguments.get("attachments", ())))
         target = arguments["target"]
         if name == REST:
             if target.rpartition("/")[0] != sender:
@@ -632,7 +632,7 @@ class SessionHost:
             while batch := self.inbox.seal_batch(identity):
                 await self._commit_sealed_batch(batch, wake=False)
         assignment = next(e.payload.data for e in events if isinstance(e.payload, DomainFactCommitted)
-                          and e.payload.fact_type == FORK_FACT)
+                          and e.payload.fact_type == DELEGATION_FACT)
         data = {
             "sender": sender, "target": target, "reason": reason, "task": assignment["task"],
             "address": identity, "parent": assignment["parent"], "directory": assignment["directory"],
@@ -653,7 +653,7 @@ class SessionHost:
 
     async def _ensure_self(self):
         if not self.store.path("self").exists():
-            workspace = self._fork_directory("self")
+            workspace = self._personal_directory("self")
             workspace.mkdir(parents=True, exist_ok=True)
             await self.store.create("self", directory=workspace)
 
@@ -666,15 +666,15 @@ class SessionHost:
     async def _skip_empty_review(self, schedule):
         return is_dream(schedule.session_id) and not await has_new_experience(self.store)
 
-    async def _fork(self, parent, command_id, task, cwd, refs):
+    async def _delegate(self, parent, command_id, task, cwd, refs):
         if not can_delegate(parent):
-            return {"ok": False, "code": "FORK_DEPTH_LIMIT", "error": "不能继续委派，请自行处理或用 send 向 main 说明阻碍。"}
+            return {"ok": False, "code": "DELEGATE_DEPTH_LIMIT", "error": "不能继续委派，请自行处理或用 send 向 main 说明阻碍。"}
         identity = f"{parent}/{command_id}"
         if not self.address(identity):
             if refs and not can_share(await self.store.journal(parent).snapshot(parent), refs):
                 return {"ok": False, "code": "INVALID_ATTACHMENT", "error": "只能转交当前会话收到的附件。"}
             if cwd is None:
-                directory = self._fork_directory(identity)
+                directory = self._personal_directory(identity)
                 directory.mkdir(parents=True, exist_ok=True)
             else:
                 root = bound_directory(await self.store.journal(parent).snapshot(parent))
@@ -682,25 +682,18 @@ class SessionHost:
                 if isinstance(directory, dict):
                     return directory
             await self.store.create(identity, directory=directory, initial_fact={
-                "fact_type": FORK_FACT, "source": parent, "delivery_id": command_id,
+                "fact_type": DELEGATION_FACT, "source": parent, "delivery_id": command_id,
                 "causation_id": await self._origin(parent, command_id),
                 "data": {
                     "parent": parent, "address": identity, "task": task, "directory": str(directory),
                     "instruction": (
-                        "你现在是受托助手，地址为 address，只执行 task 中的任务。之前的对话只供参考。"
-                        "以本条 directory 为当前工作目录，所有相对路径从这里开始。"
-                        + ("这是为你新建的独立目录。" if cwd is None else "这是指定的已有目录，修改会直接生效。")
-                        + "仅本次随附的材料已转交。此前对话的附件路径与 read_content 引用不能在这里沿用，"
-                        "缺少原文时用 send 向 parent 地址索取。进展、结果、阻碍和待确认问题都只用 send 发给 main，"
-                        "由 main 联系用户。汇报时写明依据、未核实项，可用 path 附上文件。"
-                        "共享记忆只读。需要核实过往经历时用 send 向 self 询问。"
-                        + ("可用 fork 进一步委派。" if can_delegate(identity) else "本次任务不能继续委派给其他内部助手。")
-                        + "无事再做时调用 rest，休息不会替你汇报。"
+                        ("这是新建的独立目录，不含委派方的项目文件。" if cwd is None else "这是指定的已有目录，修改会直接生效。")
+                        + ("可用 delegate 进一步委派。" if can_delegate(identity) else "本次任务不能继续委派。")
                     ),
                 },
                 "requests_decision": True,
             }, materials=(self.attachments.for_session(parent), refs) if refs else None)
             await self.wake(identity)
         events = await self.store.journal(identity).snapshot(identity)
-        return {"ok": True, "code": "FORKED",
+        return {"ok": True, "code": "DELEGATED",
                 "data": {"address": identity, "directory": str(bound_directory(events))}}

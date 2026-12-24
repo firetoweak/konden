@@ -51,7 +51,7 @@ def originating_command(events, command_id):
     issued = {}
     for event in events:
         payload = event.payload
-        if isinstance(payload, DomainFactCommitted) and payload.fact_type in ("session.message", "session.fork"):
+        if isinstance(payload, DomainFactCommitted) and payload.fact_type in ("session.message", "session.delegated"):
             sources[event.event_id] = event.causation_id or event.delivery.delivery_id
         elif isinstance(payload, DomainFactCommitted) and _work_result(payload.fact_type):
             sources[event.event_id] = issued.get(event.causation_id)

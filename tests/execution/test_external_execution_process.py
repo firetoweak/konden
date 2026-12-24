@@ -226,7 +226,7 @@ def test_parent_stop_expires_child_approval_without_restarting_it(tmp_path):
                     stop = False
                     return action("rest", target=address, reason="cancel")
                 if address is None:
-                    return result("fork", task="external")
+                    return result("delegate", task="external")
                 return action("rest")
             if address is None:
                 address = origin["address"]

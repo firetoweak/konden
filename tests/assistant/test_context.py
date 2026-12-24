@@ -870,7 +870,7 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
                 self.SESSION, "回到旧话题", delivery_id="m3", reply_to=first.event_id,
             )
             await runtime.receive_domain_fact(
-                self.SESSION, "session.fork", {"task": "check"},
+                self.SESSION, "session.delegated", {"task": "check"},
                 source="session", delivery_id="fork-1", artifact_refs=(file_ref,),
             )
             events = await runtime.snapshot(self.SESSION)

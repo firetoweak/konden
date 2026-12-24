@@ -40,7 +40,7 @@ def test_worker_may_propose_but_cannot_register_a_routine(tmp_path):
                 assert not any("routine" in tool["function"]["name"] for tool in tools)
                 return result("send", target="main", text="files change often, suggest hourly audit")
             if llm.chat.await_count == 1:
-                return result("fork", task="assess")
+                return result("delegate", task="assess")
             assert "suggest hourly audit" in str(messages)
             return result("send_message", recipient="user", text="no ongoing audit needed")
 
@@ -175,7 +175,7 @@ def test_only_natural_rest_allows_a_child_reminder_to_wake_it(tmp_path, monkeypa
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
         sleeping = asyncio.Event()
         child = []
-        parent = [result("fork", task="observe")]
+        parent = [result("delegate", task="observe")]
 
         async def chat(messages, model, tools, **kwargs):
             if origin := assignment(messages):

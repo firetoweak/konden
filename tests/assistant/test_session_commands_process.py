@@ -107,7 +107,7 @@ def test_parent_stop_terminates_background_without_reviving_child(tmp_path):
         llm = AsyncMock()
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
         child = asyncio.Future()
-        parent_actions = iter([action("fork", task="run"), action("rest")])
+        parent_actions = iter([action("delegate", task="run"), action("rest")])
         worker_actions = iter([action("load_toolset", toolset_id="builtin:commands"),
                                action("execute_command", command=WAIT, wait_seconds=0), action("rest")])
 

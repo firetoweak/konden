@@ -8,7 +8,7 @@ Agent 使用规范见 [run-simlab Skill](../../.claude/skills/run-simlab/SKILL.m
 
 - **Konden 不知道自己在实验里**：直接运行真实 `open_main_session`、真实 `spawn` Worker、真实 `OneShotClock` / `RoutineClock` / `EventIngress` 和真实 stdio MCP 服务（`mcp:project_services`）。
 - **跨进程统一业务时钟**：通过 [konden/runtime/clock.py](../../konden/runtime/clock.py) 的 `KONDEN_SIM_CLOCK_FILE` 同步 Host、所有 Worker/Fork 子进程与外部虚拟世界 MCP 服务的业务时间；进程超时、锁自旋和 DB 租约保持真实单调时钟。
-- **离散事件跳转与子进程并发**：等待全员安静（`main`、所有 `fork`、后台命令与 `inbox` 均空闲）后直接跳到最近事件；多场景/多重复并发通过独立子进程执行，天然隔离环境变量与虚拟时钟。
+- **离散事件跳转与子进程并发**：等待全员安静（`main`、所有 `delegate`、后台命令与 `inbox` 均空闲）后直接跳到最近事件；多场景/多重复并发通过独立子进程执行，天然隔离环境变量与虚拟时钟。
 - **单一事实源评测**：时间线、Token 成本、唤醒来源、取证判定与单步模型输入均直接提取自 Konden 真实 Journal、`model_manifest`、`automation.sqlite`、`routines.sqlite` 与 `world.sqlite`。
 
 ## 常用命令

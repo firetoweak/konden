@@ -54,7 +54,7 @@ def _child(row, payload):
     if outcome["status"] != "succeeded" or not isinstance(value, dict):
         return None
     command = payload["command_id"]
-    if value.get("code") == "FORKED" and value["data"]["address"] == f"{row['session_id']}/{command}":
+    if value.get("code") == "DELEGATED" and value["data"]["address"] == f"{row['session_id']}/{command}":
         return value["data"]["address"]
     return None
 
@@ -295,7 +295,7 @@ def _entries(db, row, payload):
         data = payload["data"]
         label = {
             **WAKE_LABELS,
-            "session.fork": "分身委派",
+            "session.delegated": "分身委派",
             "bot.user_message_sent": "发送消息",
             "clarification.question_sent": "向用户提问",
             "attention.note": "便签",
