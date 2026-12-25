@@ -47,10 +47,10 @@ def test_only_an_answered_question_lets_an_account_speak_for_the_user(tmp_path):
             confirmed = {**wanted, "confirmed_by": question}
             everyone = await route("subscribe_events", "main", {**confirmed, "filters": {}, "command_id": "all"})
             assert everyone["code"] == "INVALID_ARGUMENT"
-            mail = await route("subscribe_events", "main", {
+            legacy_sender = await route("subscribe_events", "main", {
                 "source": "mail", "sender": "me@example.test", "delivery": "user", "confirmed_by": question,
                 "command_id": "mail"})
-            assert mail["code"] == "INVALID_ARGUMENT"
+            assert legacy_sender["code"] == "INVALID_ARGUMENT"
             accepted = await route("subscribe_events", "main", {**confirmed, "command_id": "ok"})
             assert accepted["code"] == "SUBSCRIBED" and accepted["data"]["delivery"] == "user"
 

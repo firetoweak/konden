@@ -8,7 +8,6 @@ import re
 
 EVENT_FACT = "event.received"
 SOURCE = "events"
-BUILTIN_SOURCES = frozenset({"mail", "github"})
 # From least to most direct. The subscription decides, never the source.
 NORMAL, AS_USER = DELIVERIES = ("normal", "user")
 
@@ -89,12 +88,6 @@ def parse_external_event(raw: object) -> ExternalEvent:
         payload=dict(payload),
         group_key=group_key.strip() if isinstance(group_key, str) else None,
     )
-
-
-@dataclass(frozen=True, slots=True)
-class PollResult:
-    events: tuple[ExternalEvent, ...]
-    cursor: dict
 
 
 class TargetDeleted(Exception):

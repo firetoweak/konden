@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from contextlib import closing
-from datetime import datetime, timedelta
 import json
 from pathlib import Path
 import sqlite3
@@ -216,36 +215,14 @@ class EventStore:
             db.execute("INSERT INTO tool_results VALUES (?,?,?)", (*command, encode(result)))
         return result
 
-    def cursor(self, key: str) -> dict | None:
-        value = self.source_state(key).get("cursor_json")
-        return None if value is None else json.loads(value)
-
-    def baseline(self, key: str, now: str) -> None:
-        with closing(self._connect()) as db, db:
-            self._record_cursor(db, key, encode({"last_created_at": now, "message_ids": {}}))
-
-    def poll_cursor(self, key: str) -> dict | None:
-        """Diff against the latest durable observation, including a staged observation awaiting delivery."""
-        with closing(self._connect()) as db:
-            row = db.execute(
-                "SELECT next_cursor_json FROM source_batches "
-                "WHERE source_key=? AND next_cursor_json != '' ORDER BY batch_id DESC LIMIT 1",
-                (key,),
-            ).fetchone()
-        cursor = json.loads(row[0]) if row is not None else self.cursor(key)
-        # Slice 1 could store a placeholder watermark while completing a legacy GitHub delivery.
-        if cursor is not None and set(cursor) == {"last_created_at", "message_ids"} and not cursor["message_ids"]:
-            return None
-        return cursor
-
     def error(self, key: str, message: str | None, kind: str | None = None) -> None:
         now = now_iso()
         with closing(self._connect()) as db, db:
             db.execute("INSERT INTO source_cursors(source_key,last_error,error_kind,error_at,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(source_key) DO UPDATE SET last_error=excluded.last_error,error_kind=excluded.error_kind,error_at=excluded.error_at,updated_at=excluded.updated_at",
                        (key, message, kind, now if message else None, now))
 
-    def stage_external(self, event: ExternalEvent, deliveries: list[tuple[str, dict]]) -> bool:
-        """Deduplicate push/CLI adapter events by exact (source_key, event_id) without touching source_cursors."""
+    def stage(self, event: ExternalEvent, deliveries: list[tuple[str, dict]]) -> bool:
+        """Deduplicate external events by exact (source_key, event_id) without touching source_cursors."""
         now = now_iso()
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -261,34 +238,6 @@ class EventStore:
             )
             self._advance(db, event.source_key)
         return True
-
-    def stage(self, event: ExternalEvent, deliveries: list[tuple[str, dict]]) -> bool:
-        with closing(self._connect()) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            previous = db.execute("SELECT next_cursor_json FROM source_batches WHERE source_key=? ORDER BY batch_id DESC LIMIT 1", (event.source_key,)).fetchone()
-            if previous is None:
-                previous = db.execute("SELECT cursor_json FROM source_cursors WHERE source_key=?", (event.source_key,)).fetchone()
-            cursor = json.loads(previous[0]) if previous is not None and previous[0] else {"last_created_at": event.occurred_at.isoformat(), "message_ids": {}}
-            watermark = datetime.fromisoformat(cursor["last_created_at"])
-            if event.event_id in cursor["message_ids"] or event.occurred_at < watermark - timedelta(seconds=60):
-                return False
-            if db.execute("SELECT 1 FROM source_batches WHERE source_event_id=?", (event.event_id,)).fetchone():
-                return False
-            watermark = max(watermark, event.occurred_at)
-            ids = {key: time for key, time in cursor["message_ids"].items() if datetime.fromisoformat(time) >= watermark - timedelta(seconds=60)}
-            ids[event.event_id] = event.occurred_at.isoformat()
-            next_cursor = encode({"last_created_at": watermark.isoformat(), "message_ids": ids})
-            self._stage_batch(db, event.source_key, event.event_id, next_cursor,
-                              [(event.event_id, bot, fact) for bot, fact in deliveries])
-            self._advance(db, event.source_key)
-        return True
-
-    def stage_poll(self, key: str, cursor: dict, deliveries: list[tuple[str, str, dict]]) -> None:
-        next_cursor = encode(cursor)
-        with closing(self._connect()) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            self._stage_batch(db, key, f"poll:{key}:{uuid4().hex}", next_cursor, deliveries)
-            self._advance(db, key)
 
     @staticmethod
     def _stage_batch(db, key: str, identity: str, cursor: str, deliveries: list[tuple[str, str, dict]]) -> None:

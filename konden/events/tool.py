@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from konden.runtime import ToolBinding
 
-from .github import KINDS
 from .types import DELIVERIES
 
 SUBSCRIBE = "subscribe_events"
@@ -39,10 +38,8 @@ SCHEMAS = [
     {"type": "function", "function": {
         "name": SUBSCRIBE,
         "description": (
-            "为当前会话创建外部事件订阅（归属 owner 为当前会话）。支持 mail、github 以及其他已配置的事件来源（如 feishu、crm）。"
-            "mail：本机已授权的 Agently 邮箱新邮件，可按 sender 筛选。"
-            "github：仓库 PR 与默认分支 CI 变化，必须提供 repo，可按 pr、kinds、author 筛选。"
-            "其他外部来源：传 source，可选 source_key、kinds 与扁平 filters。"
+            "为当前会话创建外部事件订阅（归属 owner 为当前会话）。支持已登记的外部接入程序（如 mail、github、feishu）"
+            "或本机 Push 推送的事件来源。可按 source_key、kinds 与扁平 filters 筛选。"
             "匹配事件会直接唤醒并送达本会话，休眠后持续有效，忙时可先用 search_events 查看。"
             "可以订阅多个来源。长期排查或过滤噪音的监控适合由专职分身持有，按需向 main 汇报；delivery=user 仅 main 可用。"
             "订阅从现在开始生效，不补送以前的变化；不需要时取消。"
@@ -51,14 +48,10 @@ SCHEMAS = [
             "type": "object",
             "properties": {
                 "source": {"type": "string", "minLength": 1, "description": "事件来源标识，如 mail、github、feishu、crm。"},
-                "source_key": {"type": "string", "minLength": 1, "description": "通用外部来源可选：指定具体来源实例键（如 feishu:app_1）；省略接收该来源全部实例。"},
-                "sender": {"type": "string", "description": "仅 mail 可选：发件人完整邮箱或 @域名，大小写不敏感；留空接收全部新邮件。"},
-                "repo": {"type": "string", "description": "github 必填：owner/name。"},
-                "pr": {"type": "integer", "minimum": 1, "description": "仅 github 可选：只收到附有这个 PR 编号的事件。"},
+                "source_key": {"type": "string", "minLength": 1, "description": "可选：指定具体来源实例键（如 feishu:app_1、mail:personal）；省略接收该来源全部实例。"},
                 "kinds": {"type": "array", "items": {"type": "string"},
-                          "description": f"可选：指定要接收的事件类型。github 支持 {', '.join(KINDS)}；留空接收全部类型。"},
-                "author": {"type": "string", "description": "仅 github 可选：按 GitHub 登录名筛选 PR 作者，不影响默认分支 CI 事件。"},
-                "filters": {"type": "object", "description": "通用外部来源可选：按扁平事件字段做精确或列表匹配。"},
+                          "description": "可选：指定要接收的事件类型；留空接收全部类型。"},
+                "filters": {"type": "object", "description": "可选：按扁平事件字段做精确或列表匹配；字符串以 @ 开头时按后缀匹配（如 @example.com）。"},
                 "note": {"type": "string", "description": "说明为什么关注这类变化。"},
                 **_DELIVERY,
             },
