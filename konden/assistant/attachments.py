@@ -24,6 +24,7 @@ from konden.assistant.file_attachments import (
     InvalidAttachmentName,
     is_file_attachment_id,
 )
+from konden.filesystem.workspace import EnvironmentInputError, FileAccess
 from konden.runtime import SqliteJournal, ToolBinding
 from konden.runtime.events import (
     CommandOutcomeReceived,
@@ -176,15 +177,17 @@ class AttachmentStore:
             self._root / "files", self._root.parent / ".materials",
         )
 
-    def snapshot_output(self, root: Path, relative: str) -> dict:
-        path = Path(relative)
-        if not relative.strip() or "\x00" in relative or path.anchor or ".." in path.parts:
-            raise AttachmentRejected("请使用工作目录内的相对文件路径。")
-        target = (root / path).resolve()
-        if not target.is_relative_to(root.resolve()) or not target.is_file():
-            raise AttachmentRejected("工作目录中没有这个文件。")
+    def snapshot_output(self, root: Path, raw_path: str) -> dict:
+        try:
+            target = FileAccess(root).resolver.resolve(raw_path, access="read").native_path
+        except EnvironmentInputError as error:
+            raise AttachmentRejected(str(error)) from error
+        if not target.exists():
+            raise AttachmentRejected("找不到这个文件，请确认路径。")
+        if not target.is_file():
+            raise AttachmentRejected("目标不是普通文件，请指定文件路径。")
         with target.open("rb") as stream:
-            saved = self.save_file_stream(stream, path.name)
+            saved = self.save_file_stream(stream, target.name)
         # Preview only a verified raster. Downloads always use the unmodified snapshot.
         mime = None
         if saved.size <= MAX_SOURCE_BYTES:

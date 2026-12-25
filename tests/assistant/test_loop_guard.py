@@ -11,6 +11,7 @@ from konden.assistant.compact.core import CompactBoundary, save_document
 from konden.assistant.loop_guard import NOTICE, LoopGuard, committed_notice
 from konden.assistant.loop_guard_strategies import Action, ConsecutiveActions
 from konden.config import AssistantConfig
+from konden.filesystem import FileWorkspace
 from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
 from konden.paths import KondenHome
 from konden.runtime import (
@@ -28,7 +29,6 @@ from konden.runtime.json_values import thaw_value
 from konden.runtime.model import Command, Step
 from tests.fixtures.projection import project_chat_messages
 from tests.fixtures.sessions import session_journal
-from tests.fixtures.workspaces import workspace_record
 from tests.session_scheduler import settle_session
 
 
@@ -156,7 +156,7 @@ class LoopGuardIntegrationTest(unittest.IsolatedAsyncioTestCase):
             assembly = await build_assistant_assembly(
                 AssistantConfig("test", 200000, llm),
                 lambda *args: None, await session_journal(journal, "s", root), session_id="s",
-                personal_directory=root, workspace=workspace_record(root),
+                personal_directory=root, workspace=FileWorkspace(root),
                 home=KondenHome(root / "home"),
             )
             try:

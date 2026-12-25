@@ -117,7 +117,6 @@ from konden.config import AssistantConfig, assistant_config_from_app, load_app_c
 from konden.events.tool import TOOLS as EVENT_TOOLS
 from konden.events.tool import bindings as event_bindings
 from konden.external_execution.registry import ExternalAgentRegistry
-from konden.filesystem.registry import WorkspaceRecord
 from konden.filesystem.workspace import FileWorkspace
 from konden.mcp.composition import McpAssembly, build_mcp
 from konden.paths import KondenHome, runtime_data_root
@@ -179,7 +178,7 @@ async def build_assistant_assembly(
     journal,
     *,
     session_id: str,
-    workspace: WorkspaceRecord | FileWorkspace,
+    workspace: FileWorkspace,
     personal_directory: Path,
     command_environment: Mapping[str, str] | None = None,
     context_usage_sink: Callable[[str, int, int], None] | None = None,
@@ -204,7 +203,6 @@ async def build_assistant_assembly(
                 if sys.platform in {"win32", "linux", "darwin"} and command_transport is not None else None)
     builtin_tools = await build_builtin_tools(
         workspace, materials_root=attachments.files.materials,
-        personal_root=personal_directory,
         command_environment=command_environment,
         commands=commands,
     )
@@ -411,7 +409,7 @@ async def build_assistant_assembly(
             attachments.read if session_tools else None),
         cache_session_id=home.runtime_sessions_root.as_uri() if session_tools or compact_context.is_reader else None,
         environment=environment_prompt(
-            workspace.task_root, full_access=workspace.full_access,
+            workspace.task_root,
             personal_directory=personal_directory,
         ),
         surface=surface,

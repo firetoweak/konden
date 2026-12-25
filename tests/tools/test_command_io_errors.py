@@ -36,7 +36,7 @@ class CommandIoErrorsTest(unittest.IsolatedAsyncioTestCase):
 
         resolved = SimpleNamespace(
             native_path=Path.cwd(),
-            workspace_membership=SimpleNamespace(display_path="."),
+            display_path=".",
         )
         runner = SimpleNamespace(run=AsyncMock(return_value=result))
         binding = SimpleNamespace(

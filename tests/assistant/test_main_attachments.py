@@ -207,23 +207,30 @@ def test_file_delivery_recovers_snapshot_after_lost_ack_and_source_replacement(t
     asyncio.run(run())
 
 
-def test_file_delivery_rejects_escape_and_keeps_original_image(tmp_path):
+def test_file_delivery_accepts_outside_files_rejects_directories_and_keeps_original_image(tmp_path):
     async def run():
         home = KondenHome(tmp_path)
         llm = AsyncMock()
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
-        (tmp_path / "private").write_bytes(b"outside")
-        llm.chat.side_effect = [action("send_file", path="../private"),
-                                result("send_file", path="image.png", text="preview")]
+        outside = tmp_path / "external.txt"
+        outside.write_bytes(b"outside")
+        llm.chat.side_effect = [
+            action("send_file", path=str(tmp_path)),
+            action("send_file", path=str(outside), text="from outside"),
+            result("send_file", path="image.png", text="preview"),
+        ]
         async with open_main_session(home, config, None) as main:
             path = tmp_path / "workspace" / "image.png"
             Image.new("RGB", (2500, 2)).save(path)
             await main.send("picture", delivery_id="image")
             await main.wait_idle()
             assert "FILE_UNAVAILABLE" in str(llm.chat.await_args.args[0])
-            _, reply = (await main.conversation())["messages"].values()
-            image, = reply["attachments"]
-            assert reply["text"] == "preview" and image["mime"] == "image/png"
+            _, outside_reply, image_reply = (await main.conversation())["messages"].values()
+            outside_att, = outside_reply["attachments"]
+            assert outside_reply["text"] == "from outside"
+            assert main.attachments.read(outside_att["id"]) == b"outside"
+            image, = image_reply["attachments"]
+            assert image_reply["text"] == "preview" and image["mime"] == "image/png"
             assert main.attachments.read(image["id"]) == path.read_bytes()
 
     asyncio.run(run())

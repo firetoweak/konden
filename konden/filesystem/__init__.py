@@ -1,39 +1,23 @@
-"""Workspace path resolution, registration and text file access."""
+"""Working-directory path resolution and text file access."""
 from .text import read_text, replace_text, write_text
 from .workspace import (
     EnvironmentInputError,
-    EnvironmentLocation,
     EnvironmentPermissionDenied,
     FileAccess,
-    FilesystemPermission,
+    FileWorkspace,
     InvalidEnvironmentPath,
-    PathOutsideWorkspaceView,
-    PermissionBinding,
     ResolvedEnvironmentPath,
-    RootBinding,
-    UnknownWorkspaceRoot,
-    WorkspaceMembership,
     WorkspacePathResolver,
-    WorkspaceScope,
-    WorkspaceViewSnapshot,
 )
 
 __all__ = [
     "EnvironmentInputError",
-    "EnvironmentLocation",
     "EnvironmentPermissionDenied",
     "FileAccess",
-    "FilesystemPermission",
+    "FileWorkspace",
     "InvalidEnvironmentPath",
-    "PathOutsideWorkspaceView",
-    "PermissionBinding",
     "ResolvedEnvironmentPath",
-    "RootBinding",
-    "UnknownWorkspaceRoot",
-    "WorkspaceMembership",
     "WorkspacePathResolver",
-    "WorkspaceScope",
-    "WorkspaceViewSnapshot",
     "read_text",
     "replace_text",
     "write_text",

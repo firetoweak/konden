@@ -232,7 +232,7 @@ class WindowTest(unittest.IsolatedAsyncioTestCase):
         with TemporaryDirectory() as directory:
             store = SessionStore(Path(directory))
             sid = "b0"
-            await store.create(sid, workspace_id="workspace")
+            await store.create(sid, directory=Path(directory))
             gateway = FileArtifactGateway(store.root)
             attachments = AttachmentGateway(store.root)
             uploaded = attachments.for_session(sid).save_file_stream(BytesIO(b"original log"), "run.log")

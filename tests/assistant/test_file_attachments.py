@@ -14,7 +14,7 @@ from konden.assistant.attachments import (
 )
 from konden.assistant.builtin_tools import build_builtin_tools
 from konden.assistant.host.session_store import SessionStore
-from konden.filesystem.registry import WorkspaceRecord
+from konden.filesystem import FileWorkspace
 from konden.runtime import AgentRuntime, StateProjector
 from tests.assistant.test_runner import ScriptedDecisionMaker, SequentialIds
 from tests.fixtures.memory_journal import MemoryJournal
@@ -54,11 +54,12 @@ class FileAttachmentsTest(unittest.IsolatedAsyncioTestCase):
             ref = _save(store, b"original", "notes.txt")
             material = store.files.materialize(ref.attachment_id)
             runner = await build_builtin_tools(
-                WorkspaceRecord("workspace-test", task, True, "2026-09-27"),
+                FileWorkspace(task),
                 materials_root=store.files.materials,
             )
             read = await runner.execute("read_file", {"path": str(material)})
             self.assertTrue(read["ok"])
+            self.assertEqual(read["data"]["path"], str(material.resolve()))
             write = await runner.execute("write_file", {"path": str(material), "content": "changed"})
             self.assertEqual(write["code"], "ENVIRONMENT_PERMISSION_DENIED")
             copied = task / ref.name
@@ -75,7 +76,7 @@ class FileAttachmentsTest(unittest.IsolatedAsyncioTestCase):
             live = root / "growing.log"
             live.write_bytes(b"head\n")
             sessions = SessionStore(root / "sessions")
-            await sessions.create("source", workspace_id="workspace-test")
+            await sessions.create("source", directory=root)
             gateway = AttachmentGateway(sessions.root)
             source = gateway.for_session("source")
             ref = source.save_file_path(live)
@@ -124,3 +125,28 @@ class FileAttachmentsTest(unittest.IsolatedAsyncioTestCase):
                 store.files.materialize(ref.attachment_id)
             with self.assertRaises(AttachmentRejected):
                 store.save_file_path(Path(directory) / "missing.bin")
+
+    async def test_snapshot_output_accepts_relative_and_outside_absolute_paths(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            work = root / "workspace"
+            outside = root / "state"
+            work.mkdir()
+            outside.mkdir()
+            inside_file = work / "local.txt"
+            outside_file = outside / "event_adapters.json"
+            inside_file.write_text("local", encoding="utf-8")
+            outside_file.write_text('{"feishu": true}', encoding="utf-8")
+            store = AttachmentGateway(root / "sessions").for_session("target")
+
+            rel = store.snapshot_output(work, "local.txt")
+            abs_out = store.snapshot_output(work, str(outside_file))
+            self.assertEqual(store.read(rel["id"]), b"local")
+            self.assertEqual(store.read(abs_out["id"]), b'{"feishu": true}')
+            outside_file.write_text("mutated", encoding="utf-8")
+            self.assertEqual(store.read(abs_out["id"]), b'{"feishu": true}')
+
+            with self.assertRaises(AttachmentRejected):
+                store.snapshot_output(work, str(outside))
+            with self.assertRaises(AttachmentRejected):
+                store.snapshot_output(work, str(outside / "missing.json"))

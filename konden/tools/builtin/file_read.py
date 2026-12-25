@@ -306,7 +306,7 @@ def create_file_read_specs(binding: FileAccess) -> list[ToolSpec]:
             except EnvironmentInputError:
                 continue
             matches.append({
-                "path": resolved_candidate.workspace_membership.display_path,
+                "path": resolved_candidate.display_path,
                 "kind": candidate_kind,
             })
         return {
@@ -464,7 +464,7 @@ def create_file_read_specs(binding: FileAccess) -> list[ToolSpec]:
                             break
                         hit_path = resolver.resolve(path_data["text"])
                         hits.append({
-                            "file": hit_path.workspace_membership.display_path,
+                            "file": hit_path.display_path,
                             "line": line_number,
                             "content": content,
                             "content_truncated": len(content) < len(full_content),
@@ -516,7 +516,7 @@ def create_file_read_specs(binding: FileAccess) -> list[ToolSpec]:
         return {
             "ok": True,
             "code": "GREP_COMPLETED",
-            "path": resolved_path.workspace_membership.display_path,
+            "path": resolved_path.display_path,
             "query": raw.query,
             "hits": hits,
             "truncated": truncated,
@@ -531,7 +531,7 @@ def create_file_read_specs(binding: FileAccess) -> list[ToolSpec]:
         except OSError as exc:
             return _filesystem_failure("FILE_READ_FAILED", raw.path, exc)
         path = resolved_path.native_path
-        relative_path = resolved_path.workspace_membership.display_path
+        relative_path = resolved_path.display_path
         try:
             result = await read_text(path, offset=raw.offset, limit=raw.limit, max_chars=MAX_READ_CHARS)
         except UnicodeDecodeError:

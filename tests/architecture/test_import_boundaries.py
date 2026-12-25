@@ -182,19 +182,13 @@ class LayerImportBoundaryTest(unittest.TestCase):
             "konden.runtime",
             "konden.tools",
         }
-        # Channels consume workspace registration, never execution or file internals.
-        allowed_filesystem = {"konden.filesystem.registry"}
+        # Channels never import filesystem or execution internals.
         channels = sorted(CHANNELS_ROOT.rglob("*.py"))
         self.assertIn(CHANNELS_ROOT / "web.py", channels)
         self.assertIn("konden.channels.web", _imported_modules(CHANNELS_ROOT.parent / "web.py"))
         for path in channels:
             modules = _imported_modules(path)
-            leaked = sorted(_imports_any(modules, forbidden))
-            leaked += sorted(
-                module
-                for module in _imports_any(modules, {"konden.filesystem", "konden.execution"})
-                if module not in allowed_filesystem
-            )
+            leaked = sorted(_imports_any(modules, forbidden | {"konden.filesystem", "konden.execution"}))
             if leaked:
                 offenders.append(
                     f"{path.relative_to(CHANNELS_ROOT)}: {', '.join(leaked)}"
@@ -319,7 +313,7 @@ class LayerImportBoundaryTest(unittest.TestCase):
             implementations = sorted(
                 module for module in _imported_modules(path)
                 if module.startswith("konden.filesystem.")
-                and module not in {"konden.filesystem.workspace", "konden.filesystem.registry"}
+                and module != "konden.filesystem.workspace"
             )
             if implementations:
                 offenders.append(f"{path}: {', '.join(implementations)}")

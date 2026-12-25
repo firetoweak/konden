@@ -17,13 +17,6 @@ from konden.assistant.runner import SessionScheduler
 from konden.execution.api import CommandEnvironment
 from konden.execution.command import CapturedOutput, CommandResult
 from konden.filesystem import FileAccess
-from konden.filesystem.workspace import (
-    FilesystemPermission,
-    PermissionBinding,
-    RootBinding,
-    WorkspaceScope,
-    WorkspaceViewSnapshot,
-)
 from konden.runtime import (
     AgentRuntime,
     CommandOutcomeReceived,
@@ -63,18 +56,7 @@ def test_background_completion_preserves_uncertainty_and_does_not_imply_an_exit_
 
 
 def _binding(root: Path, runner) -> tuple[FileAccess, CommandEnvironment]:
-    view = WorkspaceViewSnapshot((
-        RootBinding("project", WorkspaceScope.TASK, root),
-    ))
-    files = FileAccess(
-        environment_id="local-test",
-        workspace_view=view,
-        permission_binding=PermissionBinding((
-            ("project", FilesystemPermission.READ_WRITE),
-        )),
-        cwd=root,
-    )
-    return files, CommandEnvironment(runner, "powershell", "powershell")
+    return FileAccess(cwd=root), CommandEnvironment(runner, "powershell", "powershell")
 
 
 def _interrupted(stdout: str) -> CommandResult:

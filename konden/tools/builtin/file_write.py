@@ -47,10 +47,10 @@ def create_file_write_specs(binding: FileAccess) -> list[ToolSpec]:
         try:
             result = await replace_text(resolved.native_path, raw.old_block, raw.new_block, all_matches=all_matches)
         except UnicodeDecodeError:
-            return {"ok": False, "code": "NOT_A_TEXT_FILE", "path": resolved.workspace_membership.display_path}
+            return {"ok": False, "code": "NOT_A_TEXT_FILE", "path": resolved.display_path}
         except OSError as exc:
-            return _file_io_error(resolved.workspace_membership.display_path, exc)
-        path = resolved.workspace_membership.display_path
+            return _file_io_error(resolved.display_path, exc)
+        path = resolved.display_path
         for candidate in result.get("candidates", []):
             candidate["path"] = path
         if result["code"] == "FUZZY_MATCH_ONLY":
