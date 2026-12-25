@@ -9,7 +9,7 @@ from konden.assistant.session_tools import MAIN_SESSION_ID, session_role
 from konden.events.ingress import EventIngress, SessionInfo
 from konden.events.push import PushTokenStore
 from konden.events.tool import LIST, SEARCH, SUBSCRIBE, TOOLS, UNSUBSCRIBE, UPDATE
-from konden.events.types import AS_USER, NORMAL, TargetDeleted
+from konden.events.types import AS_USER, TargetDeleted
 from konden.runtime import (
     CommandOutcome,
     CommandOutcomeReceived,
@@ -70,15 +70,11 @@ class Subscriptions:
     async def _deliver(self, identity, fact):
         if await self._describe(identity) is None:
             raise TargetDeleted()
-        if fact["data"].get("delivery") == AS_USER:
-            self.host.wake_gate.note_message_elsewhere()
-        await self.host.deliver(
+        await self.host.deliver_event(
             identity,
-            fact["fact_type"],
             fact["data"],
             source=fact["source"],
             delivery_id=fact["delivery_id"],
-            urgency="normal" if fact["data"].get("delivery", NORMAL) == NORMAL else "urgent",
         )
 
     async def _confirmed(self, identity, question):

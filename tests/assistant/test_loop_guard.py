@@ -140,10 +140,11 @@ class RepeatingLlm:
         self.requests.append(deepcopy(messages))
         if self.fail_next:
             raise RuntimeError("provider broke")
-        calls = (ToolCall("rest", "rest", "{}"),) if len(self.requests) >= 8 else (
+        resting = len(self.requests) >= 8
+        calls = (ToolCall("rest", "rest", "{}"),) if resting else (
             ToolCall("read", "read_file", '{"path":"a.txt"}'),
         )
-        return LLMCallResult(LLMResponse(content="working", calls=calls), LLMUsage(1, 1))
+        return LLMCallResult(LLMResponse(content="" if resting else "working", calls=calls), LLMUsage(1, 1))
 
 
 class LoopGuardIntegrationTest(unittest.IsolatedAsyncioTestCase):

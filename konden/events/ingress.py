@@ -141,7 +141,7 @@ class EventIngress:
     @staticmethod
     def _validate_delivery(delivery: object, source: str, filters: object) -> None:
         if delivery not in DELIVERIES:
-            raise ValueError("delivery 只能是 normal、urgent 或 user。")
+            raise ValueError("delivery 只能是 normal 或 user。")
         if delivery == AS_USER and (source in BUILTIN_SOURCES or not filters):
             # A mail sender can be forged and a PR author is not the one speaking.
             raise ValueError("user 只用于能确认发送者账号的外部应用，并须用 filters 限定到用户本人的账号。")

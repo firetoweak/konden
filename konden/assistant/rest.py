@@ -18,11 +18,12 @@ from konden.runtime.state import last_stop
 
 REST = "rest"
 _DELIVERY = "同批发送明确未送达时，你会收到结果并可纠正。已送达或结果未知时不要自动重发。"
+_PLAIN_TEXT = "普通正文不会送达用户或其他助手，需要发出的回复请先调用消息工具。"
 
 REST_SCHEMA = {"type": "function", "function": {
     "name": REST,
     "description": (
-        "没有能继续的工作时休息，等待新消息或答复。同批调用照常执行，需要看到结果时先不休息。"
+        _PLAIN_TEXT + "没有能继续的工作时休息，等待新消息或答复。同批调用照常执行，需要看到结果时先不休息。"
         + _DELIVERY
     ),
     "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
@@ -31,14 +32,14 @@ REST_SCHEMA = {"type": "function", "function": {
 
 REVIEW_REST_SCHEMA = {"type": "function", "function": {
     "name": REST,
-    "description": "结束本次回顾，等待下次提醒、来信或回顾请求。有人等你答复时先用 send 回复。需要核实工具结果时先等结果。" + _DELIVERY,
+    "description": _PLAIN_TEXT + "结束本次回顾，等待下次提醒、来信或回顾请求。有人等你答复时先用 send 回复。需要核实工具结果时先等结果。" + _DELIVERY,
     "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
 }}
 
 
 DELEGATE_REST_SCHEMA = {"type": "function", "function": {
     "name": REST,
-    "description": "休息并等待新消息或后台结果。先用 send 向 main 汇报。需要核实工具结果时先等结果。" + _DELIVERY,
+    "description": _PLAIN_TEXT + "休息并等待新消息或后台结果。先用 send 向 main 汇报。需要核实工具结果时先等结果。" + _DELIVERY,
     "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
 }}
 
@@ -46,7 +47,7 @@ DELEGATE_REST_SCHEMA = {"type": "function", "function": {
 SESSION_REST_SCHEMA = {"type": "function", "function": {
     "name": REST,
     "description": (
-        "不填参数时自己休息，已委派的任务继续。休息不会代你汇报。同批调用照常执行，需要看结果时先不要休息。"
+        _PLAIN_TEXT + "不填参数时自己休息，已委派的任务继续。休息不会代你汇报。同批调用照常执行，需要看结果时先不要休息。"
         "新消息和后台结果会提醒你。若需要定时跟进，先加载 builtin:reminders 安排提醒。"
         "填写 target 时叫停你直接委派的分身及其下级分身，你自己继续工作。可用 reason 说明原因。"
         "叫停不能撤销已有影响。之后可用 send 向原地址追问，或明确要求继续工作。"

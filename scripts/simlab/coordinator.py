@@ -125,9 +125,9 @@ async def wait_global_quiescence(
             await asyncio.sleep(min(0.05, max(0.01, deadline - loop.time())))
             continue
 
-        if host.inbox.has_pending(MAIN_SESSION_ID) or host.inbox.pending_forks():
+        if host.inbox.pending_targets():
             quiet_passes = 0
-            host.wake_gate.changed.set()
+            host.inbox_changed()
             await asyncio.sleep(min(0.05, max(0.01, deadline - loop.time())))
             continue
 
@@ -297,7 +297,6 @@ class SimController:
         env = _ScopedEnv(
             {
                 SIM_CLOCK_FILE_ENV: str(self.clock_path),
-                "KONDEN_QUIET_WINDOW_SECONDS": "0",
             }
         )
         stack.enter_context(env)
@@ -324,7 +323,7 @@ class SimController:
             host = main._host
             host.clock.changed.set()
             host.routines.changed.set()
-            host.wake_gate.changed.set()
+            host.inbox_changed()
 
         self.clock.on_change(notify_host_clocks)
         await wait_global_quiescence(main)
@@ -521,7 +520,7 @@ class SimController:
         host = self._main._host
         host.clock.changed.set()
         host.routines.changed.set()
-        host.wake_gate.changed.set()
+        host.inbox_changed()
 
     async def advance_next(
         self,

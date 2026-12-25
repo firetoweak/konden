@@ -1,69 +1,64 @@
 ---- MODULE InboxDelivery ----
 EXTENDS FiniteSets, Naturals
 
-\* External events always enter the inbox. An ordinary main-session message
-\* can instead be committed directly when the gate is open.
-VARIABLES external, readers, returned, complete, inbox, direct, batch, journal
-vars == <<external, readers, returned, complete, inbox, direct, batch, journal>>
+\* PendingInboxStore exclusively handles external events (event.received).
+\* Every external event is accepted into the inbox before Journal commit,
+\* released immediately when idle (or confirmed as user) and folded while busy.
+VARIABLES readers, returned, complete, inbox, batch, journal
+vars == <<readers, returned, complete, inbox, batch, journal>>
 
-Init == /\ external \in BOOLEAN
-    /\ readers = {} /\ returned = FALSE /\ complete = FALSE
-    /\ inbox = "none" /\ direct = FALSE /\ batch = "none" /\ journal = {}
+Init == /\ readers = {} /\ returned = FALSE /\ complete = FALSE
+    /\ inbox = "none" /\ batch = "none" /\ journal = {}
 
 ReadPending ==
     /\ ~complete /\ readers = {}
-    /\ \E caller \in (IF external THEN {"push", "loop"} ELSE {"sender"}) \ readers : readers' = readers \union {caller}
-    /\ UNCHANGED <<external, returned, complete, inbox, direct, batch, journal>>
+    /\ \E caller \in {"push", "loop"} \ readers : readers' = readers \union {caller}
+    /\ UNCHANGED <<returned, complete, inbox, batch, journal>>
 
 Delivering == readers # {} /\ ~returned
-DirectCommit ==
-    /\ ~external /\ Delivering /\ inbox = "none"
-    /\ direct' = TRUE /\ returned' = TRUE
-    /\ UNCHANGED <<external, readers, complete, inbox, batch, journal>>
-
-Defer ==
-    /\ Delivering /\ inbox = "none" /\ ~direct
+Accept ==
+    /\ Delivering /\ inbox = "none"
     /\ inbox' = "pending" /\ returned' = TRUE
-    /\ UNCHANGED <<external, readers, complete, direct, batch, journal>>
+    /\ UNCHANGED <<readers, complete, batch, journal>>
 
 ReuseReceipt ==
-    /\ Delivering /\ (inbox # "none" \/ direct)
+    /\ Delivering /\ inbox # "none"
     /\ returned' = TRUE
-    /\ UNCHANGED <<external, readers, complete, inbox, direct, batch, journal>>
+    /\ UNCHANGED <<readers, complete, inbox, batch, journal>>
 
 Complete ==
     /\ returned /\ complete' = TRUE /\ readers' = {} /\ returned' = FALSE
-    /\ UNCHANGED <<external, inbox, direct, batch, journal>>
+    /\ UNCHANGED <<inbox, batch, journal>>
 
 \* Lose only the in-flight call. The durable row is still eligible for retry.
 LoseReceipt ==
     /\ readers # {} /\ readers' = {} /\ returned' = FALSE
-    /\ UNCHANGED <<external, complete, inbox, direct, batch, journal>>
+    /\ UNCHANGED <<complete, inbox, batch, journal>>
 
 \* Another foldable event may be present. Its own delivery is outside this slice.
 Seal ==
-    /\ inbox = "pending" /\ inbox' = "sealed" /\ batch' \in (IF external THEN {"single", "folded"} ELSE {"single"})
-    /\ UNCHANGED <<external, readers, returned, complete, direct, journal>>
+    /\ inbox = "pending" /\ inbox' = "sealed" /\ batch' \in {"single", "folded"}
+    /\ UNCHANGED <<readers, returned, complete, journal>>
 
 \* Repeating this action models interruption before mark_delivered.
 Publish ==
     /\ inbox = "sealed" /\ journal' = journal \union {batch}
-    /\ UNCHANGED <<external, readers, returned, complete, inbox, direct, batch>>
+    /\ UNCHANGED <<readers, returned, complete, inbox, batch>>
 
 MarkDelivered ==
     /\ inbox = "sealed" /\ batch \in journal /\ inbox' = "delivered"
-    /\ UNCHANGED <<external, readers, returned, complete, direct, batch, journal>>
+    /\ UNCHANGED <<readers, returned, complete, batch, journal>>
 
 Done ==
-    /\ complete /\ inbox \in {"none", "delivered"}
+    /\ complete /\ inbox = "delivered"
     /\ UNCHANGED vars
 
-Next == ReadPending \/ DirectCommit \/ Defer \/ ReuseReceipt \/ Complete \/ LoseReceipt
+Next == ReadPending \/ Accept \/ ReuseReceipt \/ Complete \/ LoseReceipt
         \/ Seal \/ Publish \/ MarkDelivered \/ Done
 Spec == Init /\ [][Next]_vars
 
 OneConsumer == Cardinality(readers) <= 1
-EventViaInbox == external => ~direct
-OneRoute == ~(direct /\ inbox # "none")
+CompleteAfterAccept == complete => inbox # "none"
+DeliveredImpliesPublished == inbox = "delivered" => batch \in journal
 StablePublication == Cardinality(journal) <= 1
 ====

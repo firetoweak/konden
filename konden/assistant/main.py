@@ -153,17 +153,10 @@ class MainSession:
             await self._require_message(reply_to)
         async with self._input_lock:
             self._host.failures.pop(MAIN_SESSION_ID, None)
-            self._host.wake_gate.note_user_activity()
             return await self._host.workers.request(
                 MAIN_SESSION_ID, "accept_input", content=text, delivery_id=delivery_id,
                 reply_to=reply_to, new_conversation=new_conversation, artifact_refs=artifact_refs,
             )
-
-    def note_web_poll(self) -> None:
-        self._host.wake_gate.note_web_poll()
-
-    def note_typing(self) -> None:
-        self._host.wake_gate.note_typing()
 
     def verify_push_token(self, token: str | None) -> bool:
         if self._host.subscriptions is None:

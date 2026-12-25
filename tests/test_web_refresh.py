@@ -1,5 +1,5 @@
 import asyncio
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 import httpx
 
@@ -10,8 +10,6 @@ def test_writes_wake_the_reader_without_requesting_another_snapshot(tmp_path):
     async def run():
         app = create_app(None, None, tmp_path)
         main = app.state.main = AsyncMock()
-        main.note_web_poll = Mock()
-        main.note_typing = Mock()
         waiting = asyncio.Event()
         status = {"space": "main", "revision": 1, "busy": False, "approvals": [], "failure": None}
         latest = {**status, "revision": 2, "messages": {"m": {"text": "继续", "attachments": []}},

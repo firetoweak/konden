@@ -15,7 +15,7 @@ TOOLS = (SUBSCRIBE, LIST, UPDATE, UNSUBSCRIBE, SEARCH)
 
 _DELIVERY = {
     "delivery": {"type": "string", "enum": list(DELIVERIES), "description": (
-        "收到后怎么送达。normal：等用户聊完再送，默认。urgent：立即送达，内容仍只是外部资料。"
+        "收到后怎么送达。normal：作为外部资料送达，空闲立即通知、忙碌时合并送达，默认。"
         "user：这是用户本人的账号，立即送达并当作用户发言，仅 main 可用，须用 filters 限定到该账号，并填写 confirmed_by。")},
     "confirmed_by": {"type": "string", "minLength": 1, "description": (
         "delivery 为 user 时必填：先用 ask_user 请用户确认这个账号是本人，用户肯定答复后填写该提问的 question_id。")},

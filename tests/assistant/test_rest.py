@@ -114,6 +114,79 @@ def test_session_reply_without_any_tool_call_fails_visibly_instead_of_resting(tm
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("model", ["openai/gpt-6.1-sol", "deepseek/deepseek-v4-pro"])
+def test_session_corrects_text_with_bare_rest_and_no_delivery_tool(tmp_path, model):
+    """保护普通回复正文误随 rest 静默丢弃：不论是否开启 required tool_choice，首次拦截纠偏一次。"""
+    async def run():
+        _store, llm, assembly, failures = await _session(
+            tmp_path,
+            LLMResponse(content="你好，我是 Konden！", calls=(ToolCall("r1", "rest", "{}"),)),
+            LLMResponse(calls=(
+                ToolCall("reply", "send_message", '{"recipient":"user","text":"你好，我是 Konden！"}'),
+                ToolCall("r2", "rest", "{}"),
+            )),
+            model=model,
+        )
+        try:
+            await assembly.sessions.accept_input("ada", "你好", delivery_id="hi")
+            await assembly.scheduler.join()
+            assert failures == []
+            assert llm.chat.await_count == 2
+            first, second = llm.chat.await_args_list
+            assert first.args[0] == second.args[0][:-2]
+            assert second.args[0][-2] == {"role": "assistant", "content": "你好，我是 Konden！"}
+            assert "调用 rest 时输出了正文" in second.args[0][-1]["content"]
+        finally:
+            await assembly.scheduler.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("model", ["openai/gpt-6.1-sol", "deepseek/deepseek-v4-pro"])
+def test_session_repeated_text_with_bare_rest_fails_visibly(tmp_path, model):
+    """纠偏一次后仍带正文直接 rest，必须显式报错而不是静默休眠吞掉回复。"""
+    async def run():
+        store, llm, assembly, failures = await _session(
+            tmp_path,
+            LLMResponse(content="草稿一", calls=(ToolCall("r1", "rest", "{}"),)),
+            LLMResponse(content="草稿二", calls=(ToolCall("r2", "rest", "{}"),)),
+            model=model,
+        )
+        try:
+            await assembly.sessions.accept_input("ada", "你好", delivery_id="hi")
+            await assembly.scheduler.join()
+            assert len(failures) == 1 and "没有调用消息发送工具" in failures[0]
+            assert llm.chat.await_count == 2
+            _events, state = await store.projected("ada")
+            assert state.status is RuntimeStatus.RUNNABLE
+        finally:
+            await assembly.scheduler.close()
+
+    asyncio.run(run())
+
+
+def test_session_allows_text_alongside_send_message_and_rest(tmp_path):
+    """合法例：同批已调用 send_message 与 rest 时不误拦。"""
+    async def run():
+        _store, llm, assembly, failures = await _session(
+            tmp_path,
+            LLMResponse(content="内部备注", calls=(
+                ToolCall("reply", "send_message", '{"recipient":"user","text":"已发送"}'),
+                ToolCall("done", "rest", "{}"),
+            )),
+            model="deepseek/deepseek-v4-pro",
+        )
+        try:
+            await assembly.sessions.accept_input("ada", "开始", delivery_id="start")
+            await assembly.scheduler.join()
+            assert failures == []
+            assert llm.chat.await_count == 1
+        finally:
+            await assembly.scheduler.close()
+
+    asyncio.run(run())
+
+
 def test_recover_rest_attempts_completes_interrupted_rest(tmp_path):
     """防止子任务同批 rest 在进程中断时残留 UNKNOWN，被 record_interrupted_return 误判失败。"""
 

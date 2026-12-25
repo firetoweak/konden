@@ -231,7 +231,7 @@ def test_localhost_push_crm_and_web_inbox_controls(tmp_path):
         }))
         assert sub["ok"], sub
 
-        conv = client.get("/api/conversation", headers={"x-konden": "1", "x-konden-typing": "1"})
+        conv = client.get("/api/conversation", headers={"x-konden": "1"})
         assert conv.status_code == 200
 
         event_body = {
@@ -254,15 +254,13 @@ def test_localhost_push_crm_and_web_inbox_controls(tmp_path):
         )
         assert pushed.status_code == 200 and pushed.json()["ack"] == "lead-900"
 
-        assert llm.chat.await_count == 0
+        client.portal.call(app.state.main.wait_idle)
+        assert llm.chat.await_count >= 1
         snap = client.get("/api/conversation", headers={"x-konden": "1"}).json()
         assert "inbox" not in snap
-        assert len(app.state.main._host.inbox.list_pending("main")) == 1
+        assert app.state.main._host.inbox.list_pending("main") == []
         assert client.post("/api/inbox/dismiss", json={"delivery_id": "x"}, headers={"x-konden": "1"}).status_code == 405
         assert client.post("/api/inbox/flush", json={}, headers={"x-konden": "1"}).status_code == 405
-
-        released = client.portal.call(app.state.main._host.flush_inbox, "main")
-        assert released == 1
 
 
 def test_concurrent_push_does_not_redeliver_while_waiting_for_receipt(tmp_path):

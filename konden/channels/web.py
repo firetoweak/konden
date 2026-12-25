@@ -152,7 +152,7 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
         mount_settings(app, home, config.llm)
 
     @app.get("/api/conversation")
-    async def read(request: Request, page: Annotated[Page, Depends()],
+    async def read(page: Annotated[Page, Depends()],
                    after: int | None = None, space: str | None = None):
         cursors = (page.before, page.newer, page.around)
         if (page.offset < 0 or any(v is not None and v < 1 for v in cursors)
@@ -161,9 +161,6 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
                 or (page.index and any((*cursors, page.target)))
                 or any(v == "" for v in (page.topic, page.target))):
             raise HTTPException(422, "对话分页参数冲突。")
-        app.state.main.note_web_poll()
-        if request.headers.get("x-konden-typing") == "1":
-            app.state.main.note_typing()
         signal = changed
         snapshot = await app.state.main.conversation(space=space, after=after, page=page)
         if not page.index and "messages" not in snapshot:

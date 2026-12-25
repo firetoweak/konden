@@ -105,17 +105,9 @@ DELEGATE_SCHEMA["function"]["parameters"]["properties"]["attachments"] = {
 SEND_SCHEMA = _schema(SEND, "给另一位助手发消息。对方休息时也能收到。送达不代表任务已完成。",
                       optional=("path",), target="填写委派、来信或工具返回的地址。main 负责联系用户，self 负责回顾经历且只接收文字。",
                       text="消息正文", path="可选，附上本机一个已有文件的当前副本，填写相对工作目录的路径或原生绝对路径。")
-SEND_SCHEMA["function"]["parameters"]["properties"]["urgent"] = {
-    "type": "boolean",
-    "description": "可选。默认 false，日常进展或完工汇报可等对方空闲时查看。仅当发生严重错误、重大风险或必须尽快介入时设为 true。",
-}
-
 
 INTERNAL_SEND_SCHEMA = _schema(SEND, "向其他助手发送观察、建议或答复。不能委派或要求对方代为访问外界。",
                                target="来信中的 sender 或负责联系用户的 main。", text="消息正文")
-INTERNAL_SEND_SCHEMA["function"]["parameters"]["properties"]["urgent"] = (
-    SEND_SCHEMA["function"]["parameters"]["properties"]["urgent"]
-)
 
 
 NOTE_SCHEMA = {"type": "function", "function": {
@@ -168,8 +160,6 @@ class SessionTools:
                     return {"ok": False, "code": "INVALID_ARGUMENT", "error": "role 须为不超过 64 字的单行非空文本。"}
             expected = ["task"] + [field for field in ("cwd", "role") if field in arguments]
         elif name == SEND:
-            if "urgent" in arguments and type(arguments["urgent"]) is not bool:
-                return {"ok": False, "code": "INVALID_ARGUMENT", "error": "urgent 必须是布尔值。"}
             expected = ["target", "text", "path"] if "path" in arguments else ["target", "text"]
         elif name == REST:
             expected = ["target", "reason"] if "reason" in arguments else ["target"]
@@ -177,7 +167,7 @@ class SessionTools:
             raise ValueError(name)
         fields = {
             k: v for k, v in arguments.items()
-            if not (name == DELEGATE and k == "attachments") and not (name == SEND and k == "urgent")
+            if not (name == DELEGATE and k == "attachments")
         }
         if (set(fields) != set(expected)
                 or any(type(value) is not str or not value.strip() for value in fields.values())):

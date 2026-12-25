@@ -13,6 +13,7 @@ from konden.config import AssistantConfig
 from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
 from konden.paths import KondenHome
 from tests.assistant.test_fork import assignment, result
+from tests.assistant.test_session_commands_process import action
 
 pytestmark = pytest.mark.usefixtures("manual_self")
 
@@ -226,19 +227,19 @@ def test_repeated_urgent_facts_cancel_inflight_reasoning_without_becoming_user_i
             for text in ("紧急一", "紧急二"):
                 await started.get()
                 for _ in range(2):
-                    await main._host.deliver("main", "session.message", {"sender": "main/a", "text": text},
-                                             source="session.message:main/a", delivery_id=text, urgency="urgent")
+                    await main._host.fact("main", "event.received", {"source": "chat", "delivery": "user", "text": text},
+                                          source="events", delivery_id=text, requests_decision=True, urgent=True)
             await main.wait_idle()
             assert llm.chat.await_count == 3
             assert [call.args[2] for call in sink.call_args_list] == ["已核对"]
             events = await main._host.store.journal("main").snapshot("main")
             assert [e.payload.fact_type for e in events if getattr(e.payload, "urgent", False)] == [
-                "session.message", "session.message"]
+                "event.received", "event.received"]
 
     asyncio.run(asyncio.wait_for(run(), timeout=30))
 
 
-def test_background_completion_waits_for_current_reasoning_but_not_for_the_quiet_window(tmp_path):
+def test_background_completion_waits_for_current_reasoning_without_preemption(tmp_path):
     async def run():
         thinking, resume = asyncio.Event(), asyncio.Event()
         sink = Mock()
@@ -257,7 +258,6 @@ def test_background_completion_waits_for_current_reasoning_but_not_for_the_quiet
         async with open_main_session(KondenHome(tmp_path), config, sink) as main:
             await main.send("原请求", delivery_id="initial")
             await thinking.wait()
-            main.note_typing()
             for _ in range(2):
                 await main._host.command_finished("main", "background", "finished", {
                     "command_id": "background", "state": "completed", "exit_code": 0, "stdout": "后台输出"})
@@ -333,24 +333,27 @@ def test_urgent_delivery_fences_old_commit_even_before_worker_gets_cancel_signal
     asyncio.run(asyncio.wait_for(run(), timeout=10))
 
 
-def test_urgent_report_does_not_steal_new_user_topic(tmp_path):
+def test_delegate_report_does_not_steal_new_user_topic(tmp_path):
     async def run():
         started = asyncio.Event()
         unblock = asyncio.Event()
+        report_sent = asyncio.Event()
         llm = AsyncMock()
 
         async def chat(messages, *a, **kw):
             if assignment(messages):
                 started.set()
                 await unblock.wait()
-                return result("send", target="main", text="FROM_A", urgent=True)
+                report_sent.set()
+                return result("send", target="main", text="FROM_A")
             if "USER_B" not in str(messages):
                 return result("delegate", task="watch_A")
             if not unblock.is_set():
                 unblock.set()
-                await asyncio.Future()
+                await report_sent.wait()
+                return reply("REPLY_B")
             assert "FROM_A" in str(messages)
-            return reply("REPLY_B")
+            return action("rest")
 
         llm.chat.side_effect = chat
         async with open_main_session(
