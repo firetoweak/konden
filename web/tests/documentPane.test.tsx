@@ -6,8 +6,11 @@ import { Material, type Attachment } from "../src/Attachments";
 import { DocumentPane } from "../src/features/document/DocumentPane";
 import {
   classifyAttachment,
+  docFromAttachment,
   formatDocumentCitation,
   MAX_TEXT_PREVIEW_BYTES,
+  parseQuickUrl,
+  type WorkbenchDoc,
 } from "../src/features/document/preview";
 import { conversationResponse } from "./conversationFixture";
 import { mockViewport } from "./mockViewport";
@@ -37,6 +40,9 @@ describe("document preview classification and citation formatting", () => {
     expect(classifyAttachment("Makefile")).toMatchObject({ kind: "code", language: "makefile" });
     expect(classifyAttachment("archive.zip").kind).toBe("binary");
     expect(classifyAttachment("photo.png", "image/png", true).kind).toBe("image");
+    expect(parseQuickUrl("https://example.com")).toBe("https://example.com");
+    expect(parseQuickUrl("localhost:8765")).toBe("http://localhost:8765");
+    expect(parseQuickUrl("交接信.md")).toBeNull();
   });
 
   it("格式化文档引用块并保留已有输入", () => {
@@ -56,12 +62,31 @@ describe("DocumentPane", () => {
     );
   }
 
+  function renderSingleDoc(doc: WorkbenchDoc, onCite = vi.fn()) {
+    return render(
+      <DocumentPane
+        tabs={[doc]}
+        activeKey={doc.key}
+        width={48}
+        onSelectTab={vi.fn()}
+        onOpenDoc={vi.fn()}
+        onCloseTab={vi.fn()}
+        onResize={vi.fn()}
+        onClose={vi.fn()}
+        onCite={onCite}
+      />,
+    );
+  }
+
   it("静态 HTML 在安全沙箱 iframe 中渲染，严禁 allow-same-origin，并支持切源码", async () => {
     mockAttachmentFetch("<h1>Hello Draft</h1><button id='cta'>Go</button>", "text/html");
-    const file: Attachment = { id: "file:11111111111111111111111111111111", name: "draft.html", image: false, size: 48 };
-    render(
-      <DocumentPane file={file} width={48} onResize={vi.fn()} onClose={vi.fn()} onCite={vi.fn()} />,
-    );
+    const doc = docFromAttachment({
+      id: "file:11111111111111111111111111111111",
+      name: "draft.html",
+      image: false,
+      size: 48,
+    });
+    renderSingleDoc(doc);
 
     const frame = await screen.findByTitle("预览 draft.html");
     expect(frame.tagName).toBe("IFRAME");
@@ -77,10 +102,13 @@ describe("DocumentPane", () => {
   it("Markdown 可在预览与源码之间切换，并支持划选文字引用并批注", async () => {
     mockAttachmentFetch("# 标题\n\n关键设计约束在这里。", "text/markdown");
     const onCite = vi.fn();
-    const file: Attachment = { id: "file:22222222222222222222222222222222", name: "spec.md", image: false, size: 40 };
-    render(
-      <DocumentPane file={file} width={48} onResize={vi.fn()} onClose={vi.fn()} onCite={onCite} />,
-    );
+    const doc = docFromAttachment({
+      id: "file:22222222222222222222222222222222",
+      name: "spec.md",
+      image: false,
+      size: 40,
+    });
+    renderSingleDoc(doc, onCite);
 
     const paragraph = await screen.findByText("关键设计约束在这里。");
     const textNode = paragraph.firstChild!;
@@ -93,8 +121,7 @@ describe("DocumentPane", () => {
     } as unknown as Selection);
 
     fireEvent.mouseUp(paragraph, { button: 0, clientX: 200, clientY: 160 });
-    const citeButton = await screen.findByRole("button", { name: "引用并批注" });
-    fireEvent.click(citeButton);
+    fireEvent.click(await screen.findByRole("button", { name: "引用并批注" }));
     expect(onCite).toHaveBeenCalledWith("spec.md", "关键设计约束");
 
     fireEvent.click(screen.getByRole("button", { name: "源码" }));
@@ -103,21 +130,34 @@ describe("DocumentPane", () => {
 
   it("不可在线预览的二进制或超大文件显示降级提示且不强行读取全文", async () => {
     const spy = vi.spyOn(globalThis, "fetch");
-    const zipFile: Attachment = { id: "file:33333333333333333333333333333333", name: "bundle.zip", image: false, size: 1024 };
-    const { rerender } = render(
-      <DocumentPane file={zipFile} width={48} onResize={vi.fn()} onClose={vi.fn()} onCite={vi.fn()} />,
-    );
+    const zipDoc = docFromAttachment({
+      id: "file:33333333333333333333333333333333",
+      name: "bundle.zip",
+      image: false,
+      size: 1024,
+    });
+    const { rerender } = renderSingleDoc(zipDoc);
     expect(await screen.findByText(/暂不支持在线展开 ZIP 格式/)).toBeInTheDocument();
     expect(spy).not.toHaveBeenCalled();
 
-    const hugeLog: Attachment = {
+    const hugeDoc = docFromAttachment({
       id: "file:44444444444444444444444444444444",
       name: "huge.log",
       image: false,
       size: MAX_TEXT_PREVIEW_BYTES + 1,
-    };
+    });
     rerender(
-      <DocumentPane file={hugeLog} width={48} onResize={vi.fn()} onClose={vi.fn()} onCite={vi.fn()} />,
+      <DocumentPane
+        tabs={[hugeDoc]}
+        activeKey={hugeDoc.key}
+        width={48}
+        onSelectTab={vi.fn()}
+        onOpenDoc={vi.fn()}
+        onCloseTab={vi.fn()}
+        onResize={vi.fn()}
+        onClose={vi.fn()}
+        onCite={vi.fn()}
+      />,
     );
     expect(await screen.findByText(/文件超过 2 MB/)).toBeInTheDocument();
     expect(spy).not.toHaveBeenCalled();
@@ -132,70 +172,79 @@ describe("DocumentPane", () => {
     expect(screen.getByRole("button", { name: "下载 notes.md" })).toBeInTheDocument();
   });
 
-  it("在对话中点击文档附件会展开右侧预览窗，划词引用可直接带入输入框并可按 Escape 关闭", async () => {
+  it("顶栏无历史按钮且随左侧列一起移动，工作面板支持打开工作区文件、拖拽本地文件渲染与拉起浏览器", async () => {
     mockViewport();
-    const attachment: Attachment = {
-      id: "file:66666666666666666666666666666666",
-      name: "guide.md",
-      image: false,
-      size: 64,
-    };
     const msg = {
       id: "m1",
-      text: "请看这份设计说明",
+      text: "纯文字对话",
       parent: null,
       topic: "m1",
       sequence: 1,
-      at: "2026-12-24T12:00:00Z",
+      at: "2026-12-25T07:00:00Z",
       user: false,
       keepTail: false,
       branch: false,
-      attachments: [attachment],
     };
-    vi.stubGlobal("fetch", async (url: string) => {
-      if (url.includes("/api/attachments/")) {
-        return new Response("# 设计说明\n\n右侧工作窗默认收起。", {
+    const browserCalls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url.startsWith("/api/workbench/files")) {
+        return Response.json({
+          root_name: "workspace",
+          path: "",
+          parent: null,
+          entries: [{ name: "交接信.md", path: "交接信.md", is_dir: false, size: 42 }],
+        });
+      }
+      if (url.startsWith("/api/workbench/file")) {
+        return new Response("# 交接信\n\n右侧工作区直开内容。", {
           status: 200,
           headers: { "Content-Type": "text/markdown" },
         });
       }
+      if (url.startsWith("/api/workbench/browser/open")) {
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        browserCalls.push(body.url);
+        return Response.json({ ok: true, url: body.url });
+      }
       return conversationResponse(
-        { space: "doc-pane", revision: 1, head: "m1", messages: { m1: msg }, marks: ["m1"] },
+        { space: "workbench", revision: 1, head: "m1", messages: { m1: msg }, marks: [] },
         url,
       );
     });
 
-    render(
+    const { container } = render(
       <VirtuosoMockContext.Provider value={{ viewportHeight: 800, itemHeight: 120 }}>
         <App />
       </VirtuosoMockContext.Provider>,
     );
 
-    const trigger = await screen.findByTitle("预览 guide.md");
-    fireEvent.click(trigger);
+    const toggle = await screen.findByRole("button", { name: "工作面板" });
+    expect(screen.queryByRole("button", { name: "历史" })).not.toBeInTheDocument();
 
-    const paragraph = await screen.findByText("右侧工作窗默认收起。");
-    expect(screen.getByRole("region", { name: "文档预览：guide.md" })).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "对话导航" })).not.toBeInTheDocument();
+    fireEvent.click(toggle);
+    const pane = await screen.findByRole("region", { name: "工作面板" });
+    const leftPane = container.querySelector(".conversation-pane");
+    const header = container.querySelector("header");
+    expect(leftPane!.contains(header)).toBe(true);
+    expect(leftPane!.parentElement).toBe(pane.parentElement);
 
-    const textNode = paragraph.firstChild!;
-    vi.spyOn(window, "getSelection").mockReturnValue({
-      isCollapsed: false,
-      anchorNode: textNode,
-      focusNode: textNode,
-      toString: () => "默认收起",
-      removeAllRanges: vi.fn(),
-    } as unknown as Selection);
-    fireEvent.mouseUp(paragraph, { button: 0, clientX: 260, clientY: 180 });
-    fireEvent.click(await screen.findByRole("button", { name: "引用并批注" }));
+    // 1) 从启动页点开工作区文件
+    fireEvent.click(await screen.findByRole("button", { name: /交接信\.md/ }));
+    expect(await screen.findByText("右侧工作区直开内容。")).toBeInTheDocument();
 
-    const composer = screen.getByLabelText("消息") as HTMLTextAreaElement;
-    expect(composer.value).toContain("> [文档：guide.md]");
-    expect(composer.value).toContain("> 默认收起");
+    // 2) 直接拖拽一个本地 Markdown 文件到右侧面板即时渲染（无需上传到聊天待发区）
+    const dropped = new File(["# 本地拖入\n\n直接渲染成功。"], "dropped.md", { type: "text/markdown" });
+    Object.defineProperty(dropped, "text", { value: async () => "# 本地拖入\n\n直接渲染成功。" });
+    fireEvent.drop(pane, { dataTransfer: { types: ["Files"], files: [dropped] } });
+    expect(await screen.findByText("直接渲染成功。")).toBeInTheDocument();
 
-    fireEvent.keyDown(document, { key: "Escape" });
-    await waitFor(() =>
-      expect(screen.queryByRole("region", { name: "文档预览：guide.md" })).not.toBeInTheDocument(),
-    );
+    // 3) 点 "+" 回启动页，切到「浏览器」入口并启动 Chrome 159 工作浏览器
+    fireEvent.click(screen.getByRole("button", { name: "新标签" }));
+    fireEvent.click(await screen.findByRole("button", { name: /浏览器/ }));
+    const urlField = await screen.findByLabelText("浏览器网址");
+    fireEvent.change(urlField, { target: { value: "https://example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "打开浏览器" }));
+    await waitFor(() => expect(browserCalls).toEqual(["https://example.com"]));
+    expect(await screen.findByText(/已在 Chrome 159 工作浏览器中打开/)).toBeInTheDocument();
   });
 });

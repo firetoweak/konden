@@ -4,7 +4,7 @@ import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import {MarkdownMessage} from "./features/conversation/MarkdownMessage";
 import type { ReactNode } from "react";
 import { Material, restoreFiles, saveFiles, upload, type Attachment } from "./Attachments";
-import { IconMessageCircle, IconActivity, IconPlayerStopFilled, IconChevronUp, IconNote, IconInbox, IconPlus, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconHistory, IconX, IconSun, IconMoon, IconAdjustments } from "@tabler/icons-react";
+import { IconMessageCircle, IconActivity, IconPlayerStopFilled, IconChevronUp, IconNote, IconInbox, IconPlus, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconSun, IconMoon, IconAdjustments, IconLayoutSidebarRight } from "@tabler/icons-react";
 import { createClientId, formatMessageTime, restoreComposerText, saveComposerText } from "./index";
 import { ConversationRail, useUnreadMessages, type TimedReply } from "./ConversationRail";
 import {recentTranscript} from "./features/conversation/topics";
@@ -22,7 +22,7 @@ import { useMediaQuery } from "@mantine/hooks";
 
 import { Approvals, InboxQuoteBlock, QuestionCard, Retry, ReviewInbox } from "./Interactions";
 import { DocumentPane } from "./features/document/DocumentPane";
-import { formatDocumentCitation } from "./features/document/preview";
+import { docFromAttachment, formatDocumentCitation, type WorkbenchDoc } from "./features/document/preview";
 import { request } from "./request";
 
 const NEW_CONVERSATION = "new";
@@ -85,8 +85,9 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
   const live = !start && current === data.active;
   const replyTo = start ? null : selected ?? (topic?.user ? current : null);
   const [section, setSection] = useState<Section|null>(null);
-  const [history, setHistory] = useState(false);
-  const [previewFile, setPreviewFile] = useState<Attachment | null>(null);
+  const [paneOpen, setPaneOpen] = useState(false);
+  const [openDocs, setOpenDocs] = useState<WorkbenchDoc[]>([]);
+  const [activeDocKey, setActiveDocKey] = useState<string>("launcher");
   const [paneWidth, setPaneWidth] = useState(() => {
     const saved = Number(localStorage.getItem("konden.docPane.width"));
     return Number.isFinite(saved) && saved >= 30 && saved <= 68 ? saved : 48;
@@ -95,13 +96,27 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     setPaneWidth(nextWidth);
     localStorage.setItem("konden.docPane.width", String(nextWidth));
   }, []);
-  const openPreview = useCallback((file: Attachment) => {
+  const openDoc = useCallback((doc: WorkbenchDoc) => {
     setSide(false);
-    setPreviewFile(file);
+    setOpenDocs((prev) => (prev.some((item) => item.key === doc.key) ? prev : [...prev, doc]));
+    setActiveDocKey(doc.key);
+    setPaneOpen(true);
   }, []);
-  const closePreview = useCallback(() => setPreviewFile(null), []);
+  const openPreview = useCallback((file: Attachment) => {
+    openDoc(docFromAttachment(file));
+  }, [openDoc]);
+  const closeDocTab = useCallback((key: string) => {
+    setOpenDocs((prev) => {
+      const next = prev.filter((item) => item.key !== key);
+      setActiveDocKey((currentKey) =>
+        currentKey !== key ? currentKey : (next.at(-1)?.key ?? "launcher"),
+      );
+      return next;
+    });
+  }, []);
+  const closePreview = useCallback(() => setPaneOpen(false), []);
   const [sideOpen, setSide] = useState<boolean>();
-  const side = sideOpen ?? (!!data.markCount && !start && !previewFile && window.innerWidth > 1100);
+  const side = sideOpen ?? (!!data.markCount && !start && !paneOpen && window.innerWidth > 1100);
   useEffect(()=>{
     const screen = window.matchMedia("(max-width:1100px)");
     const collapse = () => { if (screen.matches) setSide(false); };
@@ -115,11 +130,11 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
   useEffect(() => {
     if (!side) return;
     const dismiss = (event:KeyboardEvent) => {
-      if (event.key==="Escape" && !history && !section && !noteOpen && !document.querySelector('[role="dialog"]')) setSide(false);
+      if (event.key==="Escape" && !section && !noteOpen && !document.querySelector('[role="dialog"]')) setSide(false);
     };
     document.addEventListener("keydown", dismiss);
     return () => document.removeEventListener("keydown", dismiss);
-  },[side, history, section, noteOpen]);
+  },[side, section, noteOpen]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const canGreet = data.firstVisit && (!data.modelSettings || models.ready);
@@ -175,7 +190,6 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     changeText(formatDocumentCitation(fileName, excerpt, text));
     input.current?.focus({preventScroll:true});
   }
-  const popup = useRef<HTMLDialogElement>(null);
   const retry = useRef<{text: string; artifact_refs?: string[]; reply_to: string | null; new_conversation?: boolean; delivery_id: string} | null>(null);
   const list = useRef<VirtuosoHandle>(null);
   const viewport = useRef<HTMLElement | null>(null);
@@ -213,6 +227,29 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     setFollowing(bottom);
   }
   const path = useMemo(()=>start ? [] : Object.values(messages ?? {}).sort((a,b)=>a.sequence-b.sequence),[start,messages]);
+  const availableFiles = useMemo(() => {
+    const seen = new Set<string>();
+    const result: Attachment[] = [];
+    const push = (item: Attachment) => {
+      if (item.image || seen.has(item.id)) return;
+      seen.add(item.id);
+      result.push(item);
+    };
+    for (let i = files.length - 1; i >= 0; i--) push(files[i]);
+    for (let i = path.length - 1; i >= 0; i--) {
+      const list = path[i].attachments ?? [];
+      for (let j = list.length - 1; j >= 0; j--) push(list[j]);
+    }
+    return result;
+  }, [files, path]);
+  const togglePane = useCallback(() => {
+    if (paneOpen) {
+      setPaneOpen(false);
+      return;
+    }
+    setSide(false);
+    setPaneOpen(true);
+  }, [paneOpen]);
   const [generation,remount] = useState(0);
   const pending = useRef<AbortController|null>(null);
   const [pageError,setPageError] = useState("");
@@ -316,7 +353,6 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     if (compose) requestAnimationFrame(()=>input.current?.focus({preventScroll:true}));
     setPageError("");
     setStart(!!id);
-    popup.current?.close?.();
     setError("");
   }
   function locate(id:string, sequence=messages?.[id]?.sequence) {
@@ -336,7 +372,6 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
       return;
     }
     setSection(null);
-    popup.current?.close();
     const rowId = "msg-"+path[index].id;
     requestAnimationFrame(()=>{
       const highlight = () => {
@@ -418,12 +453,6 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     navigate(null);
     requestAnimationFrame(() => input.current?.focus({preventScroll: true}));
   }
-  function openHistory(){
-    setNoteOpen(false);
-    setInboxOpen(false);
-    setHistory(true);
-    popup.current?.showModal();
-  }
   const links = {data,openBookmark,locate,unread,bookmark};
   const targetIndex = landing?.key===viewKey ? path.findIndex(r=>r.sequence===landing.sequence) : -1;
   // Virtuoso anchors existing rows when this decreases by the number prepended.
@@ -437,7 +466,8 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     (opened.current!==viewKey && fresh>=0 ? {index:fresh,offset:0} : undefined);
   const greetingPending = !head && !data.failure && (data.busy || (canGreet && !offline && !error));
   return <MantineProvider forceColorScheme={dark?"dark":"light"} theme={{primaryColor:"dark",defaultRadius:"md"}}>
-  <div className={"shell"+(start?" landing":"")}>
+  <div className={"shell"+(start?" landing":"")+(paneOpen?" has-doc-pane":"")}>
+    <div className="conversation-pane">
     <header>{!start && <button type="button" className="brand" disabled={!head} aria-label="主页" onClick={()=>{
       if (head) navigate(NEW_CONVERSATION, true);
     }}><Logo/>{!mobile && "konden"}</button>}
@@ -454,12 +484,12 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
       {note && <button className={"note-tab" + (!noteOpen && seenNote !== note.id ? " has-update" : "")}
         aria-label="便签" title="便签" aria-expanded={noteOpen} aria-controls="note"
         onClick={() => { setInboxOpen(false); setNoteOpen(!noteOpen); }}><IconNote/></button>}
-      <button className={hasUpdates ? "has-update" : ""} title="历史" aria-label="历史" onClick={openHistory}><IconHistory/></button>
       <button className={hasUpdates ? "has-update" : ""} title="书签" aria-label="打开书签" aria-expanded={side} onClick={()=>{
         const next = !side;
-        if (next) setPreviewFile(null);
+        if (next) setPaneOpen(false);
         setSide(next);
       }}><IconBookmark/></button>
+      <button title="工作面板" aria-label="工作面板" aria-expanded={paneOpen} onClick={togglePane}><IconLayoutSidebarRight/></button>
       <button aria-label="切换主题" title="切换主题" onClick={()=>{
         localStorage.setItem("konden.theme", dark?"light":"dark");setDark(!dark);
       }}>{dark?<IconSun/>:<IconMoon/>}</button>
@@ -481,8 +511,6 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
         <button aria-label="收起便签" title="收起便签" onClick={() => setNoteOpen(false)}><IconChevronUp/></button></div>
       <div className="note-body">{note.text}</div>
     </section>}
-    <div className="workspace">
-    <div className="conversation-pane">
     <Virtuoso key={draft+":"+generation+":"+view?.initialStart} className="viewport" ref={list} data={path}
       firstItemIndex={first}
       onScroll={event=>{
@@ -590,16 +618,20 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
       </form>
     </footer>
     </div>
-    {previewFile && <DocumentPane file={previewFile} width={paneWidth} onResize={resizePane} onClose={closePreview} onCite={citeDocument}/>}
-    </div>
-    <dialog onClose={() => setHistory(false)} ref={popup} aria-label="历史" onClick={e => {
-      if (e.target === e.currentTarget) popup.current?.close();
-    }}>
-      <div className="panel history"><div className="panelTitle"><h2>历史</h2>
-        <button aria-label="关闭" onClick={() => popup.current?.close()}><IconX/></button></div>
-        {history && <MessageIndex {...links} history/>}
-      </div>
-    </dialog>
+    {paneOpen && (
+      <DocumentPane
+        tabs={openDocs}
+        activeKey={activeDocKey}
+        conversationFiles={availableFiles}
+        width={paneWidth}
+        onSelectTab={setActiveDocKey}
+        onOpenDoc={openDoc}
+        onCloseTab={closeDocTab}
+        onResize={resizePane}
+        onClose={closePreview}
+        onCite={citeDocument}
+      />
+    )}
     {section && <Settings speechContextKey={speechContextKey} page={section} anchor={traceAnchor} select={page=>{setTraceAnchor(undefined);setSection(page)}} close={()=>{setTraceAnchor(undefined);setSection(null)}} managed={!!data.modelSettings} models={models}>
       <MessageIndex {...links}/>
     </Settings>}

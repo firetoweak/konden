@@ -32,6 +32,13 @@ BUILTIN_SERVER_IDS = BROWSER_SERVER_IDS | SEARCH_SERVER_IDS | {IMAGE_SERVER_ID, 
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def chrome_executable() -> Path:
+    return ROOT / ".tools/runtime/chrome" / (
+        "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+        if sys.platform == "darwin" else "chrome.exe" if os.name == "nt" else "chrome"
+    )
+
+
 def browser_servers(
     task_root: Path | None = None,
     *,
@@ -43,10 +50,7 @@ def browser_servers(
     revision = int.from_bytes(hashlib.sha256(content.encode()).digest()[:6]) + 1
     modules = ROOT / "scripts/browser/node_modules"
     devtools_bin = modules / "chrome-devtools-mcp/out/Default/gen/src/bin/chrome-devtools-mcp.js"
-    chrome = ROOT / ".tools/runtime/chrome" / (
-        "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
-        if sys.platform == "darwin" else "chrome.exe" if os.name == "nt" else "chrome"
-    )
+    chrome = chrome_executable()
     servers = [
         McpServerRecord(
             id="builtin-chrome-devtools",
