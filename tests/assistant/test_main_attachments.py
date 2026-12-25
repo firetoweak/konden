@@ -21,6 +21,58 @@ from tests.assistant.test_session_commands_process import action
 pytestmark = pytest.mark.usefixtures("manual_self")
 
 
+def test_self_can_review_unopened_attachments_but_not_unsent_uploads(tmp_path):
+    async def run():
+        home = KondenHome(tmp_path)
+        llm = AsyncMock()
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        image = BytesIO()
+        Image.new("RGB", (2, 2)).save(image, format="PNG")
+        letter = "x" * 5999 + "你好"
+        llm.chat.return_value = action("rest")
+        async with open_main_session(home, config, None) as main:
+            store = main.attachments
+            store.save_file_stream(BytesIO(b"unsent"), "letter.md")
+            file = store.save_file_stream(BytesIO(letter.encode()), "letter.md")
+            picture = store.save_image(image.getvalue(), "image/png")
+            await main.send("交接", delivery_id="letter", artifact_refs=(file.attachment_id, picture.attachment_id))
+            await main.wait_idle()
+
+        responses = []
+
+        async def chat(messages, model, tools, **kwargs):
+            if "你的通信地址是 self" not in messages[0]["content"]:
+                return action("rest")
+            if not responses:
+                responses.append(None)
+                return action("read_experience", session="main", query="交接")
+            result = json.loads(next(m["content"] for m in reversed(messages) if m["role"] == "tool"))
+            responses.append(result)
+            if len(responses) == 2:
+                row = responses[1]["data"]["records"][0]
+                assert row["attachments"] == [{"index": 1, "name": "letter.md"}, {"index": 2, "image": True}]
+                assert "unsent" not in str(messages)
+                return action("read_attachment", sequence=row["sequence"], index=1)
+            seq = responses[1]["data"]["records"][0]["sequence"]
+            if len(responses) == 3:
+                return action("read_attachment", sequence=seq, offset=result["data"]["next_offset"])
+            if len(responses) == 4:
+                assert responses[2]["data"]["content"] + result["data"]["content"] == letter
+                return action("read_attachment", sequence=seq, index=2)
+            if len(responses) == 5:
+                assert "data:image/png;base64," in str(messages)
+                return action("read_attachment", sequence=seq, index=3)
+            return action("rest")
+
+        llm.chat.side_effect = chat
+        async with open_main_session(home, config, None) as main:
+            await main.dreams.request("review")
+            await main._host.workers.wait_idle("self")
+        assert len(responses) == 6 and responses[-1]["code"] == "UNKNOWN_ATTACHMENT"
+
+    asyncio.run(asyncio.wait_for(run(), 30))
+
+
 def test_attachment_selection_is_scoped_and_survives_reopen(tmp_path):
     async def run():
         home = KondenHome(tmp_path)
