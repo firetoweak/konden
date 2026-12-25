@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="692" viewBox="0 0 1120 692" role="img" aria-labelledby="title desc">
+  <title id="title">一次搜索，拿回来的是什么？</title>
+  <desc id="desc">展馆周六开门吗？DeepSeek 提供摘要、来源和能获取的原文。OpenAI 或 ChatGPT 返回回答、是否联网与来源。最后仍需查证日期、场馆和临时通知。</desc>
+  <defs>
+    <marker id="arrow" markerWidth="14" markerHeight="12" viewBox="0 0 14 12" refX="12" refY="6" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M1 1 L12 6 L1 11 Z" fill="#587188"/></marker>
+    <style>text{font-family:"Microsoft YaHei","Noto Sans CJK SC","PingFang SC",Arial,sans-serif}</style>
+  </defs>
+  <rect width="1120" height="692" fill="#fff"/>
+  <rect x="36" y="31" width="7" height="31" rx="3" fill="#247465"/>
+  <text x="56" y="58" font-size="32" font-weight="700" fill="#1d3649" text-anchor="start">一次搜索，拿回来的是什么？</text>
+  <text x="36" y="100" font-size="21" font-weight="400" fill="#4e6779" text-anchor="start">对话模型提出问题。内置搜索按单独的设置选择一种服务。</text>
+  <g aria-label="主线或分身">
+  <rect x="36" y="227" width="247" height="162" rx="14" fill="#f4f1fb" stroke="#b5a6d6" stroke-width="1.6"/>
+  <text x="159.5" y="283" font-size="24" font-weight="700" fill="#5e4884" text-anchor="middle">主线或分身</text>
+  <text x="159.5" y="318" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">想核实展馆</text>
+  <text x="159.5" y="349" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">本周六是否开放</text>
+  </g>
+  <path d="M286 308 H317 Q331 308 331 294 V225 Q331 211 345 211 H383" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M331 308 V391 Q331 405 345 405 H383" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <circle cx="331" cy="308" r="5" fill="#587188"/>
+  <g aria-label="DeepSeek">
+  <rect x="386" y="143" width="281" height="136" rx="14" fill="#eef5fd" stroke="#8daed1" stroke-width="1.6"/>
+  <text x="526.5" y="186" font-size="24" font-weight="700" fill="#244e7c" text-anchor="middle">DeepSeek</text>
+  <text x="526.5" y="221" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">找来源、读摘要</text>
+  <text x="526.5" y="252" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">需要时再取得原文</text>
+  </g>
+  <g aria-label="OpenAI 或订阅">
+  <rect x="386" y="337" width="281" height="136" rx="14" fill="#fff6e7" stroke="#d7b674" stroke-width="1.6"/>
+  <text x="526.5" y="380" font-size="24" font-weight="700" fill="#82521e" text-anchor="middle">OpenAI 或订阅</text>
+  <text x="526.5" y="415" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">搜索模型自行决定</text>
+  <text x="526.5" y="446" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">本次是否联网</text>
+  </g>
+  <path d="M670 211 H744" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M670 405 H744" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <g aria-label="网页材料">
+  <rect x="747" y="143" width="337" height="136" rx="14" fill="#eef5fd" stroke="#8daed1" stroke-width="1.6"/>
+  <text x="915.5" y="186" font-size="24" font-weight="700" fill="#244e7c" text-anchor="middle">网页材料</text>
+  <text x="915.5" y="221" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">核对发布者、时间和正文</text>
+  <text x="915.5" y="252" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">有链接也可能读不到原文</text>
+  </g>
+  <g aria-label="模型回答">
+  <rect x="747" y="337" width="337" height="136" rx="14" fill="#fff6e7" stroke="#d7b674" stroke-width="1.6"/>
+  <text x="915.5" y="380" font-size="24" font-weight="700" fill="#82521e" text-anchor="middle">模型回答</text>
+  <text x="915.5" y="415" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">先看是否真的检索过</text>
+  <text x="915.5" y="446" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">再沿来源核实回答</text>
+  </g>
+  <path d="M1086 211 H1100 Q1106 211 1106 217 V532 Q1106 540 1098 540 H1087" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M916 476 V507" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <rect x="36" y="510" width="1048" height="86" rx="14" fill="#edf8f3" stroke="#7eb5a4" stroke-width="1.6"/>
+  <text x="60" y="562" font-size="24" font-weight="700" fill="#145e52" text-anchor="start">回到问题</text>
+  <text x="226" y="562" font-size="22" font-weight="500" fill="#1d3649" text-anchor="start">是不是这家分馆？公告覆盖这个周六吗？有没有临时闭馆通知？</text>
+  <path d="M36 616 L1084 616" fill="none" stroke="#d6e0e8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="44" cy="654" r="5" fill="#247465"/>
+  <text x="62" y="661" font-size="21" font-weight="500" fill="#28564f" text-anchor="start">拿到搜索结果只是一步。说明原文支持什么、还有哪里没有核实，才便于作决定。</text>
+</svg>

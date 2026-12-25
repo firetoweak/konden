@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="674" viewBox="0 0 1120 674" role="img" aria-labelledby="title desc">
+  <title id="title">报价更新如何从来信走到答复</title>
+  <desc id="desc">两封邮件都进入对应会话的待看收件箱。忙时暂存，条件允许后合并通知。助手查明报价和更正后决定怎样回答。忽略一项只处理该待看内容。</desc>
+  <defs>
+    <marker id="arrow" markerWidth="14" markerHeight="12" viewBox="0 0 14 12" refX="12" refY="6" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M1 1 L12 6 L1 11 Z" fill="#587188"/></marker>
+    <style>text{font-family:"Microsoft YaHei","Noto Sans CJK SC","PingFang SC",Arial,sans-serif}</style>
+  </defs>
+  <rect width="1120" height="674" fill="#fff"/>
+  <rect x="36" y="31" width="7" height="31" rx="3" fill="#247465"/>
+  <text x="56" y="58" font-size="32" font-weight="700" fill="#1d3649" text-anchor="start">报价更新如何从来信走到答复</text>
+  <text x="36" y="100" font-size="21" font-weight="400" fill="#4e6779" text-anchor="start">原信可供回查、助手收到通知、人读到结论，发生在不同阶段。</text>
+  <g aria-label="第一封邮件">
+  <rect x="36" y="139" width="221" height="108" rx="14" fill="#eef5fd" stroke="#8daed1" stroke-width="1.6"/>
+  <text x="146.5" y="185" font-size="24" font-weight="700" fill="#244e7c" text-anchor="middle">第一封邮件</text>
+  <text x="146.5" y="220" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">场地报价</text>
+  </g>
+  <g aria-label="第二封邮件">
+  <rect x="36" y="279" width="221" height="108" rx="14" fill="#fff6e7" stroke="#d7b674" stroke-width="1.6"/>
+  <text x="146.5" y="325" font-size="24" font-weight="700" fill="#82521e" text-anchor="middle">第二封邮件</text>
+  <text x="146.5" y="360" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">更正税费</text>
+  </g>
+  <path d="M260 193 H295 Q305 193 305 203 V263 H353" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M260 333 H295 Q305 333 305 323 V263" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <circle cx="305" cy="263" r="5" fill="#587188"/>
+  <g aria-label="待看收件箱">
+  <rect x="356" y="178" width="298" height="170" rx="14" fill="#f4f1fb" stroke="#b5a6d6" stroke-width="1.6"/>
+  <text x="505" y="238" font-size="24" font-weight="700" fill="#5e4884" text-anchor="middle">待看收件箱</text>
+  <text x="505" y="273" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">两份来信分别留存</text>
+  <text x="505" y="304" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">忙时可以稍后通知</text>
+  </g>
+  <path d="M657 263 H782" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <text x="720" y="245" font-size="20" font-weight="500" fill="#4e6779" text-anchor="middle">允许送达</text>
+  <g aria-label="主线收到通知">
+  <rect x="785" y="178" width="299" height="170" rx="14" fill="#edf8f3" stroke="#7eb5a4" stroke-width="1.6"/>
+  <text x="934.5" y="238" font-size="24" font-weight="700" fill="#145e52" text-anchor="middle">主线收到通知</text>
+  <text x="934.5" y="273" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">可以合在一起提醒</text>
+  <text x="934.5" y="304" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">仍能逐封核对原文</text>
+  </g>
+  <path d="M935 351 V456" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <text x="1006" y="410" font-size="20" font-weight="500" fill="#4e6779" text-anchor="middle">核对材料</text>
+  <g aria-label="把结论交给人">
+  <rect x="785" y="459" width="299" height="109" rx="14" fill="#1b5550" stroke="#1b5550" stroke-width="1.6"/>
+  <text x="934.5" y="505" font-size="24" font-weight="700" fill="#fff" text-anchor="middle">把结论交给人</text>
+  <text x="934.5" y="540" font-size="21" font-weight="400" fill="#e7f5f0" text-anchor="middle">说明更正后的总价</text>
+  </g>
+  <g aria-label="忽略一条待看项">
+  <rect x="356" y="459" width="298" height="109" rx="14" fill="#f6f8fa" stroke="#cedae4" stroke-width="1.6"/>
+  <text x="505" y="505" font-size="24" font-weight="700" fill="#3c596e" text-anchor="middle">忽略一条待看项</text>
+  <text x="505" y="540" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">不删除源邮箱里的信</text>
+  </g>
+  <path d="M505 351 V456" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)" stroke-dasharray="7 7"/>
+  <text x="587" y="410" font-size="20" font-weight="500" fill="#4e6779" text-anchor="middle">人选择忽略</text>
+  <path d="M36 598 L1084 598" fill="none" stroke="#d6e0e8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="44" cy="636" r="5" fill="#247465"/>
+  <text x="62" y="643" font-size="21" font-weight="500" fill="#28564f" text-anchor="start">待看区清空，只说明没有还在等待的项目。核对过什么，要看之后实际做了什么。</text>
+</svg>
