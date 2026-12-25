@@ -187,6 +187,53 @@ def test_session_allows_text_alongside_send_message_and_rest(tmp_path):
     asyncio.run(run())
 
 
+def test_self_session_allows_summary_text_with_memory_update_and_rest(tmp_path):
+    """保护内我（self）短链路复盘：写内部复盘小结并同批更新记忆 + rest（不发 send）时不被误拦。"""
+    async def run():
+        home = KondenHome(tmp_path / "home")
+        directory = tmp_path / "workspace"
+        directory.mkdir()
+        store = SessionStore(home.runtime_sessions_root)
+        await store.create("self", directory=directory)
+        llm = AsyncMock()
+        llm.chat.side_effect = [
+            LLMCallResult(
+                LLMResponse(
+                    content="本次复盘已完成，已将新结论写入 MEMORY，暂无需要提醒 main 的线索。",
+                    calls=(
+                        ToolCall("mem", "update_personal_memory", '{"version":0,"content":"# 记忆\\n已整理"}'),
+                        ToolCall("done", "rest", "{}"),
+                    ),
+                ),
+                LLMUsage(input_tokens=100, output_tokens=20),
+            ),
+        ]
+        failures = []
+        from konden.assistant.session_tools import SessionTools
+
+        assembly = await build_assistant_assembly(
+            AssistantConfig(model_name="deepseek/deepseek-v4-pro", compact_threshold_tokens=200000, llm=llm),
+            None, store.journal("self"), session_id="self", personal_directory=directory,
+            workspace=FileWorkspace(directory), home=home, scheduler_factory=SettlingScheduler,
+            session_tools=SessionTools("self", AsyncMock()),
+            automation_transport=AsyncMock(),
+            session_failed_sink=lambda _sid, text: failures.append(text),
+        )
+        try:
+            await assembly.runtime.receive_domain_fact(
+                "self", "dream.review", {"new_experiences": []},
+                source="user.dream", delivery_id="rev-1", requests_decision=True,
+            )
+            await assembly.scheduler.wake("self")
+            await assembly.scheduler.join()
+            assert failures == []
+            assert llm.chat.await_count == 1
+        finally:
+            await assembly.scheduler.close()
+
+    asyncio.run(run())
+
+
 def test_recover_rest_attempts_completes_interrupted_rest(tmp_path):
     """防止子任务同批 rest 在进程中断时残留 UNKNOWN，被 record_interrupted_return 误判失败。"""
 

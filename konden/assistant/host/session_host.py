@@ -529,7 +529,7 @@ class SessionHost:
 
     async def command_finished(self, identity, initiating_id, delivery_id, data):
         async with self._delivery_lock:
-            # 用户在等自己交办的结果，不受静默窗推迟，但也不打断正在进行的判断。
+            # 直接写入目标记录：目标空闲时立即唤醒，忙碌时不打断正在进行的判断。
             await self.fact(
                 identity, COMMAND_FINISHED, data, source=SOURCE, delivery_id=delivery_id,
                 causation_id=initiating_id, requests_decision=not await self._stopped(identity, initiating_id),

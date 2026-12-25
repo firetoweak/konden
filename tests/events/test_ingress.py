@@ -406,3 +406,25 @@ class RoutingTest(unittest.IsolatedAsyncioTestCase):
         (corrupt / "event_ingress.json").write_text("not json", encoding="utf-8")
         with self.assertRaises(json.JSONDecodeError):
             EventIngress(corrupt, self.ingress.deliver, self.ingress.describe, adapter=Mail())
+
+    async def test_legacy_urgent_subscription_normalizes_to_normal_on_open(self):
+        """保护旧库升级：历史上存为 delivery='urgent' 的订阅打开时归并为 normal，命中事件不抛 ValueError。"""
+        from contextlib import closing
+        import sqlite3
+
+        saved = await self.ingress.subscribe("s1", "a", {"source": "mail"})
+        sub_id = saved["data"]["subscription_id"]
+        with closing(sqlite3.connect(self.ingress.store.path)) as db, db:
+            db.execute("UPDATE subscriptions SET delivery='urgent' WHERE subscription_id=?", (sub_id,))
+
+        reopened = EventIngress(self.root, self.ingress.deliver, self.ingress.describe, adapter=Mail())
+        self.assertEqual(reopened.store.get(sub_id)["delivery"], "normal")
+        event = ExternalEvent(
+            source="mail", source_key="mail:agently", event_id="m-legacy",
+            kind="mail.received", occurred_at=datetime(2099, 1, 1, tzinfo=UTC),
+            fields={"sender": "alice@example.test"}, payload={"subject": "hi"},
+        )
+        accepted = await reopened.accept(event)
+        self.assertTrue(accepted)
+        await reopened.deliver_pending()
+        self.assertEqual(self.delivered[-1][1]["data"]["delivery"], "normal")
