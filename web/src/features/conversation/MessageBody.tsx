@@ -1,93 +1,200 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
-import { useClickOutside, useClipboard, useLongPress } from "@mantine/hooks";
-import { IconCopy, IconQuote, IconX } from "@tabler/icons-react";
-import type { Quote } from "./quote";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useLongPress } from "@mantine/hooks";
+import { IconFile, IconMessage, IconX } from "@tabler/icons-react";
+import {
+  AnnotationPins,
+  SelectionCommentPopover,
+  type HighlightPin,
+  type SelectionTarget,
+} from "./AnnotationOverlay";
+import type { MessageQuote, Quote } from "./quote";
 
-export function QuoteBar({quote, jump, remove}: {
-  quote: Quote; jump: (sequence: number) => void; remove?: () => void;
+export function QuoteCards({
+  quotes,
+  jump,
+  remove,
+}: {
+  quotes: Quote[];
+  jump?: (sequence: number) => void;
+  remove?: (index: number) => void;
 }) {
-  return <div className="quote-bar">
-    <button type="button" onClick={() => jump(quote.sequence)} title={quote.text}
-      aria-label={`查看 ${quote.author} 的原消息 · ${quote.text}`}>
-      <strong>{quote.author}</strong><span>{quote.text}</span>
-    </button>
-    {remove && <button type="button" aria-label="取消引用" title="取消引用" onClick={remove}><IconX/></button>}
-  </div>;
+  if (!quotes.length) return null;
+  const showIndex = quotes.length > 1 || quotes.some((q) => Boolean(q.comment));
+  return (
+    <div className="quote-cards" role="list" aria-label="引用批注列表">
+      {quotes.map((quote, index) => {
+        const isMessage = quote.kind === "message";
+        const sourceLabel = isMessage ? quote.author : quote.fileName;
+        const ariaLabel = isMessage
+          ? `查看 ${quote.author} 的原消息 · ${quote.text}`
+          : `文档 ${quote.fileName} · ${quote.text}`;
+        const canJump = isMessage && Boolean(jump);
+        const content = (
+          <>
+            <span className="quote-card-badge" aria-hidden="true">
+              {showIndex ? (
+                <span className="quote-num">{index + 1}</span>
+              ) : isMessage ? (
+                <IconMessage size={14} />
+              ) : (
+                <IconFile size={14} />
+              )}
+            </span>
+            <span className="quote-card-body">
+              {quote.comment ? (
+                <>
+                  <strong className="quote-card-comment">{quote.comment}</strong>
+                  <span className="quote-card-excerpt">
+                    {!isMessage ? `${sourceLabel} · ` : ""}“{quote.text}”
+                  </span>
+                </>
+              ) : (
+                <>
+                  <strong className="quote-card-source">{sourceLabel}</strong>
+                  <span className="quote-card-excerpt">“{quote.text}”</span>
+                </>
+              )}
+            </span>
+          </>
+        );
+
+        return (
+          <div className="quote-card" role="listitem" key={`${quote.kind}-${sourceLabel}-${index}`}>
+            {canJump ? (
+              <button
+                type="button"
+                className="quote-card-main"
+                onClick={() => jump!(quote.sequence)}
+                title={quote.comment ? `${quote.comment}\n${quote.text}` : quote.text}
+                aria-label={ariaLabel}
+              >
+                {content}
+              </button>
+            ) : (
+              <div
+                className="quote-card-main"
+                title={quote.comment ? `${quote.comment}\n${quote.text}` : quote.text}
+                aria-label={ariaLabel}
+              >
+                {content}
+              </div>
+            )}
+            {remove && (
+              <button
+                type="button"
+                className="quote-card-remove"
+                aria-label="取消引用"
+                title="取消引用"
+                onClick={() => remove(index)}
+              >
+                <IconX size={14} />
+              </button>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
-type Actions = {x: number; y: number; selected: string; context: boolean};
+export function QuoteBar({
+  quote,
+  jump,
+  remove,
+}: {
+  quote: Quote;
+  jump: (sequence: number) => void;
+  remove?: () => void;
+}) {
+  return <QuoteCards quotes={[quote]} jump={jump} remove={remove ? () => remove() : undefined} />;
+}
 
 function selectionIn(body: HTMLElement) {
   const selection = window.getSelection();
-  if (!selection || selection.isCollapsed || !body.contains(selection.anchorNode) ||
-      !body.contains(selection.focusNode)) return "";
+  if (
+    !selection ||
+    selection.isCollapsed ||
+    !body.contains(selection.anchorNode) ||
+    !body.contains(selection.focusNode)
+  ) {
+    return "";
+  }
   return selection.toString().trim();
 }
 
-function ActionBar({actions, quote, copy, close}: {
-  actions: Actions; quote: () => void; copy: string; close: () => void;
+export function MessageBody({
+  source,
+  nextBadgeNumber = 1,
+  pins = [],
+  onQuote,
+  children,
+}: {
+  source: Omit<MessageQuote, "kind">;
+  nextBadgeNumber?: number;
+  pins?: HighlightPin[];
+  onQuote: (quote: Quote) => void;
+  children: ReactNode;
 }) {
-  // A long press may synthesize mousedown after touchend. Only a new pointer should dismiss it.
-  const ref = useClickOutside<HTMLDivElement>(close, ["pointerdown"]);
-  const clipboard = useClipboard();
-  useEffect(() => { if (clipboard.copied) close(); }, [clipboard.copied, close]);
-  useEffect(() => {
-    const escape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopPropagation();
-      close();
-    };
-    window.addEventListener("scroll", close, true);
-    window.addEventListener("resize", close);
-    window.addEventListener("keydown", escape, true);
-    return () => {
-      window.removeEventListener("scroll", close, true);
-      window.removeEventListener("resize", close);
-      window.removeEventListener("keydown", escape, true);
-    };
-  }, [close]);
-  const {x,y,selected,context} = actions;
-  const label = selected ? "引用选中文字" : "引用消息";
-  return createPortal(<div ref={ref} role="group" aria-label="消息操作" className="message-actions"
-    style={{left: Math.max(44,Math.min(innerWidth - 44,x)), top: y < 54 ? y + 20 : y - 52}} onMouseDown={e => e.preventDefault()}>
-    <button type="button" title={label} aria-label={label} onClick={quote} autoFocus={context}><IconQuote/></button>
-    {context && <button type="button" title="复制消息" aria-label="复制消息" onClick={() => clipboard.copy(copy)}><IconCopy/></button>}
-    {clipboard.error && <span role="alert">请手动复制</span>}
-  </div>, document.body);
-}
+  const [target, setTarget] = useState<SelectionTarget>();
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const stablePins = useMemo(() => pins, [pins]);
 
-export function MessageBody({source, onQuote, children}: {
-  source: Quote; onQuote: (quote: Quote) => void; children: ReactNode;
-}) {
-  const [actions, setActions] = useState<Actions>();
-  const hold = useLongPress(event => {
-    if (!("touches" in event)) return;
-    const {clientX:x, clientY:y} = event.touches[0];
-    const body = (event.target as Element).closest<HTMLElement>(".message");
-    if (body) setActions({x,y,selected:selectionIn(body),context:true});
-  }, {events:["touch"], cancelOnMove:true});
-  return <div className="message" tabIndex={0}
-    {...hold}
-    onTouchStart={event => {
-      if (!(event.target as Element).closest("a,button,textarea,input")) hold.onTouchStart?.(event);
-    }}
-    onContextMenu={event => {
-      if ((event.target as Element).closest("a,button,textarea,input")) return;
-      event.preventDefault();
-      setActions({x:event.clientX, y:event.clientY, selected:selectionIn(event.currentTarget), context:true});
-    }}
-    onMouseUp={event => {
-      if (event.button !== 0 || (event.target as Element).closest("button,textarea,input")) return;
-      const selected = selectionIn(event.currentTarget);
-      if (selected) setActions({x:event.clientX, y:event.clientY, selected, context:false});
-    }}>
-    {children}
-    {actions && <ActionBar actions={actions} copy={source.text} close={() => setActions(undefined)}
-      quote={() => {
-        onQuote({...source, text:actions.selected || source.text});
-        window.getSelection()?.removeAllRanges();
-        setActions(undefined);
-      }}/>}
-  </div>;
+  const hold = useLongPress(
+    (event) => {
+      if (!("touches" in event)) return;
+      const { clientX: x, clientY: y } = event.touches[0];
+      const body = (event.target as Element).closest<HTMLElement>(".message");
+      if (body) setTarget({ x, y, selected: selectionIn(body), context: true });
+    },
+    { events: ["touch"], cancelOnMove: true },
+  );
+
+  return (
+    <div
+      ref={bodyRef}
+      className="message"
+      tabIndex={0}
+      {...hold}
+      onTouchStart={(event) => {
+        if (!(event.target as Element).closest("a,button,textarea,input")) hold.onTouchStart?.(event);
+      }}
+      onContextMenu={(event) => {
+        if ((event.target as Element).closest("a,button,textarea,input")) return;
+        event.preventDefault();
+        setTarget({
+          x: event.clientX,
+          y: event.clientY,
+          selected: selectionIn(event.currentTarget),
+          context: true,
+        });
+      }}
+      onMouseUp={(event) => {
+        if (event.button !== 0 || (event.target as Element).closest("button,textarea,input")) return;
+        const selected = selectionIn(event.currentTarget);
+        if (selected) setTarget({ x: event.clientX, y: event.clientY, selected, context: false });
+      }}
+    >
+      <AnnotationPins containerRef={bodyRef} pins={stablePins} />
+      {children}
+      {target && (
+        <SelectionCommentPopover
+          target={target}
+          badgeNumber={nextBadgeNumber}
+          copyText={source.text}
+          onClose={() => setTarget(undefined)}
+          onSubmit={(comment) => {
+            onQuote({
+              kind: "message",
+              sequence: source.sequence,
+              author: source.author,
+              text: target.selected || source.text,
+              ...(comment ? { comment } : {}),
+            });
+            window.getSelection()?.removeAllRanges();
+            setTarget(undefined);
+          }}
+        />
+      )}
+    </div>
+  );
 }

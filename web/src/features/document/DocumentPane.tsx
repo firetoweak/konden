@@ -1,6 +1,4 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { useClickOutside } from "@mantine/hooks";
 import {
   IconArrowLeft,
   IconCode,
@@ -9,13 +7,18 @@ import {
   IconFile,
   IconFolder,
   IconPlus,
-  IconQuote,
   IconSearch,
   IconUpload,
   IconWorld,
   IconX,
 } from "@tabler/icons-react";
 import type { Attachment } from "../../Attachments";
+import {
+  AnnotationPins,
+  SelectionCommentPopover,
+  type HighlightPin,
+  type SelectionTarget,
+} from "../conversation/AnnotationOverlay";
 import { MarkdownMessage } from "../conversation/MarkdownMessage";
 import {
   classifyAttachment,
@@ -54,8 +57,6 @@ type WorkspaceListing = {
   truncated?: boolean;
 };
 
-type SelectionPopup = { x: number; y: number; text: string };
-
 function selectedTextIn(container: HTMLElement): string {
   const selection = window.getSelection();
   if (
@@ -67,53 +68,6 @@ function selectedTextIn(container: HTMLElement): string {
     return "";
   }
   return selection.toString().trim();
-}
-
-function CitationAction({
-  popup,
-  onCite,
-  onClose,
-}: {
-  popup: SelectionPopup;
-  onCite: () => void;
-  onClose: () => void;
-}) {
-  const ref = useClickOutside<HTMLDivElement>(onClose, ["pointerdown"]);
-  useEffect(() => {
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      onClose();
-    };
-    window.addEventListener("scroll", onClose, true);
-    window.addEventListener("resize", onClose);
-    window.addEventListener("keydown", escape, true);
-    return () => {
-      window.removeEventListener("scroll", onClose, true);
-      window.removeEventListener("resize", onClose);
-      window.removeEventListener("keydown", escape, true);
-    };
-  }, [onClose]);
-
-  return createPortal(
-    <div
-      ref={ref}
-      role="group"
-      aria-label="文档选区操作"
-      className="doc-cite-actions"
-      style={{
-        left: Math.max(72, Math.min(window.innerWidth - 72, popup.x)),
-        top: popup.y < 56 ? popup.y + 20 : popup.y - 46,
-      }}
-      onMouseDown={(event) => event.preventDefault()}
-    >
-      <button type="button" onClick={onCite}>
-        <IconQuote size={16} />
-        <span>引用并批注</span>
-      </button>
-    </div>,
-    document.body,
-  );
 }
 
 function SourceLines({ text, language }: { text: string; language: string }) {
@@ -148,6 +102,8 @@ export function DocumentPane({
   tabs,
   activeKey,
   conversationFiles = [],
+  nextBadgeNumber = 1,
+  pinsByFile = {},
   width,
   onSelectTab,
   onOpenDoc,
@@ -159,13 +115,15 @@ export function DocumentPane({
   tabs: WorkbenchDoc[];
   activeKey: string;
   conversationFiles?: Attachment[];
+  nextBadgeNumber?: number;
+  pinsByFile?: Record<string, HighlightPin[]>;
   width: number;
   onSelectTab: (key: string) => void;
   onOpenDoc: (doc: WorkbenchDoc) => void;
   onCloseTab: (key: string) => void;
   onResize: (width: number) => void;
   onClose: () => void;
-  onCite: (fileName: string, excerpt: string) => void;
+  onCite: (fileName: string, excerpt: string, comment?: string) => void;
 }) {
   const activeDoc = useMemo(
     () => (activeKey === "launcher" ? null : tabs.find((item) => item.key === activeKey) ?? null),
@@ -178,7 +136,7 @@ export function DocumentPane({
 
   const [state, setState] = useState<LoadState>({ status: activeDoc ? "loading" : "idle" });
   const [viewMode, setViewMode] = useState<"rendered" | "source">("rendered");
-  const [selectionPopup, setSelectionPopup] = useState<SelectionPopup | null>(null);
+  const [selectionTarget, setSelectionTarget] = useState<SelectionTarget | null>(null);
   const [dragging, setDragging] = useState(false);
   const [fileDragging, setFileDragging] = useState(false);
   const dragDepth = useRef(0);
@@ -198,7 +156,7 @@ export function DocumentPane({
 
   useEffect(() => {
     setViewMode("rendered");
-    setSelectionPopup(null);
+    setSelectionTarget(null);
   }, [activeDoc?.key]);
 
   // Load workspace directory when Launcher is open in Files mode
@@ -397,10 +355,10 @@ export function DocumentPane({
     if ((event.target as Element).closest("button,a,iframe")) return;
     const text = selectedTextIn(bodyRef.current);
     if (!text) {
-      setSelectionPopup(null);
+      setSelectionTarget(null);
       return;
     }
-    setSelectionPopup({ x: event.clientX, y: event.clientY, text });
+    setSelectionTarget({ x: event.clientX, y: event.clientY, selected: text, context: false });
   }
 
   const normalizedQuery = query.trim().toLowerCase();
@@ -701,7 +659,7 @@ export function DocumentPane({
                     type="button"
                     aria-pressed={viewMode === "rendered"}
                     onClick={() => {
-                      setSelectionPopup(null);
+                      setSelectionTarget(null);
                       setViewMode("rendered");
                     }}
                   >
@@ -712,7 +670,7 @@ export function DocumentPane({
                     type="button"
                     aria-pressed={viewMode === "source"}
                     onClick={() => {
-                      setSelectionPopup(null);
+                      setSelectionTarget(null);
                       setViewMode("source");
                     }}
                   >
@@ -733,6 +691,9 @@ export function DocumentPane({
           </div>
 
           <div className="doc-body" ref={bodyRef} onMouseUp={canCiteText ? handleSelection : undefined}>
+            {canCiteText && (
+              <AnnotationPins containerRef={bodyRef} pins={pinsByFile[activeDoc.name] ?? []} />
+            )}
             {state.status === "loading" && <p className="doc-empty">正在读取文档…</p>}
             {state.status === "error" && <p className="doc-empty" role="alert">{state.message}</p>}
             {state.status === "binary" && (
@@ -778,14 +739,15 @@ export function DocumentPane({
         </>
       )}
 
-      {selectionPopup && activeDoc && (
-        <CitationAction
-          popup={selectionPopup}
-          onClose={() => setSelectionPopup(null)}
-          onCite={() => {
-            onCite(activeDoc.name, selectionPopup.text);
+      {selectionTarget && activeDoc && (
+        <SelectionCommentPopover
+          target={selectionTarget}
+          badgeNumber={nextBadgeNumber}
+          onClose={() => setSelectionTarget(null)}
+          onSubmit={(comment) => {
+            onCite(activeDoc.name, selectionTarget.selected, comment || undefined);
             window.getSelection()?.removeAllRanges();
-            setSelectionPopup(null);
+            setSelectionTarget(null);
           }}
         />
       )}

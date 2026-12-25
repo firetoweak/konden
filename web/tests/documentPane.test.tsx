@@ -12,6 +12,7 @@ import {
   parseQuickUrl,
   type WorkbenchDoc,
 } from "../src/features/document/preview";
+import { splitQuotes, withQuotes } from "../src/features/conversation/quote";
 import { conversationResponse } from "./conversationFixture";
 import { mockViewport } from "./mockViewport";
 
@@ -45,10 +46,17 @@ describe("document preview classification and citation formatting", () => {
     expect(parseQuickUrl("交接信.md")).toBeNull();
   });
 
-  it("格式化文档引用块并保留已有输入", () => {
-    expect(formatDocumentCitation("spec.md", "第一行\n第二行", "")).toBe(
-      "> [文档：spec.md]\n> 第一行\n> 第二行\n\n",
-    );
+  it("格式化多条独立引用批注并可无损解析还原，彼此不混淆", () => {
+    const serialized = withQuotes("请一并修改", [
+      { kind: "message", sequence: 3, author: "Konden", text: "仅凭记忆回答", comment: "请联网核实" },
+      { kind: "document", fileName: "spec.md", text: "第一行\n第二行", comment: "这里重写" },
+    ]);
+    const parsed = splitQuotes(serialized);
+    expect(parsed.body).toBe("请一并修改");
+    expect(parsed.quotes).toEqual([
+      { kind: "message", sequence: 3, author: "Konden", text: "仅凭记忆回答", comment: "请联网核实" },
+      { kind: "document", fileName: "spec.md", text: "第一行\n第二行", comment: "这里重写" },
+    ]);
     expect(formatDocumentCitation("spec.md", "要点", "请改一下这里")).toBe(
       "请改一下这里\n\n> [文档：spec.md]\n> 要点\n\n",
     );
@@ -99,7 +107,7 @@ describe("DocumentPane", () => {
     expect(await screen.findByText(/Hello Draft/)).toBeInTheDocument();
   });
 
-  it("Markdown 可在预览与源码之间切换，并支持划选文字引用并批注", async () => {
+  it("Markdown 可在预览与源码之间切换，并支持划选文字输入可选评论后批注", async () => {
     mockAttachmentFetch("# 标题\n\n关键设计约束在这里。", "text/markdown");
     const onCite = vi.fn();
     const doc = docFromAttachment({
@@ -121,8 +129,10 @@ describe("DocumentPane", () => {
     } as unknown as Selection);
 
     fireEvent.mouseUp(paragraph, { button: 0, clientX: 200, clientY: 160 });
-    fireEvent.click(await screen.findByRole("button", { name: "引用并批注" }));
-    expect(onCite).toHaveBeenCalledWith("spec.md", "关键设计约束");
+    const commentField = await screen.findByPlaceholderText("添加可选评论...");
+    fireEvent.change(commentField, { target: { value: "改成硬约束" } });
+    fireEvent.click(screen.getByRole("button", { name: "引用选中文字" }));
+    expect(onCite).toHaveBeenCalledWith("spec.md", "关键设计约束", "改成硬约束");
 
     fireEvent.click(screen.getByRole("button", { name: "源码" }));
     expect(await screen.findByText("1")).toBeInTheDocument();
@@ -228,9 +238,21 @@ describe("DocumentPane", () => {
     expect(leftPane!.contains(header)).toBe(true);
     expect(leftPane!.parentElement).toBe(pane.parentElement);
 
-    // 1) 从启动页点开工作区文件
+    // 1) 从启动页点开工作区文件并添加带专属评论的文档批注 #1
     fireEvent.click(await screen.findByRole("button", { name: /交接信\.md/ }));
-    expect(await screen.findByText("右侧工作区直开内容。")).toBeInTheDocument();
+    const docPara = await screen.findByText("右侧工作区直开内容。");
+    vi.spyOn(window, "getSelection").mockReturnValue({
+      isCollapsed: false,
+      anchorNode: docPara.firstChild!,
+      focusNode: docPara.firstChild!,
+      toString: () => "工作区直开",
+      removeAllRanges: vi.fn(),
+    } as unknown as Selection);
+    fireEvent.mouseUp(docPara, { button: 0, clientX: 260, clientY: 160 });
+    fireEvent.change(await screen.findByPlaceholderText("添加可选评论..."), { target: { value: "这里改文案" } });
+    fireEvent.click(screen.getByRole("button", { name: "引用选中文字" }));
+    expect(await screen.findByText("这里改文案")).toBeInTheDocument();
+    expect(screen.getByLabelText("消息")).toHaveValue("");
 
     // 2) 直接拖拽一个本地 Markdown 文件到右侧面板即时渲染（无需上传到聊天待发区）
     const dropped = new File(["# 本地拖入\n\n直接渲染成功。"], "dropped.md", { type: "text/markdown" });

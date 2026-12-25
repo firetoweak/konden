@@ -10,8 +10,9 @@ import { ConversationRail, useUnreadMessages, type TimedReply } from "./Conversa
 import {recentTranscript} from "./features/conversation/topics";
 import {windowKey} from "./features/conversation/pages";
 import {useConversation, type Snapshot, type Load} from "./features/conversation/useConversation";
-import {MessageBody, QuoteBar} from "./features/conversation/MessageBody";
-import {splitQuote, withQuote, type Quote} from "./features/conversation/quote";
+import {MessageBody, QuoteCards} from "./features/conversation/MessageBody";
+import {splitQuotes, withQuotes, type Quote} from "./features/conversation/quote";
+import type { HighlightPin } from "./features/conversation/AnnotationOverlay";
 import "./main.css";
 import { useDictation } from "./features/conversation/DictationControls";
 import { useModelSettingsState } from "./features/models/ModelSettingsState";
@@ -22,7 +23,7 @@ import { useMediaQuery } from "@mantine/hooks";
 
 import { Approvals, InboxQuoteBlock, QuestionCard, Retry, ReviewInbox } from "./Interactions";
 import { DocumentPane } from "./features/document/DocumentPane";
-import { docFromAttachment, formatDocumentCitation, type WorkbenchDoc } from "./features/document/preview";
+import { docFromAttachment, type WorkbenchDoc } from "./features/document/preview";
 import { request } from "./request";
 
 const NEW_CONVERSATION = "new";
@@ -144,7 +145,7 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
   }, [canGreet, space]);
   const draft = space + "." + (start ? NEW_CONVERSATION : (selected || topic?.user) ? viewKey : "live");
   const [content, setContent] = useState("");
-  const {body:text, quote} = splitQuote(content);
+  const {body:text, quotes} = splitQuotes(content);
   const [returnTo, setReturnTo] = useState<number>();
   const [files, setFiles] = useState<Attachment[]>([]);
   useLayoutEffect(()=>{
@@ -178,18 +179,43 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     saveComposerText(draft, value);
   }
   function changeText(value: string) {
-    changeDraft(withQuote(value, quote));
+    changeDraft(withQuotes(value, quotes));
   }
-  function changeQuote(next?: Quote) {
+  function addQuote(next: Quote) {
     if (sending) return;
-    changeDraft(withQuote(text, next));
+    changeDraft(withQuotes(text, [...quotes, next]));
     input.current?.focus({preventScroll:true});
   }
-  function citeDocument(fileName: string, excerpt: string) {
+  function removeQuote(index: number) {
     if (sending) return;
-    changeText(formatDocumentCitation(fileName, excerpt, text));
-    input.current?.focus({preventScroll:true});
+    changeDraft(withQuotes(text, quotes.filter((_, i) => i !== index)));
   }
+  function citeDocument(fileName: string, excerpt: string, comment?: string) {
+    addQuote({
+      kind: "document",
+      fileName,
+      text: excerpt,
+      ...(comment ? { comment } : {}),
+    });
+  }
+  const pinsByMessage = useMemo(() => {
+    const map = new Map<number, HighlightPin[]>();
+    quotes.forEach((item, idx) => {
+      if (item.kind !== "message") return;
+      const list = map.get(item.sequence) ?? [];
+      list.push({ index: idx + 1, text: item.text });
+      map.set(item.sequence, list);
+    });
+    return map;
+  }, [quotes]);
+  const pinsByFile = useMemo(() => {
+    const record: Record<string, HighlightPin[]> = {};
+    quotes.forEach((item, idx) => {
+      if (item.kind !== "document") return;
+      (record[item.fileName] ??= []).push({ index: idx + 1, text: item.text });
+    });
+    return record;
+  }, [quotes]);
   const retry = useRef<{text: string; artifact_refs?: string[]; reply_to: string | null; new_conversation?: boolean; delivery_id: string} | null>(null);
   const list = useRef<VirtuosoHandle>(null);
   const viewport = useRef<HTMLElement | null>(null);
@@ -389,10 +415,14 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     locate(row?.id ?? "", sequence);
   }
   function messageBody(reply: TimedReply, user = false) {
-    const {body, quote} = user ? splitQuote(reply.text) : {body: reply.text};
-    return <MessageBody source={{sequence:reply.sequence, author:user ? "我" : "Konden", text:body}} onQuote={changeQuote}>
+    const {body, quotes: replyQuotes} = user ? splitQuotes(reply.text) : {body: reply.text, quotes: []};
+    return <MessageBody
+      source={{sequence:reply.sequence, author:user ? "我" : "Konden", text:body}}
+      nextBadgeNumber={quotes.length + 1}
+      pins={pinsByMessage.get(reply.sequence) ?? []}
+      onQuote={addQuote}>
       {reply.inboxQuote && <InboxQuoteBlock quote={reply.inboxQuote}/>}
-      {quote && <QuoteBar quote={quote} jump={sequence => jumpToQuote(sequence, reply.sequence)}/>}
+      {replyQuotes.length > 0 && <QuoteCards quotes={replyQuotes} jump={sequence => jumpToQuote(sequence, reply.sequence)}/>}
       <QuestionCard mic={mic} reply={reply} space={space} questions={data.questions}>
         <MarkdownMessage text={body}/>
       </QuestionCard>
@@ -416,15 +446,15 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     } catch { setError("未确认停止请求是否送达，请检查对话。"); }
     finally { setSending(false); }
   }
-  const empty = !voice.recording && !text.trim() && !files.length;
+  const empty = !voice.recording && !text.trim() && !files.length && !quotes.length;
   const sendDisabled = (!start && !view) || (voice.active && !voice.recording) || empty || sending || uploading;
   async function send() {
     if (sendDisabled) return;
     setSending(true);
     try {
       const body = voice.recording ? await voice.finishForSend() : text;
-      if (body === undefined || (!body.trim() && !files.length)) return;
-      await deliver(voice.recording ? withQuote(body, quote) : content);
+      if (body === undefined || (!body.trim() && !files.length && !quotes.length)) return;
+      await deliver(voice.recording ? withQuotes(body, quotes) : content);
     } catch (e) {
       setError(e instanceof Error ? e.message : "未确认送达，请重试。");
     } finally { setSending(false); }
@@ -592,7 +622,7 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
           e.preventDefault();
           void addFiles(Array.from(e.dataTransfer.files));
         }}>
-        {quote && <QuoteBar quote={quote} jump={sequence => jumpToQuote(sequence)} remove={() => changeQuote()}/>}
+        {quotes.length > 0 && <QuoteCards quotes={quotes} jump={sequence => jumpToQuote(sequence)} remove={removeQuote}/>}
         <input type="file" hidden multiple ref={picker} onChange={e => {
           void addFiles(Array.from(e.target.files ?? [])); e.target.value = "";
         }}/>
@@ -623,6 +653,8 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
         tabs={openDocs}
         activeKey={activeDocKey}
         conversationFiles={availableFiles}
+        nextBadgeNumber={quotes.length + 1}
+        pinsByFile={pinsByFile}
         width={paneWidth}
         onSelectTab={setActiveDocKey}
         onOpenDoc={openDoc}
