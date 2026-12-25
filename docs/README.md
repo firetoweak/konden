@@ -28,10 +28,14 @@ konden 是在本机运行、长期服务于一个人的个人助手。你可以�
 | 外面的变化怎样传进来，什么时候打断人？ | [事件入口](架构/运行/事件入口.md) · [待看收件箱](架构/运行/收件箱.md) |
 | 助手怎样获得能力，工作成果放在哪里？ | [工具与能力](架构/能力/工具与能力.md) · [工作目录](架构/多智能体/工作目录.md) · [附件](架构/上下文/多模态附件.md) |
 
-## 版本与历史
+## 怎样回看设计变化
 
-委派、人格与记忆相关章节对照 [913f073d](https://github.com/firetoweak/konden/tree/913f073d80fef57baedb9063f9455e1528f16722)，是否进入主线见 [konden #451](https://github.com/firetoweak/konden/pull/451)。试用这个版本请使用新数据目录；它不迁移旧版分身会话和记忆。改动缘由与实测见[从分叉到独立委派](历史/从分叉到独立委派.md)。
+架构专题解释我们希望 konden 怎样工作，为什么这样取舍。要判断某个版本实际做了什么，请对照同一版本的[源码](../konden/)和运行记录。如果两者矛盾，先保留这个差异：它可能是实现缺陷，也可能是已经改变但还没写明的决定。
 
-其余正文对照 [konden 的 9d60e0ae 版本](https://github.com/firetoweak/konden/tree/9d60e0ae10137dcd4fe12987c886e2638596c12d) 整理。实际行为以[当前源码](https://github.com/firetoweak/konden/tree/main/konden)为准。文档独立维护，供人阅读。
+每周回顾时，先看[文档变更](https://github.com/firetoweak/konden/commits/main/docs/)，再对照[最近合入的 PR](https://github.com/firetoweak/konden/pulls?q=is%3Apr+is%3Amerged+sort%3Aupdated-desc)。哪些设计变了，为什么？哪些改动虽然没碰文档，却改变了用户体验或助手能做的事？有疑问的地方，带着原文、对应 PR 和实际表现一起讨论。
+
+例如，[从分叉到独立委派](历史/从分叉到独立委派.md)保留了当时的假设与实测，[PR #451](https://github.com/firetoweak/konden/pull/451)记录了实现。该版本使用新数据目录，不迁移旧版分身会话和记忆。
+
+文档曾从[主仓库的 docs](https://github.com/firetoweak/konden/tree/3ef8cdf3195f6e1c26216a3934dded24a72159c9/docs)迁出。独立维护期间的修订见 [konden-docs 历史](https://github.com/firetoweak/konden-docs/commits/c31bee6d68733994030d2f25f8e8626af45f1dfd/)。迁回后只在本仓库的 `docs/` 继续维护。
 
 [尚未解决的问题](架构/未开始/README.md)单列讨论。[历史记录](历史/README.md)收录旧版团队设计、早期实验和当时的取舍。
