@@ -137,7 +137,6 @@ def test_verify_results_accepts_only_exact_expected_matrix_for_each_mode():
                 "docs": "success",
                 "python": "skipped",
                 "web": "skipped",
-                "formal": "skipped",
                 "process": "skipped",
                 "macos": "skipped",
             }
@@ -146,7 +145,6 @@ def test_verify_results_accepts_only_exact_expected_matrix_for_each_mode():
                 "docs": "skipped",
                 "python": "success",
                 "web": "success",
-                "formal": "success",
                 "process": "success",
                 "macos": "success",
             }
@@ -162,7 +160,6 @@ def test_verify_results_accepts_only_exact_expected_matrix_for_each_mode():
         "docs": "success",
         "python": "skipped",
         "web": "skipped",
-        "formal": "skipped",
         "process": "skipped",
         "macos": "skipped",
     })
@@ -170,7 +167,6 @@ def test_verify_results_accepts_only_exact_expected_matrix_for_each_mode():
         "docs": "skipped",
         "python": "success",
         "web": "success",
-        "formal": "success",
         "process": "success",
         "macos": "success",
     })
