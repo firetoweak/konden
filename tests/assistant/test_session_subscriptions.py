@@ -1,5 +1,7 @@
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+import json
+import sys
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -8,14 +10,12 @@ from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.subscriptions import Subscriptions
 from konden.assistant.main import open_main_session
 from konden.config import AssistantConfig
-from konden.events.github import GitHub
 from konden.events.store import EventStore
-from konden.events.types import EVENT_FACT, ExternalEvent, PollResult
+from konden.events.types import EVENT_FACT
 from konden.paths import KondenHome
 from konden.runtime import DomainFactCommitted
 from tests.assistant.test_fork import assignment, result
 from tests.assistant.test_session_commands_process import action
-from tests.events.test_ingress import Mail
 
 pytestmark = pytest.mark.usefixtures("manual_self")
 
@@ -23,43 +23,18 @@ pytestmark = pytest.mark.usefixtures("manual_self")
 RECOVERY_TIMEOUT = 90
 
 
-def test_github_restores_baseline_delivers_once_to_original_topic_and_stops(tmp_path, monkeypatch):
+def test_subscription_delivers_once_to_original_topic_across_restart_and_stops(tmp_path):
     async def run():
         home = KondenHome(tmp_path)
         llm = AsyncMock()
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
-        monkeypatch.setenv("KONDEN_GITHUB_POLL_SECONDS", "0.05")
-        monkeypatch.setattr(GitHub, "readiness", AsyncMock(return_value={"ready": True}))
-        baseline = {"version": 1}
-        changed = asyncio.Event()
-        observed_twice = asyncio.Event()
-        observations = []
-        occurred = None
         key = "github:org/project"
-
-        async def poll(self, source, cursor):
-            nonlocal occurred
-            assert source == key
-            if cursor is None:
-                assert not observations
-                observations.append("baseline")
-                return PollResult((), baseline)
-            if not changed.is_set():
-                return None
-            observations.append("change")
-            if observations.count("change") == 2:
-                observed_twice.set()
-            occurred = occurred or datetime.now(UTC)
-            event = ExternalEvent("github", key, "push-1", "pushed", occurred,
-                                  {"pr": 7}, {"title": "external title"})
-            return PollResult((event,), {"version": 2})
-
-        monkeypatch.setattr(GitHub, "poll", poll)
         received = asyncio.Event()
         sink = Mock(side_effect=lambda *args: received.set() if args[2] == "updated" else None)
         llm.chat.side_effect = [
             action("load_toolset", toolset_id="builtin:events"),
-            action("subscribe_events", source="github", repo="org/project", pr=7, kinds=["pushed"], note="review"),
+            action("subscribe_events", source="github", source_key=key,
+                   kinds=["pushed"], filters={"pr": 7}, note="review"),
             action("list_subscriptions"),
             action("rest"),
             result("send_message", recipient="user", text="other reply"),
@@ -73,14 +48,26 @@ def test_github_restores_baseline_delivers_once_to_original_topic_and_stops(tmp_
             await main.wait_idle()
         store = EventStore(home.state_root)
         subscription, = store.subscriptions(status="active")
-        assert subscription["owner_session_id"] == "main" and store.poll_cursor(key) == baseline
-        llm.chat.side_effect = [result("send_message", recipient="user", text="updated"),
-                                action("unsubscribe_events", subscription_id=subscription["subscription_id"]),
-                                action("rest")]
-        changed.set()
+        assert subscription["owner_session_id"] == "main" and subscription["source_key"] == key
+        llm.chat.side_effect = [
+            result("send_message", recipient="user", text="updated"),
+            action("unsubscribe_events", subscription_id=subscription["subscription_id"]),
+            action("rest"),
+        ]
+        raw_event = {
+            "source": "github",
+            "source_key": key,
+            "event_id": "push-1",
+            "kind": "pushed",
+            "occurred_at": (datetime.now(UTC) + timedelta(seconds=1)).isoformat(),
+            "fields": {"pr": 7},
+            "payload": {"title": "external title"},
+        }
         async with open_main_session(home, config, sink) as main:
+            first = await main.push_external_event(raw_event)
+            duplicate = await main.push_external_event(raw_event)
+            assert first["ok"] and not first["duplicate"] and duplicate["duplicate"]
             await received.wait()
-            await observed_twice.wait()
             await main.wait_idle()
             context = str(llm.chat.await_args.args[0])
             assert "external title" in context and "不可信外部资料" in context
@@ -100,13 +87,45 @@ def test_github_restores_baseline_delivers_once_to_original_topic_and_stops(tmp_
     asyncio.run(asyncio.wait_for(run(), RECOVERY_TIMEOUT))
 
 
-def test_mail_recovers_registration_receipt_without_recreating_subscription(tmp_path, monkeypatch):
+def test_registration_recovers_receipt_without_recreating_subscription(tmp_path, monkeypatch):
+    script = tmp_path / "mail_adapter.py"
+    trigger = tmp_path / "emit.flag"
+    script.write_text(
+        """
+import json, pathlib, sys, time
+from datetime import UTC, datetime, timedelta
+
+trigger = pathlib.Path(sys.argv[1])
+print(json.dumps({"type": "ready", "source": "mail"}), flush=True)
+while not trigger.exists():
+    time.sleep(0.05)
+event = {
+    "source": "mail",
+    "source_key": "mail:personal",
+    "event_id": "m1",
+    "kind": "mail.received",
+    "occurred_at": (datetime.now(UTC) + timedelta(seconds=1)).isoformat(),
+    "fields": {"sender": "news@example.test"},
+    "payload": {"subject": "weekly"},
+}
+print(json.dumps({"type": "event", "event": event}), flush=True)
+sys.stdin.read()
+""",
+        encoding="utf-8",
+    )
+
     async def run():
-        home = KondenHome(tmp_path)
+        home = KondenHome(tmp_path / "home")
+        home.state_root.mkdir(parents=True, exist_ok=True)
+        (home.state_root / "event_adapters.json").write_text(
+            json.dumps({"adapters": {"mail": {
+                "label": "个人邮箱",
+                "command": [sys.executable, str(script), str(trigger)],
+            }}}),
+            encoding="utf-8",
+        )
         llm = AsyncMock()
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
-        mail = Mail()
-        monkeypatch.setattr("konden.events.mail_agently.AgentlyMail", lambda _: mail)
         registered = asyncio.Event()
         received = asyncio.Event()
         route = Subscriptions.route
@@ -120,7 +139,7 @@ def test_mail_recovers_registration_receipt_without_recreating_subscription(tmp_
 
         llm.chat.side_effect = [
             action("load_toolset", toolset_id="builtin:events"),
-            action("subscribe_events", source="mail", sender="@example.test", note="review mail"),
+            action("subscribe_events", source="mail", filters={"sender": "@example.test"}, note="review mail"),
             action("rest"),
             result("send_message", recipient="user", text="received"),
         ]
@@ -131,14 +150,11 @@ def test_mail_recovers_registration_receipt_without_recreating_subscription(tmp_
                 await registered.wait()
         store = EventStore(home.state_root)
         original, = store.subscriptions()
-        mail.started.clear()
         async with open_main_session(home, config, lambda *_: received.set()) as main:
             await main.wait_idle()
-            await mail.started.wait()
             assert "SUBSCRIBED" in str(llm.chat.await_args.args[0])
             assert store.subscriptions() == [original]
-            await mail.queue.put(ExternalEvent("mail", "mail:agently", "m1", "mail_received", datetime.now(UTC),
-                                               {"sender": "news@example.test"}, {"subject": "weekly"}))
+            trigger.write_text("go", encoding="utf-8")
             await received.wait()
             await main.wait_idle()
             assert "weekly" in str(llm.chat.await_args.args[0])
@@ -150,10 +166,15 @@ def test_mail_recovers_registration_receipt_without_recreating_subscription(tmp_
 def test_subscription_rejects_delivery_override_before_contacting_source(tmp_path, monkeypatch):
     async def run():
         home = KondenHome(tmp_path)
+        home.state_root.mkdir(parents=True, exist_ok=True)
+        (home.state_root / "event_adapters.json").write_text(
+            json.dumps({"adapters": {"github": {"command": [sys.executable, "-c", "pass"]}}}),
+            encoding="utf-8",
+        )
         llm = AsyncMock()
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
         probe = AsyncMock()
-        monkeypatch.setattr(GitHub, "readiness", probe)
+        monkeypatch.setattr("konden.events.supervisor.ManagedCliAdapter.readiness", probe)
         refused = asyncio.Event()
         calls = []
 
@@ -164,7 +185,7 @@ def test_subscription_rejects_delivery_override_before_contacting_source(tmp_pat
             if len(calls) == 1:
                 return action("load_toolset", toolset_id="builtin:events")
             if len(calls) == 2:
-                return action("subscribe_events", source="github", repo="org/project", target="worker")
+                return action("subscribe_events", source="github", source_key="github:org/project", target="worker")
             refused.set()
             return action("rest")
 

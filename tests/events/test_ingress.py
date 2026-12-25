@@ -9,43 +9,38 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from konden.events.ingress import EventIngress, SessionInfo, event_delivery_id
+from konden.events.supervisor import AdapterSpec
 from konden.events.types import (
     DeliveryUnavailable,
     ExternalEvent,
-    PollResult,
     SourceUnavailable,
     TargetDeleted,
 )
 
 
-class Mail:
-    def __init__(self):
+class FakeCliAdapter:
+    def __init__(self, source="mail", label="邮箱适配器"):
+        self.spec = AdapterSpec(source, ("fake",), label)
         self.started = asyncio.Event()
         self.closed = asyncio.Event()
-        self.starts = []
+        self.starts = 0
         self.queue = asyncio.Queue()
 
     async def readiness(self, *, refresh=False):
-        return {"source": "mail", "label": "邮箱 · Agently", "ready": True, "address": "bot@example.test",
+        return {"source": self.spec.source, "label": self.spec.label, "ready": True,
                 "status": "ready", "message": None}
 
-    async def events(self, cursor, *, catch_up=True):
-        self.starts.append((cursor, catch_up))
+    async def stream(self, on_event, on_status=None):
+        self.starts += 1
         self.started.set()
+        if on_status is not None:
+            on_status("ok", None)
         try:
             while True:
-                yield await self.queue.get()
+                event = await self.queue.get()
+                await on_event(event)
         finally:
             self.closed.set()
-
-
-class GitHub:
-    def __init__(self):
-        self.poll = AsyncMock(return_value=PollResult((), {"observations": 1}))
-
-    async def readiness(self, source_key=None, *, refresh=False):
-        return {"source": "github", "label": "GitHub", "ready": True, "address": None,
-                "message": None, "status": "ready", "source_key": source_key}
 
 
 class RoutingTest(unittest.IsolatedAsyncioTestCase):
@@ -63,9 +58,12 @@ class RoutingTest(unittest.IsolatedAsyncioTestCase):
         async def describe(session_id):
             return self.sessions.get(session_id)
 
-        self.mail = Mail()
-        self.github = GitHub()
-        self.ingress = EventIngress(self.root, deliver, describe, adapter=self.mail, github=self.github)
+        self.mail = FakeCliAdapter("mail", "邮箱适配器")
+        self.github = FakeCliAdapter("github", "GitHub 适配器")
+        self.ingress = EventIngress(
+            self.root, deliver, describe,
+            cli_adapters={"mail": self.mail, "github": self.github},
+        )
 
     async def subscribe(self, session="a", command="c", **kwargs):
         result = await self.ingress.subscribe(command, session, {"source": "mail", **kwargs})
@@ -73,14 +71,14 @@ class RoutingTest(unittest.IsolatedAsyncioTestCase):
         return result["data"]["subscription_id"]
 
     def event(self, identity="1", *, at=None, sender="sender@example.test"):
-        return ExternalEvent("mail", "mail:agently", f"mail:agently:{identity}", "mail_received",
+        return ExternalEvent("mail", "mail:personal", f"mail:personal:{identity}", "mail.received",
                              at or datetime.now(UTC) + timedelta(seconds=1),
                              {"sender": sender, "subject": "test", "message_id": identity}, {"body": "body"})
 
     async def test_reasons_merge_only_within_receiving_session(self):
         await self.subscribe(note="概览")
-        await self.subscribe("child", "c2", note="修复", sender="@example.test")
-        await self.subscribe("b", "c3", sender="SENDER@EXAMPLE.TEST")
+        await self.subscribe("child", "c2", note="修复", filters={"sender": "@example.test"})
+        await self.subscribe("b", "c3", filters={"sender": "SENDER@EXAMPLE.TEST"})
         event = self.event()
         await self.ingress.accept(event)
         await self.ingress.accept(event)
@@ -123,14 +121,14 @@ class RoutingTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(cancelled["ok"])
         self.assertEqual(await self.ingress.unsubscribe("a", identity, command_id="cancel"), cancelled)
 
-    async def test_resume_ignores_paused_mail_even_when_other_bot_keeps_watching(self):
+    async def test_resume_ignores_paused_events_even_when_other_bot_keeps_watching(self):
         identity = await self.subscribe()
         await self.subscribe("b", "other")
         await self.ingress.set_state_by_user("a", identity, "pause")
-        paused_mail = self.event(at=datetime.now(UTC))
+        paused_event = self.event(at=datetime.now(UTC))
         resumed = await self.ingress.set_state_by_user("a", identity, "resume")
-        self.assertGreater(datetime.fromisoformat(resumed["data"]["effective_after"]), paused_mail.occurred_at)
-        await self.ingress.accept(paused_mail)
+        self.assertGreater(datetime.fromisoformat(resumed["data"]["effective_after"]), paused_event.occurred_at)
+        await self.ingress.accept(paused_event)
         await self.ingress.deliver_pending()
         self.assertEqual([sid for sid, _ in self.delivered], ["b"])
         await self.ingress.accept(self.event("2"))
@@ -149,7 +147,7 @@ class RoutingTest(unittest.IsolatedAsyncioTestCase):
         await self.ingress.deliver_pending()
         self.assertEqual(self.delivered, [])
 
-    async def test_worker_failure_does_not_block_others_or_advance_over_unconfirmed_batch(self):
+    async def test_worker_failure_does_not_block_others_and_retries_pending_on_restart(self):
         await self.subscribe()
         await self.subscribe("b", "c2")
         deliver = self.ingress.deliver
@@ -160,46 +158,40 @@ class RoutingTest(unittest.IsolatedAsyncioTestCase):
             await deliver(sid, fact)
 
         self.ingress.deliver = failed
-        baseline = self.ingress.store.cursor("mail:agently")
         for identity in ("1", "2"):
             await self.ingress.accept(self.event(identity))
             await self.ingress.deliver_pending()
         self.assertEqual([sid for sid, _ in self.delivered], ["b", "b"])
-        self.assertEqual(self.ingress.store.cursor("mail:agently"), baseline)
         pending = self.ingress.store.pending()
         self.assertEqual([r["attempts"] for r in pending], [1, 1])
-        restarted = EventIngress(self.root, deliver, self.ingress.describe, adapter=Mail())
+        restarted = EventIngress(self.root, deliver, self.ingress.describe, cli_adapters={"mail": FakeCliAdapter()})
         await restarted.deliver_pending()
         self.assertEqual([fact["delivery_id"] for sid, fact in self.delivered if sid == "a"],
                          [r["delivery_id"] for r in pending])
         self.assertEqual(restarted.store.pending(), [])
-        self.assertGreater(restarted.store.cursor("mail:agently")["last_created_at"], baseline["last_created_at"])
 
     async def test_prepared_batch_retains_identity_and_reasons_after_child_finishes(self):
         await self.subscribe("child")
         await self.ingress.accept(self.event())
         row, = self.ingress.store.pending()
         self.sessions["child"] = SessionInfo("a", True)
-        restarted = EventIngress(self.root, self.ingress.deliver, self.ingress.describe, adapter=Mail())
+        restarted = EventIngress(self.root, self.ingress.deliver, self.ingress.describe,
+                                 cli_adapters={"mail": FakeCliAdapter()})
         await restarted.recover()
         self.assertEqual(restarted.store.subscriptions()[0]["status"], "expired")
         await restarted.deliver_pending()
         self.assertEqual(self.delivered, [("child", json.loads(row["fact_json"]))])
 
-    async def test_pause_resume_and_new_subscription_never_advance_unconfirmed_progress(self):
+    async def test_pause_resume_and_new_subscription_preserve_unconfirmed_pending_delivery(self):
         identity = await self.subscribe()
-        event = self.event(at=datetime.now(UTC))
+        event = self.event(at=datetime.now(UTC) + timedelta(seconds=1))
         await self.ingress.accept(event)
-        baseline = self.ingress.store.cursor("mail:agently")
         await self.ingress.set_state_by_user("a", identity, "pause")
         await self.ingress.set_state_by_user("a", identity, "resume")
-        self.assertEqual(self.ingress.store.cursor("mail:agently"), baseline)
         await self.ingress.pause_for_absence("a")
         await self.ingress.resume_absence("a", datetime.now(UTC))
-        self.assertEqual(self.ingress.store.cursor("mail:agently"), baseline)
         await self.ingress.set_state_by_user("a", identity, "pause")
         await self.subscribe("b", "new")
-        self.assertEqual(self.ingress.store.cursor("mail:agently"), baseline)
         self.assertEqual(len(self.ingress.store.pending()), 1)
         await self.ingress.deliver_pending()
         self.assertEqual(
@@ -234,7 +226,7 @@ class RoutingTest(unittest.IsolatedAsyncioTestCase):
         task = asyncio.create_task(self.ingress.run())
         try:
             await asyncio.wait_for(self.mail.started.wait(), 2)
-            self.assertFalse(self.mail.starts[0][1])
+            self.assertEqual(self.mail.starts, 1)
             await self.ingress.expire_session("child")
             self.assertTrue(self.mail.closed.is_set())
             self.assertEqual(self.ingress.store.get(identity)["status"], "expired")
@@ -244,71 +236,91 @@ class RoutingTest(unittest.IsolatedAsyncioTestCase):
                 await task
 
     async def test_invalid_filters_rejected_and_cross_bot_user_control_denied(self):
-        for arguments in ({"source": "mail", "sender": ["bad"]}, {"source": "mail", "filters": {}},
-                          {"source": "github"}, {"source": "mail", "sender": "example.test"}):
+        for arguments in (
+            {"source": "mail", "sender": "a@example.test"},
+            {"source": "github", "repo": "owner/repo"},
+            {"source": "mail", "source_key": "other:1"},
+            {"source": "mail", "filters": {"sender": {"nested": True}}},
+            {"source": "Bad Source"},
+        ):
             self.assertFalse((await self.ingress.create_by_user("a", arguments))["ok"])
         identity = await self.subscribe()
         self.assertFalse((await self.ingress.set_state_by_user("b", identity, "cancel"))["ok"])
 
     async def test_transient_listener_failures_back_off_but_auth_failure_stops_retries(self):
         await self.subscribe()
-        attempts = []
-        async def failing(cursor, *, catch_up):
-            attempts.append(catch_up)
-            if len(attempts) < 4:
+        attempts = 0
+
+        async def failing(on_event, on_status=None):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
                 raise SourceUnavailable("connection", "连接暂时中断", retry=True)
-            raise SourceUnavailable("unauthorized", "请运行 agently-cli auth login", retry=False)
-            yield
-        self.mail.events = failing
+            if attempts == 2:
+                raise SourceUnavailable("rate_limited", "请求受限", retry=True, retry_after=90)
+            if attempts == 3:
+                raise SourceUnavailable("connection", "再次中断", retry=True)
+            raise SourceUnavailable("unauthorized", "授权已失效，请重新登录", retry=False)
+
+        self.mail.stream = failing
         sleep = AsyncMock()
         with patch("konden.events.ingress.asyncio.sleep", sleep):
-            await self.ingress._watch("mail:agently")
-        self.assertEqual([call.args[0] for call in sleep.await_args_list], [5, 15, 30])
-        self.assertEqual(attempts, [False, True, True, True])
-        self.assertIn("mail:agently", self.ingress._blocked)
+            await self.ingress._watch_cli("mail")
+        self.assertEqual([call.args[0] for call in sleep.await_args_list], [5, 90, 30])
+        self.assertIn("cli:mail", self.ingress._blocked)
+        self.assertEqual(self.ingress.store.source_state("github:*"), {})
         shown = await self.ingress.list("a")
-        self.assertIn("auth login", shown["data"]["subscriptions"][0]["last_error"])
+        self.assertIn("重新登录", shown["data"]["subscriptions"][0]["last_error"])
 
     async def test_absence_resume_receipt_preserves_original_time_and_later_human_pause(self):
         identity = await self.subscribe()
         await self.ingress.pause_for_absence("a")
         original = datetime.now(UTC)
-        self.assertEqual(await self.ingress.resume_absence("a", original, operation_id="human-choice", subscription_ids=[identity]), [identity])
+        self.assertEqual(
+            await self.ingress.resume_absence("a", original, operation_id="human-choice", subscription_ids=[identity]),
+            [identity],
+        )
         await self.ingress.set_state_by_user("a", identity, "pause")
-        restarted = EventIngress(self.root, self.ingress.deliver, self.ingress.describe, adapter=Mail())
-        self.assertEqual(await restarted.resume_absence("a", original + timedelta(seconds=10), operation_id="human-choice", subscription_ids=[identity]), [identity])
+        restarted = EventIngress(self.root, self.ingress.deliver, self.ingress.describe,
+                                 cli_adapters={"mail": FakeCliAdapter()})
+        self.assertEqual(
+            await restarted.resume_absence("a", original + timedelta(seconds=10),
+                                           operation_id="human-choice", subscription_ids=[identity]),
+            [identity],
+        )
         item = restarted.store.get(identity)
         self.assertEqual(item["status"], "paused_by_user")
         self.assertEqual(item["effective_after"], original.isoformat())
 
-    async def test_recheck_restarts_mail_without_recreating_its_subscription(self):
+    async def test_recheck_restarts_blocked_adapter_without_recreating_its_subscription(self):
         fail = True
-        watch = self.mail.events
+        watch = self.mail.stream
 
-        async def mailbox(cursor, *, catch_up):
+        async def mailbox(on_event, on_status=None):
             if fail:
                 raise SourceUnavailable("unauthorized", "请重新登录邮箱", retry=False)
-            async for event in watch(cursor, catch_up=catch_up):
-                yield event
+            await watch(on_event, on_status)
 
-        self.mail.events = mailbox
+        self.mail.stream = mailbox
         identity = await self.subscribe()
         task = asyncio.create_task(self.ingress.run())
         try:
             async with asyncio.timeout(2):
-                while not self.ingress.store.source_state("mail:agently").get("error_kind"):
+                while not self.ingress.store.source_state("mail:*").get("error_kind"):
                     await asyncio.sleep(.01)
             prior = self.ingress.store.get(identity)
-            git = await self.ingress.create_by_user("a", {"source": "github", "repo": "Owner/Repo"})
+            git = await self.ingress.create_by_user("a", {"source": "github", "source_key": "github:owner/repo"})
             self.assertTrue(git["ok"], git)
-            self.assertFalse((await self.ingress.web_state("a"))["sources"][0]["ready"])
+            sources_before = {s["source"]: s for s in (await self.ingress.web_state("a"))["sources"]}
+            self.assertFalse(sources_before["mail"]["ready"])
             self.assertFalse(self.mail.started.is_set())
             fail = False
             state = await self.ingress.web_state("a", refresh=True)
             await asyncio.wait_for(self.mail.started.wait(), 2)
-            self.assertTrue(state["sources"][0]["ready"])
+            sources_after = {s["source"]: s for s in state["sources"]}
+            self.assertTrue(sources_after["mail"]["ready"])
             self.assertEqual(self.ingress.store.get(identity), prior)
-            self.assertIsNone(self.ingress.store.source_state("mail:agently")["last_error"])
+            self.assertIsNone(self.ingress.store.source_state("mail:*")["last_error"])
             self.assertEqual({item["source"] for item in state["subscriptions"]}, {"mail", "github"})
             await self.ingress.set_state_by_user("a", git["data"]["subscription_id"], "pause")
             self.assertFalse(self.mail.closed.is_set())
@@ -317,66 +329,13 @@ class RoutingTest(unittest.IsolatedAsyncioTestCase):
             with suppress(asyncio.CancelledError):
                 await task
 
-    async def test_poll_batch_confirmation_is_per_source_and_retries_keep_original_facts(self):
-        key = "github:owner/repo"
-        created = await self.ingress.create_by_user("a", {
-            "source": "github", "repo": "Owner/Repo", "author": "Dev", "kinds": ["opened", "main_ci_failed"],
-        })
-        self.assertTrue(created["ok"], created)
-        await self.ingress.create_by_user("b", {"source": "github", "repo": "owner/repo", "pr": 1, "kinds": ["opened"]})
-        await self.subscribe("b", "mail")
-        at = datetime.now(UTC) + timedelta(seconds=1)
-        events = (
-            ExternalEvent("github", key, f"{key}:open:1", "opened", at, {"pr": 1, "author": "DEV"}, {}),
-            ExternalEvent("github", key, f"{key}:open:2", "opened", at, {"pr": 2, "author": "someone-else"}, {}),
-            ExternalEvent("github", key, f"{key}:red", "main_ci_failed", at, {"commit": "abc"}, {}),
-        )
-        self.github.poll.side_effect = [PollResult(events, {"observations": 2}), asyncio.CancelledError]
-        with patch("konden.events.ingress.asyncio.sleep", AsyncMock()), self.assertRaises(asyncio.CancelledError):
-            await self.ingress._poll(key)
-        await self.ingress.accept(self.event())
-        self.assertEqual(self.ingress.store.cursor(key), {"observations": 1})
-        self.assertEqual(self.ingress.store.poll_cursor(key), {"observations": 2})
-        deliver = self.ingress.deliver
-
-        async def offline(bot, fact):
-            if bot == "a":
-                raise DeliveryUnavailable()
-            await deliver(bot, fact)
-
-        self.ingress.deliver = offline
-        await self.ingress.deliver_pending()
-        self.assertCountEqual([(bot, fact["data"]["kind"]) for bot, fact in self.delivered],
-                              [("b", "opened"), ("b", "mail_received")])
-        self.assertEqual(self.ingress.store.cursor(key), {"observations": 1})
-        newer = ExternalEvent("github", key, f"{key}:red:2", "main_ci_failed", at, {"commit": "def"}, {})
-        self.github.poll.side_effect = [PollResult((events[2], newer), {"observations": 3}), asyncio.CancelledError]
-        with patch("konden.events.ingress.asyncio.sleep", AsyncMock()), self.assertRaises(asyncio.CancelledError):
-            await self.ingress._poll(key)
-        self.assertEqual(self.ingress.store.cursor(key), {"observations": 1})
-        self.assertEqual(self.ingress.store.poll_cursor(key), {"observations": 3})
-        restarted = EventIngress(self.root, deliver, self.ingress.describe, adapter=Mail(), github=self.github)
-        await restarted.deliver_pending()
-        self.assertEqual(restarted.store.cursor(key), {"observations": 3})
-        self.assertEqual([fact["delivery_id"] for bot, fact in self.delivered if bot == "a"],
-                         [event_delivery_id(key, f"{key}:open:1", "main:a"),
-                          event_delivery_id(key, f"{key}:red", "main:a"),
-                          event_delivery_id(key, f"{key}:red:2", "main:a")])
-
-    async def test_poll_respects_remote_backoff_and_keeps_errors_with_their_source(self):
-        key = "github:owner/repo"
-        await self.ingress.create_by_user("a", {"source": "github", "repo": "owner/repo"})
-        self.github.poll.side_effect = [
-            SourceUnavailable("not_found", "仓库不可见", retry=True),
-            SourceUnavailable("rate_limited", "请求受限", retry=True, retry_after=240),
-            asyncio.CancelledError,
-        ]
-        sleep = AsyncMock()
-        with patch("konden.events.ingress.asyncio.sleep", sleep), self.assertRaises(asyncio.CancelledError):
-            await self.ingress._poll(key)
-        self.assertEqual([call.args[0] for call in sleep.await_args_list], [90, 240])
-        self.assertEqual(self.ingress.store.source_state(key)["error_kind"], "rate_limited")
-        self.assertEqual(self.ingress.store.source_state("mail:agently"), {})
+    async def test_web_state_has_no_builtin_sources_when_unconfigured(self):
+        fresh = self.root / "empty"
+        fresh.mkdir()
+        plain = EventIngress(fresh, self.ingress.deliver, self.ingress.describe)
+        state = await plain.web_state("a")
+        self.assertEqual(state["sources"], [])
+        self.assertEqual(state["subscriptions"], [])
 
     async def test_legacy_data_archived_and_corruption_not_silently_discarded(self):
         legacy = self.root / "legacy"
@@ -389,7 +348,7 @@ class RoutingTest(unittest.IsolatedAsyncioTestCase):
             "fact_type": "event.received", "delivery_id": "legacy-event:a", "source": "events",
             "requests_decision": True, "data": {"kind": "opened", "title": "old", "subscriptions": []},
         }]]}}), encoding="utf-8")
-        restored = EventIngress(legacy, self.ingress.deliver, self.ingress.describe, adapter=Mail())
+        restored = EventIngress(legacy, self.ingress.deliver, self.ingress.describe)
         self.assertFalse(old.exists())
         self.assertTrue(old.with_suffix(".json.migrated").exists())
         item, = restored.store.subscriptions()
@@ -399,13 +358,13 @@ class RoutingTest(unittest.IsolatedAsyncioTestCase):
         await restored.deliver_pending()
         self.assertEqual(self.delivered[0][1]["data"]["title"], "old")
         self.assertEqual(restored.store.pending(), [])
-        EventIngress(legacy, self.ingress.deliver, self.ingress.describe, adapter=Mail())
+        EventIngress(legacy, self.ingress.deliver, self.ingress.describe)
         self.assertFalse(old.exists())
         corrupt = self.root / "corrupt"
         corrupt.mkdir()
         (corrupt / "event_ingress.json").write_text("not json", encoding="utf-8")
         with self.assertRaises(json.JSONDecodeError):
-            EventIngress(corrupt, self.ingress.deliver, self.ingress.describe, adapter=Mail())
+            EventIngress(corrupt, self.ingress.deliver, self.ingress.describe)
 
     async def test_legacy_urgent_subscription_normalizes_to_normal_on_open(self):
         """保护旧库升级：历史上存为 delivery='urgent' 的订阅打开时归并为 normal，命中事件不抛 ValueError。"""
@@ -417,10 +376,11 @@ class RoutingTest(unittest.IsolatedAsyncioTestCase):
         with closing(sqlite3.connect(self.ingress.store.path)) as db, db:
             db.execute("UPDATE subscriptions SET delivery='urgent' WHERE subscription_id=?", (sub_id,))
 
-        reopened = EventIngress(self.root, self.ingress.deliver, self.ingress.describe, adapter=Mail())
+        reopened = EventIngress(self.root, self.ingress.deliver, self.ingress.describe,
+                                cli_adapters={"mail": FakeCliAdapter()})
         self.assertEqual(reopened.store.get(sub_id)["delivery"], "normal")
         event = ExternalEvent(
-            source="mail", source_key="mail:agently", event_id="m-legacy",
+            source="mail", source_key="mail:personal", event_id="m-legacy",
             kind="mail.received", occurred_at=datetime(2099, 1, 1, tzinfo=UTC),
             fields={"sender": "alice@example.test"}, payload={"subject": "hi"},
         )

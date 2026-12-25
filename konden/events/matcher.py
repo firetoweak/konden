@@ -27,14 +27,9 @@ def _scalar_matches(actual: object, expected: object) -> bool:
 def matches_filters(event: ExternalEvent, filters: Mapping[str, object]) -> bool:
     """Deterministically match an ExternalEvent against declarative subscription filters."""
     for key, expected in filters.items():
-        if key == "repo":
-            # GitHub subscriptions scope by source_key = github:owner/repo.
-            continue
         if key == "kinds":
             if expected and event.kind not in expected:
                 return False
-            continue
-        if key == "author" and event.source == "github" and event.kind.startswith("main_ci_"):
             continue
         if expected is None or expected == "" or expected == []:
             continue

@@ -27,7 +27,6 @@ import signal
 from konden.execution.local.windows_job import WindowsJob
 
 from .types import (
-    BUILTIN_SOURCES,
     ExternalEvent,
     SourceUnavailable,
     parse_external_event,
@@ -81,8 +80,6 @@ def load_adapter_specs(state_root: Path) -> dict[str, AdapterSpec]:
         if not isinstance(fields, list) or any(type(f) is not str or not f for f in fields):
             raise ValueError(f"adapter {source} filter_fields must be a list of strings")
         normalized = source.strip().lower()
-        if normalized in BUILTIN_SOURCES:
-            raise ValueError(f"adapter source {normalized} is reserved for built-in sources")
         specs[normalized] = AdapterSpec(
             source=normalized,
             command=tuple(command),
