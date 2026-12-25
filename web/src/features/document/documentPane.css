@@ -101,7 +101,9 @@
   align-items: center;
   border-radius: 8px;
   color: var(--muted);
-  max-width: 190px;
+  max-width: 196px;
+  flex-shrink: 0;
+  overflow: hidden;
 }
 
 .doc-tab.active {
@@ -110,25 +112,30 @@
 }
 
 .doc-tab > button:first-child {
-  padding: 4px 6px 4px 9px;
-  font-size: 12.5px;
+  flex: 1 1 auto;
   min-width: 0;
+  overflow: hidden;
+  padding: 4px 4px 4px 9px;
+  font-size: 12.5px;
   color: inherit;
 }
 
 .doc-tab > button:first-child span {
+  display: block;
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
 .doc-tab-close {
+  flex-shrink: 0;
   width: 22px;
   height: 22px;
   padding: 0;
   border-radius: 6px;
   color: var(--muted);
-  margin-right: 3px;
+  margin-right: 4px;
 }
 
 .doc-new-tab,
@@ -267,6 +274,8 @@
 
 .doc-file-row {
   width: 100%;
+  min-width: 0;
+  overflow: hidden;
   justify-content: flex-start;
   padding: 7px 10px;
   border-radius: 9px;
@@ -276,6 +285,7 @@
 }
 
 .doc-file-row span {
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -675,6 +685,7 @@
   border-radius: 12px;
   background: var(--paper);
   border: 1px solid var(--line);
+  overflow: hidden;
 }
 
 .message .quote-card {
@@ -685,7 +696,9 @@
   display: inline-flex;
   align-items: flex-start;
   gap: 8px;
+  flex: 1 1 auto;
   min-width: 0;
+  overflow: hidden;
   text-align: left;
   padding: 0;
   background: none;
