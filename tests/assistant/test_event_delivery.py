@@ -1,12 +1,11 @@
 """What the user agreed in conversation decides how an outside message arrives."""
 import asyncio
 from datetime import UTC, datetime, timedelta
-from functools import partial
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from konden.assistant.host.inbox import WakeGate
+from konden.assistant.host.inbox import INBOX_BATCH_FACT
 from konden.assistant.main import open_main_session
 from konden.config import AssistantConfig
 from konden.paths import KondenHome
@@ -30,6 +29,11 @@ def test_only_an_answered_question_lets_an_account_speak_for_the_user(tmp_path):
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
         async with open_main_session(KondenHome(tmp_path), config, Mock()) as main:
             route = main._host.subscriptions.route
+            # urgent 投递档已移除，订阅校验必须拒绝。
+            legacy = await route("subscribe_events", "main", {
+                "source": "chat", "filters": {"sender_id": "boss"}, "delivery": "urgent", "command_id": "boss"})
+            assert legacy["code"] == "INVALID_ARGUMENT"
+
             wanted = {"source": "chat", "filters": {"sender_id": "U1"}, "delivery": "user"}
             await main.send("connect", delivery_id="connect")
             await main.wait_idle()
@@ -53,44 +57,51 @@ def test_only_an_answered_question_lets_an_account_speak_for_the_user(tmp_path):
     asyncio.run(asyncio.wait_for(run(), 30))
 
 
-def test_agreed_delivery_skips_or_waits_for_the_quiet_window_and_can_be_changed(tmp_path, monkeypatch):
-    # Keep the typing lease active even when starting the urgent worker takes longer than the lease.
-    monkeypatch.setattr("konden.assistant.host.session_host.WakeGate", partial(WakeGate, clock=lambda: 100.0))
-
+def test_normal_external_events_deliver_immediately_when_idle_and_fold_while_busy(tmp_path):
     async def run():
+        thinking = asyncio.Event()
+        release = asyncio.Event()
+        batch_seen = asyncio.Event()
         llm = AsyncMock()
-        llm.chat.return_value = action("rest")
+
+        async def chat(messages, *args, **kwargs):
+            text = str(messages)
+            if "先忙一下" in text and not release.is_set():
+                thinking.set()
+                await release.wait()
+            if INBOX_BATCH_FACT in text:
+                batch_seen.set()
+            return action("rest")
+
+        llm.chat.side_effect = chat
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
         async with open_main_session(KondenHome(tmp_path), config, Mock()) as main:
             route = main._host.subscriptions.route
-            boss = await route("subscribe_events", "main", {
-                "source": "chat", "filters": {"sender_id": "boss"}, "delivery": "urgent", "command_id": "boss"})
-            await route("subscribe_events", "main", {"source": "chat", "command_id": "rest"})
+            sub = await route("subscribe_events", "main", {"source": "chat", "command_id": "rest"})
+            assert sub["data"]["delivery"] == "normal"
 
-            main.note_typing()
-            await main.push_external_event(message("1", "someone"))
-            waiting, = main._host.inbox.list_pending("main")
-            assert "text-1" not in str(llm.chat.await_args)
-            assert llm.chat.await_count == 0
-            assert timedelta() < waiting.deadline_at - datetime.now(UTC) <= timedelta(minutes=10)
-
-            await main.push_external_event(message("2", "boss"))
+            # 主线空闲时，普通外部事件无静默窗延迟，立刻送达。
+            await main.push_external_event(message("idle-1", "someone"))
             await main.wait_idle()
             context = str(llm.chat.await_args.args[0])
-            assert "text-2" in context and "text-1" not in context and "不可信外部资料" in context
-            assert [i.delivery_id for i in main._host.inbox.list_pending("main")] == [waiting.delivery_id]
+            assert "text-idle-1" in context and "不可信外部资料" in context
+            assert main._host.inbox.list_pending("main") == []
 
-            changed = await route("update_subscription", "main", {
-                "subscription_id": boss["data"]["subscription_id"], "delivery": "normal", "command_id": "quiet"})
-            assert changed["data"]["delivery"] == "normal"
-            assert {s["delivery"] for s in (await main.settings.plans())["subscriptions"]} == {"normal"}
-            main.note_typing()
-            calls = llm.chat.await_count
-            await main.push_external_event(message("3", "boss"))
-            inbox = main._host.inbox.list_pending("main")
-            assert len(inbox) == 2
-            assert waiting.delivery_id in {entry.delivery_id for entry in inbox}
-            assert llm.chat.await_count == calls
+            # 主线忙碌时，多条普通外部事件不抢占当前步，在收件箱内折叠并于空闲后一次性送达。
+            await main.send("先忙一下", delivery_id="busy")
+            await thinking.wait()
+            await main.push_external_event(message("busy-1", "someone"))
+            await main.push_external_event(message("busy-2", "someone"))
+            assert len(main._host.inbox.list_pending("main")) == 2
+            release.set()
+            await batch_seen.wait()
+            await main.wait_idle()
+            assert main._host.inbox.list_pending("main") == []
+            events = await main._host.store.journal("main").snapshot("main")
+            assert any(isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == INBOX_BATCH_FACT
+                       for e in events)
+            last_context = str(llm.chat.await_args.args[0])
+            assert "text-busy-1" in last_context and "text-busy-2" in last_context
 
     asyncio.run(asyncio.wait_for(run(), 30))
 
@@ -101,8 +112,11 @@ def test_the_users_own_account_interrupts_and_is_heard_as_the_user(tmp_path):
         llm = AsyncMock()
 
         async def chat(messages, *args, **kwargs):
-            if "text-mine" in str(messages):
+            text = str(messages)
+            if "text-mine" in text:
                 return result("send_message", recipient="user", text="heard")
+            if "text-other" in text:
+                return action("rest")
             thinking.set()
             return await asyncio.Future()
 
@@ -131,26 +145,12 @@ def test_the_users_own_account_interrupts_and_is_heard_as_the_user(tmp_path):
                      if isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == "event.received"]
             assert len(facts) == 1
 
-            # Talking in the app counts as talking, even with the page closed.
-            calls = llm.chat.await_count
+            # 不再存在静默窗：主线空闲时，其他人的普通外部事件也会立即送达，但仍作为不可信外部资料。
             await main._host.subscriptions.route("subscribe_events", "main", {"source": "chat", "command_id": "rest"})
             await main.push_external_event(message("other", "U2"))
-            assert len(main._host.inbox.list_pending("main")) == 1 and llm.chat.await_count == calls
-
-    asyncio.run(asyncio.wait_for(run(), 30))
-
-
-def test_replies_from_konden_do_not_extend_the_quiet_window(tmp_path):
-    async def run():
-        llm = AsyncMock()
-        llm.chat.return_value = result("send_message", recipient="user", text="answer")
-        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
-        async with open_main_session(KondenHome(tmp_path), config, Mock()) as main:
-            await main.send("hello", delivery_id="hello")
-            spoke = main._host.wake_gate.seconds_until_open(worker_busy=False)
-            main.note_web_poll()
-            before = main._host.wake_gate._last_user_activity
             await main.wait_idle()
-            assert spoke is not None and main._host.wake_gate._last_user_activity == before
+            assert main._host.inbox.list_pending("main") == []
+            other, = (m["content"] for m in llm.chat.await_args.args[0] if "text-other" in str(m["content"]))
+            assert "不可信外部资料" in other
 
     asyncio.run(asyncio.wait_for(run(), 30))

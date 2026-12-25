@@ -397,22 +397,26 @@ class StateProjector:
             and priority_input(event.payload)
         )
         if not pending:
-            pending = next((
-                (event,) for event in events
+            unhandled_external = tuple(
+                event for event in events
                 if event.sequence > cutoff and event.event_id not in consumed_ids
-                and self._requires_decision(
-                    event, decision, operational, events,
-                    issuing_observed, continuation_cancellations, handled, cutoff,
+                and _is_external_decision_fact(event.payload)
+            )
+            if unhandled_external:
+                # 非抢占外部事实须等在途工具结束，就绪后一次性合批进入下一帧。
+                pending = tuple(
+                    event for event in unhandled_external
+                    if not self._blocked_by_in_flight(event, operational, issuing_observed, cutoff)
                 )
-            ), ())
-        # 用户与紧急输入成批进入，不等待旧工具；其他外部事实仍保持原来的等待顺序。
-        if any(
-            _is_external_decision_fact(event.payload)
-            and not priority_input(event.payload)
-            and self._blocked_by_in_flight(event, operational, issuing_observed, cutoff)
-            for event in pending
-        ):
-            pending = ()
+            else:
+                pending = next((
+                    (event,) for event in events
+                    if event.sequence > cutoff and event.event_id not in consumed_ids
+                    and self._requires_decision(
+                        event, decision, operational, events,
+                        issuing_observed, continuation_cancellations, handled, cutoff,
+                    )
+                ), ())
         if pending:
             self._include_frame_events(
                 decision, events, pending, journal_position,
@@ -521,8 +525,8 @@ class StateProjector:
                 if not previous_sequence < trigger.sequence < event.sequence:
                     raise ValueError(f"decision input order mismatch: {event.event_id}")
                 previous_sequence = trigger.sequence
-                if len(input_ids) > 1 and not priority_input(trigger.payload):
-                    raise ValueError("only priority inputs may be batched")
+                if len(input_ids) > 1 and not _is_external_decision_fact(trigger.payload):
+                    raise ValueError("only external decision inputs may be batched")
                 if input_id in consumed:
                     raise ValueError(f"decision event consumed twice: {input_id}")
                 consumed.add(input_id)

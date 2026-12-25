@@ -212,7 +212,7 @@ type PlansView={
   reminders:{id:string;purpose:string;due:string}[];
   routines:{routine_id:string;name:string;intent:string;state:string;schedule:string;next_run:string|null;last_run:string|null}[];
   subscriptions:{
-    subscription_id:string;source:string;filters:Record<string,unknown>;note:string;status:string;delivery:"normal"|"urgent"|"user";
+    subscription_id:string;source:string;filters:Record<string,unknown>;note:string;status:string;delivery:"normal"|"user";
     owner_session_id:string;last_error?:string|null;error_kind?:string|null;
   }[];
   sources?:{source:string;label?:string;ready:boolean;status?:string;message?:string|null}[];
@@ -281,7 +281,7 @@ function Plans(){
     </div>),
     value.subscriptions.map(s=><div className="setting-row" key={s.subscription_id}>
       <div><b>{s.note||s.source}</b>
-      <small>{s.source} · {s.owner_session_id==="main"?"主线":s.owner_session_id} · {s.status==="active"?"订阅中":"已暂停"} · {{normal:"聊完再送",urgent:"立即送达",user:"视为你本人发言"}[s.delivery]}</small>
+      <small>{s.source} · {s.owner_session_id==="main"?"主线":s.owner_session_id} · {s.status==="active"?"订阅中":"已暂停"} · {{normal:"外部事件",user:"视为你本人发言"}[s.delivery]}</small>
       <small>{Object.entries(s.filters).map(([k,v])=>k+" · "+String(v)).join(" / ")}</small>
       {s.last_error && <small role="alert">{s.last_error}</small>}</div>
       {controls("subscription",s.subscription_id,s.status==="active")}</div>)];

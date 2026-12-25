@@ -39,12 +39,12 @@ function ThreadFooter({context}: {context?: ReactNode}) {
 }
 
 export function App() {
-  const {data,offline,load,noteTyping,reading} = useConversation();
-  return data ? <Conversation key={data.space} data={data} load={load} reading={reading} offline={offline} onTyping={noteTyping}/>
+  const {data,offline,load,reading} = useConversation();
+  return data ? <Conversation key={data.space} data={data} load={load} reading={reading} offline={offline}/>
     : offline ? <p className="loading">本地服务未连接，正在重试…</p> : null;
 }
 
-function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot; reading:React.RefObject<string|null>; load:Load; offline: boolean; onTyping(): void}) {
+function Conversation({data, load, reading, offline}: {data: Snapshot; reading:React.RefObject<string|null>; load:Load; offline: boolean}) {
   const {space, head, note, windows} = data;
   const reviewItems = useMemo(() => (data.questions ?? []).filter(q => q.in_inbox), [data.questions]);
   const [noteOpen, setNoteOpen] = useState(Boolean(note));
@@ -161,7 +161,6 @@ function Conversation({data, load, reading, offline, onTyping}: {data: Snapshot;
   function changeDraft(value: string) {
     setContent(value);
     saveComposerText(draft, value);
-    if (value.trim()) onTyping();
   }
   function changeText(value: string) {
     changeDraft(withQuote(value, quote));

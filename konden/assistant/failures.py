@@ -35,5 +35,10 @@ def assistant_failure_message(error: BaseException) -> str | None:
                 "模型这一拍只回了正文，没有调用任何工具；回复和休息都必须通过工具表达。"
                 "下一条消息会从同一触发重试。"
             )
+        if error.code == "undelivered_text_with_rest":
+            return (
+                "模型这一拍把正文写在了普通回复里并直接休息，没有调用消息发送工具。"
+                "下一条消息会从同一触发重试。"
+            )
         return f"模型响应不符合约定：{error}"
     return None

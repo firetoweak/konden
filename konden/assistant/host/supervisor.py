@@ -112,7 +112,7 @@ class Worker:
         if kind == "idle":
             self.idle_revision, = values
             self.changed.set()
-            self.owner.host.wake_gate.changed.set()
+            self.owner.host.inbox_changed()
             await self.owner.host.worker_idle(self.identity)
             await self.retire()
         elif kind == "failure":

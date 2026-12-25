@@ -268,7 +268,7 @@ def test_main_asks_for_child_and_answer_is_visible_after_reopen(tmp_path):
         asked, received = asyncio.Event(), asyncio.Event()
         llm.chat.side_effect = [
             result("delegate", task="核实偏好"),
-            result("send", target="main", text="请确认日期", urgent=True),
+            result("send", target="main", text="请确认日期"),
             result("ask_user", question="选哪天？", options=["周六", "周日"]),
             result("send_message", recipient="user", text="收到"),
         ]

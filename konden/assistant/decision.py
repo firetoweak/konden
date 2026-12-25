@@ -10,7 +10,9 @@ import sys
 from time import perf_counter
 from typing import Protocol
 
+from konden.assistant.agent_messages import SEND_FILE, SEND_MESSAGE
 from konden.assistant.artifacts import ArtifactGateway
+from konden.assistant.clarification import ASK_USER
 from konden.assistant.cli import CliToolAdapter
 from konden.assistant.compact.core import (
     MODEL_USAGE,
@@ -49,7 +51,7 @@ from konden.assistant.model_trace import (
 )
 from konden.assistant.personal_memory import SELF_MEMORY_SCHEMAS
 from konden.assistant.rest import REST, REVIEW_REST_SCHEMA
-from konden.assistant.session_tools import INTERNAL_SEND_SCHEMA
+from konden.assistant.session_tools import INTERNAL_SEND_SCHEMA, SEND
 from konden.assistant.skills import SkillToolAdapter
 from konden.assistant.toolsets import ToolSurface
 from konden.assistant.work_plan import WORK_PLAN_CONTEXT
@@ -86,11 +88,44 @@ REVIEW_SCHEDULE_SCHEMA["function"]["description"] = (
 )
 
 _LOGGER = logging.getLogger(__name__)
+_DELIVERY_TOOLS = frozenset({SEND_MESSAGE, SEND_FILE, ASK_USER, SEND})
 _TOOL_CALL_CORRECTION = (
     "<system_notice>上一次只输出了正文，这些内容没有作为消息发送给任何收件人，也不表示结束或休息。"
     "需要交付的答复请通过相应的消息工具发送。"
     "请用工具表达下一步，眼下无事可做时调用 rest。</system_notice>"
 )
+_REST_WITH_TEXT_CORRECTION = (
+    "<system_notice>上一次在调用 rest 时输出了正文，且未调用任何消息发送工具；本步未被接受，所有调用均未执行。"
+    "普通正文不会发送给用户或其他助手。"
+    "如果这段内容需要交付，请调用相应的消息工具（如 send_message 或 send）发送；"
+    "如果只是内部思考且无需告知任何人，请不要输出正文，直接调用 rest。</system_notice>"
+)
+
+
+def _is_bare_rest_call(call: ToolCall) -> bool:
+    if call.name != REST:
+        return False
+    raw = call.arguments
+    if not raw or not raw.strip():
+        return False
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError:
+        return False
+    return type(payload) is dict and not payload
+
+
+def _undelivered_text_with_rest(
+    response: LLMResponse,
+    allowed_tool_names: Set[str],
+) -> bool:
+    if not (response.content and response.content.strip()):
+        return False
+    if not (allowed_tool_names & _DELIVERY_TOOLS):
+        return False
+    if not any(_is_bare_rest_call(call) for call in response.calls):
+        return False
+    return not any(call.name in _DELIVERY_TOOLS for call in response.calls)
 
 
 class ToolRunner(Protocol):
@@ -488,19 +523,28 @@ class JournalBackedLlmDecisionMaker:
                 frame, model, messages, schemas or None, options.get("tool_choice", "auto"), result,
             )
             await self._preview.finish_thinking(session_id, output_id)
-            if not requires_call or result.response.calls:
+            missing_call = requires_call and not result.response.calls
+            rest_with_text = requires_call and not missing_call and _undelivered_text_with_rest(
+                result.response, allowed_tool_names,
+            )
+            if not missing_call and not rest_with_text:
                 break
             await self._preview.abort(session_id)
-            will_correct = attempt == 0 and not native_required
+            will_correct = attempt == 0 and (rest_with_text or not native_required)
             await record_rejected_response(
                 self._journal, self._trace_gateway, frame, manifest, correcting=will_correct,
             )
             if not will_correct:
+                if rest_with_text:
+                    raise InvalidLLMResponse(
+                        "undelivered_text_with_rest",
+                        "Bot step returned text with rest and no delivery tool",
+                    )
                 raise InvalidLLMResponse("missing_tool_call", "Bot step returned no tool call")
             messages = [
                 *messages,
                 {"role": "assistant", "content": result.response.content},
-                {"role": "user", "content": _TOOL_CALL_CORRECTION},
+                {"role": "user", "content": _REST_WITH_TEXT_CORRECTION if rest_with_text else _TOOL_CALL_CORRECTION},
             ]
 
         usage = result.usage

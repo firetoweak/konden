@@ -341,11 +341,11 @@ class RuntimeSemanticSliceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(model.frames), 2)
 
     async def test_second_burst_fact_sees_first_fact_step_outcomes(self):
-        """一批外部事实里，为前一条提交的 Step 也要带着自己的命令终局出现。
+        """在后一条外部事实到达之后才提交的前置 Step，也必须带着自己的命令终局出现。
 
-        该 Step 因果上早于后一条事实，却是在它到达之后才提交的，
-        观测位置因此越过了它。两者必须一起可见，否则冻结出的这一帧
-        会带着一个没有结果的工具调用。
+        用户插话越过排队中的普通事实先提交 Step，其观测位置越过了后者。
+        随后消费该普通事实时，前置 Step 与它的命令终局必须一起可见，
+        否则冻结出的这一帧会带着一个没有结果的工具调用。
         """
 
         tool = RecordingTool("work")
@@ -361,29 +361,27 @@ class RuntimeSemanticSliceTest(unittest.IsolatedAsyncioTestCase):
         await runtime.receive_user_message("session", "go", delivery_id="user-1")
         await runtime.advance("session")
         await asyncio.wait_for(tool.started.wait(), timeout=1)
-        for index in (1, 2):
-            await runtime.receive_domain_fact(
-                "session",
-                "subtask.closed",
-                {"child_session_id": f"child-{index}"},
-                delivery_id=f"report-{index}",
-                source="subtask",
-                requests_decision=True,
-            )
+        await runtime.receive_domain_fact(
+            "session",
+            "subtask.closed",
+            {"child_session_id": "child-1"},
+            delivery_id="report-1",
+            source="subtask",
+            requests_decision=True,
+        )
+        await runtime.receive_user_message("session", "interject", delivery_id="user-2")
         tool.release.set()
         await _drain(runtime)
 
         second = await runtime.advance("session")
-        self.assertEqual(
-            model.frames[1].trigger_event.payload.data["child_session_id"], "child-1"
-        )
+        self.assertEqual(model.frames[1].trigger_event.payload.content, "interject")
         command_id = second.step.commands[0].command_id
         await _drain(runtime)
 
         await runtime.advance("session")
 
         frame = model.frames[2]
-        self.assertEqual(frame.trigger_event.payload.data["child_session_id"], "child-2")
+        self.assertEqual(frame.trigger_event.payload.data["child_session_id"], "child-1")
         outcome_ids = _outcome_ids(await runtime.snapshot("session"), command_id)
         self.assertEqual(len(outcome_ids), 1)
         self.assertTrue(outcome_ids <= set(frame.state.visible_event_ids))

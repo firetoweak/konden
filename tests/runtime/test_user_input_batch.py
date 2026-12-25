@@ -361,3 +361,39 @@ class UserInputBatchTest(unittest.IsolatedAsyncioTestCase):
         next_frame = runtime.projector.project("session", await runtime.snapshot("session")).next_decision
         self.assertEqual([event.payload.content for event in next_frame.trigger_events],
                          ["release 2.0", "change to 2.1"])
+
+    async def test_non_preemptive_external_facts_wait_for_inflight_tool_then_batch_together(self):
+        """保护主线忙碌期间连续到达的普通内部消息：不抢占在途工具，工具终局后一次性合批进入下一帧。"""
+        tool = RecordingTool("work")
+        runtime = self.runtime(
+            lambda _: ModelDecision(command_requests=(InvokeTool("work"),)),
+            lambda _: ModelDecision(content="saw both reports"),
+            tools=tool.binding(),
+        )
+        await self.user(runtime, "start")
+        await runtime.advance("session")
+        await tool.started.wait()
+        first = await runtime.receive_domain_fact(
+            "session", "session.message", {"text": "report-1"},
+            delivery_id="r1", source="session.message:main/a", requests_decision=True,
+        )
+        second = await runtime.receive_domain_fact(
+            "session", "session.message", {"text": "report-2"},
+            delivery_id="r2", source="session.message:main/b", requests_decision=True,
+        )
+        # 在途工具未终局前，普通外部事实不能抢占推进。
+        self.assertIsNone((await runtime.advance("session")).step)
+        tool.release.set()
+        await _drain(runtime)
+        step = (await runtime.advance("session")).step
+        self.assertIsNotNone(step)
+        self.assertEqual(step.trigger_event_ids, (first.event_id, second.event_id))
+        frame = self.model.frames[-1]
+        self.assertIsNotNone(frame.state.commands[0].outcome)
+        self.assertIn(first.event_id, frame.state.visible_event_ids)
+        self.assertIn(second.event_id, frame.state.visible_event_ids)
+        self.assertIsNone((await runtime.advance("session")).step)
+        # 重放含普通合批的历史记录必须保持合法且决定游标一致。
+        replayed = StateProjector().project("session", await SqliteJournal(self.path).snapshot("session")).state
+        self.assertEqual(replayed.decision_cursor, 2)
+        self.assertEqual(replayed.steps[-1].step.trigger_event_ids, (first.event_id, second.event_id))

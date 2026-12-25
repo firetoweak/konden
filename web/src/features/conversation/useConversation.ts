@@ -22,8 +22,6 @@ export function useConversation() {
   const [data, setData] = useState<Snapshot>();
   const [offline, setOffline] = useState(false);
   const reading = useRef<string|null>(null);
-  const typingAt = useRef(0);
-  const noteTyping = useCallback(() => { typingAt.current = Date.now(); }, []);
   type Read = Status & Directory & (Page | Delta);
   const cursorRef = useRef<Pick<Status,"space"|"revision"> | undefined>(undefined);
   function update(next: Read | Status) {
@@ -80,11 +78,7 @@ export function useConversation() {
       // Keep one read in flight. Changes during this window share the next snapshot.
       let delay = 50;
       try {
-        const typing = Date.now() - typingAt.current < 6000;
-        const response = await request(
-          "conversation" + cursor, undefined, undefined,
-          typing ? {"X-Konden-Typing": "1"} : undefined,
-        );
+        const response = await request("conversation" + cursor);
         const next: Read | Status = await response.json();
         if (closed) return;
         if ("messages" in next) localStorage.setItem("konden.lastSpace",next.space);
@@ -100,5 +94,5 @@ export function useConversation() {
     void refresh();
     return () => { closed = true; clearTimeout(timer); };
   }, []);
-  return {data,offline,load,noteTyping,reading};
+  return {data,offline,load,reading};
 }

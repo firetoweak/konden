@@ -5,7 +5,6 @@ from contextlib import suppress
 from datetime import datetime
 from functools import partial
 import os
-from typing import Literal
 from uuid import uuid4
 
 from konden.assistant.agent_messages import recover_message_attempts
@@ -38,11 +37,9 @@ from konden.assistant.external_execution import TOOLS as EXTERNAL_TOOLS
 from konden.assistant.host.commands import CommandHost
 from konden.assistant.host.external_execution import ExternalExecution
 from konden.assistant.host.inbox import (
-    MAX_QUIET_WAIT,
     PendingInboxStore,
-    WakeGate,
     batch_to_facts,
-    delivered_now,
+    is_user_delivery,
 )
 from konden.assistant.host.interactions import Interactions
 from konden.assistant.host.session_store import SessionStore
@@ -90,7 +87,6 @@ from konden.runtime import (
     CommandPhase,
     DomainFactCommitted,
     StepCommitted,
-    utc_now,
 )
 from konden.runtime.state import TURN_STOPPED, last_stop
 
@@ -120,7 +116,7 @@ class SessionHost:
         self._external_locks = {}
         resources.push_async_callback(self.external.close)
         self.inbox = PendingInboxStore(home.state_root / "inbox.sqlite")
-        self.wake_gate = WakeGate()
+        self._inbox_changed = asyncio.Event()
         self._inbox_flush_lock = asyncio.Lock()
         self.clock = OneShotClock(OneShotSchedules(home.state_root / "automation.sqlite"))
         self.routines = RoutineClock(RoutineStore(home.state_root / "routines.sqlite"))
@@ -194,8 +190,10 @@ class SessionHost:
         for identity in pending:
             await self.wake(identity)
         await self._recover_sealed_inbox()
-        if not self.wake_gate.should_defer(MAIN_SESSION_ID, worker_busy=False):
-            await self.flush_inbox(MAIN_SESSION_ID)
+        for target in self.inbox.pending_targets():
+            worker = self.workers.live.get(target)
+            if worker is None or not worker.busy:
+                await self.flush_inbox(target)
         await self._start_self()
         background_tasks = [
             self.clock.run(
@@ -281,73 +279,45 @@ class SessionHost:
         if requests_decision and wake:
             await self.wake(identity, cancel_before=event.sequence if event.payload.urgent else 0)
 
-    def _main_worker_busy(self) -> bool:
-        worker = self.workers.live.get(MAIN_SESSION_ID)
-        return worker is not None and worker.busy
+    def inbox_changed(self) -> None:
+        self._inbox_changed.set()
 
-    async def deliver(
+    async def deliver_event(
         self,
         target: str,
-        fact_type: str,
         data: dict,
         *,
         source: str,
         delivery_id: str,
-        urgency: Literal["normal", "urgent"] = "normal",
         causation_id: str | None = None,
         artifact_refs: tuple[str, ...] = (),
         summary: str | None = None,
-        deadline_at: datetime | None = None,
     ) -> bool:
-        """Store external facts once. Quiet windows delay notification only."""
-        if urgency not in ("normal", "urgent"):
-            raise ValueError(f"invalid urgency: {urgency}")
-        fork_event = target.startswith("main/") and fact_type == EVENT_FACT
-        if fact_type != EVENT_FACT and target == MAIN_SESSION_ID and self.inbox.has_delivery(delivery_id, source=source):
-            # Already accepted by PendingInbox (pending, sealed, or delivered).
-            # Never bypass the inbox on replay/recovery to create a duplicate.
-            return False
+        """Accept an external event into PendingInboxStore and release when ready.
+
+        User-confirmed deliveries release immediately and preempt; normal external
+        events release immediately when the target is idle and fold while it is busy.
+        """
+        user_delivery = is_user_delivery(EVENT_FACT, data)
         worker = self.workers.live.get(target)
         busy = worker is not None and worker.busy
-        defer = urgency == "normal" and (
-            self.wake_gate.should_defer(target, worker_busy=busy)
-            or (fork_event and (busy or self.inbox.has_pending(target)))
-        )
-        if fact_type == EVENT_FACT or defer:
-            # A retry can arrive after a direct commit, with the quiet window now closed.
-            if fact_type != EVENT_FACT and await self.store.journal(target).has_delivery(target, source, delivery_id):
-                return True
-            if defer and target == MAIN_SESSION_ID and deadline_at is None:
-                # 用户一直在聊时也要有送达的时候。到期只是送达，不打断正在进行的判断。
-                deadline_at = utc_now() + MAX_QUIET_WAIT
-            inserted = self.inbox.enqueue(
-                delivery_id=delivery_id,
-                target_session_id=target,
-                source=source,
-                fact_type=fact_type,
-                data=data,
-                causation_id=causation_id,
-                artifact_refs=artifact_refs,
-                summary=summary,
-                deadline_at=deadline_at,
-            )
-            if inserted and not defer:
-                await self.flush_inbox(target, delivery_ids=(delivery_id,))
-                return True
-            if inserted:
-                self.wake_gate.changed.set()
-            return False
-        await self.fact(
-            target,
-            fact_type,
-            data,
-            source=source,
+        defer = not user_delivery and (busy or self.inbox.has_pending(target))
+        inserted = self.inbox.enqueue(
             delivery_id=delivery_id,
+            target_session_id=target,
+            source=source,
+            fact_type=EVENT_FACT,
+            data=data,
             causation_id=causation_id,
             artifact_refs=artifact_refs,
-            requests_decision=True, urgent=urgency == "urgent",
+            summary=summary,
         )
-        return True
+        if inserted and not defer:
+            await self.flush_inbox(target, delivery_ids=(delivery_id,))
+            return True
+        if inserted:
+            self._inbox_changed.set()
+        return False
 
     async def _commit_sealed_batch(self, batch, *, wake=True) -> None:
         for payload in batch_to_facts(batch):
@@ -360,69 +330,46 @@ class SessionHost:
                 causation_id=payload["causation_id"],
                 artifact_refs=payload["artifact_refs"],
                 requests_decision=True, wake=wake,
-                urgent=delivered_now(payload["fact_type"], payload["data"]),
+                urgent=is_user_delivery(payload["fact_type"], payload["data"]),
             )
         self.inbox.mark_delivered(batch.batch_id)
 
     async def _recover_sealed_inbox(self) -> None:
         """Replay any batch that was sealed before a crash using its original batch_id."""
         async with self._inbox_flush_lock:
-            while True:
-                pending = [item for item in self.inbox.list_pending(MAIN_SESSION_ID) if item.status == "sealed"]
-                if not pending:
-                    return
-                batch = self.inbox.seal_batch(MAIN_SESSION_ID)
-                if batch is None:
-                    return
-                await self._commit_sealed_batch(batch)
+            for target in self.inbox.pending_targets():
+                while any(item.status == "sealed" for item in self.inbox.list_pending(target)):
+                    batch = self.inbox.seal_batch(target)
+                    if batch is None:
+                        break
+                    await self._commit_sealed_batch(batch)
 
     async def flush_inbox(
         self,
         target: str = MAIN_SESSION_ID,
         *,
         delivery_ids: tuple[str, ...] | None = None,
-        due_before: datetime | None = None,
     ) -> int:
         async with self._inbox_flush_lock:
             released = 0
             while True:
-                batch = self.inbox.seal_batch(target, delivery_ids=delivery_ids, due_before=due_before)
+                batch = self.inbox.seal_batch(target, delivery_ids=delivery_ids)
                 if batch is None:
                     break
                 await self._commit_sealed_batch(batch)
                 released += len(batch.items)
-                if delivery_ids is not None:
+                if delivery_ids is not None and any(item.delivery_id in delivery_ids for item in batch.items):
                     break
             return released
 
     async def _run_inbox_flusher(self) -> None:
         while True:
-            self.wake_gate.changed.clear()
-            for target in self.inbox.pending_forks():
+            self._inbox_changed.clear()
+            for target in self.inbox.pending_targets():
                 worker = self.workers.live.get(target)
                 if worker is None or not worker.busy:
                     await self.flush_inbox(target)
-            if not self.inbox.has_pending(MAIN_SESSION_ID):
-                await self.wake_gate.changed.wait()
-                continue
-            now = utc_now()
-            deadline = self.inbox.next_deadline(MAIN_SESSION_ID)
-            if deadline is not None and deadline <= now:
-                await self.flush_inbox(MAIN_SESSION_ID, due_before=now)
-                continue
-            busy = self._main_worker_busy()
-            if not self.wake_gate.should_defer(MAIN_SESSION_ID, worker_busy=busy):
-                await self.flush_inbox(MAIN_SESSION_ID)
-                continue
-            waits: list[float] = []
-            open_in = self.wake_gate.seconds_until_open(worker_busy=busy)
-            if open_in is not None:
-                waits.append(max(0.05, open_in))
-            if deadline is not None:
-                waits.append(max(0.05, (deadline - now).total_seconds()))
-            timeout = min(waits) if waits else 2.0
-            with suppress(TimeoutError):
-                await asyncio.wait_for(self.wake_gate.changed.wait(), timeout=timeout)
+            await self._inbox_changed.wait()
 
     async def route(self, operation, identity, arguments):
         if is_dream(identity) and operation not in (
@@ -481,18 +428,18 @@ class SessionHost:
                 return
             await self._notify(identity, parent, "session.failure", text, uuid4().hex)
 
-    async def _notify(self, sender, target, fact, text, delivery_id, attachment=None, *, urgent: bool = False):
+    async def _notify(self, sender, target, fact, text, delivery_id, attachment=None):
         origin, role = await self._sender_context(sender, delivery_id)
         data = {"sender": sender, "text": text}
         if role:
             data["sender_role"] = role
         if attachment:
             data["attachment"] = attachment
-        await self.deliver(
+        await self.fact(
             target, fact, data, artifact_refs=(attachment["id"],) if attachment else (),
             source=f"{fact}:{sender}", delivery_id=delivery_id,
-            urgency="urgent" if urgent or fact == "session.failure" else "normal",
             causation_id=origin,
+            requests_decision=True,
         )
 
     async def _stopped(self, identity, command_id):
@@ -546,12 +493,12 @@ class SessionHost:
     async def _routine_due(self, fire):
         if fire.session_id != MAIN_SESSION_ID:
             raise ValueError("routine owner must be main")
-        await self.deliver(
+        await self.fact(
             MAIN_SESSION_ID, ROUTINE_DUE, {
                 "routine_id": fire.routine_id, "name": fire.name, "intent": fire.intent,
                 "planned_at": fire.planned_at.isoformat(), "fired_at": fire.fired_at.isoformat(),
             }, source=REMINDER_SOURCE, delivery_id=fire.fire_id,
-            causation_id=fire.routine_id, urgency="normal",
+            causation_id=fire.routine_id, requests_decision=True,
         )
 
     async def _remind(self, schedule, fired_at):
@@ -577,8 +524,8 @@ class SessionHost:
                 data = {"schedule_id": key, "purpose": schedule.purpose, **times}
                 if is_dream(identity):
                     data["new_experiences"] = await experience_directory(self.store)
-            await self.deliver(identity, fact, data, source=REMINDER_SOURCE, delivery_id=key,
-                               causation_id=command, urgency="urgent")
+            await self.fact(identity, fact, data, source=REMINDER_SOURCE, delivery_id=key,
+                            causation_id=command, requests_decision=True)
 
     async def command_finished(self, identity, initiating_id, delivery_id, data):
         async with self._delivery_lock:
@@ -596,8 +543,7 @@ class SessionHost:
         if name == SEND and recovering and self.store.path(target).parent.is_dir():
             # Archiving prevents new sends, but cannot revoke a receipt.
             source_id = f"session.message:{sender}"
-            if (self.inbox.has_delivery(command_id, source=source_id)
-                    or await self.store.journal(target).has_delivery(target, source_id, command_id)):
+            if await self.store.journal(target).has_delivery(target, source_id, command_id):
                 return {"ok": True, "code": "MESSAGE_ACCEPTED", "data": {"target": target}}
         invalid_target = {"ok": False, "code": "INVALID_TARGET", "error": "请使用已知的其他会话地址。"}
         if name == SEND and "path" in arguments:
@@ -643,7 +589,6 @@ class SessionHost:
             return {"ok": True, "code": "SUBTREE_STOPPED", "data": {"target": target, "count": len(affected)}}
         await self._notify(
             sender, target, "session.message", arguments["text"], command_id, attachment,
-            urgent=bool(arguments.get("urgent", False)),
         )
         return {"ok": True, "code": "MESSAGE_ACCEPTED", "data": {"target": target}}
 

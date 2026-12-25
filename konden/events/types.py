@@ -10,7 +10,7 @@ EVENT_FACT = "event.received"
 SOURCE = "events"
 BUILTIN_SOURCES = frozenset({"mail", "github"})
 # From least to most direct. The subscription decides, never the source.
-NORMAL, URGENT, AS_USER = DELIVERIES = ("normal", "urgent", "user")
+NORMAL, AS_USER = DELIVERIES = ("normal", "user")
 
 _SOURCE_NAME = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
 _ALLOWED_ENVELOPE_KEYS = frozenset({

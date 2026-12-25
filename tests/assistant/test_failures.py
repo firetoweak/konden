@@ -43,6 +43,17 @@ class ModelFailureMessageTest(unittest.TestCase):
         self.assertIn("没有给出可用回复或工具调用", message)
         self.assertIn("同一触发重试", message)
 
+    def test_undelivered_text_with_rest_is_a_recognised_model_failure(self):
+        message = assistant_failure_message(
+            InvalidLLMResponse(
+                "undelivered_text_with_rest",
+                "Bot step returned text with rest and no delivery tool",
+            )
+        )
+
+        self.assertIn("没有调用消息发送工具", message)
+        self.assertIn("同一触发重试", message)
+
     def test_other_invalid_llm_response_preserves_detail(self):
         message = assistant_failure_message(
             InvalidLLMResponse("invalid_tool_arguments", "tool lookup arguments are not valid JSON")

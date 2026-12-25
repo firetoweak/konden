@@ -341,7 +341,7 @@ def test_restart_resumes_child_after_tool_result_before_next_decision(tmp_path):
 
         # No new input: the committed outcome itself must wake the child.
         llm.chat.side_effect = [
-            result("send", target="main", text="已继续", urgent=True),
+            result("send", target="main", text="已继续"),
             result("send_message", recipient="user", text="已继续"),
         ]
         sink = Mock(side_effect=lambda *_: delivered.set())
@@ -377,7 +377,7 @@ def test_delegate_loads_its_own_tools_and_reports_through_main(tmp_path):
                 ToolCall("past", "read_experience", '{"session":"main","query":"原始线索"}'),
             )), LLMUsage(input_tokens=100, output_tokens=20)),
             result("send", target="missing", text="已找到"),
-            result("send", target="main", text="已找到", urgent=True),
+            result("send", target="main", text="已找到"),
             result("send_message", recipient="user", text="转达测试"),
         ]
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
@@ -624,12 +624,10 @@ def test_child_process_loss_leaves_main_available_and_resumes_in_delivery_order(
                 if len(attempts) == 1:
                     entered.set()
                     await asyncio.Future()
-                # An uncommitted delegation decision is still pending. Cross-session
-                # messages follow it in order, unlike a fresh human interruption.
-                if len(attempts) == 2:
-                    assert "请继续" not in str(messages)
-                    return rest()
-                assert "请继续" in str(messages)
+                # 未提交的原始委派与随后到达的跨会话来信按原顺序一起合批进入恢复后的下一帧。
+                text = str(messages)
+                assert "核对" in text and "请继续" in text
+                assert text.index("核对") < text.index("请继续")
                 return result("send", target="main", text="重新接上了")
             if not attempts:
                 return result("delegate", task="核对")
@@ -658,7 +656,7 @@ def test_child_process_loss_leaves_main_available_and_resumes_in_delivery_order(
             await resumed.wait()
             await main.wait_idle()
             assert live["main"].process.pid == pid
-        assert attempts == [attempts[0]] * 3
+        assert attempts == [attempts[0]] * 2
         assert [c.args[2] for c in sink.call_args_list] == ["核对中断", "完成"]
 
     asyncio.run(asyncio.wait_for(run(), 40))

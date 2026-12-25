@@ -1,6 +1,7 @@
-"""Protect unified delivery, PendingInbox atomic sealing, WakeGate, recovery, and kernel isolation."""
+"""Protect external-event PendingInbox sealing/folding, immediate internal collaboration, recovery, and session isolation."""
 import asyncio
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
+import sqlite3
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -10,7 +11,6 @@ from konden.assistant.host.inbox import (
     INBOX_BATCH_FACT,
     MAX_INLINE_ITEMS_PER_SOURCE,
     PendingInboxStore,
-    WakeGate,
     batch_to_facts,
 )
 from konden.assistant.host.session_host import SessionHost
@@ -25,8 +25,37 @@ from tests.assistant.test_session_commands_process import action
 pytestmark = pytest.mark.usefixtures("manual_self")
 
 
-def test_pending_inbox_seals_deterministically_folds_plain_events_and_preserves_attachments(tmp_path):
-    store = PendingInboxStore(tmp_path / "inbox.sqlite")
+def test_pending_inbox_seals_deterministically_folds_plain_events_and_migrates_v1_schema(tmp_path):
+    db_path = tmp_path / "inbox.sqlite"
+    # 验证已有 v1 表（含废弃 deadline_at 列）能够无损升级到 v2。
+    with sqlite3.connect(db_path) as db:
+        db.execute(
+            """
+            CREATE TABLE inbox_items (
+                delivery_id TEXT PRIMARY KEY,
+                target_session_id TEXT NOT NULL,
+                source TEXT NOT NULL,
+                fact_type TEXT NOT NULL,
+                data_json TEXT NOT NULL,
+                causation_id TEXT,
+                artifact_refs_json TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                deadline_at TEXT,
+                status TEXT NOT NULL CHECK (status IN ('pending', 'sealed', 'delivered')),
+                batch_id TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        db.execute("PRAGMA user_version = 1")
+
+    store = PendingInboxStore(db_path)
+    with sqlite3.connect(db_path) as db:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(inbox_items)")}
+        assert "deadline_at" not in columns
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+
     # 防止重复投递与内容冲突被悄悄覆盖。
     assert store.enqueue(
         delivery_id="d1", target_session_id="main", source="feishu",
@@ -48,12 +77,13 @@ def test_pending_inbox_seals_deterministically_folds_plain_events_and_preserves_
     assert [item.delivery_id for item in sealed.items] == ["d1"]
     assert store.has_delivery("d1", source="feishu")
     assert not store.has_delivery("d1", source="other")
+    assert store.pending_targets() == ["main"]
 
     store.enqueue(
         delivery_id="d3", target_session_id="main", source="feishu",
         fact_type="event.received", data={"source": "feishu", "fields": {"text": "later"}},
     )
-    reopened = PendingInboxStore(tmp_path / "inbox.sqlite")
+    reopened = PendingInboxStore(db_path)
     replayed = reopened.seal_batch("main")
     assert replayed is not None
     assert replayed.batch_id == sealed.batch_id
@@ -67,12 +97,11 @@ def test_pending_inbox_seals_deterministically_folds_plain_events_and_preserves_
     assert single_fact["delivery_id"] == "d3"
     reopened.mark_delivered(next_batch.batch_id)
 
-    # 带附件/因果归属的分身来信不参与多条折叠，保留原事实与引用；纯外部事件风暴正常折叠。
+    # 本人账号发言不参与折叠，纯外部事件风暴正常按来源折叠并保留上限。
     reopened.enqueue(
-        delivery_id="msg-file", target_session_id="main", source="session.message:main/c1",
-        fact_type="session.message",
-        data={"sender": "main/c1", "text": "附上成果", "attachment": {"id": "file_1", "name": "out.txt"}},
-        causation_id="cmd-origin", artifact_refs=("file_1",),
+        delivery_id="user-msg", target_session_id="main", source="events",
+        fact_type="event.received",
+        data={"source": "feishu", "delivery": "user", "fields": {"text": "我是本人"}},
     )
     for index in range(MAX_INLINE_ITEMS_PER_SOURCE + 5):
         reopened.enqueue(
@@ -84,10 +113,7 @@ def test_pending_inbox_seals_deterministically_folds_plain_events_and_preserves_
     facts = batch_to_facts(mixed)
     assert len(facts) == 2
     preserved, folded = facts
-    assert preserved["fact_type"] == "session.message"
-    assert preserved["delivery_id"] == "msg-file"
-    assert preserved["causation_id"] == "cmd-origin"
-    assert preserved["artifact_refs"] == ("file_1",)
+    assert preserved["delivery_id"] == "user-msg"
     assert folded["fact_type"] == INBOX_BATCH_FACT
     assert folded["delivery_id"] == mixed.batch_id
     assert folded["data"]["has_external"] is True
@@ -97,38 +123,17 @@ def test_pending_inbox_seals_deterministically_folds_plain_events_and_preserves_
     assert len(group["items"]) == MAX_INLINE_ITEMS_PER_SOURCE
 
 
-def test_wake_gate_tracks_quiet_window_and_typing_deterministically():
-    now = [100.0]
-    gate = WakeGate(quiet_window_seconds=60.0, typing_lease_seconds=10.0, web_active_seconds=15.0, clock=lambda: now[0])
-    # 无 Web 活跃连接且空闲时不延后；worker 忙时延后。
-    assert not gate.should_defer("main", worker_busy=False)
-    assert gate.should_defer("main", worker_busy=True)
-    assert not gate.should_defer("main/child", worker_busy=True)
-
-    gate.note_web_poll()
-    gate.note_user_activity()
-    assert gate.should_defer("main", worker_busy=False)
-    assert gate.seconds_until_open(worker_busy=False) == pytest.approx(15.0)
-
-    # 持续轮询但停下来超过静默窗后放行。
-    now[0] = 161.0
-    gate.note_web_poll()
-    assert not gate.should_defer("main", worker_busy=False)
-
-    # 打字心跳立刻重新保护主线，且不拉长早已过期的静默窗。
-    gate.note_typing()
-    assert gate.should_defer("main", worker_busy=False)
-    now[0] = 172.0
-    assert not gate.should_defer("main", worker_busy=False)
-
-
-def test_main_quiet_window_defers_normal_allows_urgent_and_hides_internal_buffer_from_web(tmp_path):
+def test_internal_collaboration_wakes_idle_main_immediately_and_batches_while_busy(tmp_path):
+    """分身回报不经静默窗直接进 Journal：空闲立刻唤醒，忙碌时不抢占并在下一帧一次性合批可见。"""
     async def run():
         home = KondenHome(tmp_path)
         llm = AsyncMock()
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
-        urgent_seen = asyncio.Event()
-        normal_sent = asyncio.Event()
+        main_busy = asyncio.Event()
+        release_main = asyncio.Event()
+        both_seen = asyncio.Event()
+        child_sent = asyncio.Event()
+        report_seen = asyncio.Event()
         forked = False
         seen_tools: list[set[str]] = []
         seen_contexts: list[str] = []
@@ -136,83 +141,76 @@ def test_main_quiet_window_defers_normal_allows_urgent_and_hides_internal_buffer
         async def chat(messages, model, tools, **kwargs):
             nonlocal forked
             if assignment(messages):
-                if not normal_sent.is_set():
-                    normal_sent.set()
+                if not child_sent.is_set():
+                    child_sent.set()
                     return result("send", target="main", text="常规文档已整理好")
                 return action("rest")
             seen_tools.append({tool["function"]["name"] for tool in tools})
             text = str(messages)
             seen_contexts.append(text)
-            if "发现致命错误" in text:
-                urgent_seen.set()
-                return result("send_message", recipient="user", text="已收到紧急告警")
+            if "常规文档已整理好" in text and not report_seen.is_set():
+                report_seen.set()
+                return result("send_message", recipient="user", text="收到分身汇报")
+            if "报告一" in text and "报告二" in text and not both_seen.is_set():
+                both_seen.set()
+                return result("send_message", recipient="user", text="两条都看到了")
+            if "忙碌中" in text and not release_main.is_set():
+                main_busy.set()
+                await release_main.wait()
+                return result("send_message", recipient="user", text="先答完当前问题")
             if not forked and "我们来讨论架构" in text:
                 forked = True
                 return result("delegate", task="后台整理")
-            return result("send_message", recipient="user", text="继续聊架构")
+            return action("rest")
 
         llm.chat.side_effect = chat
-        async with open_main_session(home, config, Mock(), enable_external_events=False) as main:
-
-            # 模拟 Web 打开且正在讨论架构。
-            main.note_web_poll()
+        sink = Mock()
+        async with open_main_session(home, config, sink, enable_external_events=False) as main:
             await main.send("我们来讨论架构", delivery_id="u1")
+            await child_sent.wait()
+            await report_seen.wait()
             await main.wait_idle()
-            # 模型完全看不到外部订阅工具或目录项。
+            # 无静默窗阻塞，分身汇报直接进入主线并已回应；不经过 PendingInboxStore。
+            assert any(call.args[2] == "收到分身汇报" for call in sink.call_args_list)
+            assert main._host.inbox.list_pending("main") == []
+            assert "inbox" not in await main.conversation()
             assert all("subscribe_events" not in names for names in seen_tools)
             assert all("builtin:events" not in ctx for ctx in seen_contexts)
 
-            await normal_sent.wait()
-            for _ in range(40):
-                if main._host.inbox.list_pending("main"):
-                    break
-                await asyncio.sleep(0.05)
-            pending = main._host.inbox.list_pending("main")
-            assert len(pending) == 1
-            normal_id = pending[0].delivery_id
-            assert "常规文档已整理好" in pending[0].summary
-            # Host 内部缓冲不向 Web 界面暴露。
-            assert "inbox" not in await main.conversation()
-
-            # 紧急投递直接突破静默窗唤醒主线。
-            delivered = await main._host.deliver(
-                "main", "session.message", {"sender": "main/urgent", "text": "发现致命错误"},
-                source="session.message:main/urgent", delivery_id="urg-1", urgency="urgent",
+            # 主线忙碌期间连到两条内部消息：不抢占当前步，结束后同帧合批进入下一轮。
+            await main.send("忙碌中", delivery_id="u2")
+            await main_busy.wait()
+            await main._host.fact(
+                "main", "session.message", {"sender": "main/a", "text": "报告一"},
+                source="session.message:main/a", delivery_id="r1", requests_decision=True,
             )
-            assert delivered is True
-            await urgent_seen.wait()
+            await main._host.fact(
+                "main", "session.message", {"sender": "main/b", "text": "报告二"},
+                source="session.message:main/b", delivery_id="r2", requests_decision=True,
+            )
+            release_main.set()
+            await both_seen.wait()
             await main.wait_idle()
+            assert [call.args[2] for call in sink.call_args_list][-2:] == ["先答完当前问题", "两条都看到了"]
+            assert main._host.inbox.list_pending("main") == []
 
-            # 已直写后丢失回执，即使重投时进入静默窗，也不能再入箱。
-            main.note_typing()
-            assert await main._host.deliver(
-                "main", "session.message", {"sender": "main/urgent", "text": "发现致命错误"},
-                source="session.message:main/urgent", delivery_id="urg-1",
+            # send 工具不再接受 urgent 参数。
+            rejected = await main._host.route("deliver", "main", {
+                "command_id": "bad-urgent", "name": "send",
+                "arguments": {"target": "self", "text": "hi", "urgent": True},
+            })
+            assert rejected["ok"] is True  # Host route only receives validated SessionTools payloads.
+            from konden.assistant.session_tools import SessionTools
+            bad = await SessionTools("main", AsyncMock()).execute(
+                "send", "bad-urgent-tool", {"target": "self", "text": "hi", "urgent": True},
             )
-            assert [item.delivery_id for item in main._host.inbox.list_pending("main")] == [normal_id]
-
-            # 带 deadline 的条目到期自动突破静默窗交付。
-            await main._host.deliver(
-                "main", "automation.routine_due",
-                {"routine_id": "r1", "name": "会议前核对", "intent": "核对议程",
-                 "planned_at": datetime.now(UTC).isoformat(), "fired_at": datetime.now(UTC).isoformat()},
-                source="automation", delivery_id="due-1", urgency="normal",
-                deadline_at=datetime.now(UTC) + timedelta(milliseconds=120),
-            )
-            for _ in range(40):
-                events, _ = await SessionStore(home.runtime_sessions_root).projected("main")
-                if any(isinstance(e.payload, DomainFactCommitted)
-                       and e.delivery and e.delivery.delivery_id == "due-1" for e in events):
-                    break
-                await asyncio.sleep(0.05)
-            events, _ = await SessionStore(home.runtime_sessions_root).projected("main")
-            assert any(e.delivery and e.delivery.delivery_id == "due-1" for e in events)
+            assert bad["ok"] is False and bad["code"] == "INVALID_ARGUMENT"
 
     asyncio.run(asyncio.wait_for(run(), timeout=30))
 
 
-def test_plain_text_send_recovery_never_duplicates_deferred_inbox_item(tmp_path, monkeypatch):
-    """P1-1: 静默窗内进入 PendingInbox 的普通文本发信在丢回执重启后，绝不重复投递。"""
+def test_plain_text_send_recovery_never_duplicates_journal_delivery(tmp_path, monkeypatch):
+    """普通文本发信在写目标 Journal 后丢失发送方回执并重启恢复时，绝不重复投递。"""
     async def run():
         home = KondenHome(tmp_path)
         llm = AsyncMock()
@@ -225,7 +223,7 @@ def test_plain_text_send_recovery_never_duplicates_deferred_inbox_item(tmp_path,
             if assignment(messages):
                 child_calls += 1
                 if child_calls == 1:
-                    return action("send", target="main", text="first-deferred")
+                    return action("send", target="main", text="first-direct")
                 if child_calls == 2:
                     return result("send", target="main", text="second-lost-ack")
                 return action("rest")
@@ -246,7 +244,7 @@ def test_plain_text_send_recovery_never_duplicates_deferred_inbox_item(tmp_path,
                 if not first_seen:
                     first_seen = True
                     return value
-                # 第二条已经入 Inbox 后丢弃发送方回执，模拟中断。
+                # 第二条已经提交主线 Journal 后丢弃发送方回执，模拟中断。
                 lost_receipt.set()
                 await asyncio.Future()
             return value
@@ -254,14 +252,10 @@ def test_plain_text_send_recovery_never_duplicates_deferred_inbox_item(tmp_path,
         with monkeypatch.context() as patch:
             patch.setattr(SessionHost, "route", drop_second_ack)
             async with open_main_session(home, config, Mock(), enable_external_events=False) as main:
-                main.note_web_poll()
                 await main.send("发起任务", delivery_id="start")
-                await main.wait_idle()
                 await asyncio.wait_for(lost_receipt.wait(), timeout=20)
-                items = main._host.inbox.list_pending("main")
-                assert len(items) == 2
 
-        # 重启恢复（无 Web 活跃静默窗）：两条各自只进 Journal 一次，不重复投递。
+        # 重启恢复：两条各自只进主线 Journal 一次，不重复投递。
         async with open_main_session(home, config, Mock(), enable_external_events=False) as main:
             await main.wait_idle()
         events, _ = await SessionStore(home.runtime_sessions_root).projected("main")
@@ -269,7 +263,7 @@ def test_plain_text_send_recovery_never_duplicates_deferred_inbox_item(tmp_path,
             e.payload.data["text"] for e in events
             if isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == "session.message"
         ]
-        assert delivered_texts == ["first-deferred", "second-lost-ack"]
+        assert delivered_texts == ["first-direct", "second-lost-ack"]
 
     asyncio.run(asyncio.wait_for(run(), timeout=35))
 
@@ -279,37 +273,69 @@ def test_main_search_includes_pending_and_omitted_events(tmp_path):
         home = KondenHome(tmp_path)
         llm = AsyncMock()
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
-        llm.chat.side_effect = [action("search_events", source="mail", query="contract"), action("rest")]
+        thinking = asyncio.Event()
+        release = asyncio.Event()
+        batch_seen = asyncio.Event()
+        search_called = False
+
+        async def chat(messages, model, tools, **kwargs):
+            nonlocal search_called
+            text = str(messages)
+            if "先忙一下" in text and not release.is_set():
+                thinking.set()
+                await release.wait()
+                return action("rest")
+            if INBOX_BATCH_FACT in text and not search_called:
+                search_called = True
+                batch_seen.set()
+                return action("search_events", source="mail", query="contract")
+            return action("rest")
+
+        llm.chat.side_effect = chat
         async with open_main_session(home, config, Mock()) as main:
             host = main._host
-            main.note_typing()
+            await main.send("先忙一下", delivery_id="busy-1")
+            await thinking.wait()
 
             async def deliver(source, key):
-                await host.deliver("main", "event.received", {
+                await host.deliver_event("main", {
                     "source": source, "event_id": key, "payload": {"subject": "Contract " + key},
                     "subscriptions": [],
                 }, source="events", delivery_id=key)
 
+            # 主线忙碌期间到达的外部事件自动入箱折叠，忙完后立刻 flush。
             await deliver("mail", "early")
             for i in range(MAX_INLINE_ITEMS_PER_SOURCE):
                 await deliver("github", f"ci-{i}")
-            await host.flush_inbox("main")
+            assert len(host.inbox.list_pending("main")) == MAX_INLINE_ITEMS_PER_SOURCE + 1
+            release.set()
+            await batch_seen.wait()
             await main.wait_idle()
-            first, second = llm.chat.await_args_list
-            assert "search_events" in {s["function"]["name"] for s in first.kwargs["tools"]}
-            assert "Contract early" not in str(first.args[0])
-            assert "Contract early" in str(second.args[0])
+            batch_call = llm.chat.await_args_list[-2]
+            after_search = llm.chat.await_args_list[-1]
+            assert "search_events" in {s["function"]["name"] for s in batch_call.kwargs["tools"]}
+            assert "Contract early" not in str(batch_call.args[0])
+            assert "Contract early" in str(after_search.args[0])
             batch = next(e.payload.data["batch_id"] for e in await host.store.journal("main").snapshot("main")
                          if isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == INBOX_BATCH_FACT)
 
-        llm.chat.side_effect = [action("rest")]
+        # 验证尚未 flush 的 pending 外部事件与已 flush 事件都可被 search_events 查到。
+        thinking.clear()
+        release.clear()
+
+        async def busy_chat(messages, *args, **kwargs):
+            if "再忙一下" in str(messages) and not release.is_set():
+                thinking.set()
+                await release.wait()
+            return action("rest")
+
+        llm.chat.side_effect = busy_chat
         async with open_main_session(home, config, Mock()) as main:
             host = main._host
-            main.note_typing()
+            await main.send("再忙一下", delivery_id="busy-2")
+            await thinking.wait()
             await deliver("mail", "pending")
             await deliver("mail", "direct")
-            await host.flush_inbox("main", delivery_ids=("direct",))
-            await main.wait_idle()
 
             async def search(**args):
                 return await host.route("search_events", "main", args)
@@ -327,6 +353,8 @@ def test_main_search_includes_pending_and_omitted_events(tmp_path):
             assert (await search(batch_id=batch, query="no-such-subject"))["data"]["items"] == []
             assert (await search(limit=True))["code"] == "INVALID_ARGUMENT"
             assert (await host.route("search_events", "main/child", {}))["code"] == "UNKNOWN_SESSION"
+            release.set()
+            await main.wait_idle()
 
     asyncio.run(asyncio.wait_for(run(), timeout=60))
 
