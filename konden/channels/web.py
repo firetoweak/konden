@@ -120,7 +120,6 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
                     yield
                 finally:
                     titles.cancel()
-                    await live_browser.aclose()
                     trace.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -148,7 +147,7 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
 
     mount_dictation(app, home)
     trace = mount_trace(app, home)
-    live_browser = mount_workbench(app, home)
+    mount_workbench(app)
     managed = config is not None and config.use_model_settings
     mount_connections(app, home, managed)
     if managed:

@@ -37,27 +37,7 @@ export type WorkbenchDoc =
       file: File;
     };
 
-export type WorkbenchBrowserTab = {
-  key: "browser";
-  source: "browser";
-  name: string;
-  url: string;
-  navSeq: number;
-};
-
-export type WorkbenchTab = WorkbenchDoc | WorkbenchBrowserTab;
-
 export const MAX_TEXT_PREVIEW_BYTES = 2 * 1024 * 1024;
-
-export function browserTab(url = ""): WorkbenchBrowserTab {
-  return {
-    key: "browser",
-    source: "browser",
-    name: "浏览器",
-    url,
-    navSeq: url ? 1 : 0,
-  };
-}
 
 export function docFromAttachment(file: Attachment): WorkbenchDoc {
   return {

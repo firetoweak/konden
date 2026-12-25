@@ -11,7 +11,7 @@ import {recentTranscript} from "./features/conversation/topics";
 import {windowKey} from "./features/conversation/pages";
 import {useConversation, type Snapshot, type Load} from "./features/conversation/useConversation";
 import {MessageBody, QuoteCards} from "./features/conversation/MessageBody";
-import {splitQuotes, withQuotes, type ElementQuote, type Quote} from "./features/conversation/quote";
+import {splitQuotes, withQuotes, type Quote} from "./features/conversation/quote";
 import type { HighlightPin } from "./features/conversation/AnnotationOverlay";
 import "./main.css";
 import { useDictation } from "./features/conversation/DictationControls";
@@ -23,8 +23,7 @@ import { useMediaQuery } from "@mantine/hooks";
 
 import { Approvals, InboxQuoteBlock, QuestionCard, Retry, ReviewInbox } from "./Interactions";
 import { DocumentPane } from "./features/document/DocumentPane";
-import type { ElementPin, ElementRect, ElementViewport } from "./features/document/LiveBrowserView";
-import { docFromAttachment, type WorkbenchTab } from "./features/document/preview";
+import { docFromAttachment, type WorkbenchDoc } from "./features/document/preview";
 import { request } from "./request";
 
 const NEW_CONVERSATION = "new";
@@ -88,7 +87,7 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
   const replyTo = start ? null : selected ?? (topic?.user ? current : null);
   const [section, setSection] = useState<Section|null>(null);
   const [paneOpen, setPaneOpen] = useState(false);
-  const [openDocs, setOpenDocs] = useState<WorkbenchTab[]>([]);
+  const [openDocs, setOpenDocs] = useState<WorkbenchDoc[]>([]);
   const [activeDocKey, setActiveDocKey] = useState<string>("launcher");
   const [paneWidth, setPaneWidth] = useState(() => {
     const saved = Number(localStorage.getItem("konden.docPane.width"));
@@ -98,32 +97,11 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     setPaneWidth(nextWidth);
     localStorage.setItem("konden.docPane.width", String(nextWidth));
   }, []);
-  const openDoc = useCallback((doc: WorkbenchTab) => {
+  const openDoc = useCallback((doc: WorkbenchDoc) => {
     setSide(false);
-    setOpenDocs((prev) => {
-      const existing = prev.find((item) => item.key === doc.key);
-      if (!existing) return [...prev, doc];
-      if (doc.source === "browser" && doc.url) {
-        return prev.map((item) =>
-          item.source === "browser"
-            ? { ...item, url: doc.url, navSeq: item.navSeq + 1 }
-            : item,
-        );
-      }
-      return prev;
-    });
+    setOpenDocs((prev) => (prev.some((item) => item.key === doc.key) ? prev : [...prev, doc]));
     setActiveDocKey(doc.key);
     setPaneOpen(true);
-  }, []);
-  const updateBrowserMeta = useCallback((_url: string, title?: string) => {
-    if (!title) return;
-    setOpenDocs((prev) =>
-      prev.map((item) =>
-        item.source === "browser"
-          ? { ...item, name: title.slice(0, 26) }
-          : item,
-      ),
-    );
   }, []);
   const openPreview = useCallback((file: Attachment) => {
     openDoc(docFromAttachment(file));
@@ -212,9 +190,6 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     if (sending) return;
     changeDraft(withQuotes(text, quotes.filter((_, i) => i !== index)));
   }
-  const [elementGeometries, setElementGeometries] = useState<
-    Record<string, { rect: ElementRect; viewport: ElementViewport }>
-  >({});
   function citeDocument(fileName: string, excerpt: string, comment?: string) {
     addQuote({
       kind: "document",
@@ -222,14 +197,6 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
       text: excerpt,
       ...(comment ? { comment } : {}),
     });
-  }
-  function citeElement(
-    quote: ElementQuote,
-    geometry: { rect: ElementRect; viewport: ElementViewport },
-  ) {
-    const key = `${quote.url}|${quote.selector}|${quote.text}`;
-    setElementGeometries((prev) => ({ ...prev, [key]: geometry }));
-    addQuote(quote);
   }
   const pinsByMessage = useMemo(() => {
     const map = new Map<number, HighlightPin[]>();
@@ -249,22 +216,6 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     });
     return record;
   }, [quotes]);
-  const elementPins = useMemo<ElementPin[]>(() => {
-    const pins: ElementPin[] = [];
-    quotes.forEach((item, idx) => {
-      if (item.kind !== "element") return;
-      const geo = elementGeometries[`${item.url}|${item.selector}|${item.text}`];
-      if (!geo) return;
-      pins.push({
-        index: idx + 1,
-        url: item.url,
-        selector: item.selector,
-        rect: geo.rect,
-        viewport: geo.viewport,
-      });
-    });
-    return pins;
-  }, [quotes, elementGeometries]);
   const retry = useRef<{text: string; artifact_refs?: string[]; reply_to: string | null; new_conversation?: boolean; delivery_id: string} | null>(null);
   const list = useRef<VirtuosoHandle>(null);
   const viewport = useRef<HTMLElement | null>(null);
@@ -508,6 +459,32 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
       setError(e instanceof Error ? e.message : "未确认送达，请重试。");
     } finally { setSending(false); }
   }
+  const browserLaunchDisabled = (!start && !view) || sending || uploading;
+  async function launchBrowserInChat(url?: string) {
+    if (browserLaunchDisabled) return;
+    const prompt = url
+      ? `请用可见工作浏览器打开 ${url} 并打开 DevTools，我准备在 DevTools 里直接留批注。`
+      : "请打开可见工作浏览器并打开 DevTools，我准备在页面里操作并留批注。";
+    setSending(true);
+    try {
+      await request("send", {
+        text: prompt,
+        delivery_id: createClientId(),
+        reply_to: replyTo,
+        ...(start ? { new_conversation: true } : {}),
+      });
+      setError("");
+      setPaneOpen(false);
+      if (start) choose(null);
+      readings.current.delete(draft);
+      followSent.current = true;
+      navigate(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "未能发送启动浏览器请求，请重试。");
+    } finally {
+      setSending(false);
+    }
+  }
   async function deliver(content: string) {
     const old = retry.current;
     const refs = files.map(file => file.id);
@@ -704,7 +681,7 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
         conversationFiles={availableFiles}
         nextBadgeNumber={quotes.length + 1}
         pinsByFile={pinsByFile}
-        elementPins={elementPins}
+        browserLaunchDisabled={browserLaunchDisabled}
         width={paneWidth}
         onSelectTab={setActiveDocKey}
         onOpenDoc={openDoc}
@@ -712,8 +689,7 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
         onResize={resizePane}
         onClose={closePreview}
         onCite={citeDocument}
-        onCiteElement={citeElement}
-        onBrowserMeta={updateBrowserMeta}
+        onLaunchBrowser={launchBrowserInChat}
       />
     )}
     {section && <Settings speechContextKey={speechContextKey} page={section} anchor={traceAnchor} select={page=>{setTraceAnchor(undefined);setSection(page)}} close={()=>{setTraceAnchor(undefined);setSection(null)}} managed={!!data.modelSettings} models={models}>
