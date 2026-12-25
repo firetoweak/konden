@@ -2,6 +2,7 @@
 from dataclasses import asdict
 from uuid import uuid4
 
+from konden.assistant.authorizations import AuthorizationNotFound
 from konden.assistant.catalog import project_catalog
 from konden.assistant.clarification import SCHEDULE_PREFIX
 from konden.assistant.session_tools import MAIN_SESSION_ID as MAIN
@@ -125,3 +126,20 @@ class SessionSettings:
         if target is None:
             return {"ok": False, "message": f"外部助手未登记：{identity}"}
         return await self.host.external.check(target)
+
+    def authorizations(self) -> dict:
+        return self.host.authorizations.list_web()
+
+    def update_authorization(self, authorization_id: str, *, scope: str, rule: str) -> str | None:
+        try:
+            self.host.authorizations.update_by_user(authorization_id, scope=scope, rule=rule)
+        except (AuthorizationNotFound, ValueError) as error:
+            return str(error)
+        return None
+
+    def revoke_authorization(self, authorization_id: str) -> str | None:
+        try:
+            self.host.authorizations.revoke_by_user(authorization_id)
+        except AuthorizationNotFound as error:
+            return str(error)
+        return None

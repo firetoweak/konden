@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { Modal } from "@mantine/core";
-import { IconRefresh, IconActivity, IconAdjustments, IconBookmark, IconClock, IconCpu, IconPlug, IconMoon, IconPuzzle, IconX } from "@tabler/icons-react";
+import { IconRefresh, IconActivity, IconAdjustments, IconBookmark, IconClock, IconCpu, IconPlug, IconMoon, IconPuzzle, IconShieldCheck, IconX } from "@tabler/icons-react";
+import { AuthorizationsPanel } from "./AuthorizationsPanel";
 import { MemoryPanel } from "./MemoryPanel";
 import { Connections } from "./features/models/Connections";
 import { useChatGPTAuthorization } from "./features/models/useChatGPTAuthorization";
@@ -14,6 +15,7 @@ const Trace = lazy(()=>import("./features/trace/ExecutionTrace"));
 
 const sections = {
   connections: ["供应商连接", IconPlug], models: ["模型配置", IconCpu], abilities: ["能力与扩展", IconPuzzle],
+  authorizations: ["长期授权", IconShieldCheck],
   context: ["上下文", IconAdjustments], memory: ["长期记忆", IconMoon],
   plans: ["节律与计划", IconClock], marks: ["书签", IconBookmark],
   trace: ["主线执行轨迹", IconActivity], selfTrace: ["内我执行轨迹", IconActivity],
@@ -21,7 +23,7 @@ const sections = {
 export type Section = keyof typeof sections;
 
 const sectionGroups: readonly { label: string; items: readonly Section[] }[] = [
-  { label: "系统与边界", items: ["connections", "models", "abilities", "context"] },
+  { label: "系统与边界", items: ["connections", "models", "abilities", "authorizations", "context"] },
   { label: "Konden 运行态", items: ["memory", "plans"] },
   { label: "留痕与回查", items: ["marks", "trace", "selfTrace"] },
 ];
@@ -70,6 +72,7 @@ export function Settings({speechContextKey, page, anchor, select, close, models,
         {page==="connections" && <Connections speechContextKey={speechContextKey} target={target} chatGPT={chatGPT}
           refresh={managed ? models.refresh : undefined} back={()=>select("models")}/>}
         {page==="abilities" && <Capabilities/>}
+        {page==="authorizations" && <AuthorizationsPanel/>}
         {page==="memory" && <MemoryPanel openTrace={()=>select("selfTrace")}/>}
         {page==="plans" && <Plans/>}
         {(page==="trace" || page==="selfTrace") && <Suspense fallback={<p>读取执行轨迹…</p>}>
@@ -106,6 +109,7 @@ function ContextInfo(){
 type Entry={id:string;description:string;version?:string};
 type Catalog={toolsets:Entry[];skills:Entry[];clis:Entry[]};
 const builtins:Record<string,string>={
+  "builtin:authorizations":"长期授权",
   "builtin:commands":"命令执行", "builtin:edit":"文件编辑", "builtin:events":"事件订阅",
   "builtin:memory":"长期记忆", "builtin:reminders":"一次性提醒", "builtin:routines":"例行任务",
   "builtin:search":"文件搜索",

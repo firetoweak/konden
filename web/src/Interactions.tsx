@@ -21,6 +21,12 @@ type Control = {
   credential_transport?: "stdio" | "streamable_http";
 };
 
+export type AuthorizationRequest = {
+  owner: string; request: string; scope: string; action: string;
+  standing_rule: string; reason: string; at?: string;
+  update_id?: string; previous_scope?: string; previous_rule?: string;
+};
+
 export type Question = {
   owner: string; id: string; question: string; options: string[];
   in_inbox?: boolean; title?: string | null; at?: string;
@@ -28,7 +34,7 @@ export type Question = {
 };
 
 export type Interactions = {
-  approvals?: Approval[]; controls?: Control[]; questions?: Question[];
+  approvals?: Approval[]; controls?: Control[]; authorizations?: AuthorizationRequest[]; questions?: Question[];
 };
 
 function useSubmission() {
@@ -136,9 +142,58 @@ function ExternalApproval({item}: {item: Approval}) {
   </details>;
 }
 
-export function Approvals({approvals, controls}: Interactions) {
-  if (!approvals?.length && !controls?.length) return null;
+function AuthorizationApproval({item}: {item: AuthorizationRequest}) {
+  const {sending, post, error} = useSubmission();
+  const [scope, setScope] = useState(item.scope);
+  const [rule, setRule] = useState(item.standing_rule);
+  const [invalid, setInvalid] = useState("");
+
+  async function decide(decision: "once" | "standing" | "denied") {
+    setInvalid("");
+    if (decision === "standing") {
+      if (!scope.trim() || !rule.trim()) {
+        setInvalid("记住长期授权时，范围和规则不能为空。");
+        return;
+      }
+      await post("authorizations/decision", {
+        owner: item.owner, request: item.request, decision, scope: scope.trim(), rule: rule.trim(),
+      });
+      return;
+    }
+    await post("authorizations/decision", {owner: item.owner, request: item.request, decision});
+  }
+
+  return <details open className="auth-card">
+    <summary>{item.update_id ? "修订长期授权" : "授权申请"} · {item.scope}</summary>
+    <p><strong>本次准备执行：</strong>{item.action}</p>
+    <p><strong>原因与影响：</strong>{item.reason}</p>
+    {item.previous_rule && <p className="auth-previous">
+      <strong>原长期规则（{item.previous_scope ?? item.scope}）：</strong>{item.previous_rule}
+    </p>}
+    <div className="auth-fields">
+      <label>长期授权范围
+        <input value={scope} maxLength={120} disabled={sending} onChange={e => setScope(e.target.value)}/>
+      </label>
+      <label>记住为长期授权时的规则（可修改）
+        <textarea rows={2} value={rule} maxLength={1000} disabled={sending} onChange={e => setRule(e.target.value)}/>
+      </label>
+      <small>仅在选择「允许并记住长期授权」时记入长期授权库，可在设置中随时编辑或撤销。</small>
+    </div>
+    {invalid && <div role="alert">{invalid}</div>}
+    <div className="auth-actions">
+      <button type="button" disabled={sending} onClick={() => void decide("denied")}>拒绝</button>
+      <button type="button" disabled={sending} onClick={() => void decide("once")}>仅本次允许</button>
+      <button type="button" className="auth-standing-btn" disabled={sending}
+        onClick={() => void decide("standing")}>允许并记住长期授权</button>
+    </div>
+    {error}
+  </details>;
+}
+
+export function Approvals({approvals, controls, authorizations}: Interactions) {
+  if (!approvals?.length && !controls?.length && !authorizations?.length) return null;
   return <section className="approvals" aria-label="待确认操作">
+    {authorizations?.map(item => <AuthorizationApproval key={JSON.stringify([item.owner, item.request])} item={item}/>)}
     {controls?.map(item => <ExtensionApproval key={JSON.stringify([item.owner, item.request])} item={item}/>)}
     {approvals?.map(item => <ExternalApproval key={JSON.stringify([item.owner, item.request])} item={item}/>)}
   </section>;

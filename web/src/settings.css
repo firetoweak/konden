@@ -118,6 +118,11 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 .setting-row button,.filterbar button,.index-row button{color:var(--accent)}
 .plan-actions,.editor-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .routine-editor{display:grid;gap:10px;width:100%}
+.auth-panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.auth-panel-head p{margin-top:0}
+.auth-rule-text{margin-top:4px;white-space:pre-wrap;line-height:1.55;color:var(--ink)}
+.auth-revoked{margin-top:16px}
+.auth-revoked summary{cursor:pointer;font-size:13.5px;color:var(--muted);padding:6px 0}
 .routine-editor label{display:grid;gap:4px;font-size:13px;color:var(--muted)}
 .routine-editor input,.routine-editor textarea{width:100%;background:var(--surface);border:1px solid var(--line);border-radius:9px;font:inherit;color:var(--ink);padding:8px 10px;font-size:14px}
 .cap-entry{display:grid;grid-template-columns:minmax(125px,30%) 1fr;gap:12px}
@@ -160,6 +165,7 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 @media(max-width:375px){.shell header button.brand{font-size:0;gap:0}.toolbar button{padding:7px}.settings-top button{padding:6px}}
 
 [data-mantine-color-scheme=dark] :is(.material:not(.photo),.retry button,.question>button,.approvals button,.approvals pre,.rail-card){background:var(--surface);color:var(--ink);border-color:var(--line)}
+[data-mantine-color-scheme=dark] .approvals .auth-standing-btn{background:var(--accent);color:var(--surface);border-color:var(--accent)}
 [data-mantine-color-scheme=dark] :is(.approvals,.answered,.approvals summary,.rail-card p,.material .download:hover){background:var(--pale);color:var(--ink)}
 [data-mantine-color-scheme=dark] [role=alert]{color:#ffbaa5}
 

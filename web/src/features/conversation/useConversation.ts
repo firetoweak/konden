@@ -33,6 +33,7 @@ export function useConversation() {
             JSON.stringify(old.agents) === JSON.stringify(next.agents) &&
             JSON.stringify(old.approvals) === JSON.stringify(next.approvals) &&
             JSON.stringify(old.controls) === JSON.stringify(next.controls) &&
+            JSON.stringify(old.authorizations) === JSON.stringify(next.authorizations) &&
             JSON.stringify(old.questions) === JSON.stringify(next.questions)) return old;
         return {...old,...next};
       }

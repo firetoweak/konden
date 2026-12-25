@@ -15,6 +15,10 @@ from konden.assistant.artifacts import (
 )
 from konden.assistant.attachments import AttachmentGateway, AttachmentStore
 from konden.assistant.attention import BOOKMARK, BOOKMARK_TITLE, ConversationProjection
+from konden.assistant.authorizations import (
+    AUTHORIZATION_DECIDED,
+    AUTHORIZATION_REQUESTED,
+)
 from konden.assistant.clarification import (
     ANSWER_SOURCE,
     DEADLINE_REACHED,
@@ -87,7 +91,8 @@ _INTERNAL_FACT_TYPES = frozenset({
     SESSION_WORKSPACE_FACT,
     SESSION_DIRECTORY_FACT,
     "compact.task", "compact.handoff_created", "compact.window_rolled_over",
-    "bot.memory_review", USER_MESSAGE_SENT, QUESTION_SENT, MODEL_RESPONSE_REJECTED,
+    "bot.memory_review", USER_MESSAGE_SENT, QUESTION_SENT, AUTHORIZATION_REQUESTED,
+    MODEL_RESPONSE_REJECTED,
     RESUME_REQUESTED,
 })
 _IMAGE_EVICTED_HINT = "\n这张图片已不再内嵌显示；用 read_image 和上面的 id 可以再次查看。"
@@ -345,6 +350,17 @@ def visible_fact(payload, history, controls):
             "应用已重新启动，命令不再运行且不会重启。没有退出记录，可能已部分执行，请先核对现场。"
             if shown_data["state"] == "unknown" else "你的后台命令已结束。用 read_command 查看完整输出。"
         )
+    elif payload.fact_type == AUTHORIZATION_DECIDED:
+        decision = shown_data.get("decision")
+        if decision == "standing":
+            shown_data["notice"] = (
+                "用户已批准本次操作并将上述规则记入长期授权库，可按此约定继续执行；"
+                "同类场景后续可直接通过 list_authorizations 核对，无需重复申请。"
+            )
+        elif decision == "once":
+            shown_data["notice"] = "用户仅批准本次操作（未记入长期授权库），可按本次范围继续执行。"
+        else:
+            shown_data["notice"] = "用户拒绝了本次授权申请，不要执行该操作或换路径绕过。"
     elif payload.fact_type in CONTROL_FACTS:
         shown_data = replace(
             controls[shown_data["request_id"]],
