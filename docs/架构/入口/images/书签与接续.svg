@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="690" viewBox="0 0 1120 690" role="img" aria-labelledby="title desc">
+  <title id="title">从旧书签接着聊，后来的更正还算数吗？</title>
+  <desc id="desc">先提周五，后来改到周六。人从周五的书签追问哪家更合适，主线按发生顺序已经收到更正。</desc>
+  <defs>
+    <marker id="arrow" markerWidth="14" markerHeight="12" viewBox="0 0 14 12" refX="12" refY="6" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M1 1 L12 6 L1 11 Z" fill="#587188"/></marker>
+    <style>text{font-family:"Microsoft YaHei","Noto Sans CJK SC","PingFang SC",Arial,sans-serif}</style>
+  </defs>
+  <rect width="1120" height="690" fill="#fff"/>
+  <rect x="36" y="31" width="7" height="31" rx="3" fill="#247465"/>
+  <text x="56" y="58" font-size="32" font-weight="700" fill="#1d3649" text-anchor="start">从旧书签接着聊，后来的更正还算数吗？</text>
+  <text x="36" y="100" font-size="21" font-weight="400" fill="#4e6779" text-anchor="start">上半部分看页面上的两段后文，下半部分看主线实际接收的顺序。</text>
+  <rect x="36" y="137" width="1048" height="268" rx="14" fill="#f6f8fa" stroke="#cedae4" stroke-width="1.6"/>
+  <text x="62" y="178" font-size="23" font-weight="700" fill="#1d3649" text-anchor="start">按阅读路径看</text>
+  <g aria-label="① 保存书签">
+  <rect x="63" y="226" width="257" height="120" rx="14" fill="#f4f1fb" stroke="#b5a6d6" stroke-width="1.6"/>
+  <text x="191.5" y="278" font-size="24" font-weight="700" fill="#5e4884" text-anchor="middle">① 保存书签</text>
+  <text x="191.5" y="313" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">「周五选会场」</text>
+  </g>
+  <g aria-label="② 原来的后文">
+  <rect x="539" y="162" width="239" height="92" rx="14" fill="#eef5fd" stroke="#8daed1" stroke-width="1.6"/>
+  <text x="658.5" y="200" font-size="24" font-weight="700" fill="#244e7c" text-anchor="middle">② 原来的后文</text>
+  <text x="658.5" y="235" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">「改到周六」</text>
+  </g>
+  <g aria-label="③ 从书签再问">
+  <rect x="539" y="287" width="239" height="92" rx="14" fill="#edf8f3" stroke="#7eb5a4" stroke-width="1.6"/>
+  <text x="658.5" y="325" font-size="24" font-weight="700" fill="#145e52" text-anchor="middle">③ 从书签再问</text>
+  <text x="658.5" y="360" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">「哪家合适？」</text>
+  </g>
+  <path d="M322 286 H397 Q411 286 411 272 V222 Q411 208 425 208 H536" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M411 286 V319 Q411 333 425 333 H536" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <circle cx="411" cy="286" r="5" fill="#587188"/>
+  <text x="929" y="200" font-size="20" font-weight="500" fill="#4e6779" text-anchor="middle">这次改动留在</text>
+  <text x="929" y="230" font-size="20" font-weight="500" fill="#4e6779" text-anchor="middle">原来的交流里</text>
+  <text x="929" y="325" font-size="20" font-weight="500" fill="#4e6779" text-anchor="middle">从较早的位置</text>
+  <text x="929" y="355" font-size="20" font-weight="500" fill="#4e6779" text-anchor="middle">读起并继续</text>
+  <text x="36" y="461" font-size="23" font-weight="700" fill="#1d3649" text-anchor="start">按主线收到的先后看</text>
+  <g aria-label="① 周五">
+  <rect x="36" y="490" width="211" height="90" rx="14" fill="#f4f1fb" stroke="#b5a6d6" stroke-width="1.6"/>
+  <text x="141.5" y="527" font-size="24" font-weight="700" fill="#5e4884" text-anchor="middle">① 周五</text>
+  <text x="141.5" y="562" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">原要求</text>
+  </g>
+  <g aria-label="② 改到周六">
+  <rect x="308" y="490" width="211" height="90" rx="14" fill="#eef5fd" stroke="#8daed1" stroke-width="1.6"/>
+  <text x="413.5" y="527" font-size="24" font-weight="700" fill="#244e7c" text-anchor="middle">② 改到周六</text>
+  <text x="413.5" y="562" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">更正</text>
+  </g>
+  <g aria-label="③ 哪家合适">
+  <rect x="580" y="490" width="211" height="90" rx="14" fill="#edf8f3" stroke="#7eb5a4" stroke-width="1.6"/>
+  <text x="685.5" y="527" font-size="24" font-weight="700" fill="#145e52" text-anchor="middle">③ 哪家合适</text>
+  <text x="685.5" y="562" font-size="21" font-weight="400" fill="#1d3649" text-anchor="middle">追问</text>
+  </g>
+  <g aria-label="按周六来比较">
+  <rect x="852" y="490" width="232" height="90" rx="14" fill="#1b5550" stroke="#1b5550" stroke-width="1.6"/>
+  <text x="968" y="527" font-size="24" font-weight="700" fill="#fff" text-anchor="middle">按周六来比较</text>
+  <text x="968" y="562" font-size="21" font-weight="400" fill="#e7f5f0" text-anchor="middle">沿用最新要求</text>
+  </g>
+  <path d="M249 535 h56" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M521 535 h56" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M793 535 h56" fill="none" stroke="#587188" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M36 614 L1084 614" fill="none" stroke="#d6e0e8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="44" cy="652" r="5" fill="#247465"/>
+  <text x="62" y="659" font-size="21" font-weight="500" fill="#28564f" text-anchor="start">回到书签改变阅读起点。若谈的是同一场活动，主线也要考虑后来收到的更正。</text>
+</svg>

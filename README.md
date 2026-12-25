@@ -6,6 +6,8 @@ konden 是一个在本机运行、长期陪你工作的个人 Agent。
 
 当前版本在 `main` 上开发。旧版 Bot 的代码和使用说明保留在 [legacy 标签](https://github.com/firetoweak/konden/tree/legacy)。
 
+想了解为什么这样设计，从[产品定位](docs/产品定位.md)读起。[架构总览](docs/架构/总览.md)用一次会场改期解释各部分如何配合。更多专题见[文档目录](docs/README.md)。
+
 ## 快速开始
 
 在仓库根目录运行下面的命令。首次使用先运行 `setup`，以后只需运行 `start`。
