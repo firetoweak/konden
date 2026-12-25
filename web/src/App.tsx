@@ -535,7 +535,7 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
       unread={unread}/>}
     <footer>
       {start && <h1 className="greeting"><Logo/>konden</h1>}
-      <Approvals controls={data.controls} approvals={data.approvals}/>
+      <Approvals controls={data.controls} approvals={data.approvals} authorizations={data.authorizations}/>
       {models.error && <div role="alert">{models.error} <button onClick={models.refresh}>重试</button></div>}
       {data.failure && <Retry message={data.failure} busy={data.busy}/>}
       {(error || pageError || offline) && <div role="alert">{error || pageError || "本地服务未连接，正在重试…"}

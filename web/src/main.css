@@ -155,7 +155,14 @@ h2{margin:0;font-size:19px}
 }
 
 .approvals p{white-space:pre-wrap;line-height:1.6;margin:8px 0 12px}
-.approvals:has(>details[open] .credentials){max-height:min(70dvh,40rem)}
+.approvals:has(>details[open] .credentials),.approvals:has(>details[open].auth-card){max-height:min(70dvh,40rem)}
+.auth-previous{color:var(--muted);font-size:13px;border-left:2px solid var(--line);padding-left:10px}
+.auth-fields{display:grid;gap:8px;margin:10px 0 12px}
+.auth-fields label{display:grid;gap:4px;font-size:13px;color:var(--muted)}
+.auth-fields input,.auth-fields textarea{font:inherit;font-size:14px;width:100%;min-width:0;padding:7px 9px;border:1px solid var(--line);border-radius:8px;color:var(--ink);background:var(--surface);resize:vertical}
+.auth-fields small{font-size:12.5px;color:var(--muted);line-height:1.45}
+.auth-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.approvals .auth-standing-btn{background:var(--accent);color:var(--surface);border-color:var(--accent)}
 .connection-fields{display:grid;gap:8px;margin-top:8px}
 .connection-fields label,.connection-fields>div{display:grid;grid-template-columns:minmax(5.5rem,1fr) minmax(0,2fr);gap:8px;align-items:center}
 .connection-fields input{font:inherit;width:100%;min-width:0;padding:6px 8px;border:1px solid var(--line);border-radius:6px;color:var(--ink);background:var(--surface)}

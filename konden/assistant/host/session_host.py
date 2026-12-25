@@ -14,6 +14,10 @@ from konden.assistant.attachments import (
     can_share,
 )
 from konden.assistant.attention import NOTE, originating_command
+from konden.assistant.authorizations import (
+    authorization_store,
+    recover_authorization_attempts,
+)
 from konden.assistant.clarification import (
     DEADLINE_REACHED,
     SCHEDULE_PREFIX,
@@ -116,6 +120,7 @@ class SessionHost:
         self._external_locks = {}
         resources.push_async_callback(self.external.close)
         self.inbox = PendingInboxStore(home.state_root / "inbox.sqlite")
+        self.authorizations = authorization_store(home)
         self._inbox_changed = asyncio.Event()
         self._inbox_flush_lock = asyncio.Lock()
         self.clock = OneShotClock(OneShotSchedules(home.state_root / "automation.sqlite"))
@@ -227,6 +232,9 @@ class SessionHost:
         await recover_control_attempts(journal, identity)
         await recover_rest_attempts(journal, identity)
         await recover_memory_attempts(journal, identity, personal_memory_store(self.home))
+        await recover_authorization_attempts(
+            journal, identity, self.sink if identity == MAIN_SESSION_ID else None,
+        )
         await recover_schedule_attempts(journal, identity, self._schedule)
         await recover_routine_attempts(journal, identity, self._schedule)
         if self.subscriptions is not None:

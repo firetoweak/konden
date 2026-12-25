@@ -24,6 +24,14 @@ from konden.assistant.attachments import (
     AttachmentGateway,
     read_image_binding,
 )
+from konden.assistant.authorizations import (
+    AUTHORIZATION_TOOLSET,
+    LIST_AUTHORIZATIONS,
+    REQUEST_AUTHORIZATION,
+    authorization_bindings,
+    authorization_schemas,
+    authorization_store,
+)
 from konden.assistant.builtin_tools import build_builtin_tools
 from konden.assistant.catalog import CapabilityCatalog
 from konden.assistant.clarification import (
@@ -154,6 +162,10 @@ def _builtin_toolsets(
             "读取共享记忆，按会话或关键词回查经历。"
             if delegated else "读写共享记忆，按需回查经历。"
         )), delegated_memory_schemas() if delegated else PERSONAL_MEMORY_SCHEMAS),
+        BoundToolset(ToolsetDescriptor(AUTHORIZATION_TOOLSET, (
+            "只读查看用户已批准的长期授权约定。"
+            if delegated else "查看用户已批准的长期授权约定，或在需要高权限/长期代理操作时向用户发起授权申请。"
+        )), authorization_schemas(delegated=delegated)),
     ]
     if "execute_command" in files:
         groups.append(BoundToolset(
@@ -219,6 +231,7 @@ async def build_assistant_assembly(
     )
     home.initialize()
     personal_memory = personal_memory_store(home)
+    authorizations = authorization_store(home)
     memory = MemoryContext(personal_memory)
     memory_tools = personal_memory_bindings(
         personal_memory, session_id, SessionStore(sessions_root),
@@ -326,6 +339,8 @@ async def build_assistant_assembly(
             READ_CONTENT,
             "read_image",
             ASK_USER,
+            LIST_AUTHORIZATIONS,
+            REQUEST_AUTHORIZATION,
             *session_bindings,
             SEND_MESSAGE,
             SEND_FILE,
@@ -364,6 +379,7 @@ async def build_assistant_assembly(
         ),
         **(external_execution.bindings(external_transport, builtin_tools.files) if external_transport is not None else {}),
         **memory_tools,
+        **authorization_bindings(authorizations, journal, sink, delegated=not user_contact),
         **{tool.name: ToolBinding(loaded_handler(tool, gateway, settings)) for tool in history},
         **(routine_bindings(automation_transport) if automation_transport is not None else {}),
         **(event_bindings(event_transport) if event_transport is not None else {}),
@@ -384,6 +400,7 @@ async def build_assistant_assembly(
     if is_dream(session_id):
         bindings = {
             **memory_tools,
+        **authorization_bindings(authorizations, journal, sink, delegated=not user_contact),
             SEND: bindings[SEND],
             SCHEDULE_ONCE: bindings[SCHEDULE_ONCE],
             CANCEL_SCHEDULE: bindings[CANCEL_SCHEDULE],

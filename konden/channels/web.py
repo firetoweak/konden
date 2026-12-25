@@ -82,6 +82,25 @@ class ControlDecision(Decision):
     credentials: dict[str, object] | None = Field(default=None, repr=False)
 
 
+class AuthorizationDecision(Decision):
+    decision: Literal["once", "standing", "denied"]
+    scope: str | None = Field(default=None, max_length=120)
+    rule: str | None = Field(default=None, max_length=1000)
+    note: str | None = Field(default=None, max_length=500)
+
+
+class AuthorizationEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: str = Field(min_length=1, max_length=128)
+    scope: str = Field(min_length=1, max_length=120)
+    rule: str = Field(min_length=1, max_length=1000)
+
+
+class AuthorizationRevoke(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: str = Field(min_length=1, max_length=128)
+
+
 class Answer(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     owner: str
@@ -210,6 +229,26 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
     async def context():
         return app.state.main.settings.context()
 
+    @app.get("/api/authorizations")
+    async def authorizations():
+        return app.state.main.settings.authorizations()
+
+    @app.post("/api/authorizations/update")
+    async def update_authorization(body: AuthorizationEdit):
+        settings = app.state.main.settings
+        error = settings.update_authorization(body.id, scope=body.scope, rule=body.rule)
+        if error:
+            raise HTTPException(409, error)
+        return settings.authorizations()
+
+    @app.post("/api/authorizations/revoke")
+    async def revoke_authorization(body: AuthorizationRevoke):
+        settings = app.state.main.settings
+        error = settings.revoke_authorization(body.id)
+        if error:
+            raise HTTPException(409, error)
+        return settings.authorizations()
+
     @app.get("/api/plans")
     async def plans(refresh: bool = False):
         return await app.state.main.settings.plans(refresh=refresh)
@@ -320,6 +359,18 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
     @app.post("/api/control/decision", status_code=204)
     async def decide_control(body: ControlDecision):
         await app.state.main.interactions.decide(body.owner, body.request, body.approved, credentials=body.credentials)
+        notify()
+
+    @app.post("/api/authorizations/decision", status_code=204)
+    async def decide_authorization(body: AuthorizationDecision):
+        await app.state.main.interactions.decide_authorization(
+            body.owner,
+            body.request,
+            body.decision,
+            scope=body.scope,
+            rule=body.rule,
+            note=body.note,
+        )
         notify()
 
     @app.post("/api/external/decision", status_code=204)
