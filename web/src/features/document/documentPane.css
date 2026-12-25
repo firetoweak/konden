@@ -614,14 +614,14 @@
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: #2f81f7;
+  background: #c76b28;
   color: #ffffff;
   font-size: 12px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 2px 8px rgba(47, 129, 247, 0.45);
+  box-shadow: 0 2px 8px rgba(199, 107, 40, 0.42);
   pointer-events: none;
 }
 
@@ -635,8 +635,8 @@
 
 .anno-highlight {
   position: absolute;
-  background: rgba(47, 129, 247, 0.24);
-  border-bottom: 2px solid rgba(47, 129, 247, 0.72);
+  background: rgba(199, 107, 40, 0.22);
+  border-bottom: 2px solid rgba(199, 107, 40, 0.78);
   border-radius: 3px;
 }
 
@@ -708,7 +708,7 @@
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: #2f81f7;
+  background: #c76b28;
   color: #ffffff;
   font-size: 11px;
   font-weight: 700;
