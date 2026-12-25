@@ -1,0 +1,242 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useClickOutside, useClipboard } from "@mantine/hooks";
+import { IconCheck, IconCopy } from "@tabler/icons-react";
+
+export type SelectionTarget = {
+  x: number;
+  y: number;
+  selected: string;
+  context?: boolean;
+};
+
+export function SelectionCommentPopover({
+  target,
+  badgeNumber,
+  copyText,
+  onSubmit,
+  onClose,
+}: {
+  target: SelectionTarget;
+  badgeNumber: number;
+  copyText?: string;
+  onSubmit: (comment: string) => void;
+  onClose: () => void;
+}) {
+  const [comment, setComment] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+  const ref = useClickOutside<HTMLDivElement>(onClose, ["pointerdown"]);
+  const clipboard = useClipboard();
+
+  useEffect(() => {
+    if (clipboard.copied) onClose();
+  }, [clipboard.copied, onClose]);
+
+  useEffect(() => {
+    if (!target.context) {
+      inputRef.current?.focus({ preventScroll: true });
+    }
+  }, [target.context]);
+
+  useEffect(() => {
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("resize", onClose);
+    window.addEventListener("keydown", escape, true);
+    return () => {
+      window.removeEventListener("resize", onClose);
+      window.removeEventListener("keydown", escape, true);
+    };
+  }, [onClose]);
+
+  const confirmLabel = target.selected ? "引用选中文字" : "引用消息";
+  const clampedLeft = Math.max(152, Math.min(window.innerWidth - 152, target.x));
+  const top = target.y < 78 ? target.y + 24 : target.y - 66;
+
+  return createPortal(
+    <div
+      ref={ref}
+      role="group"
+      aria-label="批注操作"
+      className="comment-popover"
+      style={{ left: clampedLeft, top }}
+    >
+      <form
+        className="comment-capsule"
+        onSubmit={(event) => {
+          event.preventDefault();
+          onSubmit(comment.trim());
+        }}
+      >
+        <input
+          ref={inputRef}
+          type="text"
+          aria-label="添加可选评论"
+          placeholder="添加可选评论..."
+          value={comment}
+          onChange={(event) => setComment(event.target.value)}
+        />
+        {target.context && copyText !== undefined && (
+          <button
+            type="button"
+            className="comment-copy"
+            title="复制消息"
+            aria-label="复制消息"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => clipboard.copy(copyText)}
+          >
+            <IconCopy size={16} />
+          </button>
+        )}
+        <button
+          type="submit"
+          className="comment-confirm"
+          title={confirmLabel}
+          aria-label={confirmLabel}
+          autoFocus={target.context}
+        >
+          <IconCheck size={16} />
+        </button>
+      </form>
+      <span className="comment-pin-preview" aria-hidden="true">
+        {badgeNumber}
+      </span>
+      {clipboard.error && <span role="alert">请手动复制</span>}
+    </div>,
+    document.body,
+  );
+}
+
+export type HighlightPin = {
+  index: number;
+  text: string;
+};
+
+type PinGeometry = {
+  index: number;
+  rects: Array<{ left: number; top: number; width: number; height: number }>;
+  badgeLeft: number;
+  badgeTop: number;
+};
+
+function findTextRange(container: HTMLElement, needle: string): Range | null {
+  const clean = needle.trim();
+  if (!clean) return null;
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  const nodes: Array<{ node: Text; start: number; end: number }> = [];
+  let full = "";
+  let current = walker.nextNode();
+  while (current) {
+    const textNode = current as Text;
+    const value = textNode.nodeValue ?? "";
+    if (value) {
+      nodes.push({ node: textNode, start: full.length, end: full.length + value.length });
+      full += value;
+    }
+    current = walker.nextNode();
+  }
+  const offset = full.indexOf(clean);
+  if (offset < 0) return null;
+  const endOffset = offset + clean.length;
+  const startEntry = nodes.find((item) => offset >= item.start && offset < item.end);
+  const endEntry = nodes.find((item) => endOffset > item.start && endOffset <= item.end);
+  if (!startEntry || !endEntry) return null;
+  const range = document.createRange();
+  range.setStart(startEntry.node, offset - startEntry.start);
+  range.setEnd(endEntry.node, endOffset - endEntry.start);
+  return range;
+}
+
+export function AnnotationPins({
+  containerRef,
+  pins,
+}: {
+  containerRef: React.RefObject<HTMLElement | null>;
+  pins: HighlightPin[];
+}) {
+  const [boxes, setBoxes] = useState<PinGeometry[]>([]);
+
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container || !pins.length || typeof document.createRange !== "function") {
+      setBoxes([]);
+      return;
+    }
+
+    const compute = () => {
+      const base = container.getBoundingClientRect();
+      if (!base.width && !base.height) return;
+      const next: PinGeometry[] = [];
+      for (const pin of pins) {
+        const range = findTextRange(container, pin.text);
+        if (!range) {
+          next.push({ index: pin.index, rects: [], badgeLeft: 6, badgeTop: -10 });
+          continue;
+        }
+        const clientRects = Array.from(range.getClientRects?.() ?? []).filter(
+          (r) => r.width > 0 && r.height > 0,
+        );
+        if (!clientRects.length) {
+          next.push({ index: pin.index, rects: [], badgeLeft: 6, badgeTop: -10 });
+          continue;
+        }
+        const rects = clientRects.map((r) => ({
+          left: r.left - base.left + container.scrollLeft,
+          top: r.top - base.top + container.scrollTop,
+          width: r.width,
+          height: r.height,
+        }));
+        const first = rects[0];
+        next.push({
+          index: pin.index,
+          rects,
+          badgeLeft: first.left + first.width,
+          badgeTop: first.top - 12,
+        });
+      }
+      setBoxes(next);
+    };
+
+    compute();
+    const observer =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(compute) : null;
+    observer?.observe(container);
+    window.addEventListener("resize", compute);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", compute);
+    };
+  }, [containerRef, pins]);
+
+  if (!boxes.length) return null;
+
+  return (
+    <div className="anno-overlay" aria-hidden="true">
+      {boxes.map((box) => (
+        <div key={box.index}>
+          {box.rects.map((rect, i) => (
+            <span
+              key={i}
+              className="anno-highlight"
+              style={{
+                left: rect.left,
+                top: rect.top,
+                width: rect.width,
+                height: rect.height,
+              }}
+            />
+          ))}
+          <span
+            className="anno-badge"
+            style={{ left: box.badgeLeft, top: box.badgeTop }}
+          >
+            {box.index}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}

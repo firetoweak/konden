@@ -22,6 +22,7 @@ from konden.assistant.host.settings import SessionSettings
 from konden.assistant.inputs import InputConflict
 from konden.assistant.session_tools import FIRST_VISIT, MAIN_SESSION_ID
 from konden.assistant.sessions import SessionView, session_view
+from konden.assistant.workspaces import bound_directory
 from konden.config import AssistantConfig
 from konden.paths import KondenHome
 from konden.runtime import (
@@ -171,6 +172,13 @@ class MainSession:
     async def retry(self):
         if self._host.failures.pop(MAIN_SESSION_ID, None) is not None:
             await self._host.wake(MAIN_SESSION_ID)
+
+    async def workspace_directory(self) -> Path:
+        events = await self._host.store.journal(MAIN_SESSION_ID).snapshot(MAIN_SESSION_ID)
+        directory = bound_directory(events)
+        if directory is None:
+            raise RuntimeError("主线尚未绑定工作目录。")
+        return directory.resolve()
 
     async def wait_idle(self) -> SessionView:
         """Wait for local activity to settle. Outstanding questions may still exist."""

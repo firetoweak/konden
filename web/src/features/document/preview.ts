@@ -1,3 +1,5 @@
+import type { Attachment } from "../../Attachments";
+
 export type PreviewKind = "markdown" | "html" | "code" | "pdf" | "image" | "binary";
 
 export type AttachmentPreviewSpec = {
@@ -6,7 +8,70 @@ export type AttachmentPreviewSpec = {
   label: string;
 };
 
+export type WorkbenchDoc =
+  | {
+      key: string;
+      source: "attachment";
+      name: string;
+      size?: number;
+      mime?: string | null;
+      image?: boolean;
+      attachmentId: string;
+    }
+  | {
+      key: string;
+      source: "workspace";
+      name: string;
+      path: string;
+      size?: number;
+      mime?: string | null;
+      image?: boolean;
+    }
+  | {
+      key: string;
+      source: "local";
+      name: string;
+      size?: number;
+      mime?: string | null;
+      image?: boolean;
+      file: File;
+    };
+
 export const MAX_TEXT_PREVIEW_BYTES = 2 * 1024 * 1024;
+
+export function docFromAttachment(file: Attachment): WorkbenchDoc {
+  return {
+    key: `att:${file.id}`,
+    source: "attachment",
+    name: file.name,
+    size: file.size,
+    mime: file.mime,
+    image: file.image,
+    attachmentId: file.id,
+  };
+}
+
+export function docFromWorkspaceFile(entry: { name: string; path: string; size: number | null }): WorkbenchDoc {
+  return {
+    key: `ws:${entry.path}`,
+    source: "workspace",
+    name: entry.name,
+    path: entry.path,
+    size: entry.size ?? undefined,
+  };
+}
+
+export function docFromLocalFile(file: File): WorkbenchDoc {
+  return {
+    key: `local:${file.name}:${file.size}:${file.lastModified}`,
+    source: "local",
+    name: file.name,
+    size: file.size,
+    mime: file.type || null,
+    image: file.type.startsWith("image/"),
+    file,
+  };
+}
 
 const CODE_EXTENSIONS: Record<string, { language: string; label: string }> = {
   ts: { language: "typescript", label: "TypeScript" },
@@ -59,21 +124,22 @@ const SPECIAL_NAMES: Record<string, { language: string; label: string }> = {
   ".env": { language: "ini", label: "环境变量" },
 };
 
+const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"]);
+
 export function classifyAttachment(
   name: string,
   mime?: string | null,
   isImage = false,
 ): AttachmentPreviewSpec {
   const normalizedMime = (mime ?? "").split(";")[0].trim().toLowerCase();
-  if (isImage || normalizedMime.startsWith("image/")) {
-    return { kind: "image", label: "图片" };
-  }
-
   const lower = name.trim().toLowerCase();
   const base = lower.split("/").pop() ?? lower;
   const dot = base.lastIndexOf(".");
   const ext = dot > 0 ? base.slice(dot + 1) : "";
 
+  if (isImage || normalizedMime.startsWith("image/") || (ext && IMAGE_EXTENSIONS.has(ext))) {
+    return { kind: "image", label: "图片" };
+  }
   if (ext === "md" || ext === "markdown" || ext === "mdx" || normalizedMime === "text/markdown") {
     return { kind: "markdown", language: "markdown", label: "Markdown" };
   }

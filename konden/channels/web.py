@@ -24,6 +24,7 @@ from konden.channels.dictation import mount_dictation
 from konden.channels.lan import LanAccess
 from konden.channels.model_settings import mount_settings
 from konden.channels.trace import mount_trace
+from konden.channels.workbench import mount_workbench
 from konden.config import AssistantConfig
 from konden.paths import KondenHome
 
@@ -165,6 +166,7 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
 
     mount_dictation(app, home)
     trace = mount_trace(app, home)
+    mount_workbench(app)
     managed = config is not None and config.use_model_settings
     mount_connections(app, home, managed)
     if managed:
