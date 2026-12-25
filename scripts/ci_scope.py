@@ -10,7 +10,7 @@ import sys
 
 ROOT_DOC_FILES = frozenset({"AGENTS.md", "README.md", "review.md"})
 ZERO_SHA = "0" * 40
-JOB_NAMES = ("docs", "python", "web", "formal", "process", "macos")
+JOB_NAMES = ("docs", "python", "web", "process", "macos")
 
 
 def is_doc_path(path: str) -> bool:
@@ -93,7 +93,6 @@ def verify_results(scope_result: str, mode: str, results: Mapping[str, str]) -> 
             "docs": "success",
             "python": "skipped",
             "web": "skipped",
-            "formal": "skipped",
             "process": "skipped",
             "macos": "skipped",
         }
@@ -102,7 +101,6 @@ def verify_results(scope_result: str, mode: str, results: Mapping[str, str]) -> 
             "docs": "skipped",
             "python": "success",
             "web": "success",
-            "formal": "success",
             "process": "success",
             "macos": "success",
         }

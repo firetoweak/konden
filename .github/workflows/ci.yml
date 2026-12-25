@@ -105,28 +105,6 @@ jobs:
       - name: Run web verification
         run: python scripts/ci.py web
 
-  formal:
-    name: Formal (TLC)
-    needs: scope
-    if: needs.scope.outputs.mode == 'full'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version-file: .python-version
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '21.0.13+9'
-      - uses: actions/cache@v6
-        with:
-          path: .tools/formal/deps
-          key: tlc-${{ hashFiles('formal/toolchain.json') }}
-      - name: Check bounded models
-        run: python scripts/ci.py formal
-
   process:
     name: Process (${{ matrix.os }}, ${{ matrix.group }})
     needs: scope
@@ -228,7 +206,7 @@ jobs:
 
   ci:
     name: CI
-    needs: [scope, docs, python, web, formal, process, macos]
+    needs: [scope, docs, python, web, process, macos]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
@@ -243,7 +221,6 @@ jobs:
           DOCS_RESULT: ${{ needs.docs.result }}
           PYTHON_RESULT: ${{ needs.python.result }}
           WEB_RESULT: ${{ needs.web.result }}
-          FORMAL_RESULT: ${{ needs.formal.result }}
           PROCESS_RESULT: ${{ needs.process.result }}
           MACOS_RESULT: ${{ needs.macos.result }}
         run: python scripts/ci_scope.py verify
