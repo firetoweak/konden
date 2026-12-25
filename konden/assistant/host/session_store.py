@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from konden.assistant.attachments import AttachmentStore
 from konden.assistant.runner import SessionNotFoundError
-from konden.assistant.workspaces import directory_binding, workspace_binding
+from konden.assistant.workspaces import directory_binding
 from konden.runtime import CanonicalState, Event, SqliteJournal, StateProjector, utc_now
 from konden.runtime.events import (
     DeliveryIdentity,
@@ -135,14 +135,11 @@ class SessionStore:
         self,
         session_id: str,
         *,
-        workspace_id: str | None = None,
         directory: Path | None = None,
         initial_fact: dict | None = None,
         additional_facts: tuple[dict, ...] = (),
         materials: tuple[AttachmentStore, tuple[str, ...]] | None = None,
     ) -> None:
-        if workspace_id is not None and directory is not None:
-            raise ValueError("Session binds either a project or a directory")
         path = self.path(session_id)
         if path.parent.exists():
             raise ValueError(f"Session 已存在: {session_id}")
@@ -150,12 +147,12 @@ class SessionStore:
         staging.mkdir()
         journal = SqliteJournal(staging / "journal.sqlite")
         await journal.create_session(session_id)
-        if workspace_id is not None or directory is not None:
+        if directory is not None:
             await journal.accept_delivery(
                 EventDraft(
                     event_id=f"event_{uuid4().hex}",
                     session_id=session_id,
-                    payload=directory_binding(directory) if directory is not None else workspace_binding(workspace_id),
+                    payload=directory_binding(directory),
                     occurred_at=utc_now(),
                     delivery=DeliveryIdentity("workspace", uuid4().hex),
                 )

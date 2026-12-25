@@ -15,11 +15,11 @@ from unittest.mock import patch
 
 from konden.assistant.assembly import build_assistant_assembly
 from konden.config import AssistantConfig
+from konden.filesystem import FileWorkspace
 from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage
 from konden.paths import KondenHome
 from tests.fixtures.memory_journal import MemoryJournal
 from tests.fixtures.sessions import session_journal
-from tests.fixtures.workspaces import workspace_record
 
 TOOLS_WITH_DELIBERATE_TITLES: frozenset[str] = frozenset()
 """允许出现 `title` 的工具。
@@ -85,7 +85,7 @@ class ExposedToolSurfaceTests(unittest.IsolatedAsyncioTestCase):
                     lambda _session_id, _output_id, _text: None,
                     await session_journal(MemoryJournal(), session_id, workspace),
                     session_id=session_id,
-                    personal_directory=workspace, workspace=workspace_record(workspace),
+                    personal_directory=workspace, workspace=FileWorkspace(workspace),
                 )
                 try:
                     decision = assembly.runtime.step_runner._decision_maker

@@ -54,7 +54,7 @@ class SessionStoreListingTest(unittest.IsolatedAsyncioTestCase):
                 return rename(source, target)
 
             with patch("konden.assistant.host.session_store.os.rename", side_effect=briefly_read):
-                await store.create("created", workspace_id="workspace-1")
+                await store.create("created", directory=Path(directory))
 
             journal = SqliteJournal(store.require("created"))
             self.assertEqual(await journal.session_identity(), "created")
@@ -81,7 +81,7 @@ class SessionStoreListingTest(unittest.IsolatedAsyncioTestCase):
     async def test_lists_identity_hidden_by_hashed_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             store = SessionStore(Path(directory))
-            await store.create("session-visible", workspace_id="workspace-1")
+            await store.create("session-visible", directory=Path(directory))
             (Path(directory) / "conversations.sqlite").touch()
             (Path(directory) / "_backup_session-visible").mkdir()
 

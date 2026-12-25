@@ -7,16 +7,7 @@ from pathlib import Path
 from konden.assistant.tool_results import runtime_tool_result
 from konden.execution.api import CommandControl
 from konden.execution.local.provider import create_local_command_environment
-from konden.filesystem import FileAccess
-from konden.filesystem.registry import TASK_ROOT_ID, WorkspaceRecord, workspace_view
-from konden.filesystem.workspace import (
-    FilesystemPermission,
-    FileWorkspace,
-    PermissionBinding,
-    RootBinding,
-    WorkspaceScope,
-    WorkspaceViewSnapshot,
-)
+from konden.filesystem import FileAccess, FileWorkspace
 from konden.tools.builtin import (
     CommandInterrupts,
     command_result,
@@ -57,53 +48,30 @@ class BuiltinToolRunner:
             raise ValueError("builtin tool schemas 包含重复 name")
         return tuple(names)
 
+
 def bind_files(
-    workspace: WorkspaceRecord | FileWorkspace,
+    workspace: FileWorkspace,
     *,
     materials_root: Path | None = None,
-    personal_root: Path | None = None,
 ) -> FileAccess:
-    view = workspace_view(workspace)
-    read_only = set()
+    read_only_roots: tuple[Path, ...] = ()
     if materials_root is not None:
         materials_root.mkdir(parents=True, exist_ok=True)
-        view = WorkspaceViewSnapshot((
-            *view.roots,
-            RootBinding("session_materials", WorkspaceScope.MATERIALS, materials_root),
-        ))
-        read_only.add("session_materials")
-    if personal_root is not None:
-        personal = RootBinding("personal_directory", WorkspaceScope.TASK, personal_root)
-        if personal.path != view.get(TASK_ROOT_ID).path:
-            view = WorkspaceViewSnapshot((*view.roots, personal))
-    binding = FileAccess(
-        environment_id="local",
-        workspace_view=view,
-        permission_binding=PermissionBinding.read_write(view),
+        read_only_roots = (materials_root,)
+    return FileAccess(
         cwd=workspace.task_root,
+        read_only_roots=read_only_roots,
     )
-    if read_only:
-        binding = replace(
-            binding,
-            permission_binding=PermissionBinding(
-                tuple(
-                    (root_id, FilesystemPermission.READ_ONLY if root_id in read_only else access)
-                    for root_id, access in binding.permission_binding.filesystem
-                ),
-            ),
-        )
-    return binding
 
 
 async def build_builtin_tools(
-    workspace: WorkspaceRecord | FileWorkspace,
+    workspace: FileWorkspace,
     *,
     materials_root: Path | None = None,
-    personal_root: Path | None = None,
     command_environment: Mapping[str, str] | None = None,
     commands: CommandControl | None = None,
 ) -> BuiltinToolRunner:
-    binding = bind_files(workspace, materials_root=materials_root, personal_root=personal_root)
+    binding = bind_files(workspace, materials_root=materials_root)
     environment = None
     if commands is not None:
         environment = replace(create_local_command_environment(command_environment),
@@ -121,7 +89,6 @@ async def build_builtin_tools(
         files=binding,
         _executor=ToolsExecutor(registry),
     )
-
 
 
 __all__ = ["BuiltinToolRunner", "build_builtin_tools", "command_result", "current_command_id"]

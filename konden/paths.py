@@ -37,10 +37,6 @@ class KondenHome:
         return self.connection_file or self.root / "connections.json"
 
     @property
-    def workspaces_path(self) -> Path:
-        return self.root / "workspaces.json"
-
-    @property
     def mcp_root(self) -> Path:
         return self.root / "mcp"
 

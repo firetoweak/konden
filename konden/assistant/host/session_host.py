@@ -15,7 +15,6 @@ from konden.assistant.attachments import (
     can_share,
 )
 from konden.assistant.attention import NOTE, originating_command
-from konden.assistant.builtin_tools import bind_files
 from konden.assistant.clarification import (
     DEADLINE_REACHED,
     SCHEDULE_PREFIX,
@@ -84,7 +83,7 @@ from konden.automation.routines import ROUTINE_DUE, RoutineClock, RoutineStore
 from konden.automation.tool import CANCEL_SCHEDULE, SCHEDULE_ONCE
 from konden.events.ingress import EVENT_FACT
 from konden.events.tool import TOOLS as EVENT_TOOLS
-from konden.filesystem.workspace import FileWorkspace
+from konden.filesystem.workspace import FileAccess
 from konden.model_settings import ModelSettings
 from konden.runtime import (
     AgentRuntime,
@@ -720,7 +719,9 @@ class SessionHost:
                 directory.mkdir(parents=True, exist_ok=True)
             else:
                 root = bound_directory(await self.store.journal(parent).snapshot(parent))
-                directory = delegation_directory(bind_files(FileWorkspace(root)), cwd)
+                materials = self.attachments.for_session(parent).files.materials
+                files = FileAccess(root, read_only_roots=(materials,) if materials.is_dir() else ())
+                directory = delegation_directory(files, cwd)
                 if isinstance(directory, dict):
                     return directory
             fact_data = {

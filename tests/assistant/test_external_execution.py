@@ -139,14 +139,13 @@ def test_delegate_resolves_cwd_with_command_permissions_and_validates_before_dis
         transport = AsyncMock(return_value={"ok": True})
         delegate = bindings(transport, files)[DELEGATE].handler
         context = SimpleNamespace(session_id="bot", command_id="dispatch")
-        for cwd, expected in ((None, work), ("child", work / "child"), (str(work), work)):
+        for cwd, expected in ((None, work), ("child", work / "child"), (str(work), work), (str(peer), peer)):
             assert (await delegate(context, {"brief": "write", "cwd": cwd}))["ok"]
             assert transport.call_args.args[2]["cwd"] == str(expected.resolve())
             assert transport.call_args.args[2]["agent"] is None
         for arguments, code in (({"cwd": "missing"}, "CWD_NOT_FOUND"),
                                 ({"cwd": "file"}, "CWD_NOT_A_DIRECTORY"),
                                 ({"cwd": str(materials)}, "ENVIRONMENT_PERMISSION_DENIED"),
-                                ({"cwd": str(peer)}, "PATH_OUTSIDE_WORKSPACE_VIEW"),
                                 ({"brief": "   "}, "INVALID_ARGUMENT"),
                                 ({"project": "old"}, "INVALID_ARGUMENT")):
             transport.reset_mock()

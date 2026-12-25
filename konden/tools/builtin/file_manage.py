@@ -38,7 +38,7 @@ def create_file_manage_specs(binding: FileAccess) -> list[ToolSpec]:
             result = await write_text(resolved_path.native_path, raw.content, overwrite=raw.overwrite)
         except OSError as exc:
             result = {"ok": False, "code": "FILE_WRITE_FAILED", "error": file_error_message(exc)}
-        return {**result, "path": resolved_path.workspace_membership.display_path}
+        return {**result, "path": resolved_path.display_path}
 
     return [
         ToolSpec(

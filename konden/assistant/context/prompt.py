@@ -4,25 +4,20 @@ import sys
 
 
 def environment_prompt(
-    workspace_root: Path, *, full_access: bool,
+    workspace_root: Path,
+    *,
     personal_directory: Path | None = None,
 ) -> str:
     """The bound environment stays in the stable prefix; omit changing timestamps."""
     system = "Windows" if sys.platform == "win32" else platform.system()
-    workspace = f"工作目录：{workspace_root}"
-    access = (
-        "文件工具也能访问这台电脑上的其他位置；请使用系统原生的绝对路径。"
-        if full_access
-        else "文件工具可以读写这个目录；其他位置能否访问由工具返回告知。"
-    )
     return "\n".join((
         "<environment>",
         f"系统：{system}",
-        workspace,
+        f"工作目录：{workspace_root}",
         *((f"个人工作目录：{personal_directory}（可读写，用于存放你的文件和笔记）",)
           if personal_directory is not None and personal_directory != workspace_root else ()),
-        f"相对路径从工作目录开始。{access}",
-        "命令的启动目录须在可写范围内；收到的材料保持只读。",
+        "相对路径从工作目录开始。文件工具和命令均可访问这台电脑上当前账号有权访问的其他位置；工作目录外请使用系统原生的绝对路径。",
+        "收到的材料目录（.materials）保持只读，不可写入或用作命令与委派的启动目录。",
         "文件工具和命令直接作用于真实目录。文件没有回退。",
         "命令没有进程、系统或网络隔离；它们可以访问这台电脑的其他部分。",
         "</environment>",

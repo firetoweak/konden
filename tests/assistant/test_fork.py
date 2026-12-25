@@ -512,16 +512,19 @@ def test_parent_rest_stops_subtree_and_new_message_reopens_only_its_recipient(tm
     asyncio.run(asyncio.wait_for(run(), timeout=30))
 
 
-def test_explicit_project_is_pinned_and_delegate_never_creates_or_escapes_it(tmp_path):
+def test_explicit_project_is_pinned_and_delegate_validates_cwd_while_allowing_outside_dirs(tmp_path):
     async def run():
         project = tmp_path / "project"
         module = project / "module"
+        sibling = tmp_path / "sibling"
         module.mkdir(parents=True)
+        sibling.mkdir(parents=True)
         (project / "file").touch()
         home = KondenHome(tmp_path / "home")
         llm = AsyncMock()
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
-        attempts = iter(["missing", "file", "..", ".", "module"])
+        materials_ref: list[Path] = []
+        attempts = None
         children = []
 
         async def chat(messages, model, tools, **kwargs):
@@ -534,18 +537,22 @@ def test_explicit_project_is_pinned_and_delegate_never_creates_or_escapes_it(tmp
 
         llm.chat.side_effect = chat
         async with open_main_session(home, config, Mock(), workspace=project) as main:
-            for index, code in enumerate(("CWD_NOT_FOUND", "CWD_NOT_A_DIRECTORY", "PATH_OUTSIDE_WORKSPACE_VIEW")):
+            materials = main.attachments.files.materials
+            materials.mkdir(parents=True, exist_ok=True)
+            materials_ref.append(materials)
+            attempts = iter(["missing", "file", str(materials), ".", "module", str(sibling)])
+            for index, code in enumerate(("CWD_NOT_FOUND", "CWD_NOT_A_DIRECTORY", "ENVIRONMENT_PERMISSION_DENIED")):
                 await main.send("reject", delivery_id=str(index))
                 await main.wait_idle()
                 events = await SessionStore(home.runtime_sessions_root).journal("main").snapshot("main")
                 assert code in str([e.payload.outcome.value for e in events if isinstance(e.payload, CommandOutcomeReceived)])
             assert not children
-            for index in range(2):
+            for index in range(3):
                 await main.send("share", delivery_id=f"share-{index}")
                 await main.wait_idle()
                 while len(children) <= index:
                     await asyncio.sleep(.02)
-        assert children == [project.resolve(), module.resolve()]
+        assert children == [project.resolve(), module.resolve(), sibling.resolve()]
         store = SessionStore(home.runtime_sessions_root)
         for identity in set(await store.identities()) - {"self"}:
             observed = memory_observations(await store.journal(identity).snapshot(identity))

@@ -92,9 +92,11 @@ DELEGATE_SCHEMA = _schema(
               "分身不继承你的对话、记忆正文或已加载的工具，休眠后地址和订阅持续有效，直接用 send 向 main 汇报。追问或调整已有工作用 send 联系原地址。",
     optional=("cwd", "role"),
     role="可选，简短角色名（如 github-pr-watcher、feishu-group-monitor），便于后续辨认、追问与区分长期值守职责，最多 64 字。",
-    task="写明目标、必要背景、可用材料、授权与限制、所需成果和验证依据。多人修改时划清各自可写范围，避免相互覆盖。"
+    task="写明目标、必要背景、可用材料、授权与限制、所需成果和验证依据。"
+         "多个分身并行修改同一目录时，划清互不重叠的可写范围；若是 Git 仓库，优先各自使用独立 worktree 或明确分工，避免共享同一份工作树互相干扰。"
          "若你也需要结果来继续工作，说明还要向你回报什么。",
-    cwd="需要项目资料时必须填 . 共享当前项目，或填项目内已有子目录。修改直接生效。省略时新建独立目录，不含你的项目文件。",
+    cwd="填写已有目录的绝对路径或相对当前工作目录的路径（如 . 共享当前工作目录），修改直接生效；"
+        "省略时新建独立目录，适合独立产出或避免互覆（分身仍可按绝对路径读取本机参考文件）。",
 )
 DELEGATE_SCHEMA["function"]["parameters"]["properties"]["attachments"] = {
     "type": "array", "items": {"type": "string"},
@@ -102,7 +104,7 @@ DELEGATE_SCHEMA["function"]["parameters"]["properties"]["attachments"] = {
 }
 SEND_SCHEMA = _schema(SEND, "给另一位助手发消息。对方休息时也能收到。送达不代表任务已完成。",
                       optional=("path",), target="填写委派、来信或工具返回的地址。main 负责联系用户，self 负责回顾经历且只接收文字。",
-                      text="消息正文", path="可选，附上工作目录内一个文件的当前副本，填写相对路径。")
+                      text="消息正文", path="可选，附上本机一个已有文件的当前副本，填写相对工作目录的路径或原生绝对路径。")
 SEND_SCHEMA["function"]["parameters"]["properties"]["urgent"] = {
     "type": "boolean",
     "description": "可选。默认 false，日常进展或完工汇报可等对方空闲时查看。仅当发生严重错误、重大风险或必须尽快介入时设为 true。",

@@ -31,7 +31,7 @@ class Arguments(BaseModel):
 class Delegate(Arguments):
     attachments: list[str] = Field(default_factory=list, description="明确需要交给外部执行器的附件 id。文件副本会保留在启动目录下。")
     brief: str = Field(min_length=1, pattern=r"\S", description="任务目标、必要背景、约束和验收要求；需要独立分支或 worktree 时明确要求或先自行建立。")
-    cwd: str | None = Field(default=None, description="已存在的启动目录，绝对路径或相对当前工作目录，须在当前可写范围内；省略时为当前工作目录。")
+    cwd: str | None = Field(default=None, description="已存在的启动目录，支持相对当前工作目录或本机绝对路径（只读材料目录除外）；省略时为当前工作目录。")
     agent: str | None = Field(default=None, min_length=1)
 
 

@@ -8,13 +8,13 @@ import unittest
 
 from konden.assistant.assembly import build_assistant_assembly
 from konden.config import AssistantConfig
+from konden.filesystem import FileWorkspace
 from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
 from konden.paths import KondenHome
 from konden.runtime.dispatcher import AttemptContext
 from tests.fixtures.memory_journal import MemoryJournal
 from tests.fixtures.rest import finish
 from tests.fixtures.sessions import session_journal
-from tests.fixtures.workspaces import workspace_record
 from tests.session_scheduler import SettlingScheduler
 
 
@@ -52,7 +52,7 @@ class DirectWorkspaceTest(unittest.IsolatedAsyncioTestCase):
             assembly = await build_assistant_assembly(
                 AssistantConfig(model_name="test", compact_threshold_tokens=200_000, llm=llm),
                 lambda *_: None, await session_journal(MemoryJournal(), "agent", workspace / ".." / workspace.name), session_id="agent",
-                personal_directory=workspace, workspace=workspace_record(workspace), home=home,
+                personal_directory=workspace, workspace=FileWorkspace(workspace), home=home,
                 scheduler_factory=SettlingScheduler, command_transport=no_host_settings,
             )
             try:
@@ -60,12 +60,20 @@ class DirectWorkspaceTest(unittest.IsolatedAsyncioTestCase):
                 write = assembly.bindings["write_file"]
                 result = await write.handler(context, {"path": "note.txt", "content": "direct"})
                 self.assertTrue(result["ok"])
+                self.assertEqual(result["data"]["path"], "note.txt")
                 self.assertEqual((workspace / "note.txt").read_text(), "direct")
                 result = await assembly.bindings["read_file"].handler(context, {"path": "note.txt"})
                 self.assertTrue(result["ok"])
-                result = await write.handler(context, {"path": str(root / "outside.txt"), "content": "outside"})
-                self.assertFalse(result["ok"])
-                self.assertFalse((root / "outside.txt").exists())
+                outside = root / "outside.txt"
+                result = await write.handler(context, {"path": str(outside), "content": "outside"})
+                self.assertTrue(result["ok"])
+                self.assertEqual(result["data"]["path"], str(outside.resolve()))
+                self.assertEqual(outside.read_text(), "outside")
+                read_outside = await assembly.bindings["read_file"].handler(
+                    context, {"path": result["data"]["path"]},
+                )
+                self.assertTrue(read_outside["ok"])
+                self.assertEqual(read_outside["data"]["content"], "outside")
                 await assembly.sessions.receive_user_message("agent", "hello", delivery_id="input")
                 await assembly.scheduler.join()
                 initial = {tool["function"]["name"] for tool in llm.initial}

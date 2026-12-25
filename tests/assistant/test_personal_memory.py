@@ -31,12 +31,12 @@ from konden.assistant.personal_memory import (
 from konden.assistant.rest import REST
 from konden.assistant.workspaces import directory_binding
 from konden.config import AssistantConfig
+from konden.filesystem import FileWorkspace
 from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
 from konden.paths import KondenHome
 from konden.runtime import AgentRuntime, DomainFactCommitted, StateProjector
 from tests.fixtures.artifacts import MemoryArtifactGateway
 from tests.fixtures.memory_journal import MemoryJournal
-from tests.fixtures.workspaces import workspace_record
 from tests.session_scheduler import SettlingScheduler
 
 
@@ -223,7 +223,7 @@ class PersonalMemoryTest(unittest.IsolatedAsyncioTestCase):
         await runtime.receive_domain_fact("main", binding.fact_type, dict(binding.data), source="workspace", delivery_id="directory")
         assembly = await build_assistant_assembly(
             AssistantConfig(model_name="test", compact_threshold_tokens=200000, llm=Llm()),
-            lambda *_args: None, journal, session_id="main", personal_directory=directory, workspace=workspace_record(directory),
+            lambda *_args: None, journal, session_id="main", personal_directory=directory, workspace=FileWorkspace(directory),
             home=home, scheduler_factory=SettlingScheduler,
         )
         decide = assembly.runtime.step_runner._decision_maker.decide

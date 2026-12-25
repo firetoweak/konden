@@ -35,7 +35,7 @@ FILE_SCHEMA = {"type": "function", "function": {
     "parameters": {"type": "object", "additionalProperties": False, "required": [], "properties": {
         "reply_to": REPLY_TO,
         "attachment_id": {"type": "string", "minLength": 1, "description": "其他会话通过 send 发来的文件 id，直接转交原件。"},
-        "path": {"type": "string", "minLength": 1, "description": "当前工作目录内已有文件的相对路径。"},
+        "path": {"type": "string", "minLength": 1, "description": "本机已有文件的路径，支持相对工作目录的路径或原生绝对路径。"},
         "text": {"type": "string", "description": "可选说明，无需重复文件名或确认已发送。"},
     }},
 }}

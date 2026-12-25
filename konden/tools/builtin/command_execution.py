@@ -36,7 +36,7 @@ COMMAND_DESCRIPTION = """
 class ForegroundCommandInput(BaseModel):
     cwd: str | None = Field(
         default=None,
-        description="命令启动目录，须在当前可写范围内；省略时为工作目录",
+        description="命令启动目录，支持相对当前工作目录或本机绝对路径（只读材料目录除外）；省略时为工作目录",
     )
     command: str = Field(description="要交给 Shell 执行的完整命令字符串")
 
@@ -129,7 +129,7 @@ def create_command_execution_spec(
                 "error": "命令未能启动；检查 cwd 和命令名后重试一次，仍失败就告诉用户本机命令执行不可用。",
             }
 
-        return command_result(result, resolved_cwd.workspace_membership.display_path)
+        return command_result(result, resolved_cwd.display_path)
 
     return ToolSpec(
         name="execute_command",

@@ -7,10 +7,10 @@ from konden.assistant.assembly import build_assistant_assembly
 from konden.assistant.clarification import questions_by_id
 from konden.assistant.host.session_store import SessionStore
 from konden.config import AssistantConfig
+from konden.filesystem import FileWorkspace
 from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
 from konden.paths import KondenHome
 from konden.runtime import RuntimeStatus
-from tests.fixtures.workspaces import workspace_record
 from tests.session_scheduler import SettlingScheduler
 
 
@@ -28,7 +28,7 @@ async def _session(root, *responses, model="openai/gpt-6.1-sol"):
     failures = []
     assembly = await build_assistant_assembly(
         AssistantConfig(model_name=model, compact_threshold_tokens=200000, llm=llm),
-        lambda *_args: None, store.journal("ada"), session_id="ada", personal_directory=directory, workspace=workspace_record(directory),
+        lambda *_args: None, store.journal("ada"), session_id="ada", personal_directory=directory, workspace=FileWorkspace(directory),
         home=home, scheduler_factory=SettlingScheduler,
         session_failed_sink=lambda _session_id, text: failures.append(text),
     )
