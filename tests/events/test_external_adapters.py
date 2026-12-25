@@ -1,9 +1,10 @@
 """Protect external CLI daemon supervision, namespace isolation, and push delivery."""
 import asyncio
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 import json
 import sys
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
 import pytest
@@ -12,7 +13,7 @@ from konden.channels.web import create_app
 from konden.config import AssistantConfig
 from konden.events.ingress import EventIngress, SessionInfo
 from konden.events.supervisor import AdapterSpec, ManagedCliAdapter, load_adapter_specs
-from konden.events.types import PollResult, SourceUnavailable, parse_external_event
+from konden.events.types import SourceUnavailable, parse_external_event
 from konden.paths import KondenHome
 from tests.assistant.test_fork import result
 
@@ -45,8 +46,18 @@ def test_parse_external_event_enforces_namespace_and_rejects_privilege_fields():
 
 
 
-def test_same_event_id_from_different_sources_and_builtin_cursor_isolation(tmp_path):
-    """P1-2 & P1-3: 不同 source_key 共用 event_id 不丢事件；Push 禁止冒充内置源且绝不污染游标。"""
+def test_same_event_id_from_different_sources_and_mail_github_work_as_plain_sources(tmp_path):
+    """不同 source_key 共用 event_id 不丢事件；mail 与 github 可直接作为普通外部来源登记或推送。"""
+    adapters_cfg = {
+        "adapters": {
+            "mail": {"command": [sys.executable, "-c", "pass"], "label": "个人邮箱"},
+            "github": {"command": [sys.executable, "-c", "pass"], "label": "GitHub"},
+        }
+    }
+    (tmp_path / "event_adapters.json").write_text(json.dumps(adapters_cfg), encoding="utf-8")
+    specs = load_adapter_specs(tmp_path)
+    assert set(specs) == {"mail", "github"}
+
     async def run():
         delivered = []
 
@@ -56,25 +67,29 @@ def test_same_event_id_from_different_sources_and_builtin_cursor_isolation(tmp_p
         async def describe(session_id):
             return SessionInfo("main", False) if session_id == "main" else None
 
-        github_mock = Mock()
-        github_mock.readiness = AsyncMock(return_value={"source": "github", "ready": True, "status": "ready", "message": None})
-        github_mock.poll = AsyncMock(return_value=PollResult((), {"responses": {"pulls": "etag-1"}}))
-
-        ingress = EventIngress(tmp_path, deliver, describe, github=github_mock)
-        assert (await ingress.subscribe("s-gh", "main", {"source": "github", "repo": "org/repo"}))["ok"]
+        ingress = EventIngress(tmp_path, deliver, describe, cli_adapters={})
+        assert (await ingress.subscribe("s-gh", "main", {
+            "source": "github", "source_key": "github:org/repo", "kinds": ["opened"],
+        }))["ok"]
+        assert (await ingress.subscribe("s-mail", "main", {
+            "source": "mail", "filters": {"sender": "@example.test"},
+        }))["ok"]
         assert (await ingress.subscribe("s-crm", "main", {"source": "crm"}))["ok"]
 
-        # Push 禁止冒充内置 github/mail 来源。
-        for builtin_source, builtin_key in (("github", "github:org/repo"), ("mail", "mail:agently")):
-            with pytest.raises(ValueError):
-                await ingress.push({
-                    "source": builtin_source, "source_key": builtin_key, "event_id": "forged",
-                    "kind": "opened", "occurred_at": (datetime.now(UTC) + timedelta(seconds=1)).isoformat(),
-                    "fields": {}, "payload": {},
-                })
+        now = (datetime.now(UTC) + timedelta(seconds=1)).isoformat()
+        gh_ack = await ingress.push({
+            "source": "github", "source_key": "github:org/repo", "event_id": "pr-1",
+            "kind": "opened", "occurred_at": now, "fields": {"pr": 1}, "payload": {},
+        })
+        mail_ack = await ingress.push({
+            "source": "mail", "source_key": "mail:personal", "event_id": "m-1",
+            "kind": "mail.received", "occurred_at": now,
+            "fields": {"sender": "boss@example.test"}, "payload": {"subject": "hello"},
+        })
+        assert gh_ack["ok"] and not gh_ack["duplicate"]
+        assert mail_ack["ok"] and not mail_ack["duplicate"]
 
         # 两个不同来源使用相同 event_id="42"，两者均必须送达且互不吞丢。
-        now = (datetime.now(UTC) + timedelta(seconds=1)).isoformat()
         ack_a = await ingress.push({
             "source": "crm", "source_key": "crm:a", "event_id": "42",
             "kind": "deal.updated", "occurred_at": now, "fields": {"org": "a"}, "payload": {},
@@ -85,13 +100,11 @@ def test_same_event_id_from_different_sources_and_builtin_cursor_isolation(tmp_p
         })
         assert ack_a["ok"] and not ack_a["duplicate"]
         assert ack_b["ok"] and not ack_b["duplicate"]
-        assert len(delivered) == 2
-        assert {fact["data"]["source_key"] for _, fact in delivered} == {"crm:a", "crm:b"}
-        assert len({fact["delivery_id"] for _, fact in delivered}) == 2
-
-        # 通用外部事件接纳绝不写 source_cursors，GitHub 原有轮询游标完整不受影响。
-        assert ingress.store.cursor("crm:a") is None
-        assert ingress.store.poll_cursor("github:org/repo") == {"responses": {"pulls": "etag-1"}}
+        assert len(delivered) == 4
+        assert {fact["data"]["source_key"] for _, fact in delivered} == {
+            "github:org/repo", "mail:personal", "crm:a", "crm:b",
+        }
+        assert len({fact["delivery_id"] for _, fact in delivered}) == 4
 
     asyncio.run(run())
 
@@ -373,3 +386,57 @@ sys.stdin.read()
                 await runner
 
     asyncio.run(asyncio.wait_for(run(), timeout=30))
+
+
+@pytest.mark.process
+def test_cli_adapter_cancel_closes_process_and_descendant(tmp_path):
+    """保护进程边界：取消受托管的 CLI 适配器时，连同其子孙进程一并终止，不留孤儿进程。"""
+    heartbeat = tmp_path / "heartbeat"
+    script = tmp_path / "watch.py"
+    child = (
+        f"import time; from pathlib import Path; p = Path({str(heartbeat)!r})\n"
+        "while True: p.write_text(str(time.time())); time.sleep(0.05)"
+    )
+    event = {
+        "type": "event",
+        "event": {
+            "source": "mail",
+            "source_key": "mail:personal",
+            "event_id": "m-proc",
+            "kind": "mail.received",
+            "occurred_at": "2026-12-10T10:00:01+00:00",
+            "fields": {"sender": "sender@example.test"},
+            "payload": {"body": "hello"},
+        },
+    }
+    script.write_text(
+        "import json, subprocess, sys, time\n"
+        f"subprocess.Popen([sys.executable, '-u', '-c', {child!r}])\n"
+        f"print({json.dumps(event)!r}, flush=True)\n"
+        "time.sleep(60)\n",
+        encoding="utf-8",
+    )
+
+    async def scenario():
+        adapter = ManagedCliAdapter(AdapterSpec("mail", (sys.executable, "-u", str(script)), "Mail"))
+        observed = asyncio.Event()
+
+        async def on_event(ev):
+            assert ev.event_id == "m-proc"
+            observed.set()
+
+        task = asyncio.create_task(adapter.stream(on_event))
+        try:
+            async with asyncio.timeout(15):
+                await observed.wait()
+                while not heartbeat.exists():
+                    await asyncio.sleep(0.02)
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+        value = heartbeat.read_text(encoding="utf-8")
+        await asyncio.sleep(0.25)
+        assert heartbeat.read_text(encoding="utf-8") == value
+
+    asyncio.run(scenario())
