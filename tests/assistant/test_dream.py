@@ -78,6 +78,7 @@ def test_inner_self_keeps_history_can_answer_and_has_no_external_tools(tmp_path)
 
 
 def test_self_schedules_skips_empty_intervals_and_reviews_after_restart(tmp_path, monkeypatch):
+    """保护冷启动系统直排 2h、空档静默顺延、定时唤醒自带目录及休眠无排期 3h 兜底。"""
     async def run():
         home = KondenHome(tmp_path)
         now = datetime.now(UTC)
@@ -90,56 +91,61 @@ def test_self_schedules_skips_empty_intervals_and_reviews_after_restart(tmp_path
             if "你的通信地址是 self" not in messages[0]["content"]:
                 return action("rest")
             calls.append(messages)
-            if len(calls) in (1, 4):
-                return action("read_experience")
-            if len(calls) in (2, 5):
+            if len(calls) == 1:
                 return action("schedule_once", delay_seconds=600, purpose="回顾")
-            if len(calls) == 7:
+            if len(calls) == 3:
                 return action("cancel_schedule", schedule_id=second.schedule_id)
             return action("rest")
 
         llm.chat.side_effect = chat
         async with open_main_session(home, config, None) as main:
             await main._host.workers.wait_idle("self")
-            assert len(calls) == 3 and "dream.start" in str(calls[0])
+            # 冷启动由系统直接排 2 小时后，不空跑唤醒模型。
+            assert len(calls) == 0
             clock = main._host.clock
             first = clock.schedules.next_pending("self")
+            assert first is not None and first.delay_seconds == 2 * 3600
             now = first.due_at
             clock.changed.set()
             while (postponed := clock.schedules.next_pending("self")) == first:
                 await asyncio.sleep(.02)
             assert postponed.schedule_id == first.schedule_id
-            assert postponed.due_at == now + timedelta(seconds=600)
-            assert len(calls) == 3
+            assert postponed.due_at == now + timedelta(seconds=2 * 3600)
+            assert len(calls) == 0
             status = await main.dreams.view()
-            assert not status["running"] and status["last_wake"]["reason"] == "启动回顾"
-            assert status["next_check"] == {"at": postponed.due_at.isoformat(), "purpose": "回顾"}
+            assert not status["running"] and status["last_wake"] is None
+            assert status["next_check"] == {"at": postponed.due_at.isoformat(), "purpose": first.purpose}
             skipped, = status["postponements"]
             assert skipped["checked_at"] == now.isoformat() and skipped["next_due"] == postponed.due_at.isoformat()
         async with open_main_session(home, config, None) as main:
             assert (await main.dreams.view())["postponements"] == [skipped]
             await main.send("串口调试", delivery_id="m1")
             await main.wait_idle()
-            assert len(calls) == 3
+            assert len(calls) == 0
             clock = main._host.clock
             now = postponed.due_at
             clock.changed.set()
-            while len(calls) < 6:
+            while len(calls) < 2:
                 await asyncio.sleep(.02)
             await main._host.workers.wait_idle("self")
-            assert once.TIME_REACHED in str(calls[3]) and "串口调试" in str(calls[4])
+            # 定时唤醒自带 new_experiences，无需先空查一次 read_experience()。
+            assert once.TIME_REACHED in str(calls[0]) and "串口调试" in str(calls[0])
+            assert not await directory(main._host.store)
             second = clock.schedules.next_pending("self")
-            assert second.schedule_id != first.schedule_id
+            assert second.schedule_id != first.schedule_id and second.delay_seconds == 600
             assert (await main.dreams.view())["last_wake"]["reason"] == "定时提醒"
             await main.dreams.request("manual")
             await main._host.workers.wait_idle("self")
-            assert len(calls) == 8 and REVIEW in str(calls[6])
-            assert clock.schedules.next_pending("self") is None
+            assert len(calls) == 4 and REVIEW in str(calls[2])
+            # 取消原定时并直接休眠后，系统自动补一个 3 小时兜底检查，防止永久沉睡。
+            fallback = clock.schedules.next_pending("self")
+            assert fallback is not None and fallback.delay_seconds == 3 * 3600
             status = await main.dreams.view()
-            assert status["last_wake"]["reason"] == "手动回顾" and status["next_check"] is None
+            assert status["last_wake"]["reason"] == "手动回顾"
+            assert status["next_check"] == {"at": fallback.due_at.isoformat(), "purpose": fallback.purpose}
         async with open_main_session(home, config, None) as main:
             await main._host.workers.wait_idle("self")
-            assert len(calls) == 9
+            assert len(calls) == 4
             assert not await directory(main._host.store)
             with pytest.raises(ValueError, match="内我"):
                 await main._host.route("save_routine", "self", {})
@@ -166,15 +172,21 @@ def test_self_empty_postpone_caps_at_three_hours(tmp_path, monkeypatch):
                 return action("rest")
             self_calls += 1
             if self_calls == 1:
-                return action("read_experience")
-            if self_calls == 2:
                 return action("schedule_once", delay_seconds=9 * 3600, purpose="长间隔回顾")
             return action("rest")
 
         llm.chat.side_effect = chat
         async with open_main_session(home, config, None) as main:
-            await main._host.workers.wait_idle("self")
+            await main.send("睡前聊一句", delivery_id="m1")
+            await main.wait_idle()
             clock = main._host.clock
+            initial = clock.schedules.next_pending("self")
+            assert initial is not None and initial.delay_seconds == 2 * 3600
+            now = initial.due_at
+            clock.changed.set()
+            while self_calls < 2:
+                await asyncio.sleep(.02)
+            await main._host.workers.wait_idle("self")
             first = clock.schedules.next_pending("self")
             assert first is not None and first.delay_seconds == 9 * 3600
             now = first.due_at
@@ -182,7 +194,7 @@ def test_self_empty_postpone_caps_at_three_hours(tmp_path, monkeypatch):
             while (postponed := clock.schedules.next_pending("self")) == first:
                 await asyncio.sleep(.02)
             assert postponed.due_at == now + timedelta(seconds=3 * 3600)
-            assert self_calls == 3
+            assert self_calls == 2
 
     asyncio.run(asyncio.wait_for(run(), timeout=30))
 
@@ -226,3 +238,32 @@ def test_review_sources_only_include_evidence_from_current_review(tmp_path):
             assert "BANANA" in str(source) and "APPLE" not in str(source)
 
     asyncio.run(asyncio.wait_for(run(), 25))
+
+
+@pytest.mark.usefixtures("manual_self")
+def test_read_experience_deduplicates_delivery_shells_without_losing_original_content(tmp_path):
+    """保护无损短链路：read_experience 去除 send_message/rest 机械重复壳并支持大页读取，不丢失任何原话或工具输出。"""
+    async def run():
+        home = KondenHome(tmp_path)
+        llm = AsyncMock()
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        long_reply = "核心回复内容-" + ("长正文" * 2500)
+        llm.chat.side_effect = [
+            action("send_message", recipient="user", text=long_reply),
+            action("rest"),
+        ]
+        async with open_main_session(home, config, Mock()) as main:
+            await main.send("请给出完整分析", delivery_id="m1")
+            await main.wait_idle()
+            page = await read_experience(
+                main._host.store, main.dreams.memory, ExperienceQuery(session="main"), for_self=True,
+            )
+            assert page["ok"]
+            data = page["data"]
+            assert data["next"] is None
+            joined = "\n".join(r["text"] for r in data["records"])
+            assert joined.count(long_reply) == 1
+            assert "RESTING" not in joined
+            assert "USER_MESSAGE_SENT" not in joined
+
+    asyncio.run(asyncio.wait_for(run(), 30))

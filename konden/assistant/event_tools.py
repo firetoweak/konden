@@ -11,15 +11,18 @@ from konden.runtime import DomainFactCommitted
 TOOLSET = "builtin:events"
 
 
-def schemas(events):
-    return SCHEMAS if any(
-        isinstance(event.payload, DomainFactCommitted)
-        and (
+def first_event_sequence(events) -> int | None:
+    for event in events:
+        if isinstance(event.payload, DomainFactCommitted) and (
             event.payload.fact_type == EVENT_FACT
             or (event.payload.fact_type == INBOX_BATCH_FACT and bool(event.payload.data.get("has_external")))
-        )
-        for event in events
-    ) else []
+        ):
+            return event.sequence
+    return None
+
+
+def schemas(events):
+    return SCHEMAS if first_event_sequence(events) is not None else []
 
 
 class EventToolsetProvider:

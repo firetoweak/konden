@@ -5,7 +5,7 @@ from itertools import islice
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from konden.assistant.clarification import has_answer
-from konden.assistant.session_tools import MAIN_SESSION_ID
+from konden.assistant.session_tools import MAIN_SESSION_ID, session_role
 from konden.events.ingress import EventIngress, SessionInfo
 from konden.events.push import PushTokenStore
 from konden.events.tool import LIST, SEARCH, SUBSCRIBE, TOOLS, UNSUBSCRIBE, UPDATE
@@ -60,8 +60,11 @@ class Subscriptions:
         self.ingress = EventIngress(host.home.state_root, self._deliver, self._describe)
 
     async def _describe(self, identity):
-        if identity == MAIN_SESSION_ID or (identity.startswith("main/") and self.host.address(identity)):
+        if identity == MAIN_SESSION_ID:
             return SessionInfo(MAIN_SESSION_ID, finished=False)
+        if identity.startswith("main/") and self.host.address(identity):
+            events = await self.host.store.journal(identity).snapshot(identity)
+            return SessionInfo(MAIN_SESSION_ID, finished=False, role=session_role(events))
         return None
 
     async def _deliver(self, identity, fact):

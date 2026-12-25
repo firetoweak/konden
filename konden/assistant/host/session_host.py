@@ -28,10 +28,12 @@ from konden.assistant.compact.host import CompactHost
 from konden.assistant.control import project_control, recover_control_attempts
 from konden.assistant.delivery import emit_delivery
 from konden.assistant.experience import (
-    START,
     active_session,
     has_new_experience,
     is_dream,
+)
+from konden.assistant.experience import (
+    directory as experience_directory,
 )
 from konden.assistant.external_execution import TOOLS as EXTERNAL_TOOLS
 from konden.assistant.host.commands import CommandHost
@@ -60,6 +62,7 @@ from konden.assistant.session_tools import (
     WRITE_NOTE,
     SessionTools,
     can_delegate,
+    session_role,
 )
 from konden.assistant.sessions import session_view
 from konden.assistant.workspaces import (
@@ -92,7 +95,10 @@ from konden.runtime import (
 )
 from konden.runtime.state import TURN_STOPPED, last_stop
 
+INITIAL_REVIEW_DELAY_SECONDS = 2 * 60 * 60
+INITIAL_REVIEW_SCHEDULE_ID = "self:initial-review"
 MAX_REVIEW_POSTPONE_SECONDS = 3 * 60 * 60
+DEFAULT_REVIEW_PURPOSE = "回顾新增经历，核实并整理值得保留的记忆和线索。"
 
 
 class SessionHost:
@@ -123,6 +129,7 @@ class SessionHost:
         self.commands = CommandHost(self)
         resources.push_async_callback(self.commands.close)
         self.ready = False
+        self._auto_self_schedule = False
         self._delivery_lock = asyncio.Lock()
 
     async def start(self, workspace):
@@ -235,6 +242,11 @@ class SessionHost:
     async def recover_deliveries(self, identity):
         deliver = partial(self._deliver, recovering=True)
         await SessionTools(identity, deliver).recover(self.store.journal(identity))
+
+    async def worker_idle(self, identity):
+        if is_dream(identity):
+            async with self._delivery_lock:
+                self._ensure_self_fallback_schedule()
 
     async def worker_exited(self, identity):
         if self.compact.store.reader_job(identity) is not None:
@@ -449,11 +461,16 @@ class SessionHost:
             return await self.compact.route(operation, identity, arguments)
         raise ValueError(operation)
 
-    async def _origin(self, sender, command_id):
+    async def _sender_context(self, sender, command_id):
         if sender == MAIN_SESSION_ID:
-            return command_id
+            return command_id, None
         events = await self.store.journal(sender).snapshot(sender)
-        return originating_command(events, command_id) or (command_id if sender == "self" else sender.split("/")[1])
+        origin = originating_command(events, command_id) or (command_id if sender == "self" else sender.split("/")[1])
+        return origin, session_role(events)
+
+    async def _origin(self, sender, command_id):
+        origin, _role = await self._sender_context(sender, command_id)
+        return origin
 
     async def _report_failure(self, identity, text):
         parent = MAIN_SESSION_ID if is_dream(identity) else identity.rsplit("/", 1)[0]
@@ -466,14 +483,17 @@ class SessionHost:
             await self._notify(identity, parent, "session.failure", text, uuid4().hex)
 
     async def _notify(self, sender, target, fact, text, delivery_id, attachment=None, *, urgent: bool = False):
+        origin, role = await self._sender_context(sender, delivery_id)
         data = {"sender": sender, "text": text}
+        if role:
+            data["sender_role"] = role
         if attachment:
             data["attachment"] = attachment
         await self.deliver(
             target, fact, data, artifact_refs=(attachment["id"],) if attachment else (),
             source=f"{fact}:{sender}", delivery_id=delivery_id,
             urgency="urgent" if urgent or fact == "session.failure" else "normal",
-            causation_id=await self._origin(sender, delivery_id),
+            causation_id=origin,
         )
 
     async def _stopped(self, identity, command_id):
@@ -550,8 +570,14 @@ class SessionHost:
                 fact = DEADLINE_REACHED
                 data = {"question_id": command, "plan": schedule.purpose, **times}
             else:
+                if is_dream(identity) and await self.store.journal(identity).has_delivery(
+                    identity, REMINDER_SOURCE, key
+                ):
+                    return
                 fact = TIME_REACHED
                 data = {"schedule_id": key, "purpose": schedule.purpose, **times}
+                if is_dream(identity):
+                    data["new_experiences"] = await experience_directory(self.store)
             await self.deliver(identity, fact, data, source=REMINDER_SOURCE, delivery_id=key,
                                causation_id=command, urgency="urgent")
 
@@ -606,7 +632,7 @@ class SessionHost:
             return {"ok": True, "code": "NOTE_UPDATED" if text else "NOTE_CLEARED", "data": None}
         if name == DELEGATE:
             return await self._delegate(sender, command_id, arguments["task"], arguments.get("cwd"),
-                                        tuple(arguments.get("attachments", ())))
+                                        tuple(arguments.get("attachments", ())), role=arguments.get("role"))
         target = arguments["target"]
         if name == REST:
             if target.rpartition("/")[0] != sender:
@@ -636,6 +662,7 @@ class SessionHost:
         data = {
             "sender": sender, "target": target, "reason": reason, "task": assignment["task"],
             "address": identity, "parent": assignment["parent"], "directory": assignment["directory"],
+            **({"role": assignment["role"]} if assignment.get("role") else {}),
             "instruction": "上一级已叫停原工作。只按新来信行动，若只问进度就只汇报。重新接手前先核实未确认的影响。",
             "unconfirmed": [item.command.effect.name for item in state.commands
                             if item.phase is CommandPhase.UNKNOWN],
@@ -657,18 +684,33 @@ class SessionHost:
             workspace.mkdir(parents=True, exist_ok=True)
             await self.store.create("self", directory=workspace)
 
+    def _ensure_self_fallback_schedule(self):
+        if not self._auto_self_schedule:
+            return
+        if self.clock.schedules.next_pending("self") is None:
+            self.clock.register(
+                f"self:fallback:{uuid4().hex}", "self", MAX_REVIEW_POSTPONE_SECONDS, DEFAULT_REVIEW_PURPOSE,
+            )
+
     async def _start_self(self):
         async with self._delivery_lock:
             await self._ensure_self()
+            self._auto_self_schedule = True
             if self.clock.schedules.next_pending("self") is None:
-                await self.fact("self", START, {}, source="startup", delivery_id=uuid4().hex, requests_decision=True)
+                if not self.clock.schedules.registered(INITIAL_REVIEW_SCHEDULE_ID):
+                    self.clock.register(
+                        INITIAL_REVIEW_SCHEDULE_ID, "self", INITIAL_REVIEW_DELAY_SECONDS, DEFAULT_REVIEW_PURPOSE,
+                    )
+                else:
+                    self._ensure_self_fallback_schedule()
 
     async def _skip_empty_review(self, schedule):
         return is_dream(schedule.session_id) and not await has_new_experience(self.store)
 
-    async def _delegate(self, parent, command_id, task, cwd, refs):
+    async def _delegate(self, parent, command_id, task, cwd, refs, role: str | None = None):
         if not can_delegate(parent):
             return {"ok": False, "code": "DELEGATE_DEPTH_LIMIT", "error": "不能继续委派，请自行处理或用 send 向 main 说明阻碍。"}
+        normalized_role = role.strip() if isinstance(role, str) and role.strip() else None
         identity = f"{parent}/{command_id}"
         if not self.address(identity):
             if refs and not can_share(await self.store.journal(parent).snapshot(parent), refs):
@@ -681,19 +723,25 @@ class SessionHost:
                 directory = delegation_directory(bind_files(FileWorkspace(root)), cwd)
                 if isinstance(directory, dict):
                     return directory
+            fact_data = {
+                "parent": parent, "address": identity, "task": task, "directory": str(directory),
+                "instruction": (
+                    ("这是新建的独立目录，不含委派方的项目文件。" if cwd is None else "这是指定的已有目录，修改会直接生效。")
+                    + ("可用 delegate 进一步委派。" if can_delegate(identity) else "本次任务不能继续委派。")
+                ),
+            }
+            if normalized_role:
+                fact_data["role"] = normalized_role
             await self.store.create(identity, directory=directory, initial_fact={
                 "fact_type": DELEGATION_FACT, "source": parent, "delivery_id": command_id,
                 "causation_id": await self._origin(parent, command_id),
-                "data": {
-                    "parent": parent, "address": identity, "task": task, "directory": str(directory),
-                    "instruction": (
-                        ("这是新建的独立目录，不含委派方的项目文件。" if cwd is None else "这是指定的已有目录，修改会直接生效。")
-                        + ("可用 delegate 进一步委派。" if can_delegate(identity) else "本次任务不能继续委派。")
-                    ),
-                },
+                "data": fact_data,
                 "requests_decision": True,
             }, materials=(self.attachments.for_session(parent), refs) if refs else None)
             await self.wake(identity)
         events = await self.store.journal(identity).snapshot(identity)
-        return {"ok": True, "code": "DELEGATED",
-                "data": {"address": identity, "directory": str(bound_directory(events))}}
+        assigned_role = session_role(events)
+        result_data = {"address": identity, "directory": str(bound_directory(events))}
+        if assigned_role:
+            result_data["role"] = assigned_role
+        return {"ok": True, "code": "DELEGATED", "data": result_data}

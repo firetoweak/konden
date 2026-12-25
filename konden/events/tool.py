@@ -39,12 +39,12 @@ SCHEMAS = [
     {"type": "function", "function": {
         "name": SUBSCRIBE,
         "description": (
-            "管理本会话的外部事件订阅。支持 mail、github 以及其他已配置的事件来源（如 feishu、crm）。"
+            "为当前会话创建外部事件订阅（归属 owner 为当前会话）。支持 mail、github 以及其他已配置的事件来源（如 feishu、crm）。"
             "mail：本机已授权的 Agently 邮箱新邮件，可按 sender 筛选。"
             "github：仓库 PR 与默认分支 CI 变化，必须提供 repo，可按 pr、kinds、author 筛选。"
             "其他外部来源：传 source，可选 source_key、kinds 与扁平 filters。"
-            "事件送到本会话，忙时可先用 search_events 查看。"
-            "可以订阅多个来源。受托助手按需向 main 汇报。"
+            "匹配事件会直接唤醒并送达本会话，休眠后持续有效，忙时可先用 search_events 查看。"
+            "可以订阅多个来源。长期排查或过滤噪音的监控适合由专职分身持有，按需向 main 汇报；delivery=user 仅 main 可用。"
             "订阅从现在开始生效，不补送以前的变化；不需要时取消。"
         ),
         "parameters": {
@@ -68,7 +68,10 @@ SCHEMAS = [
     }},
     {"type": "function", "function": {
         "name": LIST,
-        "description": "地址为 main 时可查看全部订阅，受托助手只能查看自己的订阅。包含状态、接收会话、送达方式、关注理由、来源错误和接入配置文件的位置。修改该文件后调用本工具即可生效，无需重启。",
+        "description": (
+            "查看全部订阅（含各自接收会话 owner 与角色 owner_role）、状态、送达方式、关注理由、来源错误和接入配置文件的位置。"
+            "受托助手只读可见其他会话的订阅，仅可管理自己的订阅；main 可管理全部订阅。修改配置文件后调用本工具即可生效，无需重启。"
+        ),
         "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
     }},
     {"type": "function", "function": {

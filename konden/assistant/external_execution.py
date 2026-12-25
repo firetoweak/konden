@@ -75,19 +75,23 @@ def bindings(transport, files: FileAccess) -> dict[str, ToolBinding]:
     return {name: bind(name, contract[0]) for name, contract in _CONTRACTS.items()}
 
 
-def schemas(events) -> list[dict]:
+def schema_groups(events) -> list[tuple[int, str, list[dict]]]:
     catalog = None
     default_id = None
+    first_catalog_seq: int | None = None
+    first_task_seq: int | None = None
     for event in events:
-        if isinstance(event.payload, DomainFactCommitted) and event.payload.fact_type == CATALOG:
-            data = event.payload.data
-            catalog = data["agents"]
-            default_id = data.get("default")
-    names = [DELEGATE] if catalog else []
-    if project_tasks(events):
-        names.extend((INSTRUCT, STOP, DECIDE))
-    tools = []
-    for name in names:
+        if isinstance(event.payload, DomainFactCommitted):
+            if event.payload.fact_type == CATALOG:
+                data = event.payload.data
+                catalog = data["agents"]
+                default_id = data.get("default")
+                if catalog and first_catalog_seq is None:
+                    first_catalog_seq = event.sequence
+            elif event.payload.fact_type == f"{SOURCE}.delegated" and first_task_seq is None:
+                first_task_seq = event.sequence
+
+    def build_tool(name: str) -> dict:
         model, description = _CONTRACTS[name]
         parameters = PydanticParameters(model).schema()
         if name == DELEGATE:
@@ -109,10 +113,20 @@ def schemas(events) -> list[dict]:
             }
             if len(catalog) > 1 and default_entry is None:
                 parameters["required"].append("agent")
-        tools.append({"type": "function", "function": {
+        return {"type": "function", "function": {
             "name": name, "description": description, "parameters": parameters,
-        }})
-    return tools
+        }}
+
+    groups: list[tuple[int, str, list[dict]]] = []
+    if catalog and first_catalog_seq is not None:
+        groups.append((first_catalog_seq, f"{SOURCE}:delegate", [build_tool(DELEGATE)]))
+    if project_tasks(events) and first_task_seq is not None:
+        groups.append((first_task_seq, f"{SOURCE}:tasks", [build_tool(name) for name in (INSTRUCT, STOP, DECIDE)]))
+    return groups
+
+
+def schemas(events) -> list[dict]:
+    return [tool for _seq, _key, tools in schema_groups(events) for tool in tools]
 
 
 async def observe_catalog(runtime, session_id, registry: ExternalAgentRegistry, *, env=None):

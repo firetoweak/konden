@@ -36,6 +36,7 @@ from .types import (
 class SessionInfo:
     bot: str
     finished: bool
+    role: str | None = None
 
 
 Deliver = Callable[[str, dict], Awaitable[object]]
@@ -316,14 +317,16 @@ class EventIngress:
             if self.store.cursor(MAIL_KEY) is None:
                 self.store.baseline(MAIL_KEY, now)
             self._fresh.add(MAIL_KEY)
-        result = self.store.create({
+        item = {
             "subscription_id": identity, "bot_session_id": info.bot, "owner_session_id": session,
             "owner": "main" if session == info.bot else session,
             "created_by": "bot" if command else "user", "source": source, "source_key": key,
             "filters": filters, "note": arguments.get("note", ""), "status": "active",
             "effective_after": now, "created_at": now, "updated_at": now,
             "delivery": arguments.get("delivery", NORMAL),
-        }, command=command)
+        }
+        model_data = self._for_model(item, role=info.role) if command else None
+        result = self.store.create(item, command=command, model_data=model_data)
         self.store.error(key, None)
         self._blocked.discard(key)
         self._blocked.discard(f"cli:{source}")
@@ -336,14 +339,34 @@ class EventIngress:
             error = self.store.source_state(f"{item['source']}:*")
         return {**item, "last_error": error.get("last_error"), "error_kind": error.get("error_kind")}
 
+    def _for_model(self, item: dict, *, role: str | None = None) -> dict:
+        """Model-facing subscription view: single unambiguous owner, no legacy bot_session_id."""
+        shown = self._shown(item)
+        shown.pop("bot_session_id", None)
+        shown.pop("owner_session_id", None)
+        if role:
+            shown["owner_role"] = role
+        return shown
+
+    async def _role_for(self, session_id: str) -> str | None:
+        info = await self.describe(session_id)
+        return None if info is None else info.role
+
     async def list(self, session_id: str) -> dict:
         info = await self._owner(session_id)
         if info is None:
             return _failure("SESSION_FINISHED", "该会话已结束。")
-        items = self.store.subscriptions(info.bot, owner=None if session_id == info.bot else session_id)
+        items = self.store.subscriptions(info.bot)
         sources = await self._sources_ready(items, subscribed_only=True)
+        roles: dict[str, str | None] = {}
+        subscriptions = []
+        for item in items:
+            owner_id = item["owner_session_id"]
+            if owner_id not in roles:
+                roles[owner_id] = await self._role_for(owner_id)
+            subscriptions.append(self._for_model(item, role=roles[owner_id]))
         return {"ok": True, "code": "SUBSCRIPTIONS_READ", "data": {
-            "subscriptions": [self._shown(item) for item in items], "sources": sources,
+            "subscriptions": subscriptions, "sources": sources,
             "adapters_file": str(self.state_root / ADAPTERS_FILENAME),
             **({"adapters_error": self._adapters_error} if self._adapters_error else {}),
         }}
@@ -364,7 +387,11 @@ class EventIngress:
                 return _failure("INVALID_ARGUMENT", str(error))
             if delivery == AS_USER and item["owner_session_id"] != info.bot:
                 return _failure("INVALID_ARGUMENT", "只有 main 自己的订阅可以设为 user。")
-            return self.store.set_delivery(identity, delivery, command=(session_id, command_id))
+            owner_role = await self._role_for(item["owner_session_id"])
+            return self.store.set_delivery(
+                identity, delivery, command=(session_id, command_id),
+                format_data=lambda updated: self._for_model(updated, role=owner_role),
+            )
 
     async def unsubscribe(self, session_id: str, identity: str, *, command_id: str | None = None) -> dict:
         async with self._mutation:

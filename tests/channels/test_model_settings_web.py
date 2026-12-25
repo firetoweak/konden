@@ -51,6 +51,9 @@ def test_first_setup_then_switch_during_request_and_restart(tmp_path):
         assert client.get(API).json() == state
         assert client.post(API + "/select", json={"model": first["model"]}).status_code in (404, 405)
         client.portal.call(client.app.state.main._host.workers.wait_idle, "self")
+        assert reviews == []
+        client.portal.call(client.app.state.main.dreams.request, "first-review")
+        client.portal.call(client.app.state.main._host.workers.wait_idle, "self")
         assert reviews == [("vllm/first", None)]
         assert client.post("/api/send", json=message).status_code == 204
         assert started.wait(10)
@@ -69,6 +72,7 @@ def test_first_setup_then_switch_during_request_and_restart(tmp_path):
                 if "你的通信地址是 self" not in call.args[0][0]["content"]] == [
                     ("vllm/first", None), ("vllm/second", "high")]
     with browser(home, llm) as client:
+        client.portal.call(client.app.state.main.dreams.request, "second-review")
         client.portal.call(client.app.state.main._host.workers.wait_idle, "self")
         assert reviews == [("vllm/first", None), ("vllm/second", "high")]
         assert client.post(API, json=INITIAL_CONFIG).json()["config"] == INITIAL_CONFIG

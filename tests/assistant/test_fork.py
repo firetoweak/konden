@@ -655,3 +655,61 @@ def test_child_process_loss_leaves_main_available_and_resumes_in_delivery_order(
         assert [c.args[2] for c in sink.call_args_list] == ["核对中断", "完成"]
 
     asyncio.run(asyncio.wait_for(run(), 40))
+
+
+def test_delegate_role_flows_through_messages_subscriptions_and_self_directory(tmp_path):
+    """保护长期值守分身角色标识：role 透出至委派回执、跨会话来信、全局订阅视图与 self 目录，且订阅不泄露 bot_session_id。"""
+    async def run():
+        from konden.assistant.experience import directory
+
+        home = KondenHome(tmp_path)
+        llm = AsyncMock()
+        done = asyncio.Event()
+        sink = Mock(side_effect=lambda *args: done.set() if args[2] == "已接管值守" else None)
+        child_seen = []
+        main_seen = []
+
+        async def chat(messages, model, tools, **kwargs):
+            if origin := assignment(messages):
+                child_seen.append(origin)
+                if len(child_seen) == 1:
+                    return LLMCallResult(LLMResponse(calls=(
+                        ToolCall("load", "load_toolset", json.dumps({"toolset_id": "builtin:events"})),
+                    )), LLMUsage(input_tokens=100, output_tokens=20))
+                if len(child_seen) == 2:
+                    return LLMCallResult(LLMResponse(calls=(
+                        ToolCall("sub", "subscribe_events", json.dumps({
+                            "source": "feishu", "note": "监控研发群", "delivery": "normal",
+                        }, ensure_ascii=False)),
+                        ToolCall("lst", "list_subscriptions", "{}"),
+                    )), LLMUsage(input_tokens=100, output_tokens=20))
+                return result("send", target="main", text="群监控已就绪")
+            main_seen.append(messages)
+            if len(main_seen) == 1:
+                return result("delegate", task="长期监控飞书研发群", role="feishu-group-monitor")
+            return result("send_message", recipient="user", text="已接管值守")
+
+        llm.chat.side_effect = chat
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        async with open_main_session(home, config, sink) as main:
+            await main.send("请安排专职分身盯住飞书研发群", delivery_id="u1")
+            await asyncio.wait_for(done.wait(), 20)
+            await main.wait_idle()
+            listed = await main._host.route("list_subscriptions", "main", {})
+            assert listed["ok"]
+            sub, = listed["data"]["subscriptions"]
+            assert sub["owner"].startswith("main/")
+            assert sub["owner_role"] == "feishu-group-monitor"
+            assert "bot_session_id" not in sub and "owner_session_id" not in sub
+            # Delegate sees the same global list without bot_session_id.
+            child_listed = await main._host.route("list_subscriptions", sub["owner"], {})
+            assert child_listed["data"]["subscriptions"] == [sub]
+            # self directory exposes the delegate's role and structured counts.
+            entries = {item["session"]: item for item in await directory(main._host.store)}
+            assert entries[sub["owner"]]["role"] == "feishu-group-monitor"
+            assert entries[sub["owner"]]["counts"]["events"] > 0
+        assert child_seen[0]["role"] == "feishu-group-monitor"
+        # main sees sender_role on incoming session.message from the delegate.
+        assert any('"sender_role": "feishu-group-monitor"' in str(m) for m in main_seen[-1])
+
+    asyncio.run(asyncio.wait_for(run(), 40))

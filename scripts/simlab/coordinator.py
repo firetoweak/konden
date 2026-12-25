@@ -454,7 +454,7 @@ class SimController:
     def _pending_konden_schedule(self) -> tuple[datetime, str, dict[str, Any]] | None:
         host = self.main._host
         candidates: list[tuple[datetime, str, dict[str, Any]]] = []
-        one_shot = host.clock.schedules.next_pending()
+        one_shot = host.clock.schedules.next_pending(MAIN_SESSION_ID)
         if one_shot is not None:
             candidates.append(
                 (
@@ -603,7 +603,7 @@ class SimController:
         if category == "self_scheduled:once":
             schedule_id = str(info["schedule_id"])
             while loop.time() < deadline:
-                pending = host.clock.schedules.next_pending()
+                pending = host.clock.schedules.next_pending(MAIN_SESSION_ID)
                 if pending is None or pending.schedule_id != schedule_id:
                     return
                 host.clock.changed.set()
@@ -833,7 +833,7 @@ class SimController:
         )
 
     def status(self) -> dict[str, Any]:
-        schedules = OneShotSchedules(self.home_dir / "state" / "automation.sqlite").next_pending()
+        schedules = OneShotSchedules(self.home_dir / "state" / "automation.sqlite").next_pending(MAIN_SESSION_ID)
         routines = RoutineStore(self.home_dir / "state" / "routines.sqlite").list(MAIN_SESSION_ID)
         nxt = self.peek_next_event_time()
         return {

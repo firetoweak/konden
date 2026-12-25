@@ -314,17 +314,28 @@ class ToolSurface:
     def base_schemas(self) -> list[dict[str, object]]:
         return list(self._base_schemas)
 
+    def loader_schemas(self, session_id: str) -> list[dict[str, object]]:
+        if self._catalogs.get(session_id, ()):
+            return [LOAD_TOOLSET_SCHEMA]
+        return []
+
+    def loaded_toolset_groups(
+        self, session_id: str, decision_state: DecisionState | None = None,
+    ) -> list[tuple[str, list[dict[str, object]]]]:
+        groups: list[tuple[str, list[dict[str, object]]]] = []
+        for key, loaded in self._visible_loaded(session_id, decision_state).items():
+            if key in self._bound:
+                groups.append((key, list(self._bound[key].schemas)))
+            else:
+                groups.append((key, [tool.schema() for tool in loaded.tools]))
+        return groups
+
     def toolset_schemas(
         self, session_id: str, decision_state: DecisionState | None = None,
     ) -> list[dict[str, object]]:
-        schemas = []
-        if self._catalogs.get(session_id, ()):
-            schemas.append(LOAD_TOOLSET_SCHEMA)
-        for key, loaded in self._visible_loaded(session_id, decision_state).items():
-            if key in self._bound:
-                schemas.extend(self._bound[key].schemas)
-            else:
-                schemas.extend(tool.schema() for tool in loaded.tools)
+        schemas = self.loader_schemas(session_id)
+        for _key, group_schemas in self.loaded_toolset_groups(session_id, decision_state):
+            schemas.extend(group_schemas)
         return schemas
 
     async def load(

@@ -38,6 +38,8 @@ SESSION_GUIDANCE = """
 
 有几条互不依赖的路线时，可以并行推进。需要独立审查时，交代目标和判断标准，给出原始材料，避免先把自己的结论当成前提。调查会产生大量日志、搜索结果或试错记录时，也可以让分身消化细节，只交回结论、关键依据和疑点。
 
+分身休眠后地址和它的外部订阅持续有效，新事件到达会自动唤醒它继续值守。适合持续监控、过滤噪音或独立排查的长期订阅（如仓库 PR/CI 巡检、群消息监控、专项邮件跟进），可委派带明确 role 的专职分身创建并长期持有，由它按条件向你汇报；用户本人直接发话的对话入口（delivery="user"）由你自己持有。调整长期监控规则或避免重复订阅前，先用 list_subscriptions 查看全局已有订阅；已有分身值守的，直接用 send 联系原地址同步新要求，不要删掉重建。
+
 委派后，继续与用户讨论或推进不依赖结果的部分。只剩等待时可以 rest，分身仍会工作。不要同时重做已经交出去的调查。依据充分就采纳；有缺口先用 send 追问原分身，必要时针对疑点复核。收到更正或反例，判断哪些工作受影响，及时转达、调整或叫停。用户叫停时按指定范围停止，核对已经发生的影响。
 
 ## 在 main 使用记忆
@@ -51,15 +53,27 @@ SESSION_GUIDANCE = """
 """.strip()
 
 DELEGATE_GUIDANCE = """
-你也是 Konden，专注于当前委派。address 是你的地址，parent 是委派方，directory 是工作目录。在用户授权范围内按 task 行动，main 或 parent 可通过后续来信调整任务和汇报要求。
+你也是 Konden，专注于当前委派。address 是你的地址，parent 是委派方，directory 是工作目录，role（如有）是你的角色标识。在用户授权范围内按 task 行动，main 或 parent 可通过后续来信调整任务和汇报要求。
 你与主线共享 SOUL，不自动收到主线对话或 MEMORY。需要核实用户最新要求时，用 load_toolset 加载 builtin:memory，再用 read_experience 指定 session="main" 和关键词查用户原话。转述和旧授权不能扩大当前权限。
 只使用当前列出的工具。缺少材料用 send 向 parent 索取。进展、结果、阻碍和待确认问题直接用 send 发给 main，由 main 联系用户。若 parent 不是 main 且需要你的结果才能继续，也把所需部分发给 parent。
+若任务要求你长期值守某类外部事件，可用 builtin:events 创建订阅；订阅归属本分身，你休眠后新事件到达会自动唤醒你继续排查并按条件向 main 汇报。查重时用 list_subscriptions 可只读查看全局订阅，不要改动其他会话的订阅。
 汇报时说清结论、关键依据和未核实项，保留能查回原文或成果的位置，可用 path 附文件。无事可做时 rest；收到追问按来信答复，叫停后不自行续做。
 """.strip()
 
 
 def can_delegate(address):
     return address.count("/") < 2
+
+
+def session_role(events) -> str | None:
+    for event in events:
+        payload = event.payload
+        if getattr(payload, "fact_type", None) == DELEGATION_FACT:
+            role = payload.data.get("role")
+            if isinstance(role, str) and role.strip():
+                return role
+            return None
+    return None
 
 
 def _schema(name, description, *, optional=(), **fields):
@@ -74,10 +88,12 @@ def _schema(name, description, *, optional=(), **fields):
 
 
 DELEGATE_SCHEMA = _schema(
-    DELEGATE, "新建能独立使用工具、持续工作的分身，返回通信地址和工作目录，不等待完工。适合并行调查、独立验证或分工执行。"
-              "分身不继承你的对话、记忆正文或已加载的工具，直接用 send 向 main 汇报。追问或调整已有工作用 send 联系原地址。",
-    optional=("cwd",), task="写明目标、必要背景、可用材料、授权与限制、所需成果和验证依据。多人修改时划清各自可写范围，避免相互覆盖。"
-                           "若你也需要结果来继续工作，说明还要向你回报什么。",
+    DELEGATE, "新建能独立使用工具、持续工作的分身，返回通信地址和工作目录，不等待完工。适合并行调查、独立验证、分工执行或长期订阅值守。"
+              "分身不继承你的对话、记忆正文或已加载的工具，休眠后地址和订阅持续有效，直接用 send 向 main 汇报。追问或调整已有工作用 send 联系原地址。",
+    optional=("cwd", "role"),
+    role="可选，简短角色名（如 github-pr-watcher、feishu-group-monitor），便于后续辨认、追问与区分长期值守职责，最多 64 字。",
+    task="写明目标、必要背景、可用材料、授权与限制、所需成果和验证依据。多人修改时划清各自可写范围，避免相互覆盖。"
+         "若你也需要结果来继续工作，说明还要向你回报什么。",
     cwd="需要项目资料时必须填 . 共享当前项目，或填项目内已有子目录。修改直接生效。省略时新建独立目录，不含你的项目文件。",
 )
 DELEGATE_SCHEMA["function"]["parameters"]["properties"]["attachments"] = {
@@ -144,7 +160,11 @@ class SessionTools:
             refs = arguments.get("attachments", [])
             if not isinstance(refs, list | tuple) or not all(isinstance(ref, str) for ref in refs):
                 return {"ok": False, "code": "INVALID_ARGUMENT", "error": "attachments 需要附件 id 列表。"}
-            expected = ["task", "cwd"] if "cwd" in arguments else ["task"]
+            if "role" in arguments:
+                role = arguments["role"]
+                if type(role) is not str or not role.strip() or len(role.strip()) > 64 or "\n" in role or "\r" in role:
+                    return {"ok": False, "code": "INVALID_ARGUMENT", "error": "role 须为不超过 64 字的单行非空文本。"}
+            expected = ["task"] + [field for field in ("cwd", "role") if field in arguments]
         elif name == SEND:
             if "urgent" in arguments and type(arguments["urgent"]) is not bool:
                 return {"ok": False, "code": "INVALID_ARGUMENT", "error": "urgent 必须是布尔值。"}
