@@ -30,7 +30,7 @@ class EventToolsetProvider:
         self.transport, self.session_id = transport, session_id
 
     def descriptors(self):
-        return (ToolsetDescriptor(TOOLSET, "检索本会话收到的外部事件，订阅邮箱、GitHub 等来源，查看或取消自己的订阅。"),)
+        return (ToolsetDescriptor(TOOLSET, "检索本会话收到的外部事件，订阅邮箱、GitHub 等来源，查看全局订阅或管理自己的订阅。"),)
 
     def handles(self, toolset_id):
         return toolset_id == TOOLSET

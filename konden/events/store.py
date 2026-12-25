@@ -59,6 +59,7 @@ class EventStore:
             self._retire_routes(db)
             if "delivery" not in {row["name"] for row in db.execute("PRAGMA table_info(subscriptions)")}:
                 db.execute("ALTER TABLE subscriptions ADD COLUMN delivery TEXT NOT NULL DEFAULT 'normal'")
+            db.execute("UPDATE subscriptions SET delivery='normal' WHERE delivery='urgent'")
         self._migrate(state_root / "event_ingress.json")
 
     @staticmethod

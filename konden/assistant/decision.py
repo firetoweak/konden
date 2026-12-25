@@ -524,8 +524,9 @@ class JournalBackedLlmDecisionMaker:
             )
             await self._preview.finish_thinking(session_id, output_id)
             missing_call = requires_call and not result.response.calls
-            rest_with_text = requires_call and not missing_call and _undelivered_text_with_rest(
-                result.response, allowed_tool_names,
+            rest_with_text = (
+                requires_call and not missing_call and not is_dream(session_id)
+                and _undelivered_text_with_rest(result.response, allowed_tool_names)
             )
             if not missing_call and not rest_with_text:
                 break
