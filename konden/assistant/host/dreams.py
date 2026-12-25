@@ -3,7 +3,7 @@ import asyncio
 from collections.abc import Mapping
 from uuid import uuid4
 
-from konden.assistant.experience import REVIEW, START, revision_window
+from konden.assistant.experience import REVIEW, START, directory, revision_window
 from konden.assistant.memory import LIMIT, UpdateMemory, token_count
 from konden.assistant.personal_memory import personal_memory_store
 from konden.automation.once import TIME_REACHED
@@ -40,7 +40,10 @@ class DreamSettings:
         self.memory = personal_memory_store(host.home)
 
     async def request(self, delivery_id):
-        await self.host.fact("self", REVIEW, {}, source="user.dream", delivery_id=delivery_id, requests_decision=True)
+        if await self.host.store.journal("self").has_delivery("self", "user.dream", delivery_id):
+            return
+        data = {"new_experiences": await directory(self.host.store)}
+        await self.host.fact("self", REVIEW, data, source="user.dream", delivery_id=delivery_id, requests_decision=True)
 
     async def resume_after_setup(self):
         await self.host.wake("self")

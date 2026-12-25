@@ -119,6 +119,18 @@ class EmptyTools:
 
 
 class OpenControlManagement:
+    def loader_schemas(self):
+        return []
+
+    def activated_domains(self, _session_id, _state):
+        return ("test",)
+
+    def domain_diagnostic_schemas(self, _domain_id):
+        return []
+
+    def domain_control_names(self, _domain_id):
+        return frozenset({PROPOSAL_NAME})
+
     def schemas(self, _session_id, _state):
         return []
 

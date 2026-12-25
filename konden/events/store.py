@@ -154,8 +154,8 @@ class EventStore:
             row = db.execute("SELECT result_json FROM tool_results WHERE session_id=? AND command_id=?", (session, command)).fetchone()
         return None if row is None else json.loads(row[0])
 
-    def create(self, item: dict, *, command: tuple[str, str] | None = None) -> dict:
-        result = {"ok": True, "code": "SUBSCRIBED", "data": item}
+    def create(self, item: dict, *, command: tuple[str, str] | None = None, model_data: dict | None = None) -> dict:
+        result = {"ok": True, "code": "SUBSCRIBED", "data": item if model_data is None else model_data}
         with closing(self._connect()) as db, db:
             db.execute(
                 "INSERT INTO subscriptions (subscription_id, bot_session_id, owner_session_id, created_by, "
@@ -206,11 +206,12 @@ class EventStore:
                 db.execute("INSERT INTO tool_results VALUES (?,?,?)", (bot, command, encode(restored)))
             return restored
 
-    def set_delivery(self, identity: str, delivery: str, *, command: tuple[str, str]) -> dict:
+    def set_delivery(self, identity: str, delivery: str, *, command: tuple[str, str], format_data=None) -> dict:
         with closing(self._connect()) as db, db:
             row = db.execute("UPDATE subscriptions SET delivery=?,updated_at=? WHERE subscription_id=? RETURNING *",
                              (delivery, now_iso(), identity)).fetchone()
-            result = {"ok": True, "code": "SUBSCRIPTION_UPDATED", "data": self._subscription(row)}
+            item = self._subscription(row)
+            result = {"ok": True, "code": "SUBSCRIPTION_UPDATED", "data": item if format_data is None else format_data(item)}
             db.execute("INSERT INTO tool_results VALUES (?,?,?)", (*command, encode(result)))
         return result
 

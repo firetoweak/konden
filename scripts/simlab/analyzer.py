@@ -76,11 +76,16 @@ def _read_schedule_stats(home: KondenHome) -> dict[str, Any]:
     if automation_db.is_file():
         with closing(sqlite3.connect(automation_db)) as db:
             db.row_factory = sqlite3.Row
-            schedules = [dict(r) for r in db.execute("SELECT * FROM schedules ORDER BY due_at")]
+            schedules = [
+                dict(r)
+                for r in db.execute(
+                    "SELECT * FROM schedules WHERE session_id != 'self' ORDER BY due_at"
+                )
+            ]
             cancellations = [
                 dict(r)
                 for r in db.execute(
-                    "SELECT * FROM schedule_cancellations WHERE code = 'CANCELLED'"
+                    "SELECT * FROM schedule_cancellations WHERE code = 'CANCELLED' AND session_id != 'self'"
                 )
             ]
     routines_db = home.state_root / "routines.sqlite"

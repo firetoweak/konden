@@ -7,7 +7,6 @@ from pathlib import Path
 import re
 import sqlite3
 from typing import Protocol
-from uuid import uuid4
 
 
 class ArtifactNotFoundError(LookupError):
@@ -95,13 +94,21 @@ class FileArtifactStore:
     def save(self, content: str) -> ArtifactRef:
         if type(content) is not str:
             raise TypeError("artifact content 必须是 str")
-        ref = ArtifactRef(f"art_{uuid4().hex}", len(content))
+        digest = sha256(content.encode("utf-8")).hexdigest()[:32]
+        ref = ArtifactRef(f"art_{digest}", len(content))
         with closing(sqlite3.connect(self._root / "contents.sqlite")) as db, db:
-            db.execute("INSERT INTO artifacts VALUES (?, ?)", (ref.artifact_id, ref.size_chars))
-            db.executemany("INSERT INTO blocks VALUES (?, ?, ?)", (
-                (ref.artifact_id, index // ARTIFACT_BLOCK_CHARS, content[index:index + ARTIFACT_BLOCK_CHARS])
-                for index in range(0, len(content), ARTIFACT_BLOCK_CHARS)
-            ))
+            inserted = db.execute(
+                "INSERT OR IGNORE INTO artifacts VALUES (?, ?)",
+                (ref.artifact_id, ref.size_chars),
+            )
+            if inserted.rowcount:
+                db.executemany(
+                    "INSERT OR IGNORE INTO blocks VALUES (?, ?, ?)",
+                    (
+                        (ref.artifact_id, index // ARTIFACT_BLOCK_CHARS, content[index:index + ARTIFACT_BLOCK_CHARS])
+                        for index in range(0, len(content), ARTIFACT_BLOCK_CHARS)
+                    ),
+                )
         return ref
 
     def read(self, artifact_id: str, offset: int, limit: int) -> ArtifactChunk:

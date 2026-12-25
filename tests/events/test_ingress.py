@@ -96,10 +96,23 @@ class RoutingTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.ingress.store.recent("a")), 1)
 
     async def test_main_manages_child_human_pause_is_protected_and_commands_idempotent(self):
-        identity = await self.subscribe("child", "c1")
+        self.sessions["child"] = SessionInfo("a", False, role="mail-watcher")
+        created = await self.ingress.subscribe("c1", "child", {"source": "mail"})
+        self.assertTrue(created["ok"])
+        self.assertEqual(created["data"]["owner"], "child")
+        self.assertEqual(created["data"]["owner_role"], "mail-watcher")
+        self.assertNotIn("bot_session_id", created["data"])
+        self.assertNotIn("owner_session_id", created["data"])
+        identity = created["data"]["subscription_id"]
         self.assertEqual(await self.subscribe("child", "c1"), identity)
-        self.assertEqual(len((await self.ingress.list("a"))["data"]["subscriptions"]), 1)
-        self.assertEqual((await self.ingress.list("other"))["data"]["subscriptions"], [])
+        main_list = (await self.ingress.list("a"))["data"]["subscriptions"]
+        self.assertEqual(len(main_list), 1)
+        self.assertEqual(main_list[0]["owner_role"], "mail-watcher")
+        self.assertNotIn("bot_session_id", main_list[0])
+        # Sibling delegates have read-only visibility into global subscriptions, but cannot mutate them.
+        peer_list = (await self.ingress.list("other"))["data"]["subscriptions"]
+        self.assertEqual([s["subscription_id"] for s in peer_list], [identity])
+        self.assertEqual((await self.ingress.list("b"))["data"]["subscriptions"], [])
         self.assertFalse((await self.ingress.unsubscribe("other", identity))["ok"])
         self.assertFalse((await self.ingress.unsubscribe("b", identity))["ok"])
         await self.ingress.set_state_by_user("a", identity, "pause")

@@ -386,10 +386,6 @@ def _translate_visible_events(
             raise ValueError("user message has attachment refs but no store")
         for ref in sorted(file_refs):
             attachments.files.materialize(ref)
-        system_prompt += (
-            f"\n这个对话附带的文件位于 {attachments.files.materials}。"
-            "它们是只读的；编辑前先把文件复制到你的工作目录。"
-        )
     visible = set(state.visible_event_ids)
     history = conversation_history(events) if any(
         (isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == QUESTION_SENT)
@@ -405,8 +401,22 @@ def _translate_visible_events(
         ),
     ]
     # 回复位于本次已经观察到的输入与事实之后；后到消息仍留在回复之后。
-    # 只按唤醒消息排序会把已读的被动事实移到回复后，破坏下一轮请求前缀。
+    # 只按唤醒消息排序会把已读的被动事实或迟到工具结果移到回复后，破坏下一轮请求前缀。
     sequences = {event.event_id: event.sequence for event in events}
+    # 后续决策已经见过未完成的调用时，保留当时的回答，把结果放在收到它的位置。
+    next_view = {
+        earlier.committed_event_id: later.step.observed_journal_position
+        for earlier, later in pairwise(state.steps)
+    }
+    late_positions = sorted(
+        sequences[command.canonical_outcome_event_id]
+        for step in state.steps
+        if (cutoff := next_view.get(step.committed_event_id)) is not None
+        for command in step.commands
+        if _shown_tool(command) is not None
+        and command.canonical_outcome_event_id is not None
+        and sequences[command.canonical_outcome_event_id] > cutoff
+    )
     passive_positions = [
         event.sequence for event in events
         if isinstance(event.payload, DomainFactCommitted) and not event.payload.requests_decision
@@ -418,21 +428,21 @@ def _translate_visible_events(
         if isinstance(event.payload, StepCommitted):
             step = event.payload.step
             # The cutoff can also contain queued decision requests not yet selected.
-            # Only passive facts and the selected triggers were necessarily visible.
-            count = bisect_right(passive_positions, step.observed_journal_position)
-            position = max(position, *(sequences[item] for item in step.trigger_event_ids),
-                           passive_positions[count - 1] if count else 0)
+            # Passive facts, selected triggers, and already-arrived late tool results were visible.
+            passive_count = bisect_right(passive_positions, step.observed_journal_position)
+            late_count = bisect_right(late_positions, step.observed_journal_position)
+            position = max(
+                position,
+                *(sequences[item] for item in step.trigger_event_ids),
+                passive_positions[passive_count - 1] if passive_count else 0,
+                late_positions[late_count - 1] if late_count else 0,
+            )
             step_positions[event.event_id] = position
     ordered = sorted(events, key=lambda event: (
         step_positions[event.event_id]
         if isinstance(event.payload, StepCommitted) else event.sequence,
         event.sequence,
     ))
-    # 后续决策已经见过未完成的调用时，保留当时的回答，把结果放在收到它的位置。
-    next_view = {
-        earlier.committed_event_id: later.step.observed_journal_position
-        for earlier, later in pairwise(state.steps)
-    }
     late: dict[str, list[_Projected]] = {}
     switches = _conversation_switches(history, visible) if history else {}
     for event in ordered:

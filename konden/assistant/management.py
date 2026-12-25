@@ -206,17 +206,33 @@ class ManagementSurface:
             **self._adapter.bindings(),
         }
 
+    def loader_schemas(self) -> list[dict[str, object]]:
+        return [self._loader_schema()]
+
+    def activated_domains(
+        self,
+        session_id: str,
+        decision_state: DecisionState | None = None,
+    ) -> tuple[str, ...]:
+        return self._visible_domains(session_id, decision_state)
+
+    def domain_diagnostic_schemas(self, domain_id: str) -> list[dict[str, object]]:
+        return [
+            self._adapter.schema(spec.name)
+            for spec in self._domains[domain_id].diagnostic_specs
+        ]
+
+    def domain_control_names(self, domain_id: str) -> frozenset[str]:
+        return frozenset(self._domains[domain_id].control_names)
+
     def schemas(
         self,
         session_id: str,
         decision_state: DecisionState | None = None,
     ) -> list[dict[str, object]]:
-        schemas = [self._loader_schema()]
+        schemas = self.loader_schemas()
         for domain_id in self._visible_domains(session_id, decision_state):
-            schemas.extend(
-                self._adapter.schema(spec.name)
-                for spec in self._domains[domain_id].diagnostic_specs
-            )
+            schemas.extend(self.domain_diagnostic_schemas(domain_id))
         return schemas
 
     def control_names(
@@ -327,18 +343,21 @@ class ManagementSurface:
         self,
         session_id: str,
         decision_state: DecisionState | None,
-    ) -> frozenset[str]:
+    ) -> tuple[str, ...]:
         loaded = self._loaded.get(session_id, {})
         if decision_state is None:
-            return frozenset(loaded)
-        visible: set[str] = set()
-        for domain_id, command_ids in loaded.items():
+            return tuple(domain_id for domain_id in self._domains if domain_id in loaded)
+        visible: list[str] = []
+        for domain_id in self._domains:
+            command_ids = loaded.get(domain_id)
+            if not command_ids:
+                continue
             for command_id in command_ids:
                 command = decision_state.command(command_id)
                 if command.outcome is not None and command.outcome.status is OutcomeStatus.SUCCEEDED:
-                    visible.add(domain_id)
+                    visible.append(domain_id)
                     break
-        return frozenset(visible)
+        return tuple(visible)
 
     @staticmethod
     def _loaded_payload(domain: ManagementDomain) -> dict[str, object]:

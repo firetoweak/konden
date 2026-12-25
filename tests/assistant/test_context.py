@@ -895,3 +895,97 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(unwrap_xml(preamble[0]["content"], SYSTEM_EVENT_TAG))
         self.assertIsNotNone(unwrap_xml(preamble[1]["content"], HANDOFF_SUMMARY_TAG))
         self.assertIsNotNone(unwrap_xml(preamble[2]["content"], SYSTEM_EVENT_TAG))
+
+    async def test_file_attachment_does_not_mutate_system_prompt_prefix(self):
+        """保护稳定前缀：用户首次发送文件附件时不得改写 messages[0]，避免整条 KV 缓存从头失效。"""
+        from io import BytesIO
+
+        from konden.assistant.attachments import AttachmentGateway
+
+        with TemporaryDirectory() as directory:
+            attachments = AttachmentGateway(Path(directory))
+            store = attachments.for_session(self.SESSION)
+            file_ref = store.save_file_stream(BytesIO(b"letter"), "handoff.md").attachment_id
+            runtime = AgentRuntime(MemoryJournal(), None, {}, SequentialIds())
+            await runtime.create_session(self.SESSION)
+            await runtime.receive_user_message(self.SESSION, "先聊一句", delivery_id="m1")
+            before_events = await runtime.snapshot(self.SESSION)
+            projector = ModelContextProjector(gateway=MemoryArtifactGateway(), attachments=attachments)
+            before = projector.prepare(
+                before_events, StateProjector().project_visible(self.SESSION, before_events), self.SESSION, "fixed-system",
+            )
+            await runtime.receive_user_message(
+                self.SESSION, "给你交接信", delivery_id="m2", artifact_refs=(file_ref,),
+            )
+            after_events = await runtime.snapshot(self.SESSION)
+            after = projector.prepare(
+                after_events, StateProjector().project_visible(self.SESSION, after_events), self.SESSION, "fixed-system",
+            )
+            self.assertEqual(after.messages[:len(before.messages)], before.messages)
+            self.assertEqual(after.messages[0]["content"], "fixed-system")
+            self.assertIn("handoff.md", str(after.messages[-1]["content"]))
+
+    async def test_late_tool_result_keeps_stable_prefix_after_next_step_commits(self):
+        """保护迟到工具结果前缀：已投影的 <late_tool_result> 在后续回合提交后不得被重排到该回合回复之后。"""
+        started = asyncio.Event()
+        release = asyncio.Event()
+        seen_prefixes: list[list[dict[str, object]]] = []
+
+        async def slow_tool(_context, _arguments):
+            started.set()
+            await release.wait()
+            return _result("late-payload")
+
+        projector = self._projector()
+        journal = MemoryJournal()
+
+        async def decide(frame):
+            events = tuple(e for e in await journal.snapshot(self.SESSION) if e.sequence <= frame.observed_journal_position)
+            seen_prefixes.append(projector.prepare(events, frame.state, self.SESSION, "sys").messages)
+            turn = len(seen_prefixes)
+            if turn == 1:
+                return ModelDecision(command_requests=(InvokeTool("slow"),))
+            if turn == 2:
+                return _reply("reply-while-waiting")
+            if turn == 3:
+                return _reply("reply-after-late-result")
+            return _reply("final-reply")
+
+        runtime = AgentRuntime(
+            journal, ScriptedDecisionMaker((decide, decide, decide, decide)),
+            {"slow": ToolBinding(slow_tool)}, SequentialIds(),
+        )
+        await runtime.receive_user_message(self.SESSION, "start", delivery_id="u1")
+        await runtime.advance(self.SESSION)
+        await asyncio.wait_for(started.wait(), timeout=1)
+        # Step 2 observes the pending tool (NO_RESULT_YET).
+        await runtime.receive_user_message(self.SESSION, "ping", delivery_id="u2")
+        await runtime.advance(self.SESSION)
+        # Late tool result arrives after Step 2 committed, followed by another fact.
+        release.set()
+        while runtime.dispatcher.active_count:
+            await asyncio.sleep(0)
+        await runtime.receive_domain_fact(
+            self.SESSION, "peer.note", {"text": "peer"}, source="peer", delivery_id="p1", requests_decision=True,
+        )
+        # Step 3 observes <late_tool_result> and commits.
+        await runtime.advance(self.SESSION)
+        # Step 4 must keep Step 3's exact message prefix intact.
+        await runtime.receive_user_message(self.SESSION, "follow-up", delivery_id="u3")
+        await runtime.advance(self.SESSION)
+
+        self.assertEqual(len(seen_prefixes), 4)
+        self.assertEqual(seen_prefixes[3][:len(seen_prefixes[2])], seen_prefixes[2])
+        late_index = next(i for i, m in enumerate(seen_prefixes[3]) if LATE_TOOL_RESULT_TAG in str(m.get("content")))
+        reply_index = next(i for i, m in enumerate(seen_prefixes[3]) if m.get("content") == "reply-after-late-result")
+        self.assertLess(late_index, reply_index)
+
+    def test_artifact_store_is_content_addressed_across_reopen(self):
+        """保护跨重启前缀稳定：相同超大结果在不同 Worker 实例中外置应产出同一 artifact_id。"""
+        with TemporaryDirectory() as directory:
+            root = Path(directory) / "artifacts"
+            payload = "payload-" * 5000
+            first = FileArtifactStore(root).save(payload)
+            second = FileArtifactStore(root).save(payload)
+            self.assertEqual(first, second)
+            self.assertEqual(FileArtifactStore(root).read(first.artifact_id, 0, len(payload)).content, payload)

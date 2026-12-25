@@ -20,7 +20,9 @@ from konden.assistant.delivery import USER_MESSAGE_SENT
 from konden.assistant.experience_attachments import attachment_list, message_refs
 from konden.assistant.host.inbox import INBOX_BATCH_FACT
 from konden.assistant.host.session_store import SessionStore
+from konden.assistant.session_tools import session_role
 from konden.automation.once import TIME_REACHED
+from konden.events.ingress import EVENT_FACT
 from konden.runtime import (
     CommandOutcomeReceived,
     DomainFactCommitted,
@@ -35,6 +37,8 @@ REVIEW = "dream.review"
 START = "dream.start"
 READ = "read_experience"
 DIRECTORY = "EXPERIENCE_DIRECTORY"
+EXPERIENCE_PAGE_CHARS = 24_000
+EXPERIENCE_PAGE_LIMIT = 200
 
 
 def active_session(identity):
@@ -75,21 +79,54 @@ def revision_window(events, command_id):
     raise ValueError("memory source missing from session")
 
 
-def _record(event, history, controls, inbox, lookups, tools):
+def _compact_outcome_text(outcome, tool_name: str | None) -> str:
+    raw = outcome_text(outcome, tool_name)
+    payload = json.loads(raw)
+    if isinstance(payload, dict):
+        if payload.get("error") is None:
+            payload.pop("error", None)
+        if payload.get("hint") is None:
+            payload.pop("hint", None)
+        return json.dumps(payload, ensure_ascii=False)
+    return raw
+
+
+def _record(event, history, controls, inbox, lookups, tools, *, delivered_messages=frozenset(), delivered_questions=frozenset()):
     p = event.payload
     if isinstance(p, UserMessageReceived):
         return "用户", user_text(event, history)
     if isinstance(p, StepCommitted):
         calls = []
         for c in p.step.commands:
-            if c.command_id not in lookups:
-                raw = shown_arguments(c.effect)
-                calls.append({"tool": c.effect.name, "arguments": raw if argument_rejection(c.effect) else json.loads(raw)})
+            if c.command_id in lookups:
+                continue
+            name = c.effect.name
+            if name == "rest" and not argument_rejection(c.effect) and not c.effect.argument_dict():
+                continue
+            if (name == "send_message" and c.command_id in delivered_messages) or (
+                name == "ask_user" and c.command_id in delivered_questions
+            ):
+                continue
+            raw = shown_arguments(c.effect)
+            calls.append({"tool": name, "arguments": raw if argument_rejection(c.effect) else json.loads(raw)})
+        if not p.step.decision.content and not calls:
+            return None
         return "助手", json.dumps([p.step.decision.content, *calls], ensure_ascii=False)
     if isinstance(p, CommandOutcomeReceived):
         if p.command_id in lookups:
             return None
-        return "工具", outcome_text(p.outcome, tools[p.command_id])
+        value = p.outcome.value
+        if (
+            p.outcome.status.value == "succeeded"
+            and isinstance(value, Mapping)
+            and value.get("ok") is True
+            and (
+                value.get("code") == "RESTING"
+                or (value.get("code") == "USER_MESSAGE_SENT" and p.command_id in delivered_messages)
+            )
+        ):
+            return None
+        return "工具", _compact_outcome_text(p.outcome, tools[p.command_id])
     if isinstance(p, DomainFactCommitted):
         if p.fact_type in (SOUL, PERSONAL_MEMORY, "assistant.catalog", "bot.proactive_records"):
             return None
@@ -151,18 +188,33 @@ async def read_experience(sessions, memory, request, *, inbox=None, for_self=Fal
     # Keyword hits must come from original evidence, not the query or its copies.
     tools = {c.command_id: c.effect.name for e in events if isinstance(e.payload, StepCommitted)
              for c in e.payload.step.commands}
+    delivered_messages = {
+        e.delivery.delivery_id for e in events
+        if isinstance(e.payload, DomainFactCommitted)
+        and e.payload.fact_type == USER_MESSAGE_SENT
+        and e.delivery is not None
+    }
+    delivered_questions = {
+        e.delivery.delivery_id for e in events
+        if isinstance(e.payload, DomainFactCommitted)
+        and e.payload.fact_type == QUESTION_SENT
+        and e.delivery is not None
+    }
     lookups = {key for key, name in tools.items() if name in (READ, "search_events")} if request.query else set()
-    remaining = 6000
+    remaining = EXPERIENCE_PAGE_CHARS
     more = None
     for event in events:
         if not first <= event.sequence <= last:
             continue
-        record = _record(event, history, controls, inbox, lookups, tools)
+        record = _record(
+            event, history, controls, inbox, lookups, tools,
+            delivered_messages=delivered_messages, delivered_questions=delivered_questions,
+        )
         if not record or (request.query and request.query.casefold() not in record[1].casefold()):
             continue
         kind, text = record
         offset = request.offset if event.sequence == first else 0
-        if not remaining or len(records) == 24:
+        if not remaining or len(records) == EXPERIENCE_PAGE_LIMIT:
             more = {"start": event.sequence, "offset": 0}
             break
         part = text[offset:offset + remaining]
@@ -180,17 +232,25 @@ async def read_experience(sessions, memory, request, *, inbox=None, for_self=Fal
     }}
 
 
-async def _unreviewed(sessions: SessionStore):
-    starts = {}
-    for event in await sessions.journal("self").snapshot("self"):
-        if not isinstance(event.payload, CommandOutcomeReceived):
-            continue
-        value = event.payload.outcome.value
-        if not isinstance(value, Mapping) or value.get("code") != DIRECTORY:
-            continue
-        for item in value["data"]["sessions"]:
+def _record_listed_ranges(starts: dict[str, int], items) -> None:
+    if not isinstance(items, (list, tuple)):
+        return
+    for item in items:
+        if isinstance(item, Mapping) and type(item.get("session")) is str and type(item.get("end")) is int:
             key = item["session"]
             starts[key] = max(starts.get(key, 1), item["end"] + 1)
+
+
+async def _unreviewed(sessions: SessionStore):
+    starts: dict[str, int] = {}
+    for event in await sessions.journal("self").snapshot("self"):
+        payload = event.payload
+        if isinstance(payload, CommandOutcomeReceived):
+            value = payload.outcome.value
+            if isinstance(value, Mapping) and value.get("code") == DIRECTORY:
+                _record_listed_ranges(starts, value["data"].get("sessions"))
+        elif isinstance(payload, DomainFactCommitted) and payload.fact_type in (TIME_REACHED, REVIEW):
+            _record_listed_ranges(starts, payload.data.get("new_experiences"))
     async for identity, events in sessions.scan(
         lambda sid: active_session(sid) and sid != "self"
     ):
@@ -216,17 +276,53 @@ async def directory(sessions: SessionStore):
     async for identity, events, start in _unreviewed(sessions):
         history = conversation_history(events) if identity == "main" else None
         hints = []
+        counts = {"events": 0, "user": 0, "replies": 0, "peer_messages": 0, "external_events": 0, "attachments": 0}
+        first_at = None
         for e in events:
             if e.sequence < start:
                 continue
-            if isinstance(e.payload, UserMessageReceived):
+            if first_at is None:
+                first_at = e.occurred_at.isoformat()
+            counts["events"] += 1
+            if e.artifact_refs:
+                counts["attachments"] += len(e.artifact_refs)
+            p = e.payload
+            if isinstance(p, UserMessageReceived):
+                counts["user"] += 1
                 hint = user_text(e, history)[:120]
                 if e.artifact_refs:
                     hint += f"（消息 {e.sequence} 有 {len(e.artifact_refs)} 个附件）"
                 hints.append(hint)
-            elif isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == "session.delegated":
-                hints.append(e.payload.data["task"][:120])
-        entry = {"session": identity, "start": start, "end": events[-1].sequence,
-                 "through": events[-1].occurred_at.isoformat(), "topics": hints}
+            elif isinstance(p, DomainFactCommitted):
+                if p.fact_type == "session.delegated":
+                    hints.append(p.data["task"][:120])
+                elif p.fact_type == USER_MESSAGE_SENT:
+                    counts["replies"] += 1
+                elif p.fact_type in ("session.message", "session.failure"):
+                    counts["peer_messages"] += 1
+                    sender = p.data.get("sender_role") or p.data.get("sender", "")
+                    text = str(p.data.get("text", "")).strip().replace("\n", " ")[:100]
+                    if text:
+                        hints.append(f"[{sender}] {text}" if sender else text)
+                elif p.fact_type == EVENT_FACT:
+                    counts["external_events"] += 1
+                    fields = p.data.get("fields") if isinstance(p.data.get("fields"), Mapping) else {}
+                    title = fields.get("subject") or fields.get("title") or fields.get("text") or p.data.get("kind", "")
+                    source = p.data.get("source", "")
+                    if title:
+                        hints.append(f"[{source}] {str(title).strip().replace(chr(10), ' ')[:100]}")
+                elif p.fact_type == INBOX_BATCH_FACT and p.data.get("has_external"):
+                    counts["external_events"] += int(p.data.get("count", 1))
+        role = session_role(events)
+        entry = {
+            "session": identity,
+            **({"role": role} if role else {}),
+            "start": start,
+            "end": events[-1].sequence,
+            **({"from": first_at} if first_at else {}),
+            "through": events[-1].occurred_at.isoformat(),
+            "counts": {key: value for key, value in counts.items() if value},
+            "topics": hints,
+        }
         items.append(entry)
     return sorted(items, key=lambda item: item["session"])

@@ -105,3 +105,47 @@ class EventToolsTest(unittest.IsolatedAsyncioTestCase):
         prepared = self.assembly.compact.context.projector.prepare(
             events, StateProjector().project_visible("bot", events), "bot", "sys")
         self.assertNotIn(RESUME_REQUESTED, json.dumps(prepared.messages))
+
+    async def test_tool_schemas_keep_fixed_prefix_and_append_dynamic_in_activation_order(self):
+        """保护工具前缀稳定：按需加载新工具集/管理域/事件工具时只向末尾追加，不得打乱常驻与已加载前缀。"""
+        base = await self.schemas()
+        self.assertEqual(base, sorted(base))
+
+        # Step 1: load builtin:edit (contains apply_patch, which sorts alphabetically before most resident tools).
+        self.llm.chat.side_effect = [
+            LLMCallResult(LLMResponse(calls=(ToolCall("c1", "load_toolset", '{"toolset_id":"builtin:edit"}'),)),
+                          LLMUsage(input_tokens=1, output_tokens=1)),
+            LLMCallResult(LLMResponse(calls=(ToolCall("c2", "load_management_tools", '{"domain":"mcp"}'),)),
+                          LLMUsage(input_tokens=1, output_tokens=1)),
+            LLMCallResult(LLMResponse(calls=(ToolCall("c3", "load_toolset", '{"toolset_id":"builtin:events"}'),)),
+                          LLMUsage(input_tokens=1, output_tokens=1)),
+        ]
+        await self.runtime.receive_user_message("bot", "需要编辑", delivery_id="u1")
+        await self.runtime.advance("bot")
+        while self.runtime.dispatcher.active_count:
+            await asyncio.sleep(0)
+        after_edit = await self.schemas()
+        self.assertEqual(after_edit[:len(base)], base)
+        self.assertEqual(after_edit[len(base):], sorted(["apply_patch", "replace_all", "write_file"]))
+
+        # Step 2: external event exposes builtin:events automatically, appended after edit.
+        await self.runtime.receive_domain_fact("bot", EVENT_FACT, {"kind": "mail_received"},
+                                                source="events", delivery_id="ev1")
+        after_event = await self.schemas()
+        self.assertEqual(after_event[:len(after_edit)], after_edit)
+        self.assertEqual(after_event[len(after_edit):], sorted(TOOLS))
+
+        # Step 3: load management domain mcp -> appended after events.
+        await self.runtime.advance("bot")
+        while self.runtime.dispatcher.active_count:
+            await asyncio.sleep(0)
+        after_mgmt = await self.schemas()
+        self.assertEqual(after_mgmt[:len(after_event)], after_event)
+        self.assertGreater(len(after_mgmt), len(after_event))
+
+        # Step 4: explicit load_toolset("builtin:events") later must keep events in their original slot, not move them.
+        await self.runtime.advance("bot")
+        while self.runtime.dispatcher.active_count:
+            await asyncio.sleep(0)
+        after_reload = await self.schemas()
+        self.assertEqual(after_reload, after_mgmt)
