@@ -226,7 +226,11 @@ async def build_assistant_assembly(
         personal_memory, session_id, SessionStore(sessions_root),
         inbox=PendingInboxStore(home.state_root / "inbox.sqlite"),
     )
-    mcp = build_mcp(home, task_root=workspace.task_root)
+    mcp = build_mcp(
+        home,
+        task_root=workspace.task_root,
+        include_interactive_browser=(session_id == MAIN_SESSION_ID),
+    )
 
     def current_config() -> AssistantConfig:
         if config.use_model_settings:

@@ -16,7 +16,12 @@ from konden.paths import KondenHome
 from konden.search import load_search_config
 from thinllm import MissingProviderSetting, resolve_endpoint
 
-BROWSER_SERVER_IDS = frozenset({"builtin-chrome-devtools", "builtin-playwright"})
+INTERACTIVE_BROWSER_SERVER_ID = "builtin-chrome-interactive"
+BROWSER_SERVER_IDS = frozenset({
+    "builtin-chrome-devtools",
+    INTERACTIVE_BROWSER_SERVER_ID,
+    "builtin-playwright",
+})
 DEEPSEEK_SERVER_ID = "builtin-deepseek"
 OPENAI_SERVER_ID = "builtin-openai-search"
 SEARCH_SERVER_IDS = frozenset({DEEPSEEK_SERVER_ID, OPENAI_SERVER_ID})
@@ -27,17 +32,22 @@ BUILTIN_SERVER_IDS = BROWSER_SERVER_IDS | SEARCH_SERVER_IDS | {IMAGE_SERVER_ID, 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def browser_servers(task_root: Path | None = None) -> tuple[McpServerRecord, ...]:
+def browser_servers(
+    task_root: Path | None = None,
+    *,
+    interactive_profile: Path | None = None,
+) -> tuple[McpServerRecord, ...]:
     # Product upgrades invalidate previously loaded browser contracts as a unit.
     inputs = (Path(__file__), ROOT / "scripts/browser/package-lock.json", ROOT / "scripts/runtime_tools.json")
     content = "\n".join(path.read_text(encoding="utf-8") for path in inputs)
     revision = int.from_bytes(hashlib.sha256(content.encode()).digest()[:6]) + 1
     modules = ROOT / "scripts/browser/node_modules"
+    devtools_bin = modules / "chrome-devtools-mcp/out/Default/gen/src/bin/chrome-devtools-mcp.js"
     chrome = ROOT / ".tools/runtime/chrome" / (
         "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
         if sys.platform == "darwin" else "chrome.exe" if os.name == "nt" else "chrome"
     )
-    return (
+    servers = [
         McpServerRecord(
             id="builtin-chrome-devtools",
             display_name="Chrome DevTools",
@@ -47,8 +57,9 @@ def browser_servers(task_root: Path | None = None) -> tuple[McpServerRecord, ...
                 command="node",
                 cwd=None if task_root is None else str(task_root),
                 args=(
-                    str(modules / "chrome-devtools-mcp/build/src/bin/chrome-devtools-mcp.js"),
-                    "--headless", "--isolated", "--no-usage-statistics", "--no-performance-crux",
+                    str(devtools_bin),
+                    "--headless", "--isolated", "--no-devtools-comments",
+                    "--no-usage-statistics", "--no-performance-crux",
                     f"--executable-path={chrome}",
                 ),
             ),
@@ -71,10 +82,41 @@ def browser_servers(task_root: Path | None = None) -> tuple[McpServerRecord, ...
             enabled=True,
             revision=revision,
         ),
-    )
+    ]
+    if interactive_profile is not None:
+        servers.append(
+            McpServerRecord(
+                id=INTERACTIVE_BROWSER_SERVER_ID,
+                display_name="Chrome Interactive",
+                description=(
+                    "内置可见工作浏览器（保留登录态与 DevTools 批注）：在本机打开可见 Chrome 窗口并持久保存登录状态，"
+                    "适用于需要用户登录、扫码、二次确认，或需要在 Chrome DevTools 中批注页面元素、样式与网络请求的交互协作。"
+                    "无需登录与人工介入时优先使用 Chrome DevTools 或 Playwright；配合人工认证或 DevTools 批注前加载 interactive-browser Skill。"
+                ),
+                transport=TransportKind.STDIO,
+                transport_config=StdioTransportConfig(
+                    command="node",
+                    cwd=None if task_root is None else str(task_root),
+                    args=(
+                        str(devtools_bin),
+                        f"--user-data-dir={interactive_profile}",
+                        "--no-usage-statistics", "--no-performance-crux",
+                        f"--executable-path={chrome}",
+                    ),
+                ),
+                enabled=True,
+                revision=revision,
+            ),
+        )
+    return tuple(servers)
 
 
-def create_bundled_servers(home: KondenHome, task_root: Path | None = None) -> Callable[[], tuple[McpServerRecord, ...]]:
+def create_bundled_servers(
+    home: KondenHome,
+    task_root: Path | None = None,
+    *,
+    include_interactive_browser: bool = True,
+) -> Callable[[], tuple[McpServerRecord, ...]]:
     office_content = b"".join((ROOT / path).read_bytes() for path in (
         "konden/mcp/bundled.py", "konden/mcp/officecli.py", "scripts/runtime_tools.json"))
     office = McpServerRecord(
@@ -105,7 +147,8 @@ def create_bundled_servers(home: KondenHome, task_root: Path | None = None) -> C
         enabled=True,
         revision=int.from_bytes(hashlib.sha256(document_content).digest()[:6]) + 1,
     )
-    fixed = (*browser_servers(task_root), office, documents)
+    interactive_profile = home.browser_profile_dir if include_interactive_browser else None
+    fixed = (*browser_servers(task_root, interactive_profile=interactive_profile), office, documents)
     revision = int.from_bytes(hashlib.sha256((ROOT / "konden/mcp/deepseek_web.py").read_bytes()).digest()[:6]) + 1
     deepseek = McpServerRecord(
         id=DEEPSEEK_SERVER_ID,
