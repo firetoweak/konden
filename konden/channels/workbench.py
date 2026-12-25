@@ -153,9 +153,12 @@ def mount_workbench(app: FastAPI, home: KondenHome, *, live_browser: LiveBrowser
             return
 
         async def sender() -> None:
-            while True:
-                event = await queue.get()
-                await websocket.send_json(event)
+            try:
+                while True:
+                    event = await queue.get()
+                    await websocket.send_json(event)
+            except (WebSocketDisconnect, RuntimeError):
+                pass
 
         send_task = asyncio.create_task(sender())
         try:
@@ -214,12 +217,13 @@ def mount_workbench(app: FastAPI, home: KondenHome, *, live_browser: LiveBrowser
                             "element": element,
                         })
                 except (ValueError, RuntimeError, OSError, TimeoutError) as error:
-                    await websocket.send_json({"type": "error", "message": str(error)})
-        except WebSocketDisconnect:
+                    with suppress(WebSocketDisconnect, RuntimeError):
+                        await websocket.send_json({"type": "error", "message": str(error)})
+        except (WebSocketDisconnect, RuntimeError):
             pass
         finally:
             send_task.cancel()
-            with suppress(asyncio.CancelledError):
+            with suppress(asyncio.CancelledError, WebSocketDisconnect, RuntimeError):
                 await send_task
             await browser.unsubscribe(queue)
 

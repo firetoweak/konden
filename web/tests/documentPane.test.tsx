@@ -253,7 +253,7 @@ describe("DocumentPane", () => {
             this.onmessage?.({
               data: JSON.stringify({
                 type: "meta",
-                url: payload.url,
+                url: `${payload.url}/?redirected=1`,
                 title: "智蓝引擎",
               }),
             });
@@ -265,7 +265,7 @@ describe("DocumentPane", () => {
                 type: "picked",
                 requestId: payload.requestId,
                 element: {
-                  url: "http://127.0.0.1:8089",
+                  url: "http://127.0.0.1:8089/?redirected=1",
                   title: "智蓝引擎",
                   selector: "#login-btn",
                   xpath: '//*[@id="login-btn"]',
@@ -375,7 +375,10 @@ describe("DocumentPane", () => {
     fireEvent.click(screen.getByRole("button", { name: "引用选中文字" }));
 
     expect(await screen.findByText("把这个登录按钮改成暖橙色")).toBeInTheDocument();
-    expect(wsSent.some((m) => m.type === "navigate" && m.url === "http://127.0.0.1:8089")).toBe(true);
+    // 网页发生重定向后绝不能再次触发 navigate 导致死循环刷新
+    expect(wsSent.filter((m) => m.type === "navigate")).toEqual([
+      { type: "navigate", url: "http://127.0.0.1:8089" },
+    ]);
     expect(wsSent.some((m) => m.type === "pick")).toBe(true);
     // 网页画面上渲染了第 2 号暖橙定位图钉
     expect(container.querySelector(".live-el-pin-badge")?.textContent).toBe("2");

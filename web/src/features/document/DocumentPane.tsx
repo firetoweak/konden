@@ -621,7 +621,8 @@ export function DocumentPane({
           style={{ display: isBrowserActive ? "flex" : "none" }}
         >
           <LiveBrowserView
-            initialUrl={openBrowserTab.url}
+            navUrl={openBrowserTab.url}
+            navSeq={openBrowserTab.navSeq}
             nextBadgeNumber={nextBadgeNumber}
             elementPins={elementPins}
             onUrlChange={onBrowserMeta}

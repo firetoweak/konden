@@ -110,13 +110,15 @@ function rectStyle(rect: ElementRect, viewport: ElementViewport) {
 }
 
 export function LiveBrowserView({
-  initialUrl,
+  navUrl,
+  navSeq,
   nextBadgeNumber,
   elementPins,
   onUrlChange,
   onCiteElement,
 }: {
-  initialUrl: string;
+  navUrl: string;
+  navSeq: number;
   nextBadgeNumber: number;
   elementPins: ElementPin[];
   onUrlChange?: (url: string, title?: string) => void;
@@ -134,12 +136,15 @@ export function LiveBrowserView({
   const pickSeqRef = useRef(0);
   const pendingPickCoordsRef = useRef<Map<number, { clientX: number; clientY: number }>>(new Map());
   const urlFocusedRef = useRef(false);
-  const lastInitialUrlRef = useRef("");
+  const lastHandledNavSeqRef = useRef(0);
+  const initialNavRef = useRef({ url: navUrl, seq: navSeq });
+  const onUrlChangeRef = useRef(onUrlChange);
+  onUrlChangeRef.current = onUrlChange;
 
   const [status, setStatus] = useState<"connecting" | "ready" | "error">("connecting");
   const [errorMsg, setErrorMsg] = useState("");
-  const [currentUrl, setCurrentUrl] = useState(initialUrl || "about:blank");
-  const [urlInput, setUrlInput] = useState(initialUrl === "about:blank" ? "" : initialUrl);
+  const [currentUrl, setCurrentUrl] = useState(navUrl || "about:blank");
+  const [urlInput, setUrlInput] = useState(navUrl === "about:blank" ? "" : navUrl);
   const [frame, setFrame] = useState<FrameState | null>(null);
   const [annotating, setAnnotating] = useState(false);
   const [hovered, setHovered] = useState<HoveredElement | null>(null);
@@ -197,9 +202,10 @@ export function LiveBrowserView({
           );
         }
       }
-      if (initialUrl && initialUrl !== "about:blank") {
-        lastInitialUrlRef.current = initialUrl;
-        ws.send(JSON.stringify({ type: "navigate", url: initialUrl }));
+      const init = initialNavRef.current;
+      if (init.seq > lastHandledNavSeqRef.current && init.url && init.url !== "about:blank") {
+        lastHandledNavSeqRef.current = init.seq;
+        ws.send(JSON.stringify({ type: "navigate", url: init.url }));
       }
     };
 
@@ -228,7 +234,7 @@ export function LiveBrowserView({
         if (url) {
           setCurrentUrl(url);
           if (!urlFocusedRef.current) setUrlInput(url === "about:blank" ? "" : url);
-          onUrlChange?.(url, title || undefined);
+          onUrlChangeRef.current?.(url, title || undefined);
         }
       } else if (type === "diagnostics") {
         setConsoleErrors(Array.isArray(msg.console_errors) ? (msg.console_errors as string[]) : []);
@@ -278,16 +284,17 @@ export function LiveBrowserView({
     };
   }, []);
 
-  // React to new URLs requested from Launcher omni-box while browser tab stays mounted
+  // React ONLY to explicit new URL requests from Launcher omni-box (monotonically increasing navSeq)
   useEffect(() => {
-    if (!initialUrl || initialUrl === "about:blank" || initialUrl === lastInitialUrlRef.current) {
+    initialNavRef.current = { url: navUrl, seq: navSeq };
+    if (navSeq <= lastHandledNavSeqRef.current || !navUrl || navUrl === "about:blank") {
       return;
     }
-    lastInitialUrlRef.current = initialUrl;
     if (wsRef.current?.readyState === WebSocket.OPEN) {
-      navigateTo(initialUrl);
+      lastHandledNavSeqRef.current = navSeq;
+      navigateTo(navUrl);
     }
-  }, [initialUrl, navigateTo]);
+  }, [navUrl, navSeq, navigateTo]);
 
   // Sync Chrome viewport size with stage container
   useEffect(() => {

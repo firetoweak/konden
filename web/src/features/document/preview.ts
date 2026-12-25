@@ -42,6 +42,7 @@ export type WorkbenchBrowserTab = {
   source: "browser";
   name: string;
   url: string;
+  navSeq: number;
 };
 
 export type WorkbenchTab = WorkbenchDoc | WorkbenchBrowserTab;
@@ -54,6 +55,7 @@ export function browserTab(url = ""): WorkbenchBrowserTab {
     source: "browser",
     name: "浏览器",
     url,
+    navSeq: url ? 1 : 0,
   };
 }
 

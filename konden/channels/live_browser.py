@@ -316,7 +316,7 @@ class LiveBrowserSession:
                 elif method == "Page.navigatedWithinDocument":
                     self._current_url = str(params.get("url") or self._current_url)
                     self._broadcast({"type": "meta", "url": self._current_url, "title": self._current_title})
-                elif method == "Page.loadEventFired":
+                elif method in {"Page.loadEventFired", "Page.frameStoppedLoading"}:
                     self._spawn(self._refresh_meta_once())
                 elif method == "Runtime.consoleAPICalled":
                     if params.get("type") == "error":
@@ -470,7 +470,7 @@ class LiveBrowserSession:
         await self.push_snapshot_frame()
 
     async def _delayed_refresh_meta(self) -> None:
-        for delay in (0.4, 1.2):
+        for delay in (0.4, 1.2, 2.5):
             await asyncio.sleep(delay)
             await self._refresh_meta_once()
 

@@ -104,18 +104,23 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
       const existing = prev.find((item) => item.key === doc.key);
       if (!existing) return [...prev, doc];
       if (doc.source === "browser" && doc.url) {
-        return prev.map((item) => (item.key === "browser" ? { ...item, url: doc.url } : item));
+        return prev.map((item) =>
+          item.source === "browser"
+            ? { ...item, url: doc.url, navSeq: item.navSeq + 1 }
+            : item,
+        );
       }
       return prev;
     });
     setActiveDocKey(doc.key);
     setPaneOpen(true);
   }, []);
-  const updateBrowserMeta = useCallback((url: string, title?: string) => {
+  const updateBrowserMeta = useCallback((_url: string, title?: string) => {
+    if (!title) return;
     setOpenDocs((prev) =>
       prev.map((item) =>
         item.source === "browser"
-          ? { ...item, url, name: title ? title.slice(0, 26) : item.name || "浏览器" }
+          ? { ...item, name: title.slice(0, 26) }
           : item,
       ),
     );
