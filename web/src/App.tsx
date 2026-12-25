@@ -459,32 +459,6 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
       setError(e instanceof Error ? e.message : "未确认送达，请重试。");
     } finally { setSending(false); }
   }
-  const browserLaunchDisabled = (!start && !view) || sending || uploading;
-  async function launchBrowserInChat(url?: string) {
-    if (browserLaunchDisabled) return;
-    const prompt = url
-      ? `请用可见工作浏览器打开 ${url} 并打开 DevTools，我准备在 DevTools 里直接留批注。`
-      : "请打开可见工作浏览器并打开 DevTools，我准备在页面里操作并留批注。";
-    setSending(true);
-    try {
-      await request("send", {
-        text: prompt,
-        delivery_id: createClientId(),
-        reply_to: replyTo,
-        ...(start ? { new_conversation: true } : {}),
-      });
-      setError("");
-      setPaneOpen(false);
-      if (start) choose(null);
-      readings.current.delete(draft);
-      followSent.current = true;
-      navigate(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "未能发送启动浏览器请求，请重试。");
-    } finally {
-      setSending(false);
-    }
-  }
   async function deliver(content: string) {
     const old = retry.current;
     const refs = files.map(file => file.id);
@@ -681,7 +655,6 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
         conversationFiles={availableFiles}
         nextBadgeNumber={quotes.length + 1}
         pinsByFile={pinsByFile}
-        browserLaunchDisabled={browserLaunchDisabled}
         width={paneWidth}
         onSelectTab={setActiveDocKey}
         onOpenDoc={openDoc}
@@ -689,7 +662,6 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
         onResize={resizePane}
         onClose={closePreview}
         onCite={citeDocument}
-        onLaunchBrowser={launchBrowserInChat}
       />
     )}
     {section && <Settings speechContextKey={speechContextKey} page={section} anchor={traceAnchor} select={page=>{setTraceAnchor(undefined);setSection(page)}} close={()=>{setTraceAnchor(undefined);setSection(null)}} managed={!!data.modelSettings} models={models}>

@@ -9,7 +9,6 @@ import {
   IconPlus,
   IconSearch,
   IconUpload,
-  IconWorld,
   IconX,
 } from "@tabler/icons-react";
 import type { Attachment } from "../../Attachments";
@@ -27,7 +26,6 @@ import {
   docFromWorkspaceFile,
   formatFileSize,
   MAX_TEXT_PREVIEW_BYTES,
-  parseQuickUrl,
   type WorkbenchDoc,
 } from "./preview";
 import "./documentPane.css";
@@ -104,7 +102,6 @@ export function DocumentPane({
   conversationFiles = [],
   nextBadgeNumber = 1,
   pinsByFile = {},
-  browserLaunchDisabled = false,
   width,
   onSelectTab,
   onOpenDoc,
@@ -112,14 +109,12 @@ export function DocumentPane({
   onResize,
   onClose,
   onCite,
-  onLaunchBrowser,
 }: {
   tabs: WorkbenchDoc[];
   activeKey: string;
   conversationFiles?: Attachment[];
   nextBadgeNumber?: number;
   pinsByFile?: Record<string, HighlightPin[]>;
-  browserLaunchDisabled?: boolean;
   width: number;
   onSelectTab: (key: string) => void;
   onOpenDoc: (doc: WorkbenchDoc) => void;
@@ -127,7 +122,6 @@ export function DocumentPane({
   onResize: (width: number) => void;
   onClose: () => void;
   onCite: (fileName: string, excerpt: string, comment?: string) => void;
-  onLaunchBrowser?: (url?: string) => Promise<void> | void;
 }) {
   const activeDoc = useMemo(
     () => (activeKey === "launcher" ? null : tabs.find((item) => item.key === activeKey) ?? null),
@@ -147,23 +141,19 @@ export function DocumentPane({
   const bodyRef = useRef<HTMLDivElement>(null);
   const localPicker = useRef<HTMLInputElement>(null);
 
-  // Launcher state (Files + native Chrome 159 DevTools collaboration)
-  const [launcherMode, setLauncherMode] = useState<"files" | "browser">("files");
   const [query, setQuery] = useState("");
   const [wsPath, setWsPath] = useState("");
   const [wsListing, setWsListing] = useState<WorkspaceListing | null>(null);
   const [wsError, setWsError] = useState("");
-  const [browserUrl, setBrowserUrl] = useState("");
-  const [browserError, setBrowserError] = useState("");
 
   useEffect(() => {
     setViewMode("rendered");
     setSelectionTarget(null);
   }, [activeDoc?.key]);
 
-  // Load workspace directory when Launcher is open in Files mode
+  // Load workspace directory when Launcher is visible
   useEffect(() => {
-    if (activeDoc !== null || launcherMode !== "files") return;
+    if (activeDoc !== null) return;
     const controller = new AbortController();
     setWsError("");
     const suffix = wsPath ? "?" + new URLSearchParams({ path: wsPath }) : "";
@@ -188,7 +178,7 @@ export function DocumentPane({
         }
       });
     return () => controller.abort();
-  }, [activeDoc, launcherMode, wsPath]);
+  }, [activeDoc, wsPath]);
 
   // Load active document content (attachment / workspace / local dragged File)
   useEffect(() => {
@@ -321,17 +311,6 @@ export function DocumentPane({
     }
   }
 
-  function triggerNativeBrowser(targetUrl?: string) {
-    const raw = (targetUrl ?? browserUrl).trim();
-    const resolved = raw ? parseQuickUrl(raw) : undefined;
-    if (raw && !resolved) {
-      setBrowserError("请输入有效的网址（如 example.com 或 127.0.0.1:8089）。");
-      return;
-    }
-    setBrowserError("");
-    void onLaunchBrowser?.(resolved ?? undefined);
-  }
-
   function handleSelection(event: React.MouseEvent<HTMLDivElement>) {
     if (event.button !== 0 || !bodyRef.current) return;
     if ((event.target as Element).closest("button,a,iframe")) return;
@@ -355,15 +334,8 @@ export function DocumentPane({
     return conversationFiles.filter((item) => item.name.toLowerCase().includes(normalizedQuery));
   }, [conversationFiles, normalizedQuery]);
 
-  function handleOmniSubmit(event: React.FormEvent) {
+  function handleSearchSubmit(event: React.FormEvent) {
     event.preventDefault();
-    const url = parseQuickUrl(query);
-    if (url) {
-      setQuery("");
-      setBrowserUrl(url);
-      triggerNativeBrowser(url);
-      return;
-    }
     const firstFile = filteredWorkspaceEntries.find((entry) => !entry.is_dir);
     if (firstFile) {
       onOpenDoc(docFromWorkspaceFile(firstFile));
@@ -381,7 +353,6 @@ export function DocumentPane({
     state.status === "text" &&
     (spec.kind === "code" || spec.kind === "markdown" || (spec.kind === "html" && viewMode === "source"));
   const sizeLabel = activeDoc ? formatFileSize(activeDoc.size) : "";
-  const quickUrlCandidate = parseQuickUrl(query);
 
   return (
     <section
@@ -438,7 +409,7 @@ export function DocumentPane({
         </div>
       )}
 
-      {/* Top Tab Bar (Antigravity-style: open file tabs + New Tab "+" + Close Pane) */}
+      {/* Top Tab Bar: open file tabs + New Tab "+" + Close Pane */}
       <div className="doc-tabbar">
         <div className="doc-tabs" role="tablist" aria-label="已打开的文档">
           {tabs.map((item) => {
@@ -471,7 +442,7 @@ export function DocumentPane({
         <button
           type="button"
           className={"doc-new-tab" + (activeKey === "launcher" ? " active" : "")}
-          title="新标签（打开文件 / 浏览器）"
+          title="打开文件"
           aria-label="新标签"
           onClick={() => onSelectTab("launcher")}
         >
@@ -488,165 +459,91 @@ export function DocumentPane({
         </button>
       </div>
 
-      {/* Launcher View (Files + Native Chrome 159 DevTools) */}
+      {/* Launcher View: Read-only Workspace, Conversation Attachments, Local Drag & Drop */}
       {!activeDoc && (
         <div className="doc-launcher">
           <div className="doc-launcher-inner">
-            <form className="doc-omni" onSubmit={handleOmniSubmit}>
+            <form className="doc-omni" onSubmit={handleSearchSubmit}>
               <IconSearch size={16} aria-hidden="true" />
               <input
                 type="text"
-                aria-label="搜索文件或输入 URL"
-                placeholder="搜索文件或输入 URL（回车用 Chrome 159 DevTools 打开）"
+                aria-label="搜索工作区或对话文件"
+                placeholder="搜索工作区或对话文件"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
               />
             </form>
 
-            <div className="doc-launcher-menu" role="group" aria-label="工作面板入口">
-              {quickUrlCandidate && (
+            <button
+              type="button"
+              className="doc-drop-zone"
+              onClick={() => localPicker.current?.click()}
+            >
+              <IconUpload size={16} aria-hidden="true" />
+              <span>直接拖拽本地文件到右侧渲染，或点此选择文件</span>
+            </button>
+
+            {filteredConversationFiles.length > 0 && (
+              <div className="doc-file-group">
+                <div className="doc-group-head">
+                  <span>本对话附件</span>
+                </div>
+                {filteredConversationFiles.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="doc-file-row"
+                    onClick={() => onOpenDoc(docFromAttachment(item))}
+                  >
+                    <IconFile size={15} aria-hidden="true" />
+                    <span>{item.name}</span>
+                    {item.size !== undefined && <small>{formatFileSize(item.size)}</small>}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="doc-file-group">
+              <div className="doc-group-head">
+                <span>
+                  工作区：{wsListing ? (wsListing.path ? `${wsListing.root_name}/${wsListing.path}` : wsListing.root_name) : "加载中"}
+                </span>
+                {wsListing && wsListing.parent !== null && (
+                  <button type="button" onClick={() => setWsPath(wsListing.parent ?? "")}>
+                    <IconArrowLeft size={14} />
+                    <span>上级目录</span>
+                  </button>
+                )}
+              </div>
+              {wsError && <p className="doc-muted">{wsError}</p>}
+              {!wsError && wsListing && filteredWorkspaceEntries.length === 0 && (
+                <p className="doc-muted">{normalizedQuery ? "没有匹配的文件。" : "当前目录暂无文件。"}</p>
+              )}
+              {filteredWorkspaceEntries.map((entry) => (
                 <button
+                  key={entry.path}
                   type="button"
-                  className="active"
-                  disabled={browserLaunchDisabled}
+                  className="doc-file-row"
                   onClick={() => {
-                    setQuery("");
-                    triggerNativeBrowser(quickUrlCandidate);
+                    if (entry.is_dir) {
+                      setQuery("");
+                      setWsPath(entry.path);
+                    } else {
+                      onOpenDoc(docFromWorkspaceFile(entry));
+                    }
                   }}
                 >
-                  <IconWorld size={17} aria-hidden="true" />
-                  <span>用 Chrome 159 DevTools 打开 {quickUrlCandidate}</span>
-                  <small>原生批注</small>
+                  {entry.is_dir ? <IconFolder size={15} aria-hidden="true" /> : <IconFile size={15} aria-hidden="true" />}
+                  <span>{entry.name}</span>
+                  {!entry.is_dir && entry.size !== null && <small>{formatFileSize(entry.size)}</small>}
                 </button>
-              )}
-              <button
-                type="button"
-                className={launcherMode === "files" ? "active" : ""}
-                onClick={() => setLauncherMode("files")}
-              >
-                <IconFile size={17} aria-hidden="true" />
-                <span>打开文件</span>
-                <small>工作区 & 本地拖拽</small>
-              </button>
-              <button
-                type="button"
-                className={launcherMode === "browser" ? "active" : ""}
-                onClick={() => setLauncherMode("browser")}
-              >
-                <IconWorld size={17} aria-hidden="true" />
-                <span>浏览器</span>
-                <small>Chrome 159 原生 DevTools 批注</small>
-              </button>
+              ))}
             </div>
-
-            {launcherMode === "files" && (
-              <div className="doc-launcher-section">
-                <button
-                  type="button"
-                  className="doc-drop-zone"
-                  onClick={() => localPicker.current?.click()}
-                >
-                  <IconUpload size={16} aria-hidden="true" />
-                  <span>直接拖拽本地文件到右侧渲染，或点此选择文件</span>
-                </button>
-
-                {filteredConversationFiles.length > 0 && (
-                  <div className="doc-file-group">
-                    <div className="doc-group-head">
-                      <span>本对话附件</span>
-                    </div>
-                    {filteredConversationFiles.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className="doc-file-row"
-                        onClick={() => onOpenDoc(docFromAttachment(item))}
-                      >
-                        <IconFile size={15} aria-hidden="true" />
-                        <span>{item.name}</span>
-                        {item.size !== undefined && <small>{formatFileSize(item.size)}</small>}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                <div className="doc-file-group">
-                  <div className="doc-group-head">
-                    <span>
-                      工作区：{wsListing ? (wsListing.path ? `${wsListing.root_name}/${wsListing.path}` : wsListing.root_name) : "加载中"}
-                    </span>
-                    {wsListing && wsListing.parent !== null && (
-                      <button type="button" onClick={() => setWsPath(wsListing.parent ?? "")}>
-                        <IconArrowLeft size={14} />
-                        <span>上级目录</span>
-                      </button>
-                    )}
-                  </div>
-                  {wsError && <p className="doc-muted">{wsError}</p>}
-                  {!wsError && wsListing && filteredWorkspaceEntries.length === 0 && (
-                    <p className="doc-muted">{normalizedQuery ? "没有匹配的文件。" : "当前目录暂无文件。"}</p>
-                  )}
-                  {filteredWorkspaceEntries.map((entry) => (
-                    <button
-                      key={entry.path}
-                      type="button"
-                      className="doc-file-row"
-                      onClick={() => {
-                        if (entry.is_dir) {
-                          setQuery("");
-                          setWsPath(entry.path);
-                        } else {
-                          onOpenDoc(docFromWorkspaceFile(entry));
-                        }
-                      }}
-                    >
-                      {entry.is_dir ? <IconFolder size={15} aria-hidden="true" /> : <IconFile size={15} aria-hidden="true" />}
-                      <span>{entry.name}</span>
-                      {!entry.is_dir && entry.size !== null && <small>{formatFileSize(entry.size)}</small>}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {launcherMode === "browser" && (
-              <div className="doc-launcher-section">
-                <div className="doc-browser-card">
-                  <strong>Chrome 159 原生 DevTools 批注</strong>
-                  <p>
-                    由 Konden 拉起并附着真实有头 Chrome 159（自动开启 DevTools 与持久登录态）。建议把 Konden 放左半屏、Chrome 放右半屏，直接在 Elements / Styles / Network 面板里留原生批注并实时接收回复。
-                  </p>
-                  <form
-                    className="doc-browser-form"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      triggerNativeBrowser();
-                    }}
-                  >
-                    <input
-                      type="text"
-                      aria-label="浏览器网址"
-                      placeholder="127.0.0.1:8089 或 https://example.com"
-                      value={browserUrl}
-                      onChange={(event) => setBrowserUrl(event.target.value)}
-                    />
-                    <button
-                      type="submit"
-                      className="doc-browser-go"
-                      disabled={browserLaunchDisabled}
-                    >
-                      启动 DevTools 批注
-                    </button>
-                  </form>
-                  {browserError && <p className="doc-error" role="alert">{browserError}</p>}
-                </div>
-              </div>
-            )}
           </div>
         </div>
       )}
 
-      {/* Active Document Content View */}
+      {/* Active Document Content View (strictly read-only + annotation) */}
       {activeDoc && spec && (
         <>
           <div className="doc-subbar">

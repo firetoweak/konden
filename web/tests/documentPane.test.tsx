@@ -9,7 +9,6 @@ import {
   docFromAttachment,
   formatDocumentCitation,
   MAX_TEXT_PREVIEW_BYTES,
-  parseQuickUrl,
   type WorkbenchDoc,
 } from "../src/features/document/preview";
 import { splitQuotes, withQuotes } from "../src/features/conversation/quote";
@@ -41,13 +40,6 @@ describe("document preview classification and citation formatting", () => {
     expect(classifyAttachment("Makefile")).toMatchObject({ kind: "code", language: "makefile" });
     expect(classifyAttachment("archive.zip").kind).toBe("binary");
     expect(classifyAttachment("photo.png", "image/png", true).kind).toBe("image");
-    expect(parseQuickUrl("https://example.com")).toBe("https://example.com");
-    expect(parseQuickUrl("example.com/docs")).toBe("https://example.com/docs");
-    expect(parseQuickUrl("localhost:8765")).toBe("http://localhost:8765");
-    expect(parseQuickUrl("127.0.0.1:8089")).toBe("http://127.0.0.1:8089");
-    expect(parseQuickUrl("交接信.md")).toBeNull();
-    expect(parseQuickUrl("README.md")).toBeNull();
-    expect(parseQuickUrl("app.tsx")).toBeNull();
   });
 
   it("格式化多条独立引用批注并可无损解析还原，彼此不混淆", () => {
@@ -186,7 +178,7 @@ describe("DocumentPane", () => {
     expect(screen.getByRole("button", { name: "下载 notes.md" })).toBeInTheDocument();
   });
 
-  it("顶栏无历史按钮且随左侧列一起移动，工作面板支持打开工作区文件、拖拽本地文件渲染与触发原生 DevTools 批注", async () => {
+  it("顶栏无历史按钮且随左侧列一起移动，工作面板支持打开工作区文件、拖拽本地文件渲染与多条独立批注", async () => {
     mockViewport();
     const msg = {
       id: "m1",
@@ -200,8 +192,7 @@ describe("DocumentPane", () => {
       branch: false,
     };
 
-    const sentTexts: string[] = [];
-    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    vi.stubGlobal("fetch", async (url: string) => {
       if (url.startsWith("/api/workbench/files")) {
         return Response.json({
           root_name: "workspace",
@@ -215,11 +206,6 @@ describe("DocumentPane", () => {
           status: 200,
           headers: { "Content-Type": "text/markdown" },
         });
-      }
-      if (url === "/api/send") {
-        const body = JSON.parse(String(init?.body ?? "{}"));
-        sentTexts.push(body.text);
-        return new Response(null, { status: 204 });
       }
       return conversationResponse(
         { space: "workbench", revision: 1, head: "m1", messages: { m1: msg }, marks: [] },
@@ -265,14 +251,9 @@ describe("DocumentPane", () => {
     fireEvent.drop(pane, { dataTransfer: { types: ["Files"], files: [dropped] } });
     expect(await screen.findByText("直接渲染成功。")).toBeInTheDocument();
 
-    // 3) 点 "+" 回启动页，通过「浏览器」发起原生 Chrome 159 DevTools 批注请求
+    // 3) 点 "+" 回启动页，确认已聚焦纯文件浏览（无浏览器入口）
     fireEvent.click(screen.getByRole("button", { name: "新标签" }));
-    fireEvent.click(await screen.findByRole("button", { name: /浏览器/ }));
-    const urlField = await screen.findByLabelText("浏览器网址");
-    fireEvent.change(urlField, { target: { value: "127.0.0.1:8089" } });
-    fireEvent.click(screen.getByRole("button", { name: "启动 DevTools 批注" }));
-    await waitFor(() => expect(sentTexts.length).toBe(1));
-    expect(sentTexts[0]).toContain("http://127.0.0.1:8089");
-    expect(sentTexts[0]).toContain("DevTools");
+    expect(await screen.findByLabelText("搜索工作区或对话文件")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /启动 DevTools 批注/ })).not.toBeInTheDocument();
   });
 });
