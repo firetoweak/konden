@@ -7,14 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
-from konden.filesystem import read_text, replace_text, write_text
-from konden.filesystem.workspace import (
-    FileAccess,
-    PermissionBinding,
-    RootBinding,
-    WorkspaceScope,
-    WorkspaceViewSnapshot,
-)
+from konden.filesystem import FileAccess, read_text, replace_text, write_text
 from konden.tools.builtin.file_manage import create_file_manage_specs
 from konden.tools.builtin.file_write import create_file_write_specs
 
@@ -82,8 +75,7 @@ def test_full_access_still_respects_a_file_made_read_only_before_approval(tmp_pa
         path = tmp_path / "file"
         path.write_bytes(b"TARGET\n")
         mode = path.stat().st_mode
-        view = WorkspaceViewSnapshot((RootBinding("host", WorkspaceScope.HOST, tmp_path),))
-        binding = FileAccess("test", view, PermissionBinding.read_write(view), tmp_path)
+        binding = FileAccess(cwd=tmp_path)
         specs = create_file_manage_specs(binding) + create_file_write_specs(binding)
         spec = next(item for item in specs if item.name == tool)
         arguments = {"path": str(path), "content": "new", "overwrite": True} if tool == "write_file" else {

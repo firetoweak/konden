@@ -13,12 +13,12 @@ from konden.automation.absence import RESUME_REQUESTED, RESUME_SOURCE
 from konden.config import AssistantConfig
 from konden.events.ingress import EVENT_FACT
 from konden.events.tool import TOOLS
+from konden.filesystem import FileWorkspace
 from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
 from konden.paths import KondenHome
 from konden.runtime import AgentRuntime
 from konden.runtime.state import StateProjector
 from tests.fixtures.memory_journal import MemoryJournal
-from tests.fixtures.workspaces import workspace_record
 
 
 class EventToolsTest(unittest.IsolatedAsyncioTestCase):
@@ -34,7 +34,7 @@ class EventToolsTest(unittest.IsolatedAsyncioTestCase):
                                           source="workspace", delivery_id="directory")
         self.assembly = await build_assistant_assembly(
             AssistantConfig(model_name="test", compact_threshold_tokens=200000, llm=self.llm),
-            None, self.journal, session_id="bot", personal_directory=self.root, workspace=workspace_record(self.root),
+            None, self.journal, session_id="bot", personal_directory=self.root, workspace=FileWorkspace(self.root),
             event_transport=self.transport, compact_transport=self.transport,
             home=KondenHome(self.root / "home"))
         self.runtime = self.assembly.runtime

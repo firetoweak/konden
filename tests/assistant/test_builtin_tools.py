@@ -22,11 +22,19 @@ class _NestedInput(BaseModel):
     items: list[_NestedItem]
 
 
-def test_personal_directory_alias_of_workspace_uses_the_same_root(tmp_path):
-    child = tmp_path / "child"
-    child.mkdir()
-    binding = bind_files(FileWorkspace(tmp_path), personal_root=child / "..")
-    assert [root.path for root in binding.workspace_view.roots] == [tmp_path.resolve()]
+def test_bind_files_marks_only_materials_read_only_and_displays_external_paths_absolutely(tmp_path):
+    work = tmp_path / "work"
+    personal = tmp_path / "personal"
+    materials = tmp_path / "materials"
+    work.mkdir()
+    personal.mkdir()
+
+    binding = bind_files(FileWorkspace(work), materials_root=materials)
+
+    assert binding.cwd == work.resolve()
+    assert binding.read_only_roots == (materials.resolve(),)
+    note = binding.resolver.resolve(str(personal / "notes.md"), access="write")
+    assert note.display_path == str((personal / "notes.md").resolve())
 
 
 class BuiltinToolRunnerTest(unittest.IsolatedAsyncioTestCase):

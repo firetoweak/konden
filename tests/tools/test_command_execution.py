@@ -24,13 +24,6 @@ from konden.execution.local.powershell import (
     PowerShellCommandRunner,
 )
 from konden.filesystem import FileAccess
-from konden.filesystem.workspace import (
-    FilesystemPermission,
-    PermissionBinding,
-    RootBinding,
-    WorkspaceScope,
-    WorkspaceViewSnapshot,
-)
 from konden.tools.builtin.command_execution import (
     CommandInput,
     create_command_execution_spec,
@@ -156,14 +149,7 @@ class CommandEnvironmentPolicyTest(unittest.IsolatedAsyncioTestCase):
 
 
 def _read_write_binding(root: Path, environment_id: str) -> FileAccess:
-    return FileAccess(
-        environment_id=environment_id,
-        workspace_view=WorkspaceViewSnapshot((
-            RootBinding("project", WorkspaceScope.TASK, root),
-        )),
-        permission_binding=PermissionBinding((('project', FilesystemPermission.READ_WRITE),)),
-        cwd=root,
-    )
+    return FileAccess(cwd=root)
 
 
 class ExecuteCommandContractTest(unittest.IsolatedAsyncioTestCase):
@@ -511,16 +497,8 @@ class ExecuteCommandToolTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.workspace_root = Path(self.directory.name)
-        view = WorkspaceViewSnapshot((
-            RootBinding("project", WorkspaceScope.TASK, self.workspace_root),
-        ))
         runner = PowerShellCommandRunner()
-        self.binding = FileAccess(
-            environment_id='local-test',
-            workspace_view=view,
-            permission_binding=PermissionBinding((('project', FilesystemPermission.READ_WRITE),)),
-            cwd=self.workspace_root,
-        )
+        self.binding = FileAccess(cwd=self.workspace_root)
         self.commands = CommandEnvironment(runner, "powershell", POWERSHELL, background_supported=False)
         registry = ToolRegistry()
         registry.register(
@@ -551,10 +529,8 @@ class ExecuteCommandToolTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_permission_binding_rejects_potential_write_command(self):
         read_only_binding = FileAccess(
-            environment_id=self.binding.environment_id,
-            workspace_view=self.binding.workspace_view,
-            permission_binding=PermissionBinding((('project', FilesystemPermission.READ_ONLY),)),
             cwd=self.binding.cwd,
+            read_only_roots=(self.binding.cwd,),
         )
         read_only_commands = CommandEnvironment(self.commands.command_executor, self.commands.shell_name, self.commands.shell_path)
         registry = ToolRegistry()
@@ -584,18 +560,29 @@ class ExecuteCommandToolTest(unittest.IsolatedAsyncioTestCase):
             child.resolve(),
         )
 
-    async def test_accepts_absolute_environment_cwd_and_rejects_escape(self):
-        absolute = await self.execute({
-            "cwd": str(self.workspace_root),
-            "command": "Write-Output ok",
-        })
-        escaping = await self.execute({
-            "cwd": "../outside",
-            "command": "Write-Output ok",
-        })
+    async def test_accepts_outside_cwd_with_native_display_path_and_rejects_read_only_cwd(self):
+        with tempfile.TemporaryDirectory() as outside_directory:
+            outside = Path(outside_directory).resolve()
+            materials = outside / "materials"
+            materials.mkdir()
+            binding = FileAccess(cwd=self.workspace_root, read_only_roots=(materials,))
+            registry = ToolRegistry()
+            registry.register(create_command_execution_spec(binding, self.commands))
+            executor = ToolsExecutor(registry)
 
-        self.assertEqual(absolute["code"], "COMMAND_COMPLETED")
-        self.assertEqual(escaping["code"], "PATH_OUTSIDE_WORKSPACE_VIEW")
+            ran = await executor.execute(
+                "execute_command",
+                json.dumps({"cwd": str(outside), "command": "(Get-Location).Path"}, ensure_ascii=False),
+            )
+            denied = await executor.execute(
+                "execute_command",
+                json.dumps({"cwd": str(materials), "command": "Write-Output ok"}, ensure_ascii=False),
+            )
+
+        self.assertEqual(ran["code"], "COMMAND_COMPLETED")
+        self.assertEqual(ran["data"]["cwd"], str(outside))
+        self.assertEqual(Path(ran["data"]["stdout"]["content"].strip()).resolve(), outside)
+        self.assertEqual(denied["code"], "ENVIRONMENT_PERMISSION_DENIED")
 
     async def test_command_may_use_an_absolute_path_outside_workspace(self):
         with tempfile.TemporaryDirectory() as outside_directory:

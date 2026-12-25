@@ -13,13 +13,6 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from konden.filesystem import FileAccess
-from konden.filesystem.workspace import (
-    FilesystemPermission,
-    PermissionBinding,
-    RootBinding,
-    WorkspaceScope,
-    WorkspaceViewSnapshot,
-)
 from konden.tools.builtin.file_read import (
     GlobInput,
     GrepInput,
@@ -30,15 +23,7 @@ from konden.tools.builtin.file_read import (
 
 
 def _binding(root: Path) -> FileAccess:
-    view = WorkspaceViewSnapshot((
-        RootBinding("project", WorkspaceScope.TASK, root),
-    ))
-    return FileAccess(
-        environment_id='local-test',
-        workspace_view=view,
-        permission_binding=PermissionBinding((('project', FilesystemPermission.READ_WRITE),)),
-        cwd=root,
-    )
+    return FileAccess(cwd=root)
 
 
 def _handlers(root: Path):
@@ -173,6 +158,38 @@ class ReadFilePagingTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(result["ok"])
             self.assertEqual(result["content"], "first line\n")
             self.assertNotEqual(result.get("code"), "FILE_TOO_LARGE")
+
+    async def test_read_glob_and_grep_outside_cwd_return_round_trippable_absolute_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            work = base / "work"
+            outside = base / "outside"
+            work.mkdir()
+            outside.mkdir()
+            target = outside / "config.json"
+            target.write_text('{"adapter": "feishu"}\n', encoding="utf-8")
+            specs = _handlers(work)
+
+            read = await specs["read_file"].handler(ReadFileInput(path=str(target)))
+            self.assertTrue(read["ok"])
+            self.assertEqual(read["path"], str(target))
+
+            if shutil.which("fd") or shutil.which("fdfind"):
+                globbed = await specs["glob"].handler(GlobInput(pattern="*.json", path=str(outside)))
+                self.assertTrue(globbed["ok"])
+                self.assertEqual(globbed["matches"], [{"path": str(target), "kind": "file"}])
+                round_trip = await specs["read_file"].handler(ReadFileInput(path=globbed["matches"][0]["path"]))
+                self.assertTrue(round_trip["ok"])
+                self.assertIn("feishu", round_trip["content"])
+
+            if shutil.which("rg"):
+                grepped = await specs["grep"].handler(GrepInput(query="feishu", path=str(outside)))
+                self.assertTrue(grepped["ok"])
+                self.assertEqual(grepped["path"], str(outside))
+                self.assertEqual(grepped["hits"][0]["file"], str(target))
+                round_trip = await specs["read_file"].handler(ReadFileInput(path=grepped["hits"][0]["file"]))
+                self.assertTrue(round_trip["ok"])
+                self.assertIn("feishu", round_trip["content"])
 
 
 needs_fd = unittest.skipUnless(shutil.which("fd") or shutil.which("fdfind"), "glob 需要 fd 或 fdfind")
