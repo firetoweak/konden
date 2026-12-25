@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useLongPress } from "@mantine/hooks";
-import { IconFile, IconMessage, IconX } from "@tabler/icons-react";
+import { IconFile, IconMessage, IconWorld, IconX } from "@tabler/icons-react";
 import {
   AnnotationPins,
   SelectionCommentPopover,
@@ -24,11 +24,21 @@ export function QuoteCards({
     <div className="quote-cards" role="list" aria-label="引用批注列表">
       {quotes.map((quote, index) => {
         const isMessage = quote.kind === "message";
-        const sourceLabel = isMessage ? quote.author : quote.fileName;
+        const isElement = quote.kind === "element";
+        const sourceLabel = isMessage
+          ? quote.author
+          : isElement
+            ? quote.selector
+            : quote.fileName;
         const ariaLabel = isMessage
           ? `查看 ${quote.author} 的原消息 · ${quote.text}`
-          : `文档 ${quote.fileName} · ${quote.text}`;
+          : isElement
+            ? `网页元素 ${quote.selector} (${quote.url}) · ${quote.text}`
+            : `文档 ${quote.fileName} · ${quote.text}`;
         const canJump = isMessage && Boolean(jump);
+        const excerptText = isElement
+          ? `${quote.selector}${quote.text && quote.text !== quote.selector ? ` · “${quote.text}”` : ""}`
+          : `${!isMessage ? `${sourceLabel} · ` : ""}“${quote.text}”`;
         const content = (
           <>
             <span className="quote-card-badge" aria-hidden="true">
@@ -36,6 +46,8 @@ export function QuoteCards({
                 <span className="quote-num">{index + 1}</span>
               ) : isMessage ? (
                 <IconMessage size={14} />
+              ) : isElement ? (
+                <IconWorld size={14} />
               ) : (
                 <IconFile size={14} />
               )}
@@ -44,14 +56,14 @@ export function QuoteCards({
               {quote.comment ? (
                 <>
                   <strong className="quote-card-comment">{quote.comment}</strong>
-                  <span className="quote-card-excerpt">
-                    {!isMessage ? `${sourceLabel} · ` : ""}“{quote.text}”
-                  </span>
+                  <span className="quote-card-excerpt">{excerptText}</span>
                 </>
               ) : (
                 <>
                   <strong className="quote-card-source">{sourceLabel}</strong>
-                  <span className="quote-card-excerpt">“{quote.text}”</span>
+                  <span className="quote-card-excerpt">
+                    {isElement ? (quote.text && quote.text !== quote.selector ? `“${quote.text}”` : quote.url) : `“${quote.text}”`}
+                  </span>
                 </>
               )}
             </span>

@@ -37,7 +37,25 @@ export type WorkbenchDoc =
       file: File;
     };
 
+export type WorkbenchBrowserTab = {
+  key: "browser";
+  source: "browser";
+  name: string;
+  url: string;
+};
+
+export type WorkbenchTab = WorkbenchDoc | WorkbenchBrowserTab;
+
 export const MAX_TEXT_PREVIEW_BYTES = 2 * 1024 * 1024;
+
+export function browserTab(url = ""): WorkbenchBrowserTab {
+  return {
+    key: "browser",
+    source: "browser",
+    name: "浏览器",
+    url,
+  };
+}
 
 export function docFromAttachment(file: Attachment): WorkbenchDoc {
   return {
@@ -184,10 +202,25 @@ export function formatFileSize(size?: number): string {
   return `${(size / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+const FILE_LIKE_EXTENSIONS = new Set([
+  "md", "markdown", "mdx", "html", "htm", "pdf", "txt", "log", "csv", "tsv",
+  "json", "yaml", "yml", "toml", "ini", "cfg", "xml", "svg", "sql", "lock",
+  "ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "rs", "go", "java", "c", "h",
+  "cpp", "hpp", "cs", "rb", "php", "swift", "kt", "sh", "bash", "zsh", "ps1",
+  "css", "scss", "less", "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico",
+  "zip", "tar", "gz", "tgz", "rar", "7z", "diff", "patch", "env",
+]);
+
 export function parseQuickUrl(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed || /\s/.test(trimmed)) return null;
   if (/^https?:\/\//i.test(trimmed) || trimmed === "about:blank") return trimmed;
-  if (/^(localhost|127\.0\.0\.1)(:\d+)?(\/.*)?$/i.test(trimmed)) return `http://${trimmed}`;
-  return null;
+  if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/.*)?$/i.test(trimmed)) return `http://${trimmed}`;
+  const match = /^([a-z0-9-]+(?:\.[a-z0-9-]+)+)(:\d+)?(\/.*)?$/i.exec(trimmed);
+  if (!match) return null;
+  const host = match[1];
+  const hasPortOrPath = Boolean(match[2] || match[3]);
+  const lastLabel = host.split(".").pop()?.toLowerCase() ?? "";
+  if (!hasPortOrPath && FILE_LIKE_EXTENSIONS.has(lastLabel)) return null;
+  return `https://${trimmed}`;
 }

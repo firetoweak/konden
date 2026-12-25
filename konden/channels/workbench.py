@@ -1,18 +1,24 @@
-"""Read-only workspace file browsing and local interactive browser launch for the web workbench."""
+"""Read-only workspace file browsing and embedded live Chrome CDP bridge for the web workbench."""
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 import mimetypes
 from pathlib import Path, PurePosixPath
-import subprocess
-from urllib.parse import urlparse
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import (
+    FastAPI,
+    HTTPException,
+    Query,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict
 
+from konden.channels.live_browser import LiveBrowserSession, normalize_browser_url
 from konden.channels.local_browser import require_local_browser
-from konden.mcp.bundled import chrome_executable
 from konden.paths import KondenHome
 
 _IGNORED_NAMES = frozenset({
@@ -31,7 +37,7 @@ _IGNORED_NAMES = frozenset({
 _MAX_ENTRIES = 300
 
 
-class BrowserOpen(BaseModel):
+class BrowserNavigate(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     url: str = ""
 
@@ -85,33 +91,19 @@ def _list_directory(root: Path, target: Path, rel: str) -> dict[str, object]:
     }
 
 
-def _validate_browser_url(raw: str) -> str:
-    value = raw.strip()
-    if not value:
-        return ""
-    if value == "about:blank":
-        return value
-    parsed = urlparse(value)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise HTTPException(422, "仅支持打开 http://、https:// 或 about:blank 地址。")
-    return value
+def _is_local_websocket(websocket: WebSocket) -> bool:
+    if websocket.client is None or websocket.client.host not in {"127.0.0.1", "::1"}:
+        return False
+    if websocket.url.hostname not in {"127.0.0.1", "localhost"}:
+        return False
+    origin = websocket.headers.get("origin")
+    expected = {f"http://{websocket.url.netloc}", f"https://{websocket.url.netloc}"}
+    return origin in expected
 
 
-def _launch_chrome(executable: Path, profile_dir: Path, url: str) -> None:
-    profile_dir.mkdir(parents=True, exist_ok=True)
-    command = [str(executable), f"--user-data-dir={profile_dir}"]
-    if url:
-        command.append(url)
-    subprocess.Popen(
-        command,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+def mount_workbench(app: FastAPI, home: KondenHome, *, live_browser: LiveBrowserSession | None = None) -> LiveBrowserSession:
+    browser = live_browser or LiveBrowserSession(lambda: home.root / "browser" / "embedded-profile")
 
-
-def mount_workbench(app: FastAPI, home: KondenHome) -> None:
     @app.get("/api/workbench/files")
     async def list_files(path: str = Query(default="")):
         try:
@@ -133,12 +125,102 @@ def mount_workbench(app: FastAPI, home: KondenHome) -> None:
         media_type, _ = mimetypes.guess_type(target.name)
         return FileResponse(target, media_type=media_type or "application/octet-stream", filename=target.name)
 
-    @app.post("/api/workbench/browser/open")
-    async def open_browser(body: BrowserOpen, request: Request):
+    @app.post("/api/workbench/browser/navigate")
+    async def navigate_browser(body: BrowserNavigate, request: Request):
         require_local_browser(request)
-        url = _validate_browser_url(body.url)
-        executable = chrome_executable()
-        if not executable.is_file():
-            raise HTTPException(503, "内置工作浏览器尚未准备，请先运行 setup 脚本。")
-        await asyncio.to_thread(_launch_chrome, executable, home.browser_profile_dir, url)
-        return {"ok": True, "url": url}
+        try:
+            normalized = normalize_browser_url(body.url)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        try:
+            result = await browser.navigate(normalized)
+        except RuntimeError as error:
+            raise HTTPException(503, str(error)) from error
+        return {"ok": True, **result}
+
+    @app.websocket("/api/workbench/browser/ws")
+    async def live_browser_ws(websocket: WebSocket):
+        if not _is_local_websocket(websocket):
+            await websocket.close(code=1008)
+            return
+        await websocket.accept()
+        try:
+            queue = await browser.subscribe()
+        except (RuntimeError, OSError, TimeoutError, ValueError) as error:
+            with suppress(RuntimeError, OSError, WebSocketDisconnect):
+                await websocket.send_json({"type": "error", "message": str(error)})
+                await websocket.close(code=1011)
+            return
+
+        async def sender() -> None:
+            while True:
+                event = await queue.get()
+                await websocket.send_json(event)
+
+        send_task = asyncio.create_task(sender())
+        try:
+            while True:
+                msg = await websocket.receive_json()
+                action = str(msg.get("type") or "")
+                try:
+                    if action == "navigate":
+                        res = await browser.navigate(str(msg.get("url") or ""))
+                        if res.get("error"):
+                            await websocket.send_json({"type": "error", "message": f"页面加载失败：{res['error']}"})
+                    elif action == "back":
+                        await browser.go_back()
+                    elif action == "forward":
+                        await browser.go_forward()
+                    elif action == "reload":
+                        await browser.reload()
+                    elif action == "resize":
+                        await browser.resize(int(msg.get("width", 1024)), int(msg.get("height", 720)))
+                    elif action == "mouse":
+                        await browser.mouse_event(
+                            str(msg.get("event") or "mouseMoved"),
+                            float(msg.get("x", 0)),
+                            float(msg.get("y", 0)),
+                            button=str(msg.get("button") or "left"),
+                            click_count=int(msg.get("clickCount", 1)),
+                            delta_x=float(msg.get("deltaX", 0)),
+                            delta_y=float(msg.get("deltaY", 0)),
+                        )
+                    elif action == "key":
+                        await browser.key_event(
+                            str(msg.get("event") or "keyDown"),
+                            key=str(msg.get("key") or ""),
+                            code=str(msg.get("code") or ""),
+                            text=str(msg.get("text") or ""),
+                            modifiers=int(msg.get("modifiers", 0)),
+                        )
+                    elif action == "text":
+                        await browser.insert_text(str(msg.get("text") or ""))
+                    elif action == "hover":
+                        element = await browser.inspect_element(
+                            float(msg.get("x", 0)),
+                            float(msg.get("y", 0)),
+                            hover_only=True,
+                        )
+                        await websocket.send_json({"type": "hover", "element": element})
+                    elif action == "pick":
+                        element = await browser.inspect_element(
+                            float(msg.get("x", 0)),
+                            float(msg.get("y", 0)),
+                            hover_only=False,
+                        )
+                        await websocket.send_json({
+                            "type": "picked",
+                            "requestId": msg.get("requestId"),
+                            "element": element,
+                        })
+                except (ValueError, RuntimeError, OSError, TimeoutError) as error:
+                    await websocket.send_json({"type": "error", "message": str(error)})
+        except WebSocketDisconnect:
+            pass
+        finally:
+            send_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await send_task
+            await browser.unsubscribe(queue)
+
+    return browser

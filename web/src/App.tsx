@@ -11,7 +11,7 @@ import {recentTranscript} from "./features/conversation/topics";
 import {windowKey} from "./features/conversation/pages";
 import {useConversation, type Snapshot, type Load} from "./features/conversation/useConversation";
 import {MessageBody, QuoteCards} from "./features/conversation/MessageBody";
-import {splitQuotes, withQuotes, type Quote} from "./features/conversation/quote";
+import {splitQuotes, withQuotes, type ElementQuote, type Quote} from "./features/conversation/quote";
 import type { HighlightPin } from "./features/conversation/AnnotationOverlay";
 import "./main.css";
 import { useDictation } from "./features/conversation/DictationControls";
@@ -23,7 +23,8 @@ import { useMediaQuery } from "@mantine/hooks";
 
 import { Approvals, InboxQuoteBlock, QuestionCard, Retry, ReviewInbox } from "./Interactions";
 import { DocumentPane } from "./features/document/DocumentPane";
-import { docFromAttachment, type WorkbenchDoc } from "./features/document/preview";
+import type { ElementPin, ElementRect, ElementViewport } from "./features/document/LiveBrowserView";
+import { docFromAttachment, type WorkbenchTab } from "./features/document/preview";
 import { request } from "./request";
 
 const NEW_CONVERSATION = "new";
@@ -87,7 +88,7 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
   const replyTo = start ? null : selected ?? (topic?.user ? current : null);
   const [section, setSection] = useState<Section|null>(null);
   const [paneOpen, setPaneOpen] = useState(false);
-  const [openDocs, setOpenDocs] = useState<WorkbenchDoc[]>([]);
+  const [openDocs, setOpenDocs] = useState<WorkbenchTab[]>([]);
   const [activeDocKey, setActiveDocKey] = useState<string>("launcher");
   const [paneWidth, setPaneWidth] = useState(() => {
     const saved = Number(localStorage.getItem("konden.docPane.width"));
@@ -97,11 +98,27 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     setPaneWidth(nextWidth);
     localStorage.setItem("konden.docPane.width", String(nextWidth));
   }, []);
-  const openDoc = useCallback((doc: WorkbenchDoc) => {
+  const openDoc = useCallback((doc: WorkbenchTab) => {
     setSide(false);
-    setOpenDocs((prev) => (prev.some((item) => item.key === doc.key) ? prev : [...prev, doc]));
+    setOpenDocs((prev) => {
+      const existing = prev.find((item) => item.key === doc.key);
+      if (!existing) return [...prev, doc];
+      if (doc.source === "browser" && doc.url) {
+        return prev.map((item) => (item.key === "browser" ? { ...item, url: doc.url } : item));
+      }
+      return prev;
+    });
     setActiveDocKey(doc.key);
     setPaneOpen(true);
+  }, []);
+  const updateBrowserMeta = useCallback((url: string, title?: string) => {
+    setOpenDocs((prev) =>
+      prev.map((item) =>
+        item.source === "browser"
+          ? { ...item, url, name: title ? title.slice(0, 26) : item.name || "浏览器" }
+          : item,
+      ),
+    );
   }, []);
   const openPreview = useCallback((file: Attachment) => {
     openDoc(docFromAttachment(file));
@@ -190,6 +207,9 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     if (sending) return;
     changeDraft(withQuotes(text, quotes.filter((_, i) => i !== index)));
   }
+  const [elementGeometries, setElementGeometries] = useState<
+    Record<string, { rect: ElementRect; viewport: ElementViewport }>
+  >({});
   function citeDocument(fileName: string, excerpt: string, comment?: string) {
     addQuote({
       kind: "document",
@@ -197,6 +217,14 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
       text: excerpt,
       ...(comment ? { comment } : {}),
     });
+  }
+  function citeElement(
+    quote: ElementQuote,
+    geometry: { rect: ElementRect; viewport: ElementViewport },
+  ) {
+    const key = `${quote.url}|${quote.selector}|${quote.text}`;
+    setElementGeometries((prev) => ({ ...prev, [key]: geometry }));
+    addQuote(quote);
   }
   const pinsByMessage = useMemo(() => {
     const map = new Map<number, HighlightPin[]>();
@@ -216,6 +244,22 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     });
     return record;
   }, [quotes]);
+  const elementPins = useMemo<ElementPin[]>(() => {
+    const pins: ElementPin[] = [];
+    quotes.forEach((item, idx) => {
+      if (item.kind !== "element") return;
+      const geo = elementGeometries[`${item.url}|${item.selector}|${item.text}`];
+      if (!geo) return;
+      pins.push({
+        index: idx + 1,
+        url: item.url,
+        selector: item.selector,
+        rect: geo.rect,
+        viewport: geo.viewport,
+      });
+    });
+    return pins;
+  }, [quotes, elementGeometries]);
   const retry = useRef<{text: string; artifact_refs?: string[]; reply_to: string | null; new_conversation?: boolean; delivery_id: string} | null>(null);
   const list = useRef<VirtuosoHandle>(null);
   const viewport = useRef<HTMLElement | null>(null);
@@ -655,6 +699,7 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
         conversationFiles={availableFiles}
         nextBadgeNumber={quotes.length + 1}
         pinsByFile={pinsByFile}
+        elementPins={elementPins}
         width={paneWidth}
         onSelectTab={setActiveDocKey}
         onOpenDoc={openDoc}
@@ -662,6 +707,8 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
         onResize={resizePane}
         onClose={closePreview}
         onCite={citeDocument}
+        onCiteElement={citeElement}
+        onBrowserMeta={updateBrowserMeta}
       />
     )}
     {section && <Settings speechContextKey={speechContextKey} page={section} anchor={traceAnchor} select={page=>{setTraceAnchor(undefined);setSection(page)}} close={()=>{setTraceAnchor(undefined);setSection(null)}} managed={!!data.modelSettings} models={models}>
