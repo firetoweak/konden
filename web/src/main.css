@@ -6,10 +6,7 @@ button:not(:disabled):hover{background:var(--pale);color:var(--accent)}
 button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 button svg{width:18px;height:18px;flex-shrink:0;stroke-width:1.65}
 .shell{display:flex;flex-direction:column;height:100dvh}
-header,.brand,.panelTitle,.shell form:not(.credentials):not(:where(.doc-pane *)){display:flex;align-items:center}
-header{padding:14px clamp(18px,4.2vw,68px);border-bottom:1px solid var(--line);gap:10px}
-.brand{font:bold 29px Georgia,serif;letter-spacing:-1px;color:var(--ink);gap:8px;margin-right:auto}
-.logo{width:32px;height:32px;color:var(--accent);flex-shrink:0}
+header,.panelTitle,.shell form:not(.credentials):not(:where(.doc-pane *)){display:flex;align-items:center}
 .viewport{flex:1;overflow:auto;scrollbar-gutter:stable both-edges}
 .thread,footer{width:min(calc(100% - 40px),var(--max));margin:0 auto}
 .thread{display:flow-root}
@@ -19,10 +16,8 @@ h1{font-weight:500;font-size:25px;color:var(--ink);margin-top:12px}
 .date{justify-content:center}
 .date{display:flex;align-items:center;gap:16px;margin:12px 0 20px;font-size:13px;color:var(--muted)}
 article{display:flex;gap:14px;align-items:flex-start;margin:8px 0 14px}
-article .logo{width:26px;height:31px}
 .body{position:relative;min-width:0;max-width:min(100%,43rem)}
 .body>i[data-unread]{position:absolute;top:0;width:1px;height:1.5em;pointer-events:none}
-.agent:has(.body) .logo{align-self:flex-end;margin-bottom:38px}
 .message{width:fit-content;max-width:100%;text-align:left;user-select:text}
 .message:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .body>.message{padding:12px 19px;background:var(--surface);border-radius:16px 16px 16px 4px}
@@ -94,9 +89,8 @@ dialog::backdrop{background:#00000015}
 h2{margin:0;font-size:19px}
 [role=alert]{color:#9b3c21;padding:6px 0}
 @media(max-width:600px){
- header{padding:12px 14px;gap:4px}.brand{font-size:24px}.brand .logo{width:26px}
  header button{padding:8px}.viewport{scrollbar-gutter:auto}.thread,footer{width:calc(100% - 28px)}
- article{gap:9px}article>.logo{display:none}.message{font-size:15px;line-height:1.55}.viewport .body{max-width:90%}
+ article{gap:9px}.message{font-size:15px;line-height:1.55}.viewport .body{max-width:90%}
  .body>.message{padding:10px 14px}.pin{padding:9px}
  footer{padding-bottom:max(12px,env(safe-area-inset-bottom))}
  dialog{top:64px}.panel{padding:15px}
@@ -136,7 +130,7 @@ h2{margin:0;font-size:19px}
 .inbox-quote-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;opacity:.88}
 .inbox-quote-body.expanded{display:block;-webkit-line-clamp:unset;overflow:visible}
 @media(max-width:600px){#note,#inbox{top:73px;padding:12px 14px 16px}.shell:has(.note-tab) header{gap:2px;padding-inline:10px}}
-@media(max-width:365px){.shell:has(.note-tab) header button{gap:3px;padding-inline:5px}.shell:has(.note-tab) .brand{font-size:20px;gap:3px}}
+@media(max-width:365px){.shell:has(.note-tab) header button{gap:3px;padding-inline:5px}}
 
 .approvals{max-height:34dvh;overflow:auto;margin-bottom:10px;border:1px solid #dcc5a8;border-radius:14px;background:#fffaf1;font-size:14px;overflow-wrap:anywhere}
 .approvals details{padding:12px 16px}

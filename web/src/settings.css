@@ -10,12 +10,10 @@
   --shadow:0 5px 28px #00000024,0 1px 4px #00000014;
 }
 body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--ink)}
-.shell button.brand{font-size:28px;color:var(--ink);padding:0;background:none}
-.shell button.latest-chat{color:var(--accent)}
-.shell button.new-chat{background:var(--pale);color:var(--accent);border-radius:50%;padding:11px}
-.shell header{border:none;padding:22px clamp(24px,3vw,56px);min-height:84px;justify-content:flex-end;gap:20px}
+.shell header{padding:14px clamp(18px,4vw,56px);gap:8px;flex-wrap:wrap}
 .quick-links,.shell footer>form,.shell dialog,.rail-card{background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow)}
 .toolbar,.quick-head,.settings-top,.filterbar,.subnav,.index-title,.setting-row{display:flex;align-items:center;gap:8px}
+.toolbar:last-child{margin-left:auto}
 .toolbar button,.quick-head button{border-radius:24px}
 .toolbar button{padding:11px;color:var(--muted)}
 .toolbar button svg{width:20px;height:20px}
@@ -54,7 +52,7 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 .quick-row[aria-current=true]{background:var(--pale);color:var(--accent)}
 .quick-row .pin{flex:none;width:34px;height:34px}
 @media(hover:hover) and (pointer:fine){:is(.quick-row,.bookmark-row):not(:hover,:focus-within) .pin{opacity:0}}
-.quick-head button:last-child,.settings-top button,.index-title .pin{margin-left:auto}
+.quick-head button:last-child,.index-title .pin{margin-left:auto}
 .settings-grid nav button[aria-current]{background:var(--pale);color:var(--accent);font-weight:600}
 .quick-links .quick-link{display:block;text-align:left;min-width:0;flex:1;padding:10px 4px;border-radius:0}
 .quick-link strong,.quick-link small{font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;display:block}
@@ -64,7 +62,7 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 @media(min-width:1101px){.shell:has(.quick-links){--max:min(800px,calc(100vw - 616px))}}
 .settings-body{height:100dvh;display:flex;flex-direction:column}
 .settings-top{padding:12px 4vw;border-bottom:1px solid var(--line);color:var(--muted);font-size:14px}
-.settings-top b{font:bold 26px Georgia,serif;letter-spacing:-1px;color:var(--ink)}
+.settings-top b{margin-right:auto;font:bold 26px Georgia,serif;letter-spacing:-1px;color:var(--ink)}
 .settings-grid{width:min(1190px,96%);padding:28px 2%;margin:auto;display:grid;grid-template-columns:206px minmax(0,1fr);gap:4%;flex:1;min-height:0;grid-template-rows:minmax(0,1fr)}
 .settings-grid nav{border-right:1px solid var(--line);padding-right:20px;overflow:auto}
 .settings-grid nav button{width:100%;justify-content:flex-start;gap:12px;margin:2px 0;font-size:15px;padding:10px 14px}
@@ -139,12 +137,10 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 }
 @media(max-width:760px){
  .shell header{padding:10px 14px;min-height:60px;gap:4px}
- .shell button.brand{font-size:22px;gap:4px}
  .toolbar{gap:2px}.toolbar button{padding:9px}
  .toolbar button svg{width:18px;height:18px}
  .shell .meta{gap:6px}
  .shell article{margin-block:10px 16px}
- .shell button.new-chat{padding:8px}
  .settings-top{padding:8px 14px;font-size:12px}.settings-top b{font-size:21px}
  .settings-grid{display:flex;flex-direction:column;width:100%;gap:12px;padding:8px 14px 12px}
  .settings-grid nav{display:grid;grid-template-columns:repeat(3,1fr);border:0;padding:0 0 6px;border-bottom:1px solid var(--line);flex:none}
@@ -162,7 +158,7 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
  .settings-page .model-settings-page{overflow:auto}
  .settings-page .catalog-scroll,.settings-page .selected-models-scroll{flex:1 0 148px}
 }
-@media(max-width:375px){.shell header button.brand{font-size:0;gap:0}.toolbar button{padding:7px}.settings-top button{padding:6px}}
+@media(max-width:375px){.toolbar button{padding:7px}.settings-top button{padding:6px}}
 
 [data-mantine-color-scheme=dark] :is(.material:not(.photo),.retry button,.question>button,.approvals button,.approvals pre,.rail-card){background:var(--surface);color:var(--ink);border-color:var(--line)}
 [data-mantine-color-scheme=dark] .approvals .auth-standing-btn{background:var(--accent);color:var(--surface);border-color:var(--accent)}
@@ -181,7 +177,7 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 }
 .landing footer{position:static;transform:none;margin:auto;padding:22px 5px 56px;overflow-y:auto;min-height:0}
 .greeting{display:flex;align-items:center;justify-content:center;gap:14px;margin:0 0 48px;font:bold 52px/1 Georgia,serif;letter-spacing:-2px;color:var(--ink)}
-.greeting .logo{width:52px;height:52px}
+.greeting .logo{width:52px;height:52px;background:currentColor;mask:url(/konden.svg) center/contain no-repeat}
 @media(max-width:680px){
  .greeting{margin-bottom:36px;font-size:42px;gap:11px}
  .greeting .logo{width:42px;height:42px}

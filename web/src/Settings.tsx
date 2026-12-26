@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
-import { Modal } from "@mantine/core";
-import { IconRefresh, IconActivity, IconAdjustments, IconBookmark, IconClock, IconCpu, IconPlug, IconMoon, IconPuzzle, IconShieldCheck, IconX } from "@tabler/icons-react";
+import { Modal, useMantineColorScheme } from "@mantine/core";
+import { IconRefresh, IconActivity, IconAdjustments, IconBookmark, IconClock, IconCpu, IconPlug, IconMoon, IconSun, IconPuzzle, IconShieldCheck, IconX } from "@tabler/icons-react";
 import { AuthorizationsPanel } from "./AuthorizationsPanel";
 import { MemoryPanel } from "./MemoryPanel";
 import { Connections } from "./features/models/Connections";
@@ -32,6 +32,7 @@ export function Settings({speechContextKey, page, anchor, select, close, models,
   speechContextKey:string; page:Section; anchor?:string; select(page:Section):void; close():void;
   models:ReturnType<typeof useModelSettingsState>; managed:boolean; children:ReactNode;
 }) {
+  const { colorScheme, toggleColorScheme } = useMantineColorScheme();
   const [target, setTarget] = useState<string>();
   const chatGPT = useChatGPTAuthorization(models.refresh);
   function configure(provider:string) {
@@ -45,6 +46,8 @@ export function Settings({speechContextKey, page, anchor, select, close, models,
   return <Modal opened fullScreen withCloseButton={false} aria-label="设置" onClose={close}
     padding={0} classNames={{content:"settings-sheet",body:"settings-body"}}>
     <div className="settings-top"><b>konden</b>
+      <button aria-label="切换主题" title={colorScheme === "dark" ? "切换到浅色" : "切换到深色"}
+        onClick={() => toggleColorScheme()}>{colorScheme === "dark" ? <IconSun/> : <IconMoon/>}</button>
       <button aria-label="关闭设置" title="返回对话" onClick={close}><IconX/></button></div>
     <div className="settings-grid">
       <nav aria-label="设置分类">{sectionGroups.map(group => (
