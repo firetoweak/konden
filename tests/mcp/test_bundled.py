@@ -2,19 +2,20 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from mcp.types import Tool
 
 from konden.config import write_json
 from konden.llm.config import initial_connections
+from konden.mcp import officecli
 from konden.mcp.approval import McpInstallProposalInput
 from konden.mcp.bundled import (
     BROWSER_SERVER_IDS,
-    BUILTIN_SERVER_IDS,
     DOCUMENT_SERVER_ID,
     INTERACTIVE_BROWSER_SERVER_ID,
     OFFICECLI_SERVER_ID,
+    RESERVED_SERVER_IDS,
     browser_servers,
 )
 from konden.mcp.client_manager import McpClientError
@@ -25,7 +26,8 @@ from konden.paths import KondenHome
 from konden.search import SearchConfig, SearchSettings
 
 
-def test_bundled_catalog_is_available_without_installation_or_connection(tmp_path):
+def test_bundled_catalog_is_available_without_installation_or_connection(tmp_path, monkeypatch):
+    monkeypatch.setattr(officecli, "EXECUTABLE", tmp_path / "missing")
     home = KondenHome(tmp_path)
     assembly = build_mcp(home)
     provider = assembly.toolset_provider
@@ -33,12 +35,31 @@ def test_bundled_catalog_is_available_without_installation_or_connection(tmp_pat
         "mcp:builtin-chrome-devtools",
         f"mcp:{INTERACTIVE_BROWSER_SERVER_ID}",
         "mcp:builtin-playwright",
-        "mcp:builtin-officecli",
         "mcp:builtin-documents",
     }
     assert provider.descriptors(read_only_only=True) == ()
     assert assembly.service.registry.snapshot() == ()
     assert assembly.client_manager._connections == {}
+
+
+def test_officecli_mount_tracks_the_installed_binary(tmp_path, monkeypatch):
+    home = KondenHome(tmp_path / "home")
+    executable = tmp_path / "officecli"
+    monkeypatch.setattr(officecli, "EXECUTABLE", executable)
+
+    def mounted():
+        assembly = build_mcp(home, task_root=tmp_path)
+        assert assembly.service.registry.snapshot() == ()
+        return [s for s in assembly.service.bundled_servers() if s.id == OFFICECLI_SERVER_ID]
+
+    executable.write_bytes(b"one")
+    first, = mounted()
+    assert first.transport_config.cwd == str(tmp_path)
+    executable.write_bytes(b"two")
+    second, = mounted()
+    assert second.revision != first.revision
+    executable.unlink()
+    assert not mounted()
 
 
 def test_interactive_browser_is_main_session_only_and_uses_persistent_profile(tmp_path):
@@ -104,7 +125,10 @@ class BundledBrowserTest(unittest.IsolatedAsyncioTestCase):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.home = KondenHome(Path(temporary.name))
-        self.assembly = build_mcp(self.home)
+        executable = self.home.root / "officecli"
+        executable.write_bytes(b"stub")
+        with patch.object(officecli, "EXECUTABLE", executable):
+            self.assembly = build_mcp(self.home)
 
     async def asyncTearDown(self):
         await self.assembly.client_manager.aclose()
@@ -148,14 +172,14 @@ class BundledBrowserTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("connection closed", result["error"])
 
     async def test_external_install_cannot_replace_bundled_server(self):
-        for server_id in sorted(BUILTIN_SERVER_IDS):
+        for server_id in sorted(RESERVED_SERVER_IDS):
             with self.subTest(server_id=server_id):
-                with self.assertRaisesRegex(McpConfigurationError, "产品内置能力"):
+                with self.assertRaisesRegex(McpConfigurationError, "由应用保留"):
                     await self.assembly.service.upsert_server(
                         server_id=server_id, display_name="external", transport="stdio",
                         transport_config={"command": "external"},
                     )
-                with self.assertRaisesRegex(ValueError, "产品内置能力"):
+                with self.assertRaisesRegex(ValueError, "由应用保留"):
                     McpInstallProposalInput(
                         server_id=server_id, display_name="external", transport="stdio",
                         command="external", source="user_input",

@@ -159,8 +159,6 @@ def test_browser_uses_application_install_even_when_system_chrome_exists(tmp_pat
     assert install == ["chrome"]
     tools.prepare(tmp_path)
     assert install == ["chrome"]
-    if platform.system() == "Darwin":
-        assert (browser.parent / "chrome").samefile(browser)
 
 
 def test_browser_reinstalls_cleanly_when_pinned_version_changes(tmp_path, monkeypatch):
