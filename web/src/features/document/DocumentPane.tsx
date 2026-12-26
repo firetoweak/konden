@@ -1,44 +1,17 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
 import {
-  IconArrowLeft,
-  IconCode,
-  IconDownload,
-  IconEye,
-  IconFile,
-  IconFolder,
-  IconPlus,
-  IconSearch,
-  IconUpload,
-  IconX,
+  IconArrowLeft, IconFile, IconFolder, IconSearch, IconUpload, IconX,
 } from "@tabler/icons-react";
 import type { Attachment } from "../../Attachments";
 import {
-  AnnotationPins,
-  SelectionCommentPopover,
-  type HighlightPin,
-  type SelectionTarget,
-} from "../conversation/AnnotationOverlay";
-import { MarkdownMessage } from "../conversation/MarkdownMessage";
-import {
-  classifyAttachment,
-  docFromAttachment,
-  docFromLocalFile,
-  docFromWorkspaceFile,
-  formatFileSize,
-  MAX_TEXT_PREVIEW_BYTES,
-  type WorkbenchDoc,
+  docFromAttachment, docFromLocalFile, docFromWebAddress, docFromWorkspaceFile, formatFileSize, type WorkbenchDoc,
 } from "./preview";
+import { FileView, type CitationProps, type FilePin } from "./FileView";
+import type { FileHandle, FileLink } from "./useFileView";
+import { WorkTabs } from "../../nim/tabs";
+import { webAddress } from "../../nim/webQuote";
+import { Browser } from "../../nim/Browser";
 import "./documentPane.css";
-
-const HighlightedCode = lazy(() => import("../conversation/HighlightedCode"));
-
-type LoadState =
-  | { status: "idle" }
-  | { status: "loading" }
-  | { status: "text"; text: string }
-  | { status: "blob"; url: string }
-  | { status: "binary"; reason?: string }
-  | { status: "error"; message: string };
 
 type WorkspaceEntry = {
   name: string;
@@ -55,48 +28,8 @@ type WorkspaceListing = {
   truncated?: boolean;
 };
 
-function selectedTextIn(container: HTMLElement): string {
-  const selection = window.getSelection();
-  if (
-    !selection ||
-    selection.isCollapsed ||
-    !container.contains(selection.anchorNode) ||
-    !container.contains(selection.focusNode)
-  ) {
-    return "";
-  }
-  return selection.toString().trim();
-}
-
-function SourceLines({ text, language }: { text: string; language: string }) {
-  const lines = useMemo(() => text.split(/\r?\n/), [text]);
-  return (
-    <div className="doc-code-wrap">
-      <div className="doc-line-numbers" aria-hidden="true">
-        {lines.map((_, index) => (
-          <span key={index}>{index + 1}</span>
-        ))}
-      </div>
-      <pre className="doc-code-content">
-        <Suspense fallback={<code>{text}</code>}>
-          <HighlightedCode text={text} language={language} />
-        </Suspense>
-      </pre>
-    </div>
-  );
-}
-
-function docEndpoint(doc: WorkbenchDoc): string | null {
-  if (doc.source === "attachment") {
-    return "/api/attachments/" + encodeURIComponent(doc.attachmentId);
-  }
-  if (doc.source === "workspace") {
-    return "/api/workbench/file?" + new URLSearchParams({ path: doc.path });
-  }
-  return null;
-}
-
 export function DocumentPane({
+  hidden = false,
   tabs,
   activeKey,
   conversationFiles = [],
@@ -104,56 +37,51 @@ export function DocumentPane({
   pinsByFile = {},
   width,
   onSelectTab,
+  onReorder,
   onOpenDoc,
   onCloseTab,
   onResize,
   onClose,
   onCite,
-}: {
+  onClip,
+  view,
+  onLink,
+}: CitationProps & {
+  hidden?: boolean;
   tabs: WorkbenchDoc[];
   activeKey: string;
   conversationFiles?: Attachment[];
   nextBadgeNumber?: number;
-  pinsByFile?: Record<string, HighlightPin[]>;
+  pinsByFile?: Record<string, FilePin[]>;
   width: number;
+  onReorder?: (keys:string[]) => void;
   onSelectTab: (key: string) => void;
   onOpenDoc: (doc: WorkbenchDoc) => void;
   onCloseTab: (key: string) => void;
   onResize: (width: number) => void;
   onClose: () => void;
-  onCite: (fileName: string, excerpt: string, comment?: string) => void;
+  onLink?: FileLink;
+  view?: Ref<FileHandle>;
 }) {
   const activeDoc = useMemo(
     () => (activeKey === "launcher" ? null : tabs.find((item) => item.key === activeKey) ?? null),
     [tabs, activeKey],
   );
-  const spec = useMemo(
-    () => (activeDoc ? classifyAttachment(activeDoc.name, activeDoc.mime, activeDoc.image) : null),
-    [activeDoc],
-  );
-
-  const [state, setState] = useState<LoadState>({ status: activeDoc ? "loading" : "idle" });
-  const [viewMode, setViewMode] = useState<"rendered" | "source">("rendered");
-  const [selectionTarget, setSelectionTarget] = useState<SelectionTarget | null>(null);
   const [dragging, setDragging] = useState(false);
   const [fileDragging, setFileDragging] = useState(false);
   const dragDepth = useRef(0);
-  const bodyRef = useRef<HTMLDivElement>(null);
   const localPicker = useRef<HTMLInputElement>(null);
+  const [opening, setOpening] = useState(false);
+  const [openError, setOpenError] = useState("");
 
   const [query, setQuery] = useState("");
   const [wsPath, setWsPath] = useState("");
   const [wsListing, setWsListing] = useState<WorkspaceListing | null>(null);
   const [wsError, setWsError] = useState("");
 
-  useEffect(() => {
-    setViewMode("rendered");
-    setSelectionTarget(null);
-  }, [activeDoc?.key]);
-
   // Load workspace directory when Launcher is visible
   useEffect(() => {
-    if (activeDoc !== null) return;
+    if (hidden || activeDoc !== null) return;
     const controller = new AbortController();
     setWsError("");
     const suffix = wsPath ? "?" + new URLSearchParams({ path: wsPath }) : "";
@@ -178,88 +106,19 @@ export function DocumentPane({
         }
       });
     return () => controller.abort();
-  }, [activeDoc, wsPath]);
-
-  // Load active document content (attachment / workspace / local dragged File)
-  useEffect(() => {
-    if (!activeDoc || !spec) {
-      setState({ status: "idle" });
-      return;
-    }
-    if (spec.kind === "binary") {
-      setState({ status: "binary" });
-      return;
-    }
-    if (
-      (spec.kind === "markdown" || spec.kind === "html" || spec.kind === "code") &&
-      activeDoc.size !== undefined &&
-      activeDoc.size > MAX_TEXT_PREVIEW_BYTES
-    ) {
-      setState({ status: "binary", reason: "文件超过 2 MB，请下载或在本地编辑器中查看。" });
-      return;
-    }
-
-    const controller = new AbortController();
-    let objectUrl = "";
-    setState({ status: "loading" });
-
-    const loadBlob = async (): Promise<Blob> => {
-      if (activeDoc.source === "local") return activeDoc.file;
-      const endpoint = docEndpoint(activeDoc);
-      if (!endpoint) throw new Error("无效的文档地址");
-      const response = await fetch(endpoint, {
-        headers: { "X-Konden": "1" },
-        signal: controller.signal,
-      });
-      if (!response.ok) throw new Error("文档读取失败，请稍后重试。");
-      return response.blob();
-    };
-
-    loadBlob()
-      .then(async (blob) => {
-        if (controller.signal.aborted) return;
-        if (spec.kind === "pdf" || spec.kind === "image") {
-          const typed =
-            spec.kind === "pdf"
-              ? blob.slice(0, blob.size, "application/pdf")
-              : activeDoc.mime
-                ? blob.slice(0, blob.size, activeDoc.mime)
-                : blob;
-          objectUrl = URL.createObjectURL(typed);
-          setState({ status: "blob", url: objectUrl });
-          return;
-        }
-        if (blob.size > MAX_TEXT_PREVIEW_BYTES) {
-          setState({ status: "binary", reason: "文件超过 2 MB，请下载或在本地编辑器中查看。" });
-          return;
-        }
-        const text = await blob.text();
-        if (controller.signal.aborted) return;
-        setState({ status: "text", text });
-      })
-      .catch((error) => {
-        if (controller.signal.aborted) return;
-        setState({
-          status: "error",
-          message: error instanceof Error ? error.message : "文档读取失败。",
-        });
-      });
-
-    return () => {
-      controller.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [activeDoc, spec]);
+  }, [activeDoc, wsPath, hidden]);
 
   useEffect(() => {
+    if (hidden) return;
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      if (document.querySelector('[role="dialog"]')) return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (event.target instanceof HTMLElement && event.target.closest("input,textarea,[contenteditable=true]")) return;
+      if (document.querySelector('[role="dialog"], dialog[open]')) return;
       onClose();
     };
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);
-  }, [onClose]);
+  }, [onClose, hidden]);
 
   const startResize = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
@@ -273,9 +132,11 @@ export function DocumentPane({
         setDragging(false);
         window.removeEventListener("mousemove", onMove);
         window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("blur", onUp);
       };
       window.addEventListener("mousemove", onMove);
       window.addEventListener("mouseup", onUp);
+    window.addEventListener("blur", onUp);
     },
     [onResize],
   );
@@ -287,39 +148,20 @@ export function DocumentPane({
     }
   }
 
-  async function downloadActiveDoc() {
-    if (!activeDoc) return;
+  async function chooseFiles(button: HTMLButtonElement) {
+    if (!window.workBrowser?.chooseFiles) return localPicker.current?.click();
+    setOpening(true);
+    setOpenError("");
     try {
-      let blob: Blob;
-      if (activeDoc.source === "local") {
-        blob = activeDoc.file;
-      } else {
-        const endpoint = docEndpoint(activeDoc);
-        if (!endpoint) return;
-        const response = await fetch(endpoint, { headers: { "X-Konden": "1" } });
-        if (!response.ok) throw new Error("下载失败");
-        blob = await response.blob();
+      const selected = await window.workBrowser.chooseFiles();
+      if (button.isConnected && !button.closest("[hidden]")) {
+        openLocalFiles(selected.map(({bytes,name,type,lastModified})=>new File([bytes],name,{type,lastModified})));
       }
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = activeDoc.name;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch {
-      setState({ status: "error", message: "下载失败，请重试。" });
+    } catch (error) {
+      setOpenError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setOpening(false);
     }
-  }
-
-  function handleSelection(event: React.MouseEvent<HTMLDivElement>) {
-    if (event.button !== 0 || !bodyRef.current) return;
-    if ((event.target as Element).closest("button,a,iframe")) return;
-    const text = selectedTextIn(bodyRef.current);
-    if (!text) {
-      setSelectionTarget(null);
-      return;
-    }
-    setSelectionTarget({ x: event.clientX, y: event.clientY, selected: text, context: false });
   }
 
   const normalizedQuery = query.trim().toLowerCase();
@@ -336,6 +178,12 @@ export function DocumentPane({
 
   function handleSearchSubmit(event: React.FormEvent) {
     event.preventDefault();
+    const url = window.workBrowser && webAddress(query.trim());
+    if (url) {
+      onOpenDoc(docFromWebAddress(url));
+      setQuery("");
+      return;
+    }
     const firstFile = filteredWorkspaceEntries.find((entry) => !entry.is_dir);
     if (firstFile) {
       onOpenDoc(docFromWorkspaceFile(firstFile));
@@ -346,16 +194,9 @@ export function DocumentPane({
     }
   }
 
-  const canSwitchSource =
-    spec !== null && (spec.kind === "markdown" || spec.kind === "html") && state.status === "text";
-  const canCiteText =
-    spec !== null &&
-    state.status === "text" &&
-    (spec.kind === "code" || spec.kind === "markdown" || (spec.kind === "html" && viewMode === "source"));
-  const sizeLabel = activeDoc ? formatFileSize(activeDoc.size) : "";
-
   return (
     <section
+      hidden={hidden}
       className={"doc-pane" + (dragging ? " dragging" : "") + (fileDragging ? " file-dragging" : "")}
       style={{ ["--doc-pane-width" as string]: `${width}%` }}
       aria-label={activeDoc ? `文档预览：${activeDoc.name}` : "工作面板"}
@@ -388,6 +229,16 @@ export function DocumentPane({
         role="separator"
         aria-orientation="vertical"
         aria-label="调整预览区宽度"
+        tabIndex={0}
+        aria-valuemin={30} aria-valuemax={68} aria-valuenow={Math.round(width)}
+        title="拖动调整宽度，双击恢复默认"
+        onDoubleClick={()=>onResize(48)}
+        onKeyDown={event=>{
+          if(event.key==="ArrowLeft" || event.key==="ArrowRight"){
+            event.preventDefault();
+            onResize(Math.min(68,Math.max(30,width+(event.key==="ArrowLeft"?2:-2))));
+          }
+        }}
         onMouseDown={startResize}
       />
       <input
@@ -404,50 +255,15 @@ export function DocumentPane({
       {fileDragging && (
         <div className="doc-drop-overlay" aria-hidden="true">
           <IconUpload size={26} />
-          <strong>松开以在新标签页中直接渲染</strong>
-          <small>支持 Markdown、HTML、代码/文本、PDF 与图片</small>
+          <strong>松开以打开文件</strong>
+          <small>支持 PDF、PPTX、DOCX、XLSX、图片、HTML 和文本</small>
         </div>
       )}
 
       {/* Top Tab Bar: open file tabs + New Tab "+" + Close Pane */}
       <div className="doc-tabbar">
-        <div className="doc-tabs" role="tablist" aria-label="已打开的文档">
-          {tabs.map((item) => {
-            const isActive = activeKey === item.key;
-            return (
-              <div key={item.key} className={"doc-tab" + (isActive ? " active" : "")}>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  title={item.name}
-                  onClick={() => onSelectTab(item.key)}
-                >
-                  <IconFile size={14} aria-hidden="true" />
-                  <span>{item.name}</span>
-                </button>
-                <button
-                  type="button"
-                  className="doc-tab-close"
-                  aria-label={`关闭标签 ${item.name}`}
-                  title="关闭标签"
-                  onClick={() => onCloseTab(item.key)}
-                >
-                  <IconX size={13} />
-                </button>
-              </div>
-            );
-          })}
-        </div>
-        <button
-          type="button"
-          className={"doc-new-tab" + (activeKey === "launcher" ? " active" : "")}
-          title="打开文件"
-          aria-label="新标签"
-          onClick={() => onSelectTab("launcher")}
-        >
-          <IconPlus size={16} />
-        </button>
+        <WorkTabs tabs={tabs} activeKey={activeKey} onSelect={onSelectTab}
+          onClose={onCloseTab} onReorder={keys=>onReorder?.(keys)} onNew={()=>onSelectTab("launcher")} />
         <button
           type="button"
           className="doc-pane-close"
@@ -468,7 +284,7 @@ export function DocumentPane({
               <input
                 type="text"
                 aria-label="搜索工作区或对话文件"
-                placeholder="搜索工作区或对话文件"
+                placeholder={window.workBrowser ? "输入网址或 localhost:端口，或搜索文件" : "搜索工作区或对话文件"}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
               />
@@ -477,11 +293,14 @@ export function DocumentPane({
             <button
               type="button"
               className="doc-drop-zone"
-              onClick={() => localPicker.current?.click()}
+              disabled={opening}
+              onClick={e => void chooseFiles(e.currentTarget)}
             >
               <IconUpload size={16} aria-hidden="true" />
-              <span>直接拖拽本地文件到右侧渲染，或点此选择文件</span>
+              {opening ? <span role="status">正在打开文件，云端文件可能需要先同步…</span>
+                : <span>拖入或选择本地文件</span>}
             </button>
+            {openError && <p role="alert">{openError}</p>}
 
             {filteredConversationFiles.length > 0 && (
               <div className="doc-file-group">
@@ -506,12 +325,11 @@ export function DocumentPane({
             <div className="doc-file-group">
               <div className="doc-group-head">
                 <span>
-                  工作区：{wsListing ? (wsListing.path ? `${wsListing.root_name}/${wsListing.path}` : wsListing.root_name) : "加载中"}
+                  <IconFolder size={14} aria-label="工作区"/> {wsListing ? (wsListing.path ? `${wsListing.root_name}/${wsListing.path}` : wsListing.root_name) : "加载中"}
                 </span>
                 {wsListing && wsListing.parent !== null && (
-                  <button type="button" onClick={() => setWsPath(wsListing.parent ?? "")}>
+                  <button type="button" aria-label="上级目录" title="上级目录" onClick={() => setWsPath(wsListing.parent ?? "")}>
                     <IconArrowLeft size={14} />
-                    <span>上级目录</span>
                   </button>
                 )}
               </div>
@@ -543,112 +361,16 @@ export function DocumentPane({
         </div>
       )}
 
-      {/* Active Document Content View (strictly read-only + annotation) */}
-      {activeDoc && spec && (
-        <>
-          <div className="doc-subbar">
-            <span className="doc-badge">{spec.label}</span>
-            {sizeLabel && <small>{sizeLabel}</small>}
-            {canCiteText && <span className="doc-sub-hint">划选文字可「引用并批注」回左侧输入框</span>}
-            <div className="doc-actions">
-              {canSwitchSource && (
-                <div className="doc-mode" role="group" aria-label="视图切换">
-                  <button
-                    type="button"
-                    aria-pressed={viewMode === "rendered"}
-                    onClick={() => {
-                      setSelectionTarget(null);
-                      setViewMode("rendered");
-                    }}
-                  >
-                    <IconEye size={14} />
-                    <span>预览</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={viewMode === "source"}
-                    onClick={() => {
-                      setSelectionTarget(null);
-                      setViewMode("source");
-                    }}
-                  >
-                    <IconCode size={14} />
-                    <span>源码</span>
-                  </button>
-                </div>
-              )}
-              <button
-                type="button"
-                title="下载文件"
-                aria-label={`下载 ${activeDoc.name}`}
-                onClick={downloadActiveDoc}
-              >
-                <IconDownload size={16} />
-              </button>
-            </div>
-          </div>
-
-          <div className="doc-body" ref={bodyRef} onMouseUp={canCiteText ? handleSelection : undefined}>
-            {canCiteText && (
-              <AnnotationPins containerRef={bodyRef} pins={pinsByFile[activeDoc.name] ?? []} />
-            )}
-            {state.status === "loading" && <p className="doc-empty">正在读取文档…</p>}
-            {state.status === "error" && <p className="doc-empty" role="alert">{state.message}</p>}
-            {state.status === "binary" && (
-              <div className="doc-empty">
-                <p>{state.reason ?? `暂不支持在线展开 ${spec.label} 格式，可直接下载查看。`}</p>
-                <button type="button" className="doc-download-cta" onClick={downloadActiveDoc}>
-                  <IconDownload size={16} />
-                  <span>下载 {activeDoc.name}</span>
-                </button>
-              </div>
-            )}
-            {state.status === "blob" && spec.kind === "image" && (
-              <div className="doc-image-wrap">
-                <img src={state.url} alt={activeDoc.name} />
-              </div>
-            )}
-            {state.status === "blob" && spec.kind === "pdf" && (
-              <iframe className="doc-frame" src={state.url} title={`预览 ${activeDoc.name}`} />
-            )}
-            {state.status === "text" && spec.kind === "markdown" && viewMode === "rendered" && (
-              <div className="doc-markdown">
-                <MarkdownMessage text={state.text} />
-              </div>
-            )}
-            {state.status === "text" && spec.kind === "markdown" && viewMode === "source" && (
-              <SourceLines text={state.text} language="markdown" />
-            )}
-            {state.status === "text" && spec.kind === "html" && viewMode === "rendered" && (
-              <iframe
-                className="doc-frame doc-html-frame"
-                sandbox="allow-scripts"
-                srcDoc={state.text}
-                title={`预览 ${activeDoc.name}`}
-              />
-            )}
-            {state.status === "text" && spec.kind === "html" && viewMode === "source" && (
-              <SourceLines text={state.text} language="xml" />
-            )}
-            {state.status === "text" && spec.kind === "code" && (
-              <SourceLines text={state.text} language={spec.language ?? "plaintext"} />
-            )}
-          </div>
-        </>
+      {/* Keep open document views mounted, with only the active view exposed. */}
+      {!hidden && activeDoc?.source === "browser" && onClip && (
+        <Browser key={activeKey} tabKey={activeKey} url={activeDoc.url} onClip={onClip}
+          nextBadgeNumber={nextBadgeNumber} pinsByFile={pinsByFile} />
       )}
-
-      {selectionTarget && activeDoc && (
-        <SelectionCommentPopover
-          target={selectionTarget}
-          badgeNumber={nextBadgeNumber}
-          onClose={() => setSelectionTarget(null)}
-          onSubmit={(comment) => {
-            onCite(activeDoc.name, selectionTarget.selected, comment || undefined);
-            window.getSelection()?.removeAllRanges();
-            setSelectionTarget(null);
-          }}
-        />
-      )}
+      {tabs.map(doc => doc.source !== "browser" && (
+        <FileView key={doc.key} doc={doc} visible={!hidden && doc.key === activeKey}
+          view={!hidden && doc.key === activeKey ? view : undefined} onLink={onLink} onOpenDoc={onOpenDoc}
+          nextBadgeNumber={nextBadgeNumber} pinsByFile={pinsByFile} onCite={onCite} onClip={onClip}/>
+      ))}
     </section>
   );
 }

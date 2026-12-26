@@ -2,8 +2,9 @@ import { lazy, memo, Suspense, useRef, type ReactNode } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useClipboard } from "@mantine/hooks";
-import { IconCheck, IconCopy } from "@tabler/icons-react";
+import { IconArrowUpRight, IconCheck, IconCopy, IconFileTypeHtml } from "@tabler/icons-react";
 import { AttachmentTile } from "./AttachmentTile";
+import { isHtmlCard, targetFromLink, type WorkspaceTarget } from "../document/workspace";
 import "./markdown.css";
 
 const HighlightedCode = lazy(() => import("./HighlightedCode"));
@@ -30,10 +31,6 @@ const components: Components = {
     if (!language || typeof children !== "string") return plain;
     return <Suspense fallback={plain}><HighlightedCode text={children} language={language}/></Suspense>;
   },
-  a({href, children}) {
-    return href && /^https?:\/\//i.test(href)
-      ? <a href={href} target="_blank" rel="noreferrer">{children}</a> : <>{children}</>;
-  },
   img({src, alt}) {
     // An external image is only requested when the reader opens it.
     return typeof src === "string" && /^https?:\/\//i.test(src)
@@ -44,8 +41,32 @@ const components: Components = {
   },
 };
 
-export const MarkdownMessage = memo(function MarkdownMessage({text}: {text: string}) {
+export const MarkdownMessage = memo(function MarkdownMessage({text, openDocument, activePath}: {
+  text: string; openDocument?: (target: WorkspaceTarget) => void; activePath?: string;
+}) {
+  const renderers: Components = {
+    ...components,
+    a({href, children}) {
+      const target = openDocument && href && targetFromLink(href);
+      if (openDocument && target && isHtmlCard(target)) {
+        const name = target.path.split("/").at(-1)!;
+        const title = typeof children === "string" && children.trim() && children !== "打开 HTML"
+          ? children : name.replace(/\.html?$/i, "");
+        const current = activePath === target.path;
+        return <button aria-current={current || undefined} className="html-reply" type="button" title={(current ? "正在查看" : "在工作区打开") + " · " + target.path} aria-label={"打开 HTML " + name}
+          onClick={() => openDocument(target)}>
+          <IconFileTypeHtml size={28}/>
+          <strong>{title}</strong>
+          {current ? <IconCheck size={17}/> : <IconArrowUpRight size={17}/>}
+        </button>;
+      }
+      if (openDocument && target) return <button type="button" className="workspace-link" title={target.path}
+        onClick={() => openDocument(target)}>{children}</button>;
+      return href && /^https?:\/\//i.test(href)
+        ? <a href={href} target="_blank" rel="noreferrer">{children}</a> : <>{children}</>;
+    },
+  };
   return <div className="markdown">
-    <Markdown remarkPlugins={[remarkGfm]} components={components}>{text}</Markdown>
+    <Markdown remarkPlugins={[remarkGfm]} components={renderers}>{text}</Markdown>
   </div>;
 });

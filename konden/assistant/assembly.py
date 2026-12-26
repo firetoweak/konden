@@ -82,6 +82,7 @@ from konden.assistant.management import (
 )
 from konden.assistant.mcp import McpToolsetAdapter
 from konden.assistant.model_trace import SqliteModelTraceGateway
+from konden.assistant.panel import bind_panel
 from konden.assistant.personal_memory import (
     PERSONAL_MEMORY_SCHEMAS,
     delegated_memory_schemas,
@@ -330,7 +331,7 @@ async def build_assistant_assembly(
     session_bindings = session_tools.bindings() if session_tools else rest_binding()
     surface = ToolSurface(
         bound_toolsets=groups,
-        providers=(McpToolsetAdapter(mcp, attachments),
+        providers=(McpToolsetAdapter(mcp, attachments, bind=bind_panel(journal, session_id, sink, attachments)),
                    *((event_tools.EventToolsetProvider(event_transport, session_id),) if event_transport is not None else ())),
         toolset_owners={
             **(dict.fromkeys(EVENT_TOOLS, event_tools.TOOLSET) if event_transport is not None else {}),

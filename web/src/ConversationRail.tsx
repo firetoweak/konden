@@ -6,6 +6,7 @@ import { formatMessageTime } from "./index";
 import type { Attachment } from "./Attachments";
 import type {Summary} from "./features/conversation/topics";
 import {splitQuote} from "./features/conversation/quote";
+import {workspaceLabel} from "./features/document/workspace";
 import "./rail.css";
 
 export type InboxQuote = {id: string; title?: string | null; text: string};
@@ -16,7 +17,8 @@ export type Reply = {
 };
 
 export function excerpt(reply: Reply) {
-  return splitQuote(reply.text).body || reply.attachments?.[0]?.name || "";
+  const {body, quote} = splitQuote(reply.text);
+  return workspaceLabel(body) || body || quote?.comment || reply.attachments?.[0]?.name || "";
 }
 
 export type TimedReply = Reply & {at: string; sequence: number};

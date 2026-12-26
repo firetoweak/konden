@@ -1,4 +1,5 @@
 import type {Message, TimedReply} from "../../ConversationRail";
+import {workspaceLabel} from "../document/workspace";
 import {splitQuote} from "./quote";
 
 export type Summary = Pick<Message, "id" | "topic" | "sequence" | "at" | "text" | "user" | "bookmarkTitle" | "saved" | "parentText">;
@@ -14,7 +15,8 @@ export type Topic = {
 
 export function title(m: Summary) {
   if (m.bookmarkTitle) return m.bookmarkTitle;
-  const original = (!m.user && m.parentText) || splitQuote(m.text).body;
+  const text = (!m.user && m.parentText) || splitQuote(m.text).body;
+  const original = workspaceLabel(text) || text;
   if (!m.saved) return original.slice(0, 60);
   const chars = Array.from(original.trim().slice(0, 22));
   return chars.length > 10 ? chars.slice(0, 9).join("") + "…" : chars.join("");

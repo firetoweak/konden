@@ -451,3 +451,47 @@ test("录音中加入引用，晚到的终稿只改正文，不能覆盖引用",
   expect(screen.getByLabelText(/查看 我 的原消息/)).toHaveTextContent("原话题");
   expect(writes).toEqual([]);
 });
+
+test("批注听写只写入当前批注，收尾前不能引用，确认后才加入草稿", async () => {
+  const {input, emit, socket, writes} = await setup(true);
+  fireEvent.contextMenu(await screen.findByText("原话题", {selector:".message p"}));
+  const popup = within(screen.getByRole("group", {name:"批注操作"}));
+  const field = popup.getByLabelText("添加可选评论") as HTMLTextAreaElement;
+  fireEvent.change(field, {target:{value:"这里。"}});
+  field.setSelectionRange(2,2);
+  fireEvent.click(popup.getByLabelText("开始听写"));
+  expect(within(input.closest("form")!).getByLabelText("开始听写")).toBeDisabled();
+  emit("configured");
+  await waitFor(() => expect(socket.send).toHaveBeenCalled());
+  emit("ready");
+  emit("partial","放");
+  expect(field).toHaveValue("这里放。");
+  fireEvent.keyDown(field, {key:"Enter"});
+  fireEvent.click(popup.getByLabelText("停止听写"));
+  expect(popup.getByLabelText("引用消息")).toBeDisabled();
+  emit("final","放大");
+  expect(field).toHaveValue("这里放大。");
+  expect(input).toHaveValue("前后");
+  fireEvent.keyDown(field, {key:"Enter"});
+  expect(screen.queryByLabelText("添加可选评论")).toBeNull();
+  expect(writes).toEqual([]);
+});
+
+test("听写收尾时关闭批注会释放麦克风，迟到的结果不能写进下一条", async () => {
+  const {input, emit, socket} = await setup(true);
+  const message = await screen.findByText("原话题", {selector:".message p"});
+  fireEvent.contextMenu(message);
+  const popup = within(screen.getByRole("group", {name:"批注操作"}));
+  fireEvent.click(popup.getByLabelText("开始听写"));
+  emit("configured");
+  await waitFor(() => expect(socket.send).toHaveBeenCalled());
+  emit("ready");
+  emit("partial","旧批注");
+  fireEvent.click(popup.getByLabelText("停止听写"));
+  fireEvent.keyDown(window, {key:"Escape"});
+  expect(within(input.closest("form")!).getByLabelText("开始听写")).toBeEnabled();
+  fireEvent.contextMenu(message);
+  emit("final","旧批注内容");
+  expect(screen.getByLabelText("添加可选评论")).toHaveValue("");
+  expect(input).toHaveValue("前后");
+});

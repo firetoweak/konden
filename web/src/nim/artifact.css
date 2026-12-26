@@ -1,0 +1,61 @@
+.nim-document:not([hidden]) { display:flex; flex:1; flex-direction:column; min-height:0; position:relative; }
+.nim-document[hidden] {display:none}
+.nim-file-actions {position:absolute;top:4px;right:6px;z-index:2}
+.nim-artifact {height:100%;display:flex;flex-direction:column;min-height:0}
+.nim-mark-tools {display:flex;align-items:center;min-height:38px;gap:3px;padding:4px 76px 4px 8px;
+ background:var(--surface);border-bottom:1px solid var(--line);font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.nim-mark-tools button {display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 7px;
+ border-radius:7px;font-size:13px;color:var(--ink);transition:background-color .1s}
+.nim-mark-tools button:disabled {opacity:.35}
+.nim-mark-tools button:not(:disabled):hover {background:var(--pale)}
+.nim-mark-tools span {max-width:40%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.nim-mark-tools .nim-pick {margin-left:auto}
+.nim-mark-tools .nim-pick[aria-pressed=true] {background:var(--accent);color:var(--surface)}
+.nim-preview-stage {flex:1;min-height:0;isolation:isolate;position:relative;overflow:hidden}
+.nim-target {position:absolute;inset:0;cursor:crosshair;touch-action:none;user-select:none;outline:none}
+.nim-target:focus-visible {outline:none}
+.nim-preview-stage[data-capturing] .nim-preview-highlight {visibility:hidden}
+.nim-html-pin {position:absolute;pointer-events:none;user-select:none;display:grid;place-items:center;
+ min-width:23px;height:23px;box-sizing:border-box;padding-inline:3px;border:2px solid white;border-radius:16px;
+ background:#c76b28;color:white;box-shadow:0 2px 5px #1234;font:600 12px/1 system-ui;font-variant-numeric:tabular-nums}
+.nim-target-box {position:absolute;pointer-events:none;box-shadow:0 0 0 1.5px #317aec;
+ background:rgba(46,121,255,.085);border-radius:3px}
+.nim-preview-stage .nim-selection-action {position:absolute;background:var(--ink);color:var(--surface);
+ box-shadow:0 3px 12px #1113;border-radius:8px;gap:6px;padding:6px 10px;font-size:13px}
+.nim-preview-stage form.nim-note {position:absolute;display:flex;flex-direction:column;align-items:stretch;
+ gap:4px;width:min(314px,calc(100% - 24px));background:var(--surface);color:var(--ink);
+ border:1px solid var(--line);padding:8px 10px;border-radius:14px;outline:0;
+ box-shadow:0 8px 32px #16213420,0 2px 6px #16213412,0 0 0 1px #1621340a}
+.nim-note > div,.nim-note > .nim-note-actions {display:flex;align-items:center;justify-content:space-between;gap:6px;color:var(--muted);font-size:12px}
+.nim-note > div span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.nim-note button {border-radius:6px;padding:3px;flex:none;color:inherit}
+.nim-note textarea {display:block;resize:none;border:0;padding:3px 0;outline:0;box-shadow:none;width:100%;
+ font:inherit;font-size:14px;line-height:1.5;color:inherit;background:transparent;min-height:46px}
+.nim-note textarea:focus-visible {outline:0}
+.nim-note > .nim-note-actions {background:none;border:0;padding:0;margin:0;min-height:0}
+.nim-note > .nim-note-actions small {font-size:11px}
+.nim-note .nim-note-actions [role="alert"] {color:var(--ink);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nim-note button:disabled {opacity:.5;cursor:default}
+.nim-note > .nim-note-actions button {width:26px;height:26px;border-radius:50%;background:var(--accent);color:var(--surface)}
+.nim-document:has(.doc-html-frame) .doc-body { position:static;overflow:visible }
+.nim-document:has(.doc-html-frame) .nim-mark-tools {position:absolute;top:5px;right:45px;padding:0;min-height:28px;border:0}
+.nim-document:has(.doc-html-frame) .doc-subbar {padding:4px 6px 4px 10px}
+.nim-document:has(.doc-html-frame) .doc-subbar > :not(.doc-actions) {display:none}
+.nim-document:has(.doc-html-frame) .doc-actions {width:100%;justify-content:space-between}
+.doc-pane {container-type:inline-size}
+
+.nim-document .doc-body:has(> .nim-artifact, > .nim-pdf) {overflow:clip}
+.nim-document:has(.doc-html-frame) .doc-body {overflow:visible}
+.nim-preview-stage .nim-note button svg { width:16px;height:16px }
+.nim-document .nim-mark-tools button svg {width:16px;height:16px}
+.nim-document .nim-mark-tools button[aria-pressed=true]:hover {background:var(--accent);color:var(--surface)}
+.nim-document .nim-note .nim-note-actions button:hover {background:var(--ink);color:var(--surface)}
+.nim-document .nim-note textarea:focus {outline:0}
+.nim-document .nim-preview-stage .nim-note {max-height:calc(100% - 12px);overflow:auto}
+.nim-document .nim-preview-stage .nim-note:focus-within {border-color:color-mix(in srgb,var(--ink) 18%,transparent)}
+.nim-preview-stage .nim-note-actions {width:100%;justify-content:flex-end}
+.nim-document .nim-note div span {white-space:nowrap}
+.nim-mark-tools:has(.nim-word-zoom) {flex-wrap:wrap;min-height:auto;flex:none}
+.nim-word-zoom {display:flex;align-items:center;gap:2px;font-variant-numeric:tabular-nums}
+.nim-mark-tools .nim-word-zoom button {padding:0 5px;white-space:nowrap}
+.nim-word-zoom button[aria-pressed=true] {background:var(--pale);color:var(--accent)}

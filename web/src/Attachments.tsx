@@ -2,7 +2,11 @@ import { useEffect, useState } from "react";
 import { AttachmentTile } from "./features/conversation/AttachmentTile";
 import { IconDownload, IconFile, IconX } from "@tabler/icons-react";
 
-export type Attachment = {id: string; name: string; image: boolean; mime?: string | null; size?: number};
+export type Attachment = {
+  id: string; name: string; image: boolean; mime?: string | null; size?: number;
+  /** Draft-only origin. A manual upload may have the exact same pixels. */
+  citation?: true;
+};
 
 export function restoreFiles(draft: string): Attachment[] {
   return JSON.parse(localStorage.getItem(draft + ".files") ?? "[]");
@@ -28,8 +32,9 @@ async function load(id: string, mime?: string | null) {
   return URL.createObjectURL(mime ? blob.slice(0, blob.size, mime) : blob);
 }
 
-export function Material({file, remove, onPreview}: {
+export function Material({file, remove, onPreview, inline = false}: {
   file: Attachment;
+  inline?: boolean;
   remove?: () => void;
   onPreview?: (file: Attachment) => void;
 }) {
@@ -57,7 +62,11 @@ export function Material({file, remove, onPreview}: {
     } catch { setFailed(true); }
   }
 
-  return <span className={file.image ? "material photo" : "material"}>
+  if (inline) return <span className="quote-image">
+    {url ? <AttachmentTile src={url} name="选区截图"/> : failed ? "图片不可用" : "截图"}
+  </span>;
+  const crop = file.image && /^选区-\d+-\d+-\d+x\d+\.png$/.test(file.name);
+  return <span className={crop ? "material clip-photo" : file.image ? "material photo" : "material"}>
     {file.image ? (url ? <AttachmentTile src={url} name={file.name}/> : file.name)
       : <button type="button" onClick={() => onPreview ? onPreview(file) : void download()}
         title={onPreview ? `预览 ${file.name}` : `下载 ${file.name}`}>

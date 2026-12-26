@@ -117,12 +117,12 @@ MESSAGE_SCHEMAS = [
 
 def message_bindings(journal, sink=None):
     async def send(context, arguments):
-        return await _deliver(journal, sink, context.session_id, context.command_id, arguments)
+        return await deliver_message(journal, sink, context.session_id, context.command_id, arguments)
 
     return {SEND_MESSAGE: delivery_binding(send)}
 
 
-async def _deliver(journal, sink, session_id, identity, arguments):
+async def deliver_message(journal, sink, session_id, identity, arguments):
     try:
         message = MessageArguments.model_validate(arguments)
     except ValidationError as error:
@@ -157,7 +157,7 @@ async def recover_message_attempts(journal, session_id, sink=None):
             else:
                 result = await _acknowledge_file(sink, session_id, identity, sent.payload.data)
         else:
-            result = await _deliver(journal, sink, session_id, identity, item.command.effect.argument_dict())
+            result = await deliver_message(journal, sink, session_id, identity, item.command.effect.argument_dict())
         await journal.record_attempt_fact(EventDraft(
             event_id=f"message-recovered:{item.command.command_id}", session_id=session_id,
             payload=CommandOutcomeReceived(item.command.command_id, attempt.attempt_id,

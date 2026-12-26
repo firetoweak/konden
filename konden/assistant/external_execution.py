@@ -8,6 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from konden.assistant.annotations import AnnotationRef
 from konden.assistant.workspaces import delegation_directory
 from konden.external_execution.registry import ExternalAgentRegistry
 from konden.filesystem import FileAccess
@@ -28,14 +29,18 @@ class Arguments(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
 
-class Delegate(Arguments):
-    attachments: list[str] = Field(default_factory=list, description="明确需要交给外部执行器的附件 id。文件副本会保留在启动目录下。")
+class ExternalInput(Arguments):
+    annotations: list[AnnotationRef] = Field(default_factory=list, description="按需转交所选批注的位置、摘录、意见及附图。附图在启动目录留下副本，无需在 attachments 重复列出。不会附上原文件。")
+    attachments: list[str] = Field(default_factory=list, description="按顺序列出本轮要转交的图片或文件 id，仅限当前会话收到的附件。副本会保留在任务启动目录下。")
+
+
+class Delegate(ExternalInput):
     brief: str = Field(min_length=1, pattern=r"\S", description="任务目标、必要背景、约束和验收要求；需要独立分支或 worktree 时明确要求或先自行建立。")
     cwd: str | None = Field(default=None, description="已存在的启动目录，支持相对当前工作目录或本机绝对路径（只读材料目录除外）；省略时为当前工作目录。")
     agent: str | None = Field(default=None, min_length=1)
 
 
-class Instruct(Arguments):
+class Instruct(ExternalInput):
     task: str = Field(min_length=1, description="派单返回或任务通知中的 task。")
     text: str = Field(min_length=1)
 
@@ -184,6 +189,18 @@ class ExternalTask:
                 "requests": [{"request": r.id, "operation": r.operation, "options": r.options,
                               "status": r.status, "reason": r.reason} for r in self.requests.values()
                              if r.status in {"bot", "user"}]}
+
+
+def source_task(events, path: str, version: str) -> str | None:
+    """A version shared by multiple tasks has no unambiguous origin."""
+    matches = {
+        event.payload.data["task"]
+        for event in events
+        if isinstance(event.payload, DomainFactCommitted)
+        and event.payload.fact_type == f"{SOURCE}.finished"
+        and event.payload.data.get("file_versions", {}).get(path) == version
+    }
+    return next(iter(matches)) if len(matches) == 1 else None
 
 
 def project_tasks(events) -> dict[str, ExternalTask]:
