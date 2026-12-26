@@ -17,6 +17,7 @@ from konden.mcp.approval import (
 from konden.mcp.bundled import create_bundled_servers
 from konden.mcp.client_manager import McpClientManager
 from konden.mcp.management_tools import create_mcp_management_specs
+from konden.mcp.preinstalled import session_resolver
 from konden.mcp.registry import McpRegistry
 from konden.mcp.secrets import McpSecretStore
 from konden.paths import KondenHome
@@ -41,7 +42,7 @@ def build_mcp(
     *,
     client_manager: McpClientManager | None = None,
     task_root: Path | None = None,
-    include_interactive_browser: bool = True,
+    main_session: bool = True,
 ) -> McpAssembly:
     registry = McpRegistry.from_home(home)
     secret_store = McpSecretStore.from_home(home)
@@ -58,11 +59,8 @@ def build_mcp(
         registry,
         secret_store,
         manager,
-        bundled_servers=create_bundled_servers(
-            home,
-            task_root,
-            include_interactive_browser=include_interactive_browser,
-        ),
+        bundled_servers=create_bundled_servers(home, task_root),
+        resolve=session_resolver(home, task_root, main_session),
     )
     control_operations = (
         ControlOperation(

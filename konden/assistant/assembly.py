@@ -240,7 +240,7 @@ async def build_assistant_assembly(
     mcp = build_mcp(
         home,
         task_root=workspace.task_root,
-        include_interactive_browser=(session_id == MAIN_SESSION_ID),
+        main_session=(session_id == MAIN_SESSION_ID),
     )
 
     compact_context = CompactContext(

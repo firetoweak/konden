@@ -9,9 +9,10 @@ import pytest
 
 from konden.assistant.attachments import AttachmentStore
 from konden.assistant.mcp import extract_images
-from konden.mcp.bundled import DOCUMENT_SERVER_ID
 from konden.mcp.composition import build_mcp
+from konden.mcp.preinstalled import DOCUMENT_SERVER_ID
 from konden.paths import KondenHome
+from scripts.extensions import install
 
 pytestmark = pytest.mark.process
 
@@ -61,6 +62,7 @@ def test_documents_render_scanned_pages_crop_and_restore(tmp_path):
     toolset_id = "mcp:" + DOCUMENT_SERVER_ID
 
     async def scenario():
+        await install(home, "anymd")
         assembly = build_mcp(home, task_root=root)
         assert toolset_id not in {item.id for item in assembly.toolset_provider.descriptors(read_only_only=True)}
         async with asyncio.timeout(60):
@@ -105,7 +107,7 @@ def test_documents_render_scanned_pages_crop_and_restore(tmp_path):
                     assert bitmap.size == (360, 270)
                     assert bitmap.getpixel((180, 135))[:3] == (255, 0, 0)
         assert document.read_bytes() == original
-        assert assembly.service.registry.snapshot() == restored.service.registry.snapshot() == ()
+        assert assembly.service.registry.snapshot() == restored.service.registry.snapshot()
         assert not (home.root / "cache/anymd/models").exists()
 
     asyncio.run(scenario())

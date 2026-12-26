@@ -187,7 +187,11 @@ def test_browser_reinstalls_cleanly_when_pinned_version_changes(tmp_path, monkey
 def test_missing_tools_are_prepared_before_setup_preflight(monkeypatch):
     from scripts import setup
     events = []
-    monkeypatch.setattr(tools, "prepare", lambda root: events.append("tools"))
+    def prepare(root, *, only):
+        assert only == set(tools.packages(root)) - {"chrome", "anymd"}
+        events.append("tools")
+
+    monkeypatch.setattr(tools, "prepare", prepare)
     monkeypatch.setattr(setup.subprocess, "run", lambda *args, **kwargs: None)
     monkeypatch.setattr(setup, "check_dependencies", lambda: events.append("check") or ["still missing"])
     with pytest.raises(SystemExit):

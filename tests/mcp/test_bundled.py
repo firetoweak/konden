@@ -1,44 +1,75 @@
+import asyncio
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 from mcp.types import Tool
+import pytest
 
 from konden.config import write_json
 from konden.llm.config import initial_connections
-from konden.mcp import officecli
+from konden.mcp import officecli, preinstalled
 from konden.mcp.approval import McpInstallProposalInput
-from konden.mcp.bundled import (
+from konden.mcp.bundled import RESERVED_SERVER_IDS
+from konden.mcp.client_manager import McpClientError
+from konden.mcp.composition import build_mcp
+from konden.mcp.errors import McpConfigurationError
+from konden.mcp.preinstalled import (
     BROWSER_SERVER_IDS,
     DOCUMENT_SERVER_ID,
     INTERACTIVE_BROWSER_SERVER_ID,
     OFFICECLI_SERVER_ID,
-    RESERVED_SERVER_IDS,
     browser_servers,
 )
-from konden.mcp.client_manager import McpClientError
-from konden.mcp.composition import build_mcp
-from konden.mcp.errors import McpConfigurationError
 from konden.mcp.toolsets import ToolsetLoadError
 from konden.paths import KondenHome
 from konden.search import SearchConfig, SearchSettings
+from scripts import extensions
 
 
-def test_bundled_catalog_is_available_without_installation_or_connection(tmp_path, monkeypatch):
-    monkeypatch.setattr(officecli, "EXECUTABLE", tmp_path / "missing")
-    home = KondenHome(tmp_path)
+@pytest.fixture(autouse=True)
+def package_files(tmp_path, monkeypatch):
+    root = tmp_path / "product"
+    monkeypatch.setattr(preinstalled, "ROOT", root)
+    monkeypatch.setattr(officecli, "EXECUTABLE", root / "officecli")
+    for path in (preinstalled.chrome_executable(), officecli.EXECUTABLE,
+                 root / "scripts/browser/package-lock.json", root / "scripts/runtime_tools.json",
+                 root / "scripts/browser/node_modules/chrome-devtools-mcp/out/Default/gen/src/bin/chrome-devtools-mcp.js",
+                 root / "konden/mcp/documents.py", root / "konden/mcp/preinstalled.py",
+                 root / ".tools/runtime/anymd/anymd", root / ".tools/runtime/anymd/anymd.exe"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    monkeypatch.setattr(extensions, "prepare_package", lambda name: None)
+
+
+def test_setup_respects_removal_and_disable_across_restart(tmp_path, monkeypatch):
+    home = KondenHome(tmp_path / "home")
+    home.initialize()
+    assert not build_mcp(home).toolset_provider.descriptors()
+    asyncio.run(extensions.setup(home))
     assembly = build_mcp(home)
     provider = assembly.toolset_provider
-    assert {item.id for item in provider.descriptors()} == {
-        "mcp:builtin-chrome-devtools",
-        f"mcp:{INTERACTIVE_BROWSER_SERVER_ID}",
-        "mcp:builtin-documents",
-    }
+    assert len(provider.descriptors()) == 4
     assert provider.descriptors(read_only_only=True) == ()
-    assert assembly.service.registry.snapshot() == ()
     assert assembly.client_manager._connections == {}
+    removed = asyncio.run(assembly.service.remove_server(INTERACTIVE_BROWSER_SERVER_ID))
+    asyncio.run(assembly.service.set_server_enabled(DOCUMENT_SERVER_ID, False))
+    asyncio.run(extensions.manage(home, "remove", "web-research"))
+    asyncio.run(extensions.manage(home, "remove", "officecli"))
+    prepared = []
+    monkeypatch.setattr(extensions, "prepare_package", prepared.append)
+    asyncio.run(extensions.setup(home))
+    assert set(prepared) == {"chrome", "anymd"}
+    assert [r.id for r in build_mcp(home).toolset_provider.descriptors()] == ["mcp:builtin-chrome-devtools"]
+    assert not asyncio.run(extensions.SkillApplicationService(home).registry.get("web-research"))
+    asyncio.run(extensions.manage(home, "install", "chrome"))
+    assert len(provider.descriptors()) == 2
+    assert asyncio.run(assembly.service.registry.get(removed.id)).revision != removed.revision
+    (preinstalled.ROOT / "scripts/browser/package-lock.json").unlink()
+    asyncio.run(extensions.manage(home, "enable", "anymd"))
+    assert [r.id for r in provider.descriptors()] == ["mcp:builtin-documents"]
 
 
 def test_officecli_mount_tracks_the_installed_binary(tmp_path, monkeypatch):
@@ -48,12 +79,11 @@ def test_officecli_mount_tracks_the_installed_binary(tmp_path, monkeypatch):
 
     def mounted():
         assembly = build_mcp(home, task_root=tmp_path)
-        assert assembly.service.registry.snapshot() == ()
-        return [s for s in assembly.service.bundled_servers() if s.id == OFFICECLI_SERVER_ID]
+        return assembly.toolset_provider.descriptors()
 
     executable.write_bytes(b"one")
+    asyncio.run(extensions.install(home, "officecli"))
     first, = mounted()
-    assert first.transport_config.cwd == str(tmp_path)
     executable.write_bytes(b"two")
     second, = mounted()
     assert second.revision != first.revision
@@ -64,7 +94,8 @@ def test_officecli_mount_tracks_the_installed_binary(tmp_path, monkeypatch):
 def test_interactive_browser_is_main_session_only_and_uses_persistent_profile(tmp_path):
     """Subagents must not share the persistent interactive profile directory concurrently."""
     home = KondenHome(tmp_path)
-    subagent_ids = {item.id for item in build_mcp(home, include_interactive_browser=False).toolset_provider.descriptors()}
+    asyncio.run(extensions.install(home, "chrome"))
+    subagent_ids = {item.id for item in build_mcp(home, main_session=False).toolset_provider.descriptors()}
     assert f"mcp:{INTERACTIVE_BROWSER_SERVER_ID}" not in subagent_ids
     assert "mcp:builtin-chrome-devtools" in subagent_ids
 
@@ -124,10 +155,9 @@ class BundledBrowserTest(unittest.IsolatedAsyncioTestCase):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.home = KondenHome(Path(temporary.name))
-        executable = self.home.root / "officecli"
-        executable.write_bytes(b"stub")
-        with patch.object(officecli, "EXECUTABLE", executable):
-            self.assembly = build_mcp(self.home)
+        asyncio.run(extensions.setup(self.home))
+        self.assembly = build_mcp(self.home)
+        self.installed = self.assembly.service.registry.snapshot()
 
     async def asyncTearDown(self):
         await self.assembly.client_manager.aclose()
@@ -143,7 +173,7 @@ class BundledBrowserTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("node missing", caught.exception.message)
                 self.assertIn("setup.ps1", caught.exception.hint)
                 self.assertNotIn("propose_mcp", caught.exception.hint)
-                self.assertEqual(assembly.service.registry.snapshot(), ())
+                self.assertEqual(assembly.service.registry.snapshot(), self.installed)
 
     async def test_restored_browser_tool_keeps_disconnect_outcome_unknown(self):
         manager = self.assembly.client_manager
@@ -156,7 +186,7 @@ class BundledBrowserTest(unittest.IsolatedAsyncioTestCase):
                 (discovered,) = await provider.discover_tools(f"mcp:{server_id}")
                 manager.list_tools.reset_mock()
                 restored = provider.restore_spec(
-                    toolset_id=f"mcp:{server_id}", revision=provider.descriptors()[0].revision,
+                    toolset_id=f"mcp:{server_id}", revision=next(d.revision for d in provider.descriptors() if d.id == f"mcp:{server_id}"),
                     name=discovered.spec.name, description=discovered.spec.description,
                     parameters=discovered.spec.parameters.schema(),
                     provider_data=discovered.provider_data,
@@ -183,7 +213,7 @@ class BundledBrowserTest(unittest.IsolatedAsyncioTestCase):
                         server_id=server_id, display_name="external", transport="stdio",
                         command="external", source="user_input",
                     )
-                self.assertEqual(self.assembly.service.registry.snapshot(), ())
+                self.assertEqual(self.assembly.service.registry.snapshot(), self.installed)
 
     async def test_search_connection_failure_offers_browser_instead_of_reinstall(self):
         settings = initial_connections()

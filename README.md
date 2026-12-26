@@ -24,7 +24,9 @@ sh scripts/setup.sh
 sh scripts/start.sh
 ```
 
-`setup` 还会检查并更新可选的 [OfficeCLI](https://github.com/iOfficeAI/OfficeCLI) 文档扩展。无法获取更新时保留已有版本，未安装也能使用其他功能。`start` 不检查更新。
+首次对当前数据目录运行 `setup` 会尝试安装 Chrome、AnyMD、[OfficeCLI](https://github.com/iOfficeAI/OfficeCLI) 和两份 Skill。以后只准备仍登记的 MCP，保留停用状态。`start` 不安装扩展。已有用户升级后请运行一次 `setup`。
+
+在项目 Python 环境运行 `python -m scripts.extensions list` 查看登记，使用 `python -m scripts.extensions remove chrome` 卸载两个浏览器入口。操作可换为 `install`、`disable`、`enable`，包名可换为 `anymd`、`officecli`、`web-research`、`konden-guide`。也可在对话里要求助手提交卸载申请。卸载对当前数据目录生效，保留共享运行文件和浏览器登录资料。
 
 打开[本地对话页](http://127.0.0.1:8765)，按提示配置模型或连接 ChatGPT，点击「保存并开始」。首次进入空白主线时，konden 会得知这是你们第一次见面，自行决定如何开场。刷新页面或新建对话不会重复触发。
 

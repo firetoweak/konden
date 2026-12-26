@@ -9,8 +9,8 @@ import threading
 
 import pytest
 
-from konden.mcp.bundled import INTERACTIVE_BROWSER_SERVER_ID, browser_servers
 from konden.mcp.client_manager import McpClientManager
+from konden.mcp.preinstalled import INTERACTIVE_BROWSER_SERVER_ID, browser_servers
 from konden.mcp.secrets import McpSecretStore
 from konden.paths import KondenHome
 

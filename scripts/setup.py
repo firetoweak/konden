@@ -10,7 +10,7 @@ import sys
 import tarfile
 import zipfile
 
-from scripts import officecli, runtime_tools
+from scripts import runtime_tools
 
 ROOT = Path(__file__).resolve().parents[1]
 WINDOWS = os.name == "nt"
@@ -38,7 +38,7 @@ def main(argv: list[str] | None = None) -> int:
         runtime_tools.activate(ROOT)
     else:
         print("[1/4] 准备应用命令行工具", flush=True)
-        runtime_tools.prepare(ROOT)
+        runtime_tools.prepare(ROOT, only=set(runtime_tools.packages(ROOT)) - {"chrome", "anymd"})
     errors = check_dependencies()
     if errors:
         parser.exit(1, "系统依赖未就绪：\n" + "\n".join(f"- {error}" for error in errors)
@@ -46,7 +46,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.check:
         print("系统依赖检查通过。")
         return 0
-    officecli.prepare(ROOT)
     uv = ROOT / ".tools/uv" / ("uv.exe" if WINDOWS else "uv")
     print("[2/4] 安装 Python 依赖", flush=True)
     # uv-created environments do not contain pip; keep it available for developer commands.
@@ -55,11 +54,11 @@ def main(argv: list[str] | None = None) -> int:
                    cwd=ROOT, check=True)
     print("[3/4] 准备浏览器工具和界面组件", flush=True)
     npm = shutil.which("npm.cmd" if WINDOWS else "npm")
-    subprocess.run([npm, "--prefix", "scripts/browser", "ci"], cwd=ROOT, check=True)
     subprocess.run([npm, "--prefix", "scripts/external_agents", "ci"], cwd=ROOT, check=True)
     subprocess.run([npm, "--prefix", "web", "ci"], cwd=ROOT, check=True)
     subprocess.run([npm, "--prefix", "web", "run", "build"], cwd=ROOT, check=True)
     print("[4/4] 初始化配置", flush=True)
+    subprocess.run([sys.executable, "-m", "scripts.extensions", "setup"], cwd=ROOT, check=True)
     initialize = [sys.executable, "-m", "konden.initialize"]
     if args.configure:
         initialize.append("--configure")
