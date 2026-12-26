@@ -32,14 +32,6 @@
       "bin": "cmd",
       "executable": "git.exe"
     },
-    "officecli": {
-      "version": "1.0.166",
-      "url": "https://github.com/iOfficeAI/OfficeCLI/releases/download/v1.0.166/officecli-win-x64.exe",
-      "sha256": "bb070c12e3b232d478232f1e701b897ceb9ef4bef1a2a606a79fcf58de0a8dbf",
-      "format": "binary",
-      "bin": ".",
-      "executable": "officecli.exe"
-    },
     "chrome": {
       "version": "159.0.8154.112",
       "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/win64/chrome-win64.zip",
@@ -84,14 +76,6 @@
       "bin": ".",
       "executable": "fd"
     },
-    "officecli": {
-      "version": "1.0.166",
-      "url": "https://github.com/iOfficeAI/OfficeCLI/releases/download/v1.0.166/officecli-linux-x64",
-      "sha256": "bb1ca1f22ea3b10be89a305e285f00e2469d2fe83b7f41a3fcd6625e26b44712",
-      "format": "binary",
-      "bin": ".",
-      "executable": "officecli"
-    },
     "chrome": {
       "version": "159.0.8154.112",
       "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux64/chrome-linux64.zip",
@@ -135,14 +119,6 @@
       "bin": ".",
       "executable": "fd",
       "sha256": "ae6327ba8c9a487cd63edd8bddd97da0207887a66d61e067dfe80c1430c5ae36"
-    },
-    "officecli": {
-      "version": "1.0.166",
-      "url": "https://github.com/iOfficeAI/OfficeCLI/releases/download/v1.0.166/officecli-mac-arm64",
-      "sha256": "d5ab604d33670a299af6e72e473eaae9c3509bdf81b71782b6f3ca22eae3417b",
-      "format": "binary",
-      "bin": ".",
-      "executable": "officecli"
     },
     "chrome": {
       "version": "159.0.8154.112",

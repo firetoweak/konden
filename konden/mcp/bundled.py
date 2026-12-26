@@ -10,6 +10,7 @@ from pathlib import Path
 import sys
 
 from konden.llm.config import load_connections
+from konden.mcp import officecli
 from konden.mcp.models import McpServerRecord, StdioTransportConfig, TransportKind
 from konden.media.images import load_image_config
 from konden.paths import KondenHome
@@ -28,7 +29,7 @@ SEARCH_SERVER_IDS = frozenset({DEEPSEEK_SERVER_ID, OPENAI_SERVER_ID})
 IMAGE_SERVER_ID = "builtin-image-generation"
 OFFICECLI_SERVER_ID = "builtin-officecli"
 DOCUMENT_SERVER_ID = "builtin-documents"
-BUILTIN_SERVER_IDS = BROWSER_SERVER_IDS | SEARCH_SERVER_IDS | {IMAGE_SERVER_ID, OFFICECLI_SERVER_ID, DOCUMENT_SERVER_ID}
+RESERVED_SERVER_IDS = BROWSER_SERVER_IDS | SEARCH_SERVER_IDS | {IMAGE_SERVER_ID, OFFICECLI_SERVER_ID, DOCUMENT_SERVER_ID}
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -115,14 +116,13 @@ def browser_servers(
     return tuple(servers)
 
 
-def create_bundled_servers(
-    home: KondenHome,
-    task_root: Path | None = None,
-    *,
-    include_interactive_browser: bool = True,
-) -> Callable[[], tuple[McpServerRecord, ...]]:
-    office_content = b"".join((ROOT / path).read_bytes() for path in (
-        "konden/mcp/bundled.py", "konden/mcp/officecli.py", "scripts/runtime_tools.json"))
+def _officecli_servers(task_root: Path | None) -> tuple[McpServerRecord, ...]:
+    if not officecli.EXECUTABLE.is_file():
+        return ()
+    with officecli.EXECUTABLE.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256")
+    launcher = Path(officecli.__file__)
+    digest.update(launcher.read_bytes())
     office = McpServerRecord(
         id=OFFICECLI_SERVER_ID,
         display_name="OfficeCLI",
@@ -130,12 +130,21 @@ def create_bundled_servers(
         transport=TransportKind.STDIO,
         transport_config=StdioTransportConfig(
             command=sys.executable,
-            args=(str(ROOT / "konden/mcp/officecli.py"),),
+            args=(str(launcher),),
             cwd=None if task_root is None else str(task_root),
         ),
         enabled=True,
-        revision=int.from_bytes(hashlib.sha256(office_content).digest()[:6]) + 1,
+        revision=int.from_bytes(digest.digest()[:6]) + 1,
     )
+    return (office,)
+
+
+def create_bundled_servers(
+    home: KondenHome,
+    task_root: Path | None = None,
+    *,
+    include_interactive_browser: bool = True,
+) -> Callable[[], tuple[McpServerRecord, ...]]:
     document_content = b"".join((ROOT / path).read_bytes() for path in (
         "konden/mcp/bundled.py", "konden/mcp/documents.py", "scripts/runtime_tools.json"))
     documents = McpServerRecord(
@@ -152,7 +161,7 @@ def create_bundled_servers(
         revision=int.from_bytes(hashlib.sha256(document_content).digest()[:6]) + 1,
     )
     interactive_profile = home.browser_profile_dir if include_interactive_browser else None
-    fixed = (*browser_servers(task_root, interactive_profile=interactive_profile), office, documents)
+    fixed = (*browser_servers(task_root, interactive_profile=interactive_profile), *_officecli_servers(task_root), documents)
     revision = int.from_bytes(hashlib.sha256((ROOT / "konden/mcp/deepseek_web.py").read_bytes()).digest()[:6]) + 1
     deepseek = McpServerRecord(
         id=DEEPSEEK_SERVER_ID,
