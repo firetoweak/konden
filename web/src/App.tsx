@@ -2,7 +2,6 @@ import { AgentIndicators } from "./AgentActivity";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import {MarkdownMessage} from "./features/conversation/MarkdownMessage";
-import type { ReactNode } from "react";
 import { Material, restoreFiles, saveFiles, upload, type Attachment } from "./Attachments";
 import { IconMessageCircleUp, IconActivity, IconPlayerStopFilled, IconChevronUp, IconNote, IconInbox, IconPlus, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconSun, IconMoon, IconAdjustments, IconLayoutSidebarRight } from "@tabler/icons-react";
 import { createClientId, formatMessageTime, restoreComposerText, saveComposerText } from "./index";
@@ -37,8 +36,8 @@ function Logo() {
 
 const bottomThreshold = 24;
 
-function ThreadFooter({context}: {context?: ReactNode}) {
-  return <div className="thread thread-end">{context}</div>;
+function ThreadFooter() {
+  return <div className="thread thread-end"/>;
 }
 
 export function App() {
@@ -526,7 +525,11 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
   useLayoutEffect(()=>{ opened.current = view ? viewKey : null; },[viewKey,!!view]);
   const landingIndex = targetIndex>=0 ? {index:targetIndex,offset:0} : restored ??
     (opened.current!==viewKey && fresh>=0 ? {index:fresh,offset:0} : undefined);
-  const greetingPending = !head && !data.failure && (data.busy || (canGreet && !offline && !error));
+  const greetingPending = live && !head && !data.failure && canGreet && !error;
+  const running = !offline && (data.busy || greetingPending || data.agents?.some(
+    item => item.state === "starting" || item.state === "running" || item.state === "stopping"
+  ));
+  const failed = !offline && !!data.failure;
   return <MantineProvider forceColorScheme={dark?"dark":"light"} theme={{primaryColor:"dark",defaultRadius:"md"}}>
   <div className={"shell"+(start?" landing":"")+(paneOpen?" has-doc-pane":"")}>
     <div className="conversation-pane">
@@ -599,15 +602,6 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
       }}
       computeItemKey={(_, row) => row.sequence}
       components={{Footer: ThreadFooter}}
-      context={<>
-        {live && (head ? data.busy : greetingPending) && <>
-          <article className="agent"><Logo/>
-            <span className="typing" role="status" aria-label="konden 正在输入"><i/><i/><i/></span>
-            {data.busy && <button type="button" className="stop-reply" disabled={sending}
-              title="请求停止" aria-label="请求停止" onClick={requestStop}><IconPlayerStopFilled/></button>}
-          </article>
-        </>}
-      </>}
       itemContent={(absolute, m) => {
         const i = absolute-first;
         const time = formatMessageTime(m.at);
@@ -669,6 +663,9 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
           e.preventDefault();
           void addFiles(Array.from(e.dataTransfer.files));
         }}>
+        <span className="composer-activity" role="status" aria-hidden={!running && !failed}
+          aria-label={failed ? "主线执行失败" : "正在执行"}
+          data-running={running || undefined} data-failed={failed || undefined}/>
         {quotes.length > 0 && <QuoteCards quotes={quotes} jump={sequence => jumpToQuote(sequence)} remove={removeQuote}/>}
         <input type="file" hidden multiple ref={picker} onChange={e => {
           void addFiles(Array.from(e.target.files ?? [])); e.target.value = "";
@@ -686,6 +683,8 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
         <div className="composer-actions">
           <button type="button" className="attach" title="添加附件" aria-label="添加附件" disabled={sending || uploading}
             onClick={() => picker.current?.click()}><IconPaperclip/></button>
+          {live && data.busy && <button type="button" className="stop-reply" disabled={sending}
+            title="请求停止" aria-label="请求停止" onClick={requestStop}><IconPlayerStopFilled/></button>}
           {returnTo !== undefined && <button type="button" className="quote-return" title="返回引用处" aria-label="返回引用处" onClick={()=>jumpToQuote(returnTo)}><IconArrowBackUp/></button>}
         </div>
         {voice.controls}

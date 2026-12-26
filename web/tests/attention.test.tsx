@@ -226,8 +226,11 @@ test("长对话只挂载末尾附近的消息，同一版本的状态更新保�
   const {container} = render(
     <VirtuosoMockContext.Provider value={{viewportHeight:600, itemHeight:100}}><App/></VirtuosoMockContext.Provider>
   );
-  expect(await screen.findByRole("status",{name:"konden 正在输入"})).toHaveTextContent(/^$/);
-  expect(screen.getByRole("button",{name:"请求停止"})).toHaveTextContent(/^$/);
+  expect(await screen.findByRole("status",{name:"正在执行"})).toHaveTextContent(/^$/);
+  const input = screen.getByRole("textbox",{name:"消息"});
+  expect(input).not.toHaveAttribute("readonly");
+  expect(input.closest("form")).toContainElement(screen.getByRole("status",{name:"正在执行"}));
+  expect(input.closest("form")).toContainElement(screen.getByRole("button",{name:"请求停止"}));
   expect(await screen.findByText("对话 499")).toBeInTheDocument();
   expect(screen.queryByText("对话 0")).toBeNull();
   expect(container.querySelectorAll(".tick").length).toBeLessThan(500);
@@ -253,6 +256,7 @@ test("提问原地补答保留聊天草稿，重试不重复提交聊天", async
   const composer = await screen.findByLabelText("消息");
   fireEvent.change(composer, {target: {value: "新话题草稿"}});
   expect(screen.getByLabelText("发送")).toBeEnabled();
+  expect(screen.getByRole("status",{name:"主线执行失败"})).toHaveAttribute("data-failed");
   fireEvent.click(screen.getByRole("button", {name: "重试"}));
   expect(await screen.findByText(/仍可补答/)).toHaveTextContent("先放附录");
   fireEvent.click(await screen.findByRole("button", {name: "摘要"}));
@@ -442,12 +446,12 @@ test("首次问候到达时保留正在输入的草稿，新话题不再请求�
   const input = await screen.findByLabelText("消息");
   expect(input).not.toHaveAttribute("placeholder");
   expect(screen.queryByRole("heading",{name:"konden"})).toBeNull();
-  expect(screen.getByRole("status",{name:"konden 正在输入"})).toBeVisible();
+  expect(screen.getByRole("status",{name:"正在执行"})).toBeVisible();
   fireEvent.change(input,{target:{value:"我自己写的开场"}});
   expect(writes).toEqual([["/api/greet?space=hello", {}]]);
   greeted = true;
   await screen.findByRole("button",{name:"新对话"});
-  expect(screen.queryByRole("status",{name:"konden 正在输入"})).toBeNull();
+  expect(screen.queryByRole("status",{name:"正在执行"})).toBeNull();
   expect(input).toHaveValue("我自己写的开场");
   fireEvent.click(screen.getByRole("button",{name:"主页"}));
   expect(screen.getByRole("heading",{name:"konden"})).toBeVisible();
@@ -635,13 +639,21 @@ test("主线空闲且对话版本未变时仍显示后台任务的变化，结�
   agents = [{...agent, state:"waiting"}];
   expect(await screen.findByRole("button", {name:"Codex 等你确认"})).toBeVisible();
   expect(icon).toHaveAttribute("data-signal", "waiting");
+  expect(screen.queryByRole("status",{name:"正在执行"})).toBeNull();
   agents = [agent, {...agent, id:"two", state:"failed"}];
-  await waitFor(() => expect(icon).toHaveAttribute("data-signal", "error"));
+  await waitFor(() => expect(icon).toHaveAttribute("data-signal", "active"));
+  expect(screen.getByRole("status",{name:"正在执行"})).not.toHaveAttribute("data-failed");
   agents = [agent, {...agent, id:"two", updated:new Date(Date.now()-91000).toISOString()}];
   await waitFor(() => expect(icon).toHaveAttribute("data-signal", "quiet"));
   agents = [{...agent,id:"child",agent:null,name:"分身",state:"running"}];
   expect(await screen.findByRole("button",{name:"分身 执行中"})).toBeVisible();
+  expect(screen.getByRole("status",{name:"正在执行"})).toHaveAttribute("data-running");
+  agents = [{...agents[0],state:"failed"}];
+  const failed = await screen.findByRole("button",{name:"分身 执行失败"});
+  expect(failed.querySelector(".agent-icon")).not.toHaveAttribute("data-signal");
+  expect(screen.getByText(/分身 · 执行失败/)).toBeInTheDocument();
+  expect(screen.queryByRole("status",{name:/正在执行|失败/})).toBeNull();
   agents = [];
-  await waitFor(()=>expect(screen.queryByRole("button",{name:"分身 执行中"})).toBeNull());
+  await waitFor(()=>expect(failed).not.toBeInTheDocument());
   await waitFor(() => expect(screen.queryByText("分页加载")).toBeNull());
 });
