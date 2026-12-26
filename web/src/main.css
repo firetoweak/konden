@@ -63,7 +63,9 @@ strong,small{overflow-wrap:anywhere}
 }
 footer{padding:8px 0 max(24px,env(safe-area-inset-bottom));position:relative}
 .composer-actions{display:flex;align-items:center;gap:2px}
-.composer-actions :is(.bottom,.return){position:relative;width:34px;height:34px;padding:7px;border-radius:50%;color:var(--accent)}
+.bottom-anchor{position:relative;z-index:1;height:0}
+.bottom-anchor .bottom{position:absolute;left:50%;bottom:4px;transform:translateX(-50%);width:38px;height:38px;padding:0;border-radius:50%;border:1px solid var(--line);background:var(--surface);box-shadow:var(--shadow)}
+.composer-actions .quote-return{width:34px;height:34px;padding:7px;border-radius:50%;color:var(--accent)}
 .shell form:not(.credentials){border-radius:21px;border:1px solid var(--line);padding:10px 12px 10px 20px;gap:10px;align-items:flex-end;background:var(--surface);box-shadow:var(--shadow)}
 .shell form:not(.credentials):focus-within{border-color:var(--accent);box-shadow:0 0 0 2px var(--pale)}
 textarea::placeholder{color:var(--muted);opacity:1}

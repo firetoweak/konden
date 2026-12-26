@@ -115,6 +115,8 @@ test("书签迟到回复不抢窗口，发言始终指向所选入口", async ()
   posts.length=0;
   fireEvent.click(cards()[1].firstElementChild!);
   await waitFor(()=>expect(screen.getByText("怎么样了？",{selector:".message p"})).toBeVisible());
+  expect(screen.getByLabelText("打开书签")).toHaveClass("has-update");
+  expect(screen.queryByLabelText("查看新回复")).toBeNull();
   const later = screen.getByText("再问进度",{selector:".message p"});
   const update = screen.getByText("验证已通过",{selector:".message p"});
   expect(later.compareDocumentPosition(update) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

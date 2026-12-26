@@ -108,7 +108,6 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
 .index-search svg{position:absolute;left:12px;width:18px;color:var(--muted);pointer-events:none}
 .filterbar .index-search input{padding-left:38px}
 .subnav .refresh{margin-left:auto}
-.return.has-update:after{position:absolute;top:4px;right:4px}
 .filterbar input,.filterbar select,.memories input[type=time]{min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:9px;font:inherit;color:inherit;padding:8px 12px;font-size:14px}
 .filterbar input,.index-search,.setting-row>div:first-child{flex:1;min-width:0}
 .setting-row,.cap-entry,.index-row{padding:14px 3px;border-bottom:1px solid var(--line);overflow-wrap:anywhere;font-size:14px}

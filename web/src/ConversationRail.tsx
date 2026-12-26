@@ -95,7 +95,11 @@ export function ConversationRail({path, marks, viewport, locateMessage, unread}:
   const mark = latest?.find(m => saved.has(m.id));
   const anchor = mark ?? selected?.at(-1);
   const hide = () => { window.clearTimeout(timer.current); setPreview(undefined); };
-  const leave = () => { window.clearTimeout(timer.current); timer.current = window.setTimeout(hide, 150); };
+  const leave = () => {
+    if (window.matchMedia("(hover:none)").matches) return;
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(hide, 150);
+  };
 
   useEffect(() => {
     const root = viewport.current;

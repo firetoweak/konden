@@ -1,15 +1,12 @@
 .rail{position:fixed;top:78px;bottom:98px;left:0;display:flex;align-items:center;padding-left:17px;z-index:2}
-.rail nav{--tick-height:22px;width:48px;position:relative;overflow:hidden;max-height:100%;scrollbar-width:none;overscroll-behavior:contain}
+.rail nav{--tick-height:10px;width:48px;position:relative;overflow:hidden;max-height:100%;scrollbar-width:none;overscroll-behavior:contain}
 .rail nav [data-virtuoso-scroller]{scrollbar-width:none;overscroll-behavior:contain}
 .rail .tick{display:flex;justify-content:start;width:48px;height:var(--tick-height);padding:0 0 0 4px;gap:4px;background:transparent;outline-offset:-2px}
 .rail .tick:hover{background:transparent}
-.tick i{width:9px;height:2px;background:var(--konden-border-strong);transition:width .14s}
-.rail [data-index]:has(+ [data-index] .tick[aria-expanded=true]) i,.rail [data-index]:has(.tick[aria-expanded=true]) + [data-index] i{width:14px}
-.tick.marked i{width:17px;background:var(--muted)}
-.tick:is([aria-current],[aria-expanded=true]) i{width:29px;background:var(--accent)}
-.tick.marked:is([aria-current],[aria-expanded=true]) i{background:var(--muted)}
+.tick i{width:6px;height:2px;background:var(--konden-border-strong);transition:background-color .14s}
+.tick.marked i{background:var(--muted)}
+.tick:is([aria-current],[aria-expanded=true]) i{background:var(--accent)}
 .tick.dot:after,.has-update:after{content:"";width:6px;height:6px;border-radius:50%;background:#c76b28;flex:none}
-.tick.dot:is([aria-current],[aria-expanded=true]) i{width:24px}
 .jump.has-update{position:relative;padding-right:22px}
 .jump.has-update:after{position:absolute;right:6px;top:50%}
 .rail-card{position:fixed;left:62px;width:min(328px,calc(100% - 76px));padding:15px 17px 10px;border:1px solid var(--line);border-radius:15px;background:var(--surface);color:var(--ink);box-shadow:var(--shadow);font-size:14px;line-height:1.6;transform:translateY(-50%);max-height:90dvh;overflow:auto}
@@ -22,6 +19,7 @@
 .rail-actions button{font-size:13px;padding:5px;color:var(--accent)}
 @media(600px < width <= 980px){
  .viewport .thread{width:calc(100% - 62px);margin-left:48px}
+ .bottom-anchor{margin-left:34px}
  .shell footer{width:calc(100% - 62px);margin-left:48px;overflow:auto;scrollbar-gutter:stable both-edges}
  .rail{padding-left:5px}.rail nav,.rail .tick{width:39px}.rail-card{left:43px;width:min(328px,calc(100% - 55px))}
 }

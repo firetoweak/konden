@@ -157,9 +157,62 @@ test("跨页补收保留历史窗口，从已读窗口末尾连续向后加载",
   viewport.scrollTop=4600;
   fireEvent.scroll(viewport);
   await waitFor(()=>expect(newer).toEqual(["60"]));
-  fireEvent.click(screen.getByLabelText("回到底部"));
+  const bottom = screen.getByRole("button",{name:"回到底部"});
+  expect(bottom.closest("form")).toBeNull();
+  expect(bottom).toHaveTextContent(/^$/);
+  fireEvent.click(bottom);
   await waitFor(()=>expect(document.getElementById("msg-m157")).toBeInTheDocument());
   await waitFor(()=>expect(screen.queryByLabelText("回到底部")).toBeNull());
   revision=222;
   await waitFor(()=>expect(document.getElementById("msg-m222")).toBeInTheDocument());
+});
+
+test("底部行延迟增高时跟随，向上阅读后再增高不抢位置，手动到底恢复跟随",async()=>{
+  mockViewport(1000);
+  vi.stubGlobal("matchMedia",(media:string)=>Object.assign(new EventTarget(),{media,matches:false}));
+  const latest=message(10);
+  const snapshot={...page(0,10),window:{start:0,topic:"m1",newer:false,info:null},
+    head:latest.id,active:"m1",marks:[],links:{},turns:[],
+    topics:[{id:"m1",user:true,title:"会话",tail:latest.id,source:latest,latest}]};
+  vi.stubGlobal("fetch",async ()=>Response.json(snapshot));
+  const observers=new Map<Element,ResizeObserverCallback>();
+  vi.stubGlobal("ResizeObserver",class {
+    constructor(private callback:ResizeObserverCallback) {}
+    observe(el:Element){observers.set(el,this.callback)}
+    unobserve(el:Element){observers.delete(el)}
+    disconnect(){}
+  });
+  const {container}=render(<VirtuosoMockContext.Provider value={{viewportHeight:600,itemHeight:100}}>
+    <App/>
+  </VirtuosoMockContext.Provider>);
+  await screen.findByLabelText("消息");
+  const viewport=container.querySelector<HTMLElement>(".viewport")!;
+  const footer=viewport.querySelector(".thread-end")!.parentElement!;
+  let height=1000, top=400;
+  Object.defineProperty(footer,"offsetParent",{value:viewport});
+  vi.spyOn(footer,"getBoundingClientRect").mockImplementation(()=>new DOMRect(0,0,800,height-1000));
+  Object.defineProperties(viewport,{
+    clientHeight:{value:600},scrollHeight:{get:()=>height},
+    scrollTop:{get:()=>top,set:(value:number)=>{top=Math.min(value,height-600)}},
+  });
+  fireEvent.scroll(viewport);
+  const grow=async()=>act(async()=>{
+    height+=200;
+    observers.get(footer)!([{target:footer} as ResizeObserverEntry],{} as ResizeObserver);
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+  });
+  viewport.scrollTop=399; // 布局取整产生的微小回退仍在底部范围内。
+  await grow();
+  await waitFor(()=>expect(viewport.scrollTop).toBe(600));
+  fireEvent.scroll(viewport);
+  viewport.scrollTop=450;
+  fireEvent.scroll(viewport);
+  await grow();
+  expect(viewport.scrollTop).toBe(450);
+  await screen.findByLabelText("回到底部");
+  viewport.scrollTop=800;
+  fireEvent.scroll(viewport);
+  await waitFor(()=>expect(screen.queryByLabelText("回到底部")).toBeNull());
+  await grow();
+  await waitFor(()=>expect(viewport.scrollTop).toBe(1000));
 });

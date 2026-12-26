@@ -109,7 +109,10 @@ test("中间结果整段替换，停止后仅插入一次原文，光标跟随�
   expect(input).toHaveValue("前康登后");
   expect(input.selectionStart).toBe(3);
   expect(input.readOnly).toBe(false);
-  fireEvent.keyDown(input, {key: "Enter"});
+  fireEvent.keyDown(input, {key: "Enter", isComposing:true});
+  fireEvent.keyDown(input, {key: "Enter", keyCode:229});
+  fireEvent.keyDown(input, {key: "Enter", shiftKey:true});
+  expect(track.stop).not.toHaveBeenCalled();
   fireEvent.click(screen.getByLabelText("停止听写"));
   expect(track.stop).toHaveBeenCalledOnce();
   expect(screen.getByLabelText("发送")).toBeDisabled();
@@ -123,6 +126,32 @@ test("中间结果整段替换，停止后仅插入一次原文，光标跟随�
   fireEvent.click(screen.getByLabelText("新对话"));
   fireEvent.click(screen.getByRole("button",{name:"返回最近对话"}));
   expect(input).toHaveValue("前 Konden！ 后");
+});
+
+test("麦克风将焦点交回消息框，连续回车只收尾一次，保留插入点两边的草稿", async () => {
+  const {input, start, emit, track, writes} = await setup();
+  screen.getByLabelText("开始听写").focus();
+  await act(async () => start());
+  emit("ready");
+  expect(input).toHaveFocus();
+  emit("partial", "预览");
+  fireEvent.keyDown(input, {key:"Enter"});
+  expect(track.stop).toHaveBeenCalledOnce();
+  fireEvent.keyDown(input, {key:"Enter"});
+  expect(writes).toEqual([]);
+  await act(async () => emit("final", "终稿"));
+  expect(writes.map(body => JSON.parse(String(body)).text)).toEqual(["前终稿后"]);
+});
+
+test("空白终稿不误发已有文字，按住回车不重试", async () => {
+  const {input, start, emit, writes} = await setup();
+  await act(async () => start());
+  emit("ready");
+  fireEvent.keyDown(input, {key:"Enter"});
+  await act(async () => emit("final", "  "));
+  fireEvent.keyDown(input, {key:"Enter", repeat:true});
+  expect(input).toHaveValue("前后");
+  expect(writes).toEqual([]);
 });
 
 test("纯语音点击发送先停录，只发一次修订后的终稿", async () => {
