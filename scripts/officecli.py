@@ -44,15 +44,8 @@ def latest_package(platform: str) -> dict:
 
 
 def prepare(root: Path) -> None:
-    platform = runtime_tools.host_platform()
     try:
-        if platform == "darwin-arm64":
-            # OfficeCLI looks up Chrome by command name, not by its app bundle.
-            chrome = runtime_tools.packages(root)["chrome"]
-            alias = runtime_tools.tool_directory(root, "chrome") / "chrome"
-            if not alias.exists():
-                alias.symlink_to(Path(chrome["bin"]) / chrome["executable"])
-        package = latest_package(platform)
+        package = latest_package(runtime_tools.host_platform())
         target = runtime_tools.tool_directory(root, "officecli") / package["executable"]
         if target.is_file():
             with target.open("rb") as stream:

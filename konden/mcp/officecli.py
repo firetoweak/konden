@@ -11,10 +11,8 @@ EXECUTABLE = RUNTIME / "officecli" / ("officecli.exe" if os.name == "nt" else "o
 
 
 def main() -> None:
-    chrome = RUNTIME / "chrome"
     environment = {
         **os.environ,
-        "PATH": os.pathsep.join((str(chrome), os.environ.get("PATH", ""))),
         "OFFICECLI_SKIP_UPDATE": "1",
         "OFFICECLI_NO_AUTO_INSTALL": "1",
     }
