@@ -124,7 +124,7 @@ test("中间结果整段替换，停止后仅插入一次原文，光标跟随�
   expect(socket.close).toHaveBeenCalledOnce();
   expect(writes).toEqual([]);
   fireEvent.click(screen.getByLabelText("新对话"));
-  fireEvent.click(screen.getByRole("button",{name:"返回最近对话"}));
+  fireEvent.click(screen.getByRole("button",{name:"最新会话"}));
   expect(input).toHaveValue("前 Konden！ 后");
 });
 
@@ -215,7 +215,7 @@ test("切换对话时取消收尾，迟到结果不能写入任一草稿", async
   expect(socket.close).toHaveBeenCalledOnce();
   emit("final", "迟到");
   expect(input).toHaveValue("");
-  fireEvent.click(screen.getByRole("button",{name:"返回最近对话"}));
+  fireEvent.click(screen.getByRole("button",{name:"最新会话"}));
   expect(input).toHaveValue("前后");
 });
 

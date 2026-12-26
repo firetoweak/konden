@@ -243,6 +243,16 @@ async def build_assistant_assembly(
         include_interactive_browser=(session_id == MAIN_SESSION_ID),
     )
 
+    compact_context = CompactContext(
+        session_id,
+        await journal.snapshot(session_id),
+        projector,
+        compact_transport,
+    )
+    if compact_context.is_reader:
+        # The reader may resume in another process. Only the connection stays live.
+        config = AssistantConfig(llm=config.llm, **compact_context.request["model_settings"])
+
     def current_config() -> AssistantConfig:
         if config.use_model_settings:
             return assistant_config_from_app(load_app_config(home.config_path), config.llm)
@@ -359,12 +369,6 @@ async def build_assistant_assembly(
         skill_tools,
         cli_tools,
         management,
-    )
-    compact_context = CompactContext(
-        session_id,
-        await journal.snapshot(session_id),
-        projector,
-        compact_transport,
     )
     bindings = {
         **({ASK_USER: clarification_binding(journal, question_model, automation_transport, sink),
