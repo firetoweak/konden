@@ -92,6 +92,22 @@ class FileAttachmentsTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(source.files.describe(ref.attachment_id).size, live.stat().st_size)
             self.assertEqual(source.files.materialize(ref.attachment_id).read_bytes(), live.read_bytes())
 
+    async def test_short_attachment_names_still_fit_under_a_deep_data_root(self):
+        # On Windows a second UUID below the attachment ID used to push staging past MAX_PATH.
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = AttachmentGateway(root / ("d" * max(1, 107 - len(str(root))))).for_session("main")
+            chunks = iter([b"web", b""])
+
+            async def read(_size):
+                return next(chunks)
+
+            for ref, content in [
+                (_save(store, b"worker", "proof.txt"), b"worker"),
+                (await store.save_file_upload(read, "draft.txt"), b"web"),
+            ]:
+                self.assertEqual(store.files.materialize(ref.attachment_id).read_bytes(), content)
+
     async def test_analysis_files_ignore_image_byte_cap(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

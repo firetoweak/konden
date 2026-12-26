@@ -175,7 +175,7 @@ export function MemoryPanel({openTrace}: {openTrace: () => void}) {
           <dt>下次检查</dt>
           <dd>{data.next_check ? <>{when(data.next_check.at)}<small>{data.next_check.purpose}</small></> : "尚未安排"}</dd>
         </dl>
-        {data.next_check && <small>到点有新经历才会唤醒，否则按原间隔顺延。</small>}
+        {data.next_check && <small>到点有新经历才会唤醒，否则按原间隔顺延，最长顺延 3 小时。</small>}
         {data.postponements.length > 0 && <Postponements key={data.postponements[0].id} recent={data.postponements}/>}
       </div>
       {requested && <small role="status">已向内我提出回顾请求。</small>}

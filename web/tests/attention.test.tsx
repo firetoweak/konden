@@ -1,6 +1,6 @@
 import {conversationResponse} from "./conversationFixture";
 import {mockViewport} from "./mockViewport";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { VirtuosoMockContext } from "react-virtuoso";
 import { App } from "../src/App";
@@ -346,6 +346,42 @@ test("快捷书签移除指定消息，不进入回看或收起导航", async ()
   expect(screen.queryByRole("button",{name:"返回原处"})).toBeNull();
 });
 
+test("定位旧书签时迟到的附件只属于原草稿，最新会话能直达未收藏的话题",async()=>{
+  mockViewport();
+  const a={topic:"a",sequence:1,id:"a",parent:null,text:"Earlier",user:true,at:"2026-12-17T08:00:00Z",keepTail:false,branch:false};
+  const b={...a,topic:"b",sequence:2,id:"b",text:"Current"};
+  const snapshot={space:"main",revision:2,messages:{a,b},head:"b",marks:["a"]};
+  const sent:unknown[]=[];
+  let finish!:()=>void;
+  const upload=new Promise<void>(resolve=>{finish=resolve});
+  vi.stubGlobal("fetch",async(url:string,init:RequestInit)=>{
+    if(url==="/api/attachments"){await upload;return Response.json({id:"file:1",name:"topic-b.txt",image:false})}
+    if(url==="/api/send"){sent.push(JSON.parse(String(init.body)));return new Response(null,{status:204})}
+    return conversationResponse(snapshot,url);
+  });
+  const {container}=render(<VirtuosoMockContext.Provider value={{viewportHeight:600,itemHeight:80}}><App/></VirtuosoMockContext.Provider>);
+  const input=await screen.findByLabelText("消息");
+  fireEvent.change(input,{target:{value:"draft-b"}});
+  fireEvent.change(container.querySelector("input[type=file]")!,{target:{files:[new File(["b"],"topic-b.txt")]}});
+  await screen.findByText("正在上传…");
+  fireEvent.click(screen.getByRole("button",{name:"设置"}));
+  fireEvent.click(await screen.findByRole("button",{name:"书签"}));
+  fireEvent.click(await screen.findByRole("button",{name:"定位原文"}));
+  await waitFor(()=>expect(input).toHaveValue(""));
+  expect(screen.queryByText("正在上传…")).toBeNull();
+  await act(async()=>{ finish(); await upload; });
+  expect(screen.queryByLabelText("移除 topic-b.txt")).toBeNull();
+  fireEvent.change(input,{target:{value:"draft-a"}});
+  fireEvent.click(screen.getByLabelText("发送"));
+  await waitFor(()=>expect(sent).toHaveLength(1));
+  expect(sent[0]).toMatchObject({text:"draft-a",reply_to:"a"});
+  expect(sent[0]).not.toHaveProperty("artifact_refs");
+  fireEvent.click(screen.getByRole("button",{name:"最新会话"}));
+  expect(input).toHaveValue("draft-b");
+  expect(screen.getByLabelText("移除 topic-b.txt")).toBeVisible();
+  expect(sent).toHaveLength(1);
+});
+
 test("从书签搜索对应回复，回看旧消息后返回保留当前草稿", async () => {
   mockViewport();
   const at = "2026-12-17T08:00:00Z";
@@ -407,12 +443,12 @@ test("首次问候到达时保留正在输入的草稿，新话题不再请求�
   expect(input).toHaveValue("我自己写的开场");
   fireEvent.click(screen.getByRole("button",{name:"主页"}));
   expect(screen.getByRole("heading",{name:"konden"})).toBeVisible();
-  fireEvent.click(screen.getByRole("button",{name:"返回最近对话"}));
+  fireEvent.click(screen.getByRole("button",{name:"最新会话"}));
   fireEvent.change(input,{target:{value:"原草稿"}});
   fireEvent.click(screen.getByRole("button",{name:"新对话"}));
   expect(input).toHaveValue("");
   fireEvent.change(input,{target:{value:"另一个话题"}});
-  fireEvent.click(screen.getByRole("button",{name:"返回最近对话"}));
+  fireEvent.click(screen.getByRole("button",{name:"最新会话"}));
   expect(input).toHaveValue("原草稿");
   expect(writes).toHaveLength(1);
   fireEvent.click(screen.getByRole("button",{name:"新对话"}));
@@ -534,7 +570,7 @@ test("引用只发送选中的原文，换话题和重试都不把引用变成�
   expect(input).toHaveValue("这里呢？");
   fireEvent.click(screen.getByLabelText("新对话"));
   expect(screen.queryByLabelText("取消引用")).toBeNull();
-  fireEvent.click(screen.getByLabelText("返回最近对话"));
+  fireEvent.click(screen.getByLabelText("最新会话"));
   cleanup();
   render(view);
   expect(await screen.findByLabelText("消息")).toHaveValue("这里呢？");

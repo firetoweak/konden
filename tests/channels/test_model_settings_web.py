@@ -8,6 +8,7 @@ import pytest
 
 from konden.channels.web import create_app
 from konden.config import INITIAL_CONFIG, AssistantConfig, write_json
+from konden.llm.api import LLMCallResult, LLMResponse
 from konden.llm.config import ModelConfig, initial_connections
 from konden.mcp.bundled import IMAGE_SERVER_ID, OPENAI_SERVER_ID, create_bundled_servers
 from konden.paths import KondenHome
@@ -34,9 +35,12 @@ def test_first_setup_then_switch_during_request_and_restart(tmp_path):
         if "你的通信地址是 self" in messages[0]["content"]:
             reviews.append((model, options.get("reasoning_effort")))
             return action("rest")
-        if model == "vllm/first":
+        if model == "vllm/first" and not started.is_set():
             started.set()
             assert await asyncio.to_thread(release.wait, 10)
+            # Correct the rejected response in the same decision, even after a settings change.
+            sleep = action("rest")
+            return LLMCallResult(LLMResponse(content="收到", calls=sleep.response.calls), sleep.usage)
         return reply("收到")
 
     llm.chat.side_effect = chat
@@ -70,7 +74,7 @@ def test_first_setup_then_switch_during_request_and_restart(tmp_path):
         client.portal.call(client.app.state.main.wait_idle)
         assert [(call.args[1], call.kwargs.get("reasoning_effort")) for call in llm.chat.await_args_list
                 if "你的通信地址是 self" not in call.args[0][0]["content"]] == [
-                    ("vllm/first", None), ("vllm/second", "high")]
+                    ("vllm/first", None), ("vllm/first", None), ("vllm/second", "high")]
     with browser(home, llm) as client:
         client.portal.call(client.app.state.main.dreams.request, "second-review")
         client.portal.call(client.app.state.main._host.workers.wait_idle, "self")

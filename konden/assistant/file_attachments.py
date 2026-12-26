@@ -50,7 +50,7 @@ def validate_attachment_name(name: str) -> None:
 
 def _link_or_copy(source: Path, dest: Path) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    staging = dest.parent / f".staging-{uuid4().hex}"
+    staging = dest.parent.parent / f".staging-{uuid4().hex}"
     try:
         try:
             os.link(source, staging)
@@ -64,6 +64,7 @@ def _link_or_copy(source: Path, dest: Path) -> None:
 
 
 class FileAttachmentStore:
+    # Stage beside the ID directory to avoid adding two UUIDs to a long Windows path.
     def __init__(self, originals: Path, materials: Path):
         self.originals = originals
         self.materials = materials
@@ -74,7 +75,7 @@ class FileAttachmentStore:
         validate_attachment_name(name)
         attachment_id, directory = self._create_original()
         target = directory / name
-        staging = directory / f".staging-{uuid4().hex}"
+        staging = self.originals / f".staging-{uuid4().hex}"
         try:
             with staging.open("wb") as handle:
                 shutil.copyfileobj(stream, handle, length=_COPY_CHUNK)
@@ -82,6 +83,7 @@ class FileAttachmentStore:
             attachment = FileAttachment(attachment_id, name, target.stat().st_size)
         except BaseException as error:
             try:
+                staging.unlink(missing_ok=True)
                 shutil.rmtree(directory)
             except OSError as cleanup_error:
                 raise BaseExceptionGroup("attachment write and cleanup failed", [error, cleanup_error]) from None
@@ -96,7 +98,7 @@ class FileAttachmentStore:
         validate_attachment_name(name)
         attachment_id, directory = self._create_original()
         target = directory / name
-        staging = directory / f".staging-{uuid4().hex}"
+        staging = self.originals / f".staging-{uuid4().hex}"
         try:
             with staging.open("wb") as handle:
                 while True:

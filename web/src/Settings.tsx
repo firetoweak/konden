@@ -101,7 +101,7 @@ function useView<T>(path:string) {
 
 function ContextInfo(){
   const {value,status}=useView<{count:number;phase:string|null}>("context");
-  return <div className="context-info">达到阈值时整理早期对话，保留近期内容。原消息仍可从历史回查。
+  return <div className="context-info">达到阈值时整理早期对话，保留近期内容。原消息会保留，可让助手回查。
     {status}{value && <small>主线已整理 {value.count} 次
       {value.phase && (value.phase==="failed"?" · 上次整理失败":" · 正在整理")}</small>}</div>;
 }
@@ -291,7 +291,7 @@ function Plans(){
       {controls("subscription",s.subscription_id,s.status==="active")}</div>)];
   const rows=filter ? groups?.[filter-1] : groups?.flat();
   return <div className="settings-scroll">
-    <p>这里展示 Konden 安排的提醒、例行任务（含定期记忆回顾）与事件订阅。你可以直接编辑、暂停或删除，也可以在对话里让 Konden 调整。</p>
+    <p>这里展示主线的一次性提醒和例行任务，以及主线与分身的事件订阅。内我的回顾安排可在「长期记忆」查看。</p>
     <div className="subnav">{["全部","一次性提醒","例行任务","事件订阅"].map((n,i)=>
       <button key={n} aria-pressed={filter===i} onClick={()=>choose(i)}>{n}</button>)}
       <button className="refresh" title="重新检查来源并刷新" aria-label="刷新" disabled={pending} onClick={() => void recheckSources()}><IconRefresh/></button>

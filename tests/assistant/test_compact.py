@@ -22,7 +22,7 @@ from konden.assistant.context.memory import (
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.host.supervisor import SessionWorkers
 from konden.assistant.main import open_main_session
-from konden.config import AssistantConfig
+from konden.config import AssistantConfig, write_json
 from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage
 from konden.paths import KondenHome
 from tests.assistant.test_fork import assignment, rest, result
@@ -123,14 +123,20 @@ def test_reader_can_look_up_originals_and_hands_off_a_usable_source(tmp_path, so
         home = KondenHome(tmp_path)
         llm = AsyncMock()
         requests, lookups = [], []
+        first = {"model": "vllm/first", "compact_threshold_tokens": 400}
+        second = {"model": "vllm/second", "compact_threshold_tokens": 64000, "reasoning_effort": "high"}
+        write_json(home.config_path, {"model": {"default": first["model"], "candidates": [first]}})
         record = {}
 
         async def chat(messages, model, tools, **kwargs):
             names = {item["function"]["name"] for item in tools}
             if any(PURPOSE in str(m["content"]) for m in messages):
                 assert names == {"find_history", "read_content"}
+                assert model == first["model"] and kwargs.get("reasoning_effort") is None
                 lookups.append(messages)
                 if len(lookups) == 1:
+                    # Later reader calls still belong to this handoff even if the original model is removed.
+                    write_json(home.config_path, {"model": {"default": second["model"], "candidates": [second]}})
                     return action("find_history", query="ORIGINAL" if source == "main" else "dream.review")
                 data = json.loads(messages[-2]["content"])["data"]
                 if len(lookups) == 2:
@@ -147,6 +153,7 @@ def test_reader_can_look_up_originals_and_hands_off_a_usable_source(tmp_path, so
             if len(requests) == 1:
                 return LLMCallResult(rest().response, LLMUsage(input_tokens=500, output_tokens=8))
             if len(requests) == 2:
+                assert model == second["model"] and kwargs["reasoning_effort"] == "high"
                 handoff = next(m["content"] for m in messages if "<summary>证据" in str(m["content"]))
                 if source == "main":
                     assert record["reference"] in handoff
@@ -157,7 +164,8 @@ def test_reader_can_look_up_originals_and_hands_off_a_usable_source(tmp_path, so
             return rest()
 
         llm.chat.side_effect = chat
-        async with open_main_session(home, AssistantConfig("openai/gpt-6.1-sol", 400, llm), None) as main:
+        config = AssistantConfig("", 50000, llm, use_model_settings=True)
+        async with open_main_session(home, config, None) as main:
             store = CompactStore(home.runtime_sessions_root)
             if source == "main":
                 await main.send("ORIGINAL", delivery_id="a")

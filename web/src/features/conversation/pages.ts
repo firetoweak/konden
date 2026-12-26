@@ -3,7 +3,7 @@ import type {Summary, Topic} from "./topics";
 
 type Messages = Record<string, Message>;
 export type Directory = {
-  sequence:number; active: string | null; head: string | null; topics: Topic[];
+  sequence:number; active: string | null; latestUserTopic: string | null; head: string | null; topics: Topic[];
   links: Record<string,Summary>; marks: string[]; markCount:number;
 };
 type Bounds = {topic:string|null; start:number; newer:boolean; info:Topic|null};
