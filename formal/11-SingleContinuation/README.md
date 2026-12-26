@@ -1,6 +1,6 @@
 # 插话后的单一决策链
 
-源码同步提交：`67615b20565c971478ea1ad8080c5c0a5eed27fd`，`updated`。[02](../02-DecisionCancellation/README.md) 只看输入，[04](../04-ToolPairing/README.md) 只看一组调用，都表达不了插话后新旧两组结果交错。实际缺陷正出在这里：旧结果和新工作各自续步，后一步看不到前一步刚发出的工作的结果。
+源码同步提交：`ee8631f493b4b5cad7a9d83256469cfa498b0432`，`in sync`。从 `67615b20` 核到 #467。#459 更改外部事实进入判断的顺序，见 [02](../02-DecisionCancellation/README.md)。结果是否已经看过、是否要等后续工作两项判据未变。单组工具收齐另见 [04](../04-ToolPairing/README.md)。
 
 ## 范围与对应
 
@@ -12,7 +12,7 @@
 
 ## 复核
 
-`python scripts/ci.py formal --model 11` 与 `$statechart` 检查通过，2,672 个不同状态，超过 500 状态绘图上限。缩小到两件工作、两次输入时为 83 个状态，三条性质同样成立。
+`python scripts/ci.py formal --model 11` 与 `$statechart` 检查通过，2,672 个不同状态，超过 500 状态绘图上限。
 
 | 破坏 | 模型命中 | 隔离源码中的[批次回归](../../tests/runtime/test_user_input_batch.py) |
 |---|---|---|

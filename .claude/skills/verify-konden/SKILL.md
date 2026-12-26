@@ -18,7 +18,7 @@ python .claude/skills/verify-konden/run.py status --run-dir <dir> --require-mode
 
 每次启动只使用新建的 home、项目、端口和进程。已有连接文件只作读取。测试凭据的保存、替换和移除时，仅使用隔离 home 自己的连接文件。勿把密钥写入日志或证据。
 
-Windows 启动前把 TEMP 和 TMP 指向同一个已创建的短目录（如用户目录下的 `kv`），后续命令保持不变。若短文件名的上传也返回 500，先查 `web.err` 中完整的 `.attachments/files/…/.staging-…` 路径。保留证据并停止本次实例后，再用更短的临时根复测同一文件。启动报告中的 run_dir 供后续命令使用。
+Windows 启动前把 TEMP 和 TMP 指向同一个已创建的短目录（如用户目录下的 `kv`），后续命令保持不变。若短文件名的上传也返回 500，先查 `web.err` 中暂存文件与目标文件的完整路径，并用 `tests/assistant/test_file_attachments.py` 的深目录用例复核。保留证据并停止本次实例后，再用更短的临时根复测同一文件。启动报告中的 run_dir 供后续命令使用。
 
 仅在 `ok: true` 后驱动。Doctor 核对进程、页面标题、主线快照与本次 Journal 的首条事件身份。启动失败或操作异常先检查日志并重新运行 status。live_model_ready 只表示能解析连接配置，真实回复另验。首次配置前 live_model_ready 可以为 false。网页保存后重新执行带 --require-model 的 status，再验证对话。若仍无可用连接，跳过模型交互并说明原因。模型替身只用于可控的失败和交错，单独标记。
 

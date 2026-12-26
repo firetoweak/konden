@@ -1,6 +1,6 @@
 # 并行结果收口与调用配对
 
-源码同步提交：`67615b20565c971478ea1ad8080c5c0a5eed27fd`，`in sync`。从 `64cdb073` 核对到 `67615b20`。一组调用内的收齐、休息和叫停规则未变，新增条件只在另有更新的判断时生效，由 [11](../11-SingleContinuation/README.md) 检查。
+源码同步提交：`ee8631f493b4b5cad7a9d83256469cfa498b0432`，`in sync`。从 `67615b20` 核到 #467。#459 改了外部输入的选择，见 [02](../02-DecisionCancellation/README.md)。单组结果收齐、休息和叫停条件未变。跨组结果交错由 [11](../11-SingleContinuation/README.md) 检查。
 
 ## 范围与对应
 
@@ -17,6 +17,6 @@
 `python scripts/ci.py formal --model 4` 与 `$statechart` 检查通过，20,562 个不同状态。正例超过 500 状态绘图上限。原来的 5,057 个状态没有覆盖同批休息时的拒绝分支。
 
 - 去掉叫停检查命中 `NoWakeAfterStop`。提前续步命中 `OneFollowUpPerGroup` 和 `WakeAfterGroup`。禁止休息后纠正命中 `WakeAfterGroup`。将未知当作拒绝命中 `RestNeedsRefusal`。
-- 在隔离源码分别去掉叫停检查、跳过结果收齐检查、忽略明确拒绝、把失联当拒绝。[并行回归](../../tests/runtime/test_semantic_slice.py)与[接管回归](../../tests/runtime/test_worker_recovery.py)分别检出叫停后仍唤醒、提前唤醒、漏掉纠正、休息后错误唤醒。还原后通过。[交互回归](../../tests/assistant/test_interactions.py)核对问题、消息和文件的拒绝回执及纠正次数。
+- 在隔离源码分别去掉叫停检查、跳过结果收齐检查、忽略明确拒绝、把失联当拒绝。[并行回归](../../tests/runtime/test_semantic_slice.py)与[接管回归](../../tests/runtime/test_worker_recovery.py)分别检出叫停后仍唤醒、提前唤醒、漏掉纠正、休息后错误唤醒。提前唤醒用 `test_rejection_beside_rest_waits_for_the_last_result_before_one_correction` 在第二个结果释放前核对运行状态，单看最终调用次数可能漏报。还原后通过。[交互回归](../../tests/assistant/test_interactions.py)核对问题、消息和文件的拒绝回执及纠正次数。
 
 当并行收口移除，或协议层已同时覆盖配对和成组触发时删除。
