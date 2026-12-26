@@ -13,6 +13,8 @@ from konden.skills.runtime import LOAD_SKILL, READ_SKILL_RESOURCE
 from tests.fixtures.artifacts import MemoryArtifactGateway
 from tests.skills.test_package import write_skill
 
+BUNDLED = {"web-research", "konden-guide"}
+
 
 class SkillToolAdapterTest(unittest.IsolatedAsyncioTestCase):
     SESSION_ID = "skill-session"
@@ -56,17 +58,20 @@ class SkillToolAdapterTest(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         self.temporary.cleanup()
 
-    async def test_bundled_skills_are_available_without_installation_or_project(self):
+    async def test_preinstalled_skills_use_the_normal_registry(self):
         home = KondenHome(Path(self.temporary.name) / "empty-home")
         home.initialize()
+        from scripts.extensions import install
+        for name in BUNDLED:
+            await install(home, name)
         service = SkillApplicationService(home)
         adapter = SkillToolAdapter(
             type("Skills", (), {"tool_catalog": service.tool_catalog})(),
             MemoryArtifactGateway(), ModelContextSettings(),
         )
         catalog = adapter.registry_catalog()
-        self.assertEqual({item["id"] for item in catalog}, {"builtin:coding", "builtin:git-collaboration", "builtin:web-research", "builtin:independent-verification", "builtin:konden-guide", "builtin:pdf-reading", "builtin:interactive-browser"})
-        self.assertEqual(service.registry.snapshot(), ())
+        self.assertEqual({item["id"] for item in catalog}, BUNDLED)
+        self.assertEqual({r.name for r in service.registry.snapshot()}, BUNDLED)
         adapter.apply_catalog(self.SESSION_ID, tuple(CatalogSkill(**item) for item in catalog))
         context = type("Context", (), {"session_id": self.SESSION_ID})()
         for item in catalog:
@@ -94,7 +99,7 @@ class SkillToolAdapterTest(unittest.IsolatedAsyncioTestCase):
         )
         catalog = adapter.registry_catalog()
         by_id = {item["id"]: item for item in catalog}
-        self.assertEqual(set(by_id), {"demo", "builtin:coding", "builtin:git-collaboration", "builtin:web-research", "builtin:independent-verification", "builtin:konden-guide", "builtin:pdf-reading", "builtin:interactive-browser", "project:broken", "project:verify"})
+        self.assertEqual(set(by_id), {"demo", "project:broken", "project:verify"})
         self.assertEqual(by_id["project:verify"]["description"], "Verify the app")
         self.assertIn("SKILL.md", by_id["project:broken"]["description"])
         adapter.apply_catalog(self.SESSION_ID, tuple(CatalogSkill(**item) for item in catalog))
@@ -123,7 +128,7 @@ class SkillToolAdapterTest(unittest.IsolatedAsyncioTestCase):
         )
         catalog = adapter.registry_catalog()
         by_id = {item["id"]: item["description"] for item in catalog}
-        self.assertEqual(set(by_id), {"demo", "builtin:coding", "builtin:git-collaboration", "builtin:web-research", "builtin:independent-verification", "builtin:konden-guide", "builtin:pdf-reading", "builtin:interactive-browser"} | {f"project:big-{index:02}" for index in range(8)})
+        self.assertEqual(set(by_id), {"demo"} | {f"project:big-{index:02}" for index in range(8)})
         self.assertLessEqual(len("\n".join(f"- {key}: {value}" for key, value in by_id.items())), 4000)
         self.assertEqual(by_id["project:big-00"], "x" * 500)
         self.assertIn("长度上限", by_id["project:big-07"])
@@ -161,7 +166,7 @@ class SkillToolAdapterTest(unittest.IsolatedAsyncioTestCase):
         )
         catalog = adapter.registry_catalog()
         by_id = {item["id"]: item for item in catalog}
-        self.assertEqual(set(by_id), {"demo", "builtin:coding", "builtin:git-collaboration", "builtin:web-research", "builtin:independent-verification", "builtin:konden-guide", "builtin:pdf-reading", "builtin:interactive-browser"} | {f"project:big-{index:02}" for index in range(3)})
+        self.assertEqual(set(by_id), {"demo"} | {f"project:big-{index:02}" for index in range(3)})
         adapter.apply_catalog(self.SESSION_ID, tuple(CatalogSkill(**item) for item in catalog))
         context = type("Context", (), {"session_id": self.SESSION_ID})()
         for index in range(3):

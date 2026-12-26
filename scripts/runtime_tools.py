@@ -122,9 +122,11 @@ def install_linux_packages(names: list[str]) -> None:
         subprocess.run(prefix + command, check=True)
 
 
-def prepare(root: Path, *, include_browser: bool = True) -> None:
+def prepare(root: Path, *, include_browser: bool = True, only: set[str] | None = None) -> None:
     activate(root)
     for name, package in packages(root).items():
+        if only is not None and name not in only:
+            continue
         if name == "chrome" and not include_browser:
             continue
         if name == "chrome" or package.get("format") in {"binary", "binary-archive"}:
@@ -143,7 +145,7 @@ def prepare(root: Path, *, include_browser: bool = True) -> None:
         if not ready:
             install_package(root, name, package)
             activate(root)
-    if os.name != "nt" and shutil.which("git") is None:
+    if (only is None or "git" in only) and os.name != "nt" and shutil.which("git") is None:
         if platform.system() == "Darwin":
             raise ValueError("请先安装 Git；使用系统 Git 时，在终端运行 xcode-select --install 并完成安装。")
         install_linux_packages(["git"])

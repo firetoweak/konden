@@ -61,14 +61,16 @@ class McpApplicationService:
         secret_store: McpSecretStore,
         client_manager: McpClientManager,
         *,
+        resolve: Callable[[McpServerRecord], McpServerRecord | None] = lambda record: record,
         bundled_servers: Callable[[], tuple[McpServerRecord, ...]] = tuple,
     ) -> None:
         self.registry = registry
         self.secret_store = secret_store
         self.client_manager = client_manager
+        self._resolve = resolve
         self._bundled_servers = bundled_servers
         self.toolset_provider = McpToolsetProvider(
-            registry, client_manager, bundled_servers=bundled_servers,
+            registry, client_manager, bundled_servers=bundled_servers, resolve=resolve,
         )
         self._management_lock = asyncio.Lock()
 
@@ -320,7 +322,10 @@ class McpApplicationService:
         record: McpServerRecord,
     ) -> McpServerRuntimeState:
         try:
-            return await self.client_manager.test_connection(record)
+            resolved = self._resolve(record)
+            if resolved is None:
+                raise McpClientError("此会话无法使用该扩展，请检查安装或在主会话操作。")
+            return await self.client_manager.test_connection(resolved)
         except (TimeoutError, OSError, McpClientError) as exc:
             state = self.client_manager.runtime_state(record.id)
             state.mark_unavailable(

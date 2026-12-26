@@ -12,6 +12,7 @@ from konden.filesystem import FileWorkspace
 from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
 from konden.paths import KondenHome
 from konden.runtime.dispatcher import AttemptContext
+from konden.skills.application import SkillApplicationService
 from tests.fixtures.memory_journal import MemoryJournal
 from tests.fixtures.rest import finish
 from tests.fixtures.sessions import session_journal
@@ -48,6 +49,9 @@ class DirectWorkspaceTest(unittest.IsolatedAsyncioTestCase):
             workspace = root / "workspace"
             workspace.mkdir()
             home = KondenHome(root / "home")
+            skills = SkillApplicationService(home)
+            source = Path("konden/skills/bundled/web-research").resolve()
+            skill = await skills.install_local(source)
             llm = CapturingLlm()
             assembly = await build_assistant_assembly(
                 AssistantConfig(model_name="test", compact_threshold_tokens=200_000, llm=llm),
@@ -87,8 +91,7 @@ class DirectWorkspaceTest(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("file_access", command["parameters"]["properties"])
                 environment = next(message["content"] for message in llm.messages if "<environment>" in str(message["content"]))
                 self.assertIn("文件没有回退。", environment)
-                for skill in assembly.runtime.step_runner._decision_maker._skill_tools._catalog.bundled_skills:
-                    self.assertIn(skill.id, str(llm.messages))
-                    self.assertNotIn(skill.bundle.main_instructions, environment)
+                self.assertIn(skill.name, str(llm.messages))
+                self.assertNotIn(skills.tool_catalog.package_reader.read(source).main_instructions, str(llm.messages))
             finally:
                 await assembly.scheduler.close()

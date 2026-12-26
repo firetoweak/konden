@@ -49,7 +49,7 @@ def _init_repo(repo: Path) -> str:
     (".claude/skills/verify-konden-formal/scripts/check.py", False),
     ("formal/toolchain.json", False),
     (".github/workflows/ci.yml", False),
-    ("konden/skills/bundled/independent-verification/SKILL.md", False),
+    ("konden/skills/bundled/konden-guide/SKILL.md", False),
     ("web/tests/markdownLinks.test.ts", False),
     ("scripts/ci.py", False),
     ("formal/../konden/app.py", False),

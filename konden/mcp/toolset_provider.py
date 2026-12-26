@@ -46,16 +46,19 @@ class McpToolsetProvider:
         registry: McpRegistry,
         client_manager: McpClientManager,
         *,
+        resolve: Callable[[McpServerRecord], McpServerRecord | None] = lambda record: record,
         bundled_servers: Callable[[], tuple[McpServerRecord, ...]] = tuple,
     ) -> None:
         self._registry = registry
         self._client_manager = client_manager
+        self._resolve = resolve
         self._bundled_servers = bundled_servers
 
     def descriptors(self, *, read_only_only: bool = False) -> tuple[ToolsetDescriptor, ...]:
         records = tuple(
-            record for record in (*self._bundled_servers(), *self._registry.snapshot())
+            active for record in (*self._bundled_servers(), *self._registry.snapshot())
             if record.enabled and (not read_only_only or record.read_only)
+            and (active := self._resolve(record)) is not None
         )
         descriptors: list[ToolsetDescriptor] = []
         for record in records:
@@ -73,13 +76,14 @@ class McpToolsetProvider:
         for record in self._bundled_servers():
             if record.id == server_id:
                 return record
-        return await self._registry.get(server_id)
+        record = await self._registry.get(server_id)
+        return self._resolve(record) if record else None
 
     def _connection_hint(self, server_id: str) -> str:
         if server_id == IMAGE_SERVER_ID:
             return "图片生成暂不可用；请报告错误详情，并在模型配置的“图片生成”页检查启用状态、所选模型与 OpenAI 连接。"
         if server_id in SEARCH_SERVER_IDS:
-            return "网络搜索暂不可用；请报告错误详情，可按 web-research Skill 使用浏览器。"
+            return "网络搜索暂不可用，可用浏览器查证来源。"
         if server_id in RESERVED_SERVER_IDS:
             return "工具连接失败；请报告错误详情。环境未准备好时，请用户在本应用的源码目录重新运行 scripts/setup.ps1（Windows）或 scripts/setup.sh（Linux/macOS）。"
         return "不要原样重试；可 load_management_tools 加载 mcp 后用 test_mcp_server 诊断。"
@@ -216,7 +220,7 @@ class McpToolsetProvider:
                     "hint": (self._connection_hint(record_id) if record_id == IMAGE_SERVER_ID else
                              "请在模型配置中检查网络搜索服务与供应商连接，或使用其他可用检索工具。"
                              if record_id in SEARCH_SERVER_IDS else
-                             "先 load_management_tools 加载 mcp，用 list_mcp_servers 查看状态，再用 propose_mcp_recovery 申请恢复。"),
+                             "可用 list_mcp_servers 核对登记。仅已登记的服务可用 propose_mcp_recovery 申请恢复。"),
                 }
             if record.revision != expected_revision:
                 return {

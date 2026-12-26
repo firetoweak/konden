@@ -19,14 +19,13 @@ from konden.tools.spec import PydanticParameters, ToolSpec
 LOAD_SKILL = "load_skill"
 READ_SKILL_RESOURCE = "read_skill_resource"
 PROJECT_SKILL_PREFIX = "project:"
-BUNDLED_SKILL_PREFIX = "builtin:"
 PROJECT_SKILLS_DIRECTORY = (".claude", "skills")
 PROJECT_SKILL_OVER_BUDGET = "项目 Skill 无法使用：技能目录超出长度上限，精简项目 Skill 的描述或数量后可用。"
 
 
 @dataclass(frozen=True, slots=True)
 class DirectorySkill:
-    """A bundled or project Skill package, outside the installation registry."""
+    """A project Skill package, outside the installation registry."""
 
     id: str
     description: str
@@ -63,7 +62,7 @@ class ReadSkillResourceInput(BaseModel):
 
 
 class SkillToolCatalog:
-    """把内置、已启用与工作目录 Skill 投影为两个普通工具。"""
+    """把已启用与工作目录 Skill 投影为两个普通工具。"""
 
     def __init__(
         self,
@@ -84,16 +83,6 @@ class SkillToolCatalog:
         self.packages_root = registry.root / "packages"
         self.max_catalog_chars = max_catalog_chars
         self.project_root = project_root
-        self.bundled_skills = tuple(
-            DirectorySkill(
-                BUNDLED_SKILL_PREFIX + bundle.name, bundle.description,
-                _content_revision(bundle.content_hash), directory, bundle,
-            )
-            for directory in sorted((Path(__file__).parent / "bundled").iterdir())
-            if directory.is_dir()
-            for bundle in (self.package_reader.read(directory),)
-        )
-
     def project_skills(self) -> tuple[DirectorySkill, ...]:
         """Packages under the task root's .claude/skills, read as they are on disk now.
 
@@ -120,8 +109,7 @@ class SkillToolCatalog:
             for record in self.registry.snapshot()
             if record.enabled
         )
-        bundled = "\n".join(f"- {item.id}: {item.description}" for item in self.bundled_skills)
-        used = len("\n".join(part for part in (bundled, installed) if part))
+        used = len(installed)
         unavailable = [
             DirectorySkill(skill.id, PROJECT_SKILL_OVER_BUDGET, 1, skill.directory, None)
             for skill in skills
@@ -184,7 +172,6 @@ class SkillToolCatalog:
         revisions = (
             {
                 **{record.name: record.revision for record in records},
-                **{item.id: item.revision for item in self.bundled_skills},
                 **{item.id: item.revision for item in project},
             }
             if catalog is None
@@ -261,15 +248,6 @@ class SkillToolCatalog:
         ]
 
     async def _resolve_package(self, skill_id: str, revision: int) -> tuple[Path, SkillBundle]:
-        if skill_id.startswith(BUNDLED_SKILL_PREFIX):
-            current = next((item for item in self.bundled_skills if item.id == skill_id), None)
-            if current is None or current.revision != revision:
-                raise SkillRuntimeError(
-                    "SKILL_CATALOG_STALE", f"Skill {skill_id} 已更新",
-                    hint="按上下文中的当前技能目录重新选择。",
-                    data={"skill_id": skill_id},
-                )
-            return current.directory, current.bundle
         if skill_id.startswith(PROJECT_SKILL_PREFIX):
             current = self._require_current_project(skill_id, revision)
             return current.directory, current.bundle

@@ -9,38 +9,32 @@ import threading
 
 import pytest
 
-from konden.mcp.bundled import INTERACTIVE_BROWSER_SERVER_ID, browser_servers
 from konden.mcp.client_manager import McpClientManager
+from konden.mcp.preinstalled import INTERACTIVE_BROWSER_SERVER_ID, browser_servers
 from konden.mcp.secrets import McpSecretStore
 from konden.paths import KondenHome
 
 pytestmark = pytest.mark.process
 
 
-@pytest.mark.parametrize("server_id,open_tool,evaluate_tool", [
-    ("builtin-chrome-devtools", "new_page", "evaluate_script"),
-    ("builtin-playwright", "browser_navigate", "browser_evaluate"),
-])
-def test_bundled_browser_launches_and_evaluates_page(tmp_path, server_id, open_tool, evaluate_tool):
+def test_bundled_browser_launches_and_evaluates_page(tmp_path):
     async def scenario():
         home = KondenHome(tmp_path / "home")
         manager = McpClientManager(McpSecretStore.from_home(home), runtime_root=tmp_path / "runtime")
-        record = next(server for server in browser_servers(tmp_path) if server.id == server_id)
+        record = next(server for server in browser_servers(tmp_path) if server.id == "builtin-chrome-devtools")
         browser_log = tmp_path / "chrome-devtools.log"
         chrome_log = tmp_path / "chrome.log"
-        if server_id == "builtin-chrome-devtools":
-            record = replace(record, transport_config=replace(
-                record.transport_config,
-                args=(*record.transport_config.args, f"--log-file={browser_log}",
-                      "--chrome-arg=--enable-logging", f"--chrome-arg=--log-file={chrome_log}"),
-            ))
+        record = replace(record, transport_config=replace(
+            record.transport_config,
+            args=(*record.transport_config.args, f"--log-file={browser_log}",
+                  "--chrome-arg=--enable-logging", f"--chrome-arg=--log-file={chrome_log}"),
+        ))
         try:
             async with asyncio.timeout(90):
                 names = {tool.name for tool in await manager.list_tools(record)}
-                assert {open_tool, evaluate_tool} <= names
-                if server_id == "builtin-chrome-devtools":
-                    assert "get_devtools_comments" not in names
-                opened = await manager.call_tool(record, open_tool, {"url": "about:blank"})
+                assert {"new_page", "evaluate_script"} <= names
+                assert "get_devtools_comments" not in names
+                opened = await manager.call_tool(record, "new_page", {"url": "about:blank"})
                 if opened.is_error:
                     for log in (browser_log, chrome_log):
                         if log.is_file():
@@ -49,12 +43,11 @@ def test_bundled_browser_launches_and_evaluates_page(tmp_path, server_id, open_t
                 arguments = {
                     "function": "() => { document.title = 'konden-browser-ready'; return document.title; }",
                 }
-                if server_id == "builtin-chrome-devtools":
-                    pages = "\n".join(block.text for block in opened.content if block.type == "text")
-                    selected = re.search(r"(?m)^(\d+):.*\[selected\]", pages)
-                    assert selected is not None, pages
-                    arguments["pageId"] = int(selected[1])
-                evaluated = await manager.call_tool(record, evaluate_tool, arguments)
+                pages = "\n".join(block.text for block in opened.content if block.type == "text")
+                selected = re.search(r"(?m)^(\d+):.*\[selected\]", pages)
+                assert selected is not None, pages
+                arguments["pageId"] = int(selected[1])
+                evaluated = await manager.call_tool(record, "evaluate_script", arguments)
                 assert not evaluated.is_error, evaluated
                 assert "konden-browser-ready" in evaluated.model_dump_json()
         finally:
