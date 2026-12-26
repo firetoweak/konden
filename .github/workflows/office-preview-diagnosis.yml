@@ -1,0 +1,40 @@
+name: OfficeCLI macOS timeout diagnosis
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  preview:
+    if: github.event.pull_request.number == 469
+    runs-on: macos-26
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 18cd005190c1dc97dac7d4ef575643e4c6f9aeae
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: requirements.lock
+      - run: python -m pip install --require-hashes -r requirements.lock -q
+      - name: Measure the original preview with a 100-second OfficeCLI timeout
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from scripts import runtime_tools as rt
+          root = Path.cwd()
+          packages = rt.packages(root)
+          for name in ("chrome", "officecli"):
+              rt.install_package(root, name, packages[name])
+          chrome = packages["chrome"]
+          (rt.tool_directory(root, "chrome") / "chrome").symlink_to(Path(chrome["bin"]) / chrome["executable"])
+          p = Path("konden/mcp/bundled.py")
+          s = p.read_text()
+          target = 'args=(str(ROOT / "konden/mcp/officecli.py"),),'
+          assert s.count(target) == 1
+          p.write_text(s.replace(target, target + " timeout_seconds=100,"))
+          PY
+          python -m pytest --all -q --durations=2 tests/mcp/test_officecli_process.py
