@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from konden.assistant.attachments import AttachmentStore
 from konden.assistant.runner import SessionNotFoundError
-from konden.assistant.workspaces import directory_binding
+from konden.assistant.workspaces import directory_binding, directory_reference
 from konden.runtime import CanonicalState, Event, SqliteJournal, StateProjector, utc_now
 from konden.runtime.events import (
     DeliveryIdentity,
@@ -48,6 +48,27 @@ class SessionStore:
 
     def path(self, session_id: str) -> Path:
         return journal_path(self.root, session_id)
+
+    async def bound_directory(self, events: tuple[Event, ...]) -> Path | None:
+        reference = directory_reference(events)
+        if reference is None:
+            return None
+        kind, path = reference
+        home = self.root.parent
+        if kind == "home_relative":
+            return home / path
+        if kind == "absolute" or not self.path("self").exists():
+            return path
+
+        # Older journals stored only absolute paths. Only self has a fixed,
+        # non-user-selectable directory from which to identify the original home.
+        anchor = directory_reference(await self.journal("self").snapshot("self"))
+        suffix = Path("state") / "delegates" / self.path("self").parent.name
+        if anchor and anchor[0] == "directory" and anchor[1].parts[-3:] == suffix.parts:
+            original = anchor[1].parents[2]
+            if path.is_relative_to(original):
+                return home / path.relative_to(original)
+        return path
 
     def require(self, session_id: str) -> Path:
         path = self.path(session_id)
@@ -152,7 +173,7 @@ class SessionStore:
                 EventDraft(
                     event_id=f"event_{uuid4().hex}",
                     session_id=session_id,
-                    payload=directory_binding(directory),
+                    payload=directory_binding(directory, home=self.root.parent),
                     occurred_at=utc_now(),
                     delivery=DeliveryIdentity("workspace", uuid4().hex),
                 )

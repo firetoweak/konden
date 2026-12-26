@@ -67,7 +67,6 @@ from konden.assistant.session_tools import (
 from konden.assistant.sessions import session_view
 from konden.assistant.workspaces import (
     UnboundSessionError,
-    bound_directory,
     delegation_directory,
 )
 from konden.automation.once import SOURCE as REMINDER_SOURCE
@@ -144,7 +143,7 @@ class SessionHost:
             await self.store.create(MAIN_SESSION_ID, directory=workspace)
         elif workspace is not None:
             events = await self.store.journal(MAIN_SESSION_ID).snapshot(MAIN_SESSION_ID)
-            if bound_directory(events) != workspace:
+            if await self.store.bound_directory(events) != workspace:
                 raise ValueError("主线已绑定其他工作目录，请沿用原目录或指定新的 --home。")
 
         self.workers = SessionWorkers(self)
@@ -170,7 +169,7 @@ class SessionHost:
         if changed or interrupted:
             snapshots = await inspect_sessions(takeover=False)
         main_events, _ = snapshots[MAIN_SESSION_ID]
-        directory = bound_directory(main_events)
+        directory = await self.store.bound_directory(main_events)
         if directory is None:
             raise UnboundSessionError(MAIN_SESSION_ID)
         if not directory.is_dir():
@@ -559,7 +558,7 @@ class SessionHost:
                 return invalid_target
             if recovering:
                 return {"ok": False, "code": "FILE_NOT_SENT", "error": "文件未送达，请核对文件后重新发送。"}
-            root = bound_directory(await self.store.journal(sender).snapshot(sender))
+            root = await self.store.bound_directory(await self.store.journal(sender).snapshot(sender))
             try:
                 attachment = await asyncio.to_thread(
                     self.attachments.for_session(target).snapshot_output, root, arguments["path"],
@@ -613,7 +612,7 @@ class SessionHost:
                           and e.payload.fact_type == DELEGATION_FACT)
         data = {
             "sender": sender, "target": target, "reason": reason, "task": assignment["task"],
-            "address": identity, "parent": assignment["parent"], "directory": assignment["directory"],
+            "address": identity, "parent": assignment["parent"], "directory": str(await self.store.bound_directory(events)),
             **({"role": assignment["role"]} if assignment.get("role") else {}),
             "instruction": "上一级已叫停原工作。只按新来信行动，若只问进度就只汇报。重新接手前先核实未确认的影响。",
             "unconfirmed": [item.command.effect.name for item in state.commands
@@ -671,7 +670,7 @@ class SessionHost:
                 directory = self._personal_directory(identity)
                 directory.mkdir(parents=True, exist_ok=True)
             else:
-                root = bound_directory(await self.store.journal(parent).snapshot(parent))
+                root = await self.store.bound_directory(await self.store.journal(parent).snapshot(parent))
                 materials = self.attachments.for_session(parent).files.materials
                 files = FileAccess(root, read_only_roots=(materials,) if materials.is_dir() else ())
                 directory = delegation_directory(files, cwd)
@@ -695,7 +694,7 @@ class SessionHost:
             await self.wake(identity)
         events = await self.store.journal(identity).snapshot(identity)
         assigned_role = session_role(events)
-        result_data = {"address": identity, "directory": str(bound_directory(events))}
+        result_data = {"address": identity, "directory": str(await self.store.bound_directory(events))}
         if assigned_role:
             result_data["role"] = assigned_role
         return {"ok": True, "code": "DELEGATED", "data": result_data}

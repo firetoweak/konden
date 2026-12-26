@@ -16,7 +16,6 @@ from konden.assistant.compact.core import (
 )
 from konden.assistant.compact.store import CompactStore
 from konden.assistant.host.supervisor import WorkerExited
-from konden.assistant.workspaces import bound_directory
 
 
 class CompactHost:
@@ -46,7 +45,7 @@ class CompactHost:
         reader, source = job["reader"], job["source"]
         try:
             sessions = self.host.store
-            directory = bound_directory(await sessions.journal(source).snapshot(source))
+            directory = await sessions.bound_directory(await sessions.journal(source).snapshot(source))
             data = dict(source=source, upto=job["upto"], window=job["window"], **json.loads(job["bundle"]))
             if not sessions.path(reader).parent.exists():
                 await sessions.create(reader, directory=directory, initial_fact={

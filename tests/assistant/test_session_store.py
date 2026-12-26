@@ -12,6 +12,31 @@ from konden.runtime import AgentRuntime, SqliteJournal, StateProjector
 
 
 class SessionStoreListingTest(unittest.IsolatedAsyncioTestCase):
+    async def test_moved_absolute_bindings_follow_original_home_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            old, new = root / "old", root / "new"
+            store = SessionStore(old / "runtime_sessions")
+            paths = {
+                "main": old / "workspace",
+                "self": old / "state/delegates" / store.path("self").parent.name,
+                "main/child": old / "workspace/module",
+                "reader": root / "other/workspace",
+            }
+            for identity, path in paths.items():
+                path.mkdir(parents=True)
+                await store.create(identity, initial_fact={
+                    "fact_type": "session.directory", "data": {"directory": str(path)},
+                    "requests_decision": False, "source": "workspace", "delivery_id": "original",
+                })
+            old.rename(new)
+            moved = SessionStore(new / "runtime_sessions")
+            for identity, path in paths.items():
+                events = await moved.journal(identity).snapshot(identity)
+                expected = path if identity == "reader" else new / path.relative_to(old)
+                self.assertEqual(await moved.bound_directory(events), expected)
+                self.assertEqual(events[0].payload.data["directory"], str(path))
+
     async def test_reuses_unchanged_projection_but_observes_independent_writes_and_isolates_roots(self):
         with tempfile.TemporaryDirectory() as directory:
             first = SessionStore(Path(directory) / "first")

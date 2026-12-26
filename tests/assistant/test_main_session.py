@@ -1,5 +1,6 @@
 import asyncio
 import json
+import shutil
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -98,6 +99,30 @@ def test_independent_main_sessions_do_not_share_cache_identity_on_one_connection
         assert first.kwargs["session_id"] != second.kwargs["session_id"]
 
     asyncio.run(asyncio.wait_for(run(), timeout=30))
+
+
+def test_copied_home_continues_history_and_writes_only_in_the_copy(tmp_path):
+    async def run():
+        source = KondenHome(tmp_path / "source")
+        copy = KondenHome(tmp_path / "copy")
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, AsyncMock())
+        config.llm.chat.side_effect = [
+            reply("原来的答复"), action("load_toolset", toolset_id="builtin:edit"),
+            action("write_file", path="note.txt", content="副本"), reply("已写入"),
+        ]
+        async with open_main_session(source, config, Mock()) as main:
+            await main.send("记下这件事", delivery_id="before")
+            await main.wait_idle()
+        shutil.copytree(source.root, copy.root)
+        async with open_main_session(copy, config, Mock(), workspace=copy.root / "workspace") as main:
+            assert await main.workspace_directory() == copy.root / "workspace"
+            await main.send("继续", delivery_id="after")
+            await main.wait_idle()
+            assert "原来的答复" in str(config.llm.chat.await_args_list[1].args[0])
+        assert (copy.root / "workspace/note.txt").read_text(encoding="utf-8") == "副本"
+        assert not (source.root / "workspace/note.txt").exists()
+
+    asyncio.run(asyncio.wait_for(run(), 30))
 
 
 def test_reopen_uses_committed_directory_and_rejects_a_second_owner(tmp_path):

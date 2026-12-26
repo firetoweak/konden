@@ -19,7 +19,7 @@ from konden.assistant.host.spawn import (
     reclaim_worker_tree,
 )
 from konden.assistant.session_tools import MAIN_SESSION_ID, SessionTools
-from konden.assistant.workspaces import UnboundSessionError, bound_directory
+from konden.assistant.workspaces import UnboundSessionError
 from konden.filesystem.workspace import FileWorkspace
 from konden.runtime.state import TURN_STOPPED
 
@@ -28,7 +28,7 @@ async def assemble(home, config, identity, peer, command_environment, *, enable_
     store = SessionStore(home.runtime_sessions_root)
     journal = store.journal(identity)
     events = await journal.snapshot(identity)
-    directory = bound_directory(events)
+    directory = await store.bound_directory(events)
     if directory is None:
         raise UnboundSessionError(identity)
     if not directory.is_dir():
