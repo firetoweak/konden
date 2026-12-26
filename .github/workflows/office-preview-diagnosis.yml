@@ -1,4 +1,4 @@
-name: OfficeCLI macOS timeout diagnosis
+name: OfficeCLI macOS browser diagnosis
 on:
   pull_request:
     branches: [main]
@@ -20,21 +20,16 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.lock
       - run: python -m pip install --require-hashes -r requirements.lock -q
-      - name: Measure the original preview with a 100-second OfficeCLI timeout
+      - name: Let OfficeCLI discover its own browser at the original 30-second timeout
         run: |
           python - <<'PY'
           from pathlib import Path
           from scripts import runtime_tools as rt
           root = Path.cwd()
           packages = rt.packages(root)
-          for name in ("chrome", "officecli"):
-              rt.install_package(root, name, packages[name])
-          chrome = packages["chrome"]
-          (rt.tool_directory(root, "chrome") / "chrome").symlink_to(Path(chrome["bin"]) / chrome["executable"])
-          p = Path("konden/mcp/bundled.py")
-          s = p.read_text()
-          target = 'args=(str(ROOT / "konden/mcp/officecli.py"),),'
-          assert s.count(target) == 1
-          p.write_text(s.replace(target, target + " timeout_seconds=100,"))
+          rt.install_package(root, "officecli", packages["officecli"])
+          p = Path("konden/mcp/officecli.py")
+          p.write_text("".join(line for line in p.read_text().splitlines(True) if '"PATH":' not in line))
           PY
+          "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version || true
           python -m pytest --all -q --durations=2 tests/mcp/test_officecli_process.py
