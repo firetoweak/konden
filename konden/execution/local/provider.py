@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import os
+from pathlib import Path
+import shutil
 
 from konden.execution.api import CommandEnvironment
 
@@ -22,6 +24,22 @@ def create_host_command_runner(environment: Mapping[str, str]):
     )
 
 
+def _runtime_paths(environment: Mapping[str, str]) -> tuple[str, ...]:
+    # Only inspect the command PATH. Never start a project binary for discovery.
+    windows = os.name == "nt"
+    path = next((v for k, v in environment.items() if (k.upper() if windows else k) == "PATH"), "")
+    names = ("python.exe", "py.exe", "uv.exe", "node.exe") if windows else ("python3", "uv", "node")
+    found = []
+    for name in names:
+        location = shutil.which(name, path=path)
+        if not location or not Path(location).is_absolute():
+            continue
+        if windows and Path(location).parent.name.lower() == "windowsapps":
+            location += "（可能是应用别名，未确认可运行）"
+        found.append(location)
+    return tuple(found)
+
+
 def create_local_command_environment(
     command_environment: Mapping[str, str] | None = None,
 ) -> CommandEnvironment:
@@ -33,4 +51,5 @@ def create_local_command_environment(
         shell_name="powershell" if os.name == "nt" else "bash",
         shell_path=runner.executable,
         background_supported=False,
+        runtime_paths=_runtime_paths(environment),
     )

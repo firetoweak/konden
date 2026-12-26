@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -74,7 +75,7 @@ async def build_builtin_tools(
     binding = bind_files(workspace, materials_root=materials_root)
     environment = None
     if commands is not None:
-        environment = replace(create_local_command_environment(command_environment),
+        environment = replace(await asyncio.to_thread(create_local_command_environment, command_environment),
                               command_executor=commands, background_supported=True)
     interrupts = CommandInterrupts()
     registry = BUILTIN_TOOL_REGISTRY.clone()

@@ -61,38 +61,26 @@ def _write_text(path, content, overwrite):
     return {"ok": True, "code": "FILE_OVERWRITTEN" if existed else "FILE_CREATED"}
 
 
-async def replace_text(path: Path, old: str, new: str, *, all_matches: bool):
-    return await settled(_replace_text, path, old, new, all_matches)
+async def replace_text(path: Path, edits: list[tuple[str, str, bool]]):
+    return await settled(_replace_text, path, edits)
 
 
-def _replace_text(path, old, new, all_matches):
+def _replace_text(path, edits):
     if not path.exists():
         return {"ok": False, "code": "NOT_FOUND"}
     if not path.is_file():
         return {"ok": False, "code": "NOT_A_FILE"}
-    if not old:
-        return {"ok": False, "code": "OLD_BLOCK_EMPTY"}
     before = path.read_bytes()
     content = before.decode("utf-8")
-    count = content.count(old)
-    if not count:
-        if not all_matches:
-            lines = content.splitlines(keepends=True)
-            width = len(old.splitlines(keepends=True))
-            candidates = []
-            normalized = normalize_for_match(old)
-            for index in range(len(lines) - width + 1):
-                block = "".join(lines[index:index + width])
-                if normalize_for_match(block) == normalized:
-                    candidates.append({"original_block": block})
-            if candidates:
-                return {"ok": False,
-                        "code": "FUZZY_MATCH_ONLY" if len(candidates) == 1 else "FUZZY_MATCH_NOT_UNIQUE",
-                        "matches": len(candidates), "candidates": candidates[:3]}
-        return {"ok": False, "code": "OLD_BLOCK_NOT_FOUND", "replacements": 0}
-    if count > 1 and not all_matches:
-        return {"ok": False, "code": "OLD_BLOCK_NOT_UNIQUE", "matches": count}
-    after = content.replace(old, new, -1 if all_matches else 1).encode("utf-8")
+    counts = []
+    for index, (old, new, all_matches) in enumerate(edits, 1):
+        count = content.count(old)
+        if not count or (count > 1 and not all_matches):
+            return {"ok": False, "failed_edit": index, "replacements": 0,
+                    **_match_error(content, old, count, all_matches)}
+        content = content.replace(old, new)
+        counts.append(count)
+    after = content.encode("utf-8")
     if before != after:
         _require_writable(path)
         with path.open("r+b") as handle:
@@ -114,8 +102,25 @@ def _replace_text(path, old, new, all_matches):
                 handle.write(after[start:])
                 if len(after) < len(before):
                     handle.truncate(len(after))
-    return {"ok": True, "code": "REPLACE_ALL_APPLIED" if all_matches else "PATCH_APPLIED",
-            "replacements": count if all_matches else 1}
+    return {"ok": True, "code": "PATCH_APPLIED", "replacements": sum(counts), "counts": counts}
+
+
+def _match_error(content, old, count, all_matches):
+    if count:
+        return {"code": "OLD_BLOCK_NOT_UNIQUE", "matches": count}
+    if not all_matches:
+        lines = content.splitlines(keepends=True)
+        width = len(old.splitlines(keepends=True))
+        candidates = []
+        normalized = normalize_for_match(old)
+        for index in range(len(lines) - width + 1):
+            block = "".join(lines[index:index + width])
+            if normalize_for_match(block) == normalized:
+                candidates.append({"original_block": block})
+        if candidates:
+            return {"code": "FUZZY_MATCH_ONLY" if len(candidates) == 1 else "FUZZY_MATCH_NOT_UNIQUE",
+                    "matches": len(candidates), "candidates": candidates[:3]}
+    return {"code": "OLD_BLOCK_NOT_FOUND"}
 
 
 def normalize_for_match(text: str) -> str:

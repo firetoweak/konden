@@ -84,7 +84,7 @@ class DirectWorkspaceTest(unittest.IsolatedAsyncioTestCase):
                 names = {tool["function"]["name"] for tool in llm.tools}
                 self.assertIn("read_file", initial)
                 self.assertEqual(names - initial, {
-                    "write_file", "apply_patch", "replace_all",
+                    "write_file", "apply_patch",
                     "execute_command", "list_commands", "read_command", "stop_command",
                 })
                 command = next(tool["function"] for tool in llm.tools if tool["function"]["name"] == "execute_command")

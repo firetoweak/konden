@@ -110,7 +110,7 @@ def _officecli_servers(task_root: Path | None) -> tuple[McpServerRecord, ...]:
     office = McpServerRecord(
         id=OFFICECLI_SERVER_ID,
         display_name="OfficeCLI",
-        description="Office 文档：读取、创建和编辑 DOCX、XLSX、PPTX，生成预览并检查结果。加载后、编辑前先调用 officecli 工具，command 填 `load_skill <pptx|word|excel>` 读取对应格式指南，填 `load_skill` 列出全部指南；不需要安装 Microsoft Office。",
+        description="Office 文档：读取、创建和编辑 DOCX、XLSX、PPTX，生成预览并检查结果。不需要安装 Microsoft Office。",
         transport=TransportKind.STDIO,
         transport_config=StdioTransportConfig(
             command=sys.executable,

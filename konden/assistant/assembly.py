@@ -156,8 +156,8 @@ def _builtin_toolsets(
     groups = [
         BoundToolset(ToolsetDescriptor("builtin:search", "按名称查找文件和目录，或用正则搜索文本。"),
                      [files["glob"], files["grep"]]),
-        BoundToolset(ToolsetDescriptor("builtin:edit", "创建、覆盖文件，局部或批量替换文本。"),
-                     [files[name] for name in ("write_file", "apply_patch", "replace_all")]),
+        BoundToolset(ToolsetDescriptor("builtin:edit", "创建、覆盖文件，一次修改同一文件的多处文本。"),
+                     [files[name] for name in ("write_file", "apply_patch")]),
         BoundToolset(ToolsetDescriptor("builtin:memory", (
             "读取共享记忆，按会话或关键词回查经历。"
             if delegated else "读写共享记忆，按需回查经历。"

@@ -604,3 +604,17 @@ class ExecuteCommandToolTest(unittest.IsolatedAsyncioTestCase):
         result = await self.execute({"command": "  "})
 
         self.assertEqual(result["code"], "EMPTY_COMMAND")
+
+
+def test_script_discovery_uses_command_path_without_launching(tmp_path, monkeypatch):
+    from konden.execution.local.provider import _runtime_paths
+
+    directory = tmp_path / "WindowsApps"
+    directory.mkdir()
+    script = directory / ("python.exe" if os.name == "nt" else "python3")
+    script.write_bytes(b"")
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    location, = _runtime_paths({"PATH": str(directory)})
+    assert location.startswith(str(script))
+    assert ("应用别名" in location) == (os.name == "nt")
