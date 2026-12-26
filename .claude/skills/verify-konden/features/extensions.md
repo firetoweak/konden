@@ -9,6 +9,8 @@ MCP 安装或更新只在对话中提供公开配置。展开「扩展操作」�
 - stdio 可用项目 Python 启动 `tests/fixtures/mcp_stdio_server.py`。只在审批卡填写环境变量 `MCP_TEST_TOKEN`，批准后加载该组并调用 `read_test_token`。在轨迹里核对工具结果中的值为 `***`，后续模型输入与对话快照里没有标记。若先后批准两个同 ID 的安装，后一个不能覆盖已有服务。回查原服务仍能调用。
 - 用 `https://example.invalid/mcp` 仅测试拒绝。窄屏打开表单，核对 Bearer 令牌、查询参数和请求头入口。填入虚构值，点「拒绝」，确认决定请求不含凭据，未连接该目标。
 
+OfficeCLI 是可选的外部 MCP。隔离安装时对照上游稳定版和本机平台，连续运行两次 `setup`，核对第二次检查更新但不重复下载。重启后查「MCP」目录，确认只在已安装时出现，用户登记不增加。断网时分别检查保留旧版和全新安装仍可继续。需要排查上游问题时，在临时目录创建一份中文 DOCX，修改段落并读回，再单独要求生成预览，分别记录正文、图片和耗时。真实渲染不作为合并条件。
+
 GET /api/conversation 的 controls 为扩展请求，决定指向 /api/control/decision。外部执行器的 approvals 使用 /api/external/decision，选项由具体请求提供。两者均按原会话和请求身份确认。
 
 ## 长期授权

@@ -143,11 +143,6 @@ def prepare(root: Path, *, include_browser: bool = True) -> None:
         if not ready:
             install_package(root, name, package)
             activate(root)
-        if name == "chrome" and platform.system() == "Darwin":
-            # OfficeCLI discovers Chrome by command name, not its app-bundle name.
-            alias = tool_directory(root, name) / "chrome"
-            if not alias.exists():
-                alias.symlink_to(Path(package["bin"]) / package["executable"])
     if os.name != "nt" and shutil.which("git") is None:
         if platform.system() == "Darwin":
             raise ValueError("请先安装 Git；使用系统 Git 时，在终端运行 xcode-select --install 并完成安装。")
