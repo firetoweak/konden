@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from konden.mcp.application import McpApplicationService
-from konden.mcp.bundled import BUILTIN_SERVER_IDS
+from konden.mcp.bundled import RESERVED_SERVER_IDS
 from konden.mcp.errors import McpInputError, McpRecoveryPreconditionError
 from konden.mcp.models import (
     QUERY_SECRET_KEY,
@@ -66,8 +66,8 @@ class McpInstallProposalInput(BaseModel):
     @model_validator(mode="after")
     def validate_transport(self) -> McpInstallProposalInput:
         validate_server_id(self.server_id)
-        if self.server_id in BUILTIN_SERVER_IDS:
-            raise ValueError("此 ID 属于产品内置能力，请为外部 MCP 选择其他 ID。")
+        if self.server_id in RESERVED_SERVER_IDS:
+            raise ValueError("此 ID 由应用保留，请为外部 MCP 选择其他 ID。")
         if self.transport == "stdio":
             if self.command is None or not self.command.strip():
                 raise ValueError("stdio proposal 必须提供 command")

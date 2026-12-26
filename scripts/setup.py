@@ -10,7 +10,7 @@ import sys
 import tarfile
 import zipfile
 
-from scripts import runtime_tools
+from scripts import officecli, runtime_tools
 
 ROOT = Path(__file__).resolve().parents[1]
 WINDOWS = os.name == "nt"
@@ -46,6 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.check:
         print("系统依赖检查通过。")
         return 0
+    officecli.prepare(ROOT)
     uv = ROOT / ".tools/uv" / ("uv.exe" if WINDOWS else "uv")
     print("[2/4] 安装 Python 依赖", flush=True)
     # uv-created environments do not contain pip; keep it available for developer commands.
