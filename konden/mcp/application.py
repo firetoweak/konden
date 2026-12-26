@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from konden.mcp.bundled import BUILTIN_SERVER_IDS
+from konden.mcp.bundled import RESERVED_SERVER_IDS
 from konden.mcp.client_manager import McpClientError, McpClientManager
 from konden.mcp.errors import (
     McpConfigurationError,
@@ -165,8 +165,8 @@ class McpApplicationService:
         enabled: bool,
         read_only: bool,
     ) -> McpServerRecord:
-        if server_id in BUILTIN_SERVER_IDS:
-            raise McpConfigurationError("此 ID 属于产品内置能力，请为外部 MCP 选择其他 ID。")
+        if server_id in RESERVED_SERVER_IDS:
+            raise McpConfigurationError("此 ID 由应用保留，请为外部 MCP 选择其他 ID。")
         try:
             kind, prepared_secrets, config = self._validated_configuration(
                 server_id=server_id,
