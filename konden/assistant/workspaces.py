@@ -23,20 +23,31 @@ def delegation_directory(files: FileAccess, cwd: str) -> Path | dict:
     return directory
 
 
-def directory_binding(directory: Path) -> DomainFactCommitted:
-    return DomainFactCommitted(SESSION_DIRECTORY_FACT, {"directory": str(directory.resolve())}, requests_decision=False)
+def directory_binding(directory: Path, *, home: Path | None = None) -> DomainFactCommitted:
+    directory = directory.resolve()
+    if home is not None and directory.is_relative_to(home):
+        data = {"home_relative": directory.relative_to(home).as_posix()}
+    else:
+        data = {"absolute": str(directory)}
+    return DomainFactCommitted(SESSION_DIRECTORY_FACT, data, requests_decision=False)
 
 
-def bound_directory(events: tuple[Event, ...]) -> Path | None:
+def directory_reference(events: tuple[Event, ...]) -> tuple[str, Path] | None:
     for event in events:
         payload = event.payload
         if isinstance(payload, DomainFactCommitted) and payload.fact_type == SESSION_DIRECTORY_FACT:
-            if set(payload.data) != {"directory"} or payload.requests_decision:
+            if len(payload.data) != 1 or payload.requests_decision:
                 raise ValueError("invalid session directory fact")
-            value = payload.data["directory"]
-            if type(value) is not str or not Path(value).is_absolute():
-                raise ValueError("session directory must be an absolute path")
-            return Path(value)
+            (kind, value), = payload.data.items()
+            if type(value) is not str or not value:
+                raise ValueError("invalid session directory")
+            path = Path(value)
+            if kind == "home_relative":
+                if path.anchor or ".." in path.parts:
+                    raise ValueError("invalid home-relative session directory")
+            elif kind not in {"absolute", "directory"} or not path.is_absolute():
+                raise ValueError("invalid absolute session directory")
+            return kind, path
     return None
 
 
