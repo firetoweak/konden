@@ -135,7 +135,8 @@ export function startDictation(input: SpeechTurn[] | Promise<SpeechTurn[]>, upda
       update(phase, next);
       if (phase === "recording") timeout(20000);
     } else if (message.type === "final" && phase === "finishing") {
-      close(message.text || accepted ? "" : "未识别到语音，请重试。", next);
+      if (message.text.trim() || accepted) close("", next);
+      else close("未识别到语音，请重试。");
     } else close("听写响应异常，请重试。");
   };
   function stop() {

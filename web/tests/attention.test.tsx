@@ -115,6 +115,8 @@ test("书签迟到回复不抢窗口，发言始终指向所选入口", async ()
   posts.length=0;
   fireEvent.click(cards()[1].firstElementChild!);
   await waitFor(()=>expect(screen.getByText("怎么样了？",{selector:".message p"})).toBeVisible());
+  expect(screen.getByLabelText("打开书签")).toHaveClass("has-update");
+  expect(screen.queryByLabelText("查看新回复")).toBeNull();
   const later = screen.getByText("再问进度",{selector:".message p"});
   const update = screen.getByText("验证已通过",{selector:".message p"});
   expect(later.compareDocumentPosition(update) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -372,13 +374,19 @@ test("定位旧书签时迟到的附件只属于原草稿，最新会话能直�
   await act(async()=>{ finish(); await upload; });
   expect(screen.queryByLabelText("移除 topic-b.txt")).toBeNull();
   fireEvent.change(input,{target:{value:"draft-a"}});
+  fireEvent.click(screen.getByRole("button",{name:"最新会话"}));
+  expect(input).toHaveValue("draft-b");
+  expect(screen.getByLabelText("移除 topic-b.txt")).toBeVisible();
+  expect(sent).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button",{name:"设置"}));
+  fireEvent.click(await screen.findByRole("button",{name:"书签"}));
+  fireEvent.click(await screen.findByRole("button",{name:"定位原文"}));
+  await waitFor(()=>expect(input).toHaveValue("draft-a"));
   fireEvent.click(screen.getByLabelText("发送"));
   await waitFor(()=>expect(sent).toHaveLength(1));
   expect(sent[0]).toMatchObject({text:"draft-a",reply_to:"a"});
   expect(sent[0]).not.toHaveProperty("artifact_refs");
-  fireEvent.click(screen.getByRole("button",{name:"最新会话"}));
-  expect(input).toHaveValue("draft-b");
-  expect(screen.getByLabelText("移除 topic-b.txt")).toBeVisible();
+  await waitFor(()=>expect(input).toHaveValue(""));
   expect(sent).toHaveLength(1);
 });
 

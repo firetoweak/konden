@@ -4,7 +4,7 @@ import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import {MarkdownMessage} from "./features/conversation/MarkdownMessage";
 import type { ReactNode } from "react";
 import { Material, restoreFiles, saveFiles, upload, type Attachment } from "./Attachments";
-import { IconMessageCircleUp, IconMessageCircle, IconActivity, IconPlayerStopFilled, IconChevronUp, IconNote, IconInbox, IconPlus, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconSun, IconMoon, IconAdjustments, IconLayoutSidebarRight } from "@tabler/icons-react";
+import { IconMessageCircleUp, IconActivity, IconPlayerStopFilled, IconChevronUp, IconNote, IconInbox, IconPlus, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconSun, IconMoon, IconAdjustments, IconLayoutSidebarRight } from "@tabler/icons-react";
 import { createClientId, formatMessageTime, restoreComposerText, saveComposerText } from "./index";
 import { ConversationRail, useUnreadMessages, type TimedReply } from "./ConversationRail";
 import {recentTranscript} from "./features/conversation/topics";
@@ -34,6 +34,8 @@ function Logo() {
     <circle cx="25" cy="16" r="3.4" fill="#bf7638"/>
   </svg>;
 }
+
+const bottomThreshold = 24;
 
 function ThreadFooter({context}: {context?: ReactNode}) {
   return <div className="thread thread-end">{context}</div>;
@@ -232,7 +234,9 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
   const retry = useRef<{text: string; artifact_refs?: string[]; reply_to: string | null; new_conversation?: boolean; delivery_id: string} | null>(null);
   const list = useRef<VirtuosoHandle>(null);
   const viewport = useRef<HTMLElement | null>(null);
+  const lastBottomScrollTop = useRef(0);
   const setViewportElement = useCallback((el: HTMLElement | Window | null) => {
+    lastBottomScrollTop.current = 0;
     viewport.current = el instanceof HTMLElement ? el : null;
   }, []);
   const readings = useRef(new Map<string,{index:number; offset:number}>());
@@ -350,7 +354,7 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     const root = viewport.current;
     if (!root || start) return;
     readings.current.delete(draft);
-    if (root.scrollHeight - root.clientHeight - root.scrollTop <= 24) return;
+    if (root.scrollHeight - root.clientHeight - root.scrollTop <= bottomThreshold) return;
     const top = root.getBoundingClientRect().top;
     for (const row of root.querySelectorAll<HTMLElement>("[data-row]")) {
       if (row.getBoundingClientRect().bottom > top) {
@@ -574,15 +578,25 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
       firstItemIndex={first}
       onScroll={event=>{
         const el=event.currentTarget;
+        if (el.scrollHeight - el.clientHeight - el.scrollTop <= bottomThreshold) lastBottomScrollTop.current = el.scrollTop;
+        else if (el.scrollTop + bottomThreshold < lastBottomScrollTop.current) setFollowing(false);
         if (el.scrollTop<320) extend("before");
         else if (el.scrollHeight-el.scrollTop-el.clientHeight<320) extend("newer");
       }}
       scrollerRef={setViewportElement}
       initialItemCount={Math.min(path.length, 10)}
       initialTopMostItemIndex={landingIndex === undefined ? {index:"LAST",align:"end"} : {...landingIndex,align:"start"}}
-      atBottomThreshold={24} atBottomStateChange={trackBottom}
+      atBottomThreshold={bottomThreshold} atBottomStateChange={trackBottom}
       // Initial measurement must not pull a restored reading position to the end.
       followOutput={!view?.newer && restored === undefined && targetIndex<0}
+      // A late resize can precede Virtuoso's bottom notification. Check the
+      // previous edge so a simultaneous scroll into history always wins.
+      totalListHeightChanged={() => {
+        const el = viewport.current;
+        if (!el || !following || view?.newer || landingIndex) return;
+        if (el.scrollTop + bottomThreshold >= lastBottomScrollTop.current && el.scrollHeight > el.scrollTop + el.clientHeight)
+          el.scrollTop = el.scrollHeight;
+      }}
       computeItemKey={(_, row) => row.sequence}
       components={{Footer: ThreadFooter}}
       context={<>
@@ -620,6 +634,9 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
       }}/>
     {!mobile && <ConversationRail key={"rail:" + draft} path={path} marks={marks} viewport={viewport} locateMessage={locate}
       unread={unread}/>}
+    {returnTo === undefined && head && !start && (!following || view?.newer) && <div className="bottom-anchor">
+      <button type="button" className="bottom" title="回到底部" aria-label="回到底部" onClick={scrollToBottom}><IconArrowDown aria-hidden="true"/></button>
+    </div>}
     <footer>
       {start && <h1 className="greeting"><Logo/>konden</h1>}
       <Approvals controls={data.controls} approvals={data.approvals} authorizations={data.authorizations}/>
@@ -661,17 +678,15 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
         }} ref={input} onFocus={() => setNoteOpen(false)} rows={1} aria-label="消息" readOnly={sending} {...voice.field}
           aria-description={start ? undefined : topic?.title}
           onKeyDown={e => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
               e.preventDefault();
-              if (!voice.active) void send();
+              if (!e.repeat) void send();
             }
           }}/>
         <div className="composer-actions">
           <button type="button" className="attach" title="添加附件" aria-label="添加附件" disabled={sending || uploading}
             onClick={() => picker.current?.click()}><IconPaperclip/></button>
-          {!start && fresh >= 0 && <button type="button" className="return has-update" title="查看新回复" aria-label="查看新回复" onClick={()=>locate(path[fresh].id)}><IconMessageCircle/></button>}
-          {returnTo !== undefined ? <button type="button" className="bottom" title="返回引用处" aria-label="返回引用处" onClick={()=>jumpToQuote(returnTo)}><IconArrowBackUp/></button>
-            : head && !start && (!following || view?.newer) && <button type="button" className="bottom" title="回到底部" aria-label="回到底部" onClick={scrollToBottom}><IconArrowDown/></button>}
+          {returnTo !== undefined && <button type="button" className="quote-return" title="返回引用处" aria-label="返回引用处" onClick={()=>jumpToQuote(returnTo)}><IconArrowBackUp/></button>}
         </div>
         {voice.controls}
         <button className="send" hidden={empty} title="发送" aria-label="发送" disabled={sendDisabled}><IconArrowUp/></button>
