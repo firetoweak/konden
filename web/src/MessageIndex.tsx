@@ -41,9 +41,7 @@ export function QuickLinks({data,openBookmark,bookmark,unread,close,all,topics,c
 
 type Entry = Summary & {replies:TimedReply[]};
 
-export function MessageIndex({data,openBookmark,locate,unread,history=false,bookmark}:Links & {
-  history?:boolean;
-}){
+export function MessageIndex({data,openBookmark,locate,unread,bookmark}:Links){
   const [query,setQuery]=useState("");
   const [author,setAuthor]=useState("");
   const [reverse,sort]=useState(false);
@@ -54,7 +52,7 @@ export function MessageIndex({data,openBookmark,locate,unread,history=false,book
   useEffect(()=>{setOffset(0);setEntries([]);},[query,author,reverse,data.revision]);
   useEffect(()=>{
     const controller = new AbortController();
-    const params = new URLSearchParams({index:history?"history":"marks",query,author,
+    const params = new URLSearchParams({index:"marks",query,author,
       oldest:String(reverse),offset:String(offset)});
     void request("conversation?"+params,undefined,controller.signal).then(r=>r.json()).then(page=>{
       if (controller.signal.aborted || page.space!==data.space) return;
@@ -63,28 +61,28 @@ export function MessageIndex({data,openBookmark,locate,unread,history=false,book
       setError("");
     }).catch(e=>{if (!controller.signal.aborted) setError(String(e));});
     return ()=>controller.abort();
-  },[query,author,reverse,history,data.revision,offset]);
+  },[query,author,reverse,data.revision,offset]);
   const order = reverse ? "最早在前" : "最新在前";
   return <div className="message-index">
     <div className="filterbar">
-      <label className="index-search"><IconSearch aria-hidden="true"/><input type="search" aria-label={history?"搜索历史":"搜索书签"} value={query} onChange={e=>setQuery(e.target.value)}/></label>
+      <label className="index-search"><IconSearch aria-hidden="true"/><input type="search" aria-label="搜索书签" value={query} onChange={e=>setQuery(e.target.value)}/></label>
       <select aria-label="消息作者" value={author} onChange={e=>setAuthor(e.target.value)}>
         <option value="">全部</option><option value="user">你</option><option value="agent">Konden</option>
       </select>
       <button title={order} aria-label={order} onClick={()=>sort(!reverse)}>{reverse?<IconSortAscending/>:<IconSortDescending/>}</button>
     </div>
     {error && <p role="alert">{error}</p>}
-    {!entries.length ? <p>{query||author?"没有匹配的消息。":history?"暂无消息":"暂无书签"}</p> :
+    {!entries.length ? <p>{query||author?"没有匹配的消息。":"暂无书签"}</p> :
       <Virtuoso key={query+author+reverse} data={entries} endReached={()=>{if(more)setOffset(entries.length);}} style={{flex:1}} initialItemCount={Math.min(8,entries.length)}
         computeItemKey={(_,m)=>m.id} itemContent={(_,m)=>{
           const id=m.id;
-          return <div className={history?"index-row":"index-row bookmark-row"}>
-            <div className="index-title"><button className={unread(m)?"has-update":""} onClick={()=>history?locate(id):openBookmark(id)}>
-              {history?(m.user?"你":"Konden"):title(m)}</button>{bookmark(id,m.saved)}
+          return <div className="index-row bookmark-row">
+            <div className="index-title"><button className={unread(m)?"has-update":""} onClick={()=>openBookmark(id)}>
+              {title(m)}</button>{bookmark(id,m.saved)}
               <button title="定位原文" aria-label="定位原文" onClick={()=>locate(id)}><IconFocus2/></button>
             </div>
-            <small>{formatMessageTime(m.at).full}{!history && (m.user?" · 你":" · Konden")}</small>
-            {(history || title(m)!==excerpt(m)) && <div>{excerpt(m)}</div>}
+            <small>{formatMessageTime(m.at).full}{m.user?" · 你":" · Konden"}</small>
+            {title(m)!==excerpt(m) && <div>{excerpt(m)}</div>}
             {m.replies.map(reply=><div key={reply.sequence}><small>Konden 的回复</small>{excerpt(reply)}</div>)}
           </div>;
         }}/>

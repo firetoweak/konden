@@ -103,7 +103,7 @@ class _History:
         self.by_topic = {}
         self.topic_tails = {}
         self.last_reply = {}
-        self.has_user = False
+        self.latest_user_topic = None
 
         self.messages = {}
         self.marks = {}
@@ -194,7 +194,7 @@ class _History:
                         continue
                 else:
                     anchor = event.causation_id
-                    if payload.new_conversation or (not self.has_user and not anchor):
+                    if payload.new_conversation or (self.latest_user_topic is None and not anchor):
                         topic = key
                         parent = None if payload.new_conversation else head
                         marks[key] = event.sequence
@@ -289,6 +289,6 @@ class _History:
             if not keep_tail:
                 self.topic_tails[messages[key]["topic"]] = key
             if user:
-                self.has_user = True
+                self.latest_user_topic = topic
         self.head = head
         self.note = note

@@ -179,6 +179,7 @@ def read_page(h, q, previous=None):
         touched = dict.fromkeys(m["topic"] for m in messages.values())
         directory = {"topics": [_topic(h, k) for k in touched]}
     return deepcopy({**view, **directory, "messages": messages, "sequence": next(reversed(h.rows), 0),
+                     "latestUserTopic": h.latest_user_topic,
                      "head": h.head, "active": h.head and h.messages[h.head]["topic"], "note": h.note,
                      "marks": marks, "markCount": len(h.marks),
                      "links": {k: _summary(h, k) for k in marks}})

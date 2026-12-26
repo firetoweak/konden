@@ -4,7 +4,7 @@ import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import {MarkdownMessage} from "./features/conversation/MarkdownMessage";
 import type { ReactNode } from "react";
 import { Material, restoreFiles, saveFiles, upload, type Attachment } from "./Attachments";
-import { IconMessageCircle, IconActivity, IconPlayerStopFilled, IconChevronUp, IconNote, IconInbox, IconPlus, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconSun, IconMoon, IconAdjustments, IconLayoutSidebarRight } from "@tabler/icons-react";
+import { IconMessageCircleUp, IconMessageCircle, IconActivity, IconPlayerStopFilled, IconChevronUp, IconNote, IconInbox, IconPlus, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconSun, IconMoon, IconAdjustments, IconLayoutSidebarRight } from "@tabler/icons-react";
 import { createClientId, formatMessageTime, restoreComposerText, saveComposerText } from "./index";
 import { ConversationRail, useUnreadMessages, type TimedReply } from "./ConversationRail";
 import {recentTranscript} from "./features/conversation/topics";
@@ -148,21 +148,32 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
   const {body:text, quotes} = splitQuotes(content);
   const [returnTo, setReturnTo] = useState<number>();
   const [files, setFiles] = useState<Attachment[]>([]);
+  const activeDraft = useRef(draft);
   useLayoutEffect(()=>{
+    activeDraft.current = draft;
     setContent(restoreComposerText(draft));
     setReturnTo(undefined);
     setFiles(restoreFiles(draft));
   },[draft]);
-  const [uploading, setUploading] = useState(false);
+  const [uploads, setUploads] = useState<Record<string, string | null>>({});
+  const uploading = uploads[draft] === null;
+  function setUpload(status?: string | null) {
+    setUploads(old => {
+      const next = {...old};
+      if (status === undefined) delete next[draft];
+      else next[draft] = status;
+      return next;
+    });
+  }
   const [dragging, setDragging] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   function changeFiles(next: Attachment[]) {
-    setFiles(next);
     saveFiles(draft, next);
+    if (activeDraft.current === draft) setFiles(next);
   }
   async function addFiles(selected: File[]) {
     if (!selected.length || sending || uploading) return;
-    setUploading(true);
+    setUpload(null);
     setError("");
     const next = [...files];
     try {
@@ -170,8 +181,10 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
         next.push(await upload(file));
         changeFiles([...next]);
       }
-    } catch (e) { setError(e instanceof Error ? e.message : "上传失败，请重试。"); }
-    finally { setUploading(false); }
+      setUpload();
+    } catch (e) {
+      setUpload(e instanceof Error ? e.message : "上传失败，请重试。");
+    }
   }
   const input = useRef<HTMLTextAreaElement>(null);
   function changeDraft(value: string) {
@@ -224,7 +237,7 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
   }, []);
   const readings = useRef(new Map<string,{index:number; offset:number}>());
   const [landing,setLanding] = useState<{key:string;sequence:number}>();
-  const followSent = useRef(false);
+  const followTail = useRef(false);
   const [following, setFollowing] = useState(true);
   useLayoutEffect(()=>{
     reading.current = !start && view && (view.newer || !following) ? viewKey : null;
@@ -240,8 +253,8 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     list.current?.scrollToIndex({index: "LAST", align: "end"});
   }
   useLayoutEffect(()=>{
-    if (!followSent.current || start || !view) return;
-    followSent.current = false;
+    if (!followTail.current || start || !view) return;
+    followTail.current = false;
     const frame = requestAnimationFrame(scrollToBottom);
     return ()=>cancelAnimationFrame(frame);
   },[start,viewKey,!!view,sending]);
@@ -352,8 +365,21 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     if (id) localStorage.setItem(topicKey,id);
     else localStorage.removeItem(topicKey);
   }
+  function openLatest() {
+    const latest = data.latestUserTopic ?? data.active;
+    if (sending || !latest) return;
+    if (!start && current === latest && view) {
+      setLanding(undefined);
+      scrollToBottom();
+    } else {
+      rememberReading();
+      choose(latest === data.active ? null : latest);
+      followTail.current = true;
+    }
+    navigate(null);
+  }
   function openBookmark(id:string) {
-    if (sending || uploading) return;
+    if (sending) return;
     if (!start && current === id && view) {
       if (fresh >= 0) locate(path[fresh].id);
       else scrollToBottom();
@@ -364,7 +390,7 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     navigate(null);
   }
   function navigate(id: typeof NEW_CONVERSATION | null, compose = false) {
-    if (sending || uploading) return;
+    if (sending) return;
     setNoteOpen(false);
     setSection(null);
     if (id) {
@@ -382,6 +408,7 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     setError("");
   }
   function locate(id:string, sequence=messages?.[id]?.sequence) {
+    if (sending) return;
     if (window.innerWidth <= 1100) setSide(false);
     const index = path.findIndex(row=>row.sequence===sequence);
     if (index<0) {
@@ -474,12 +501,13 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     retry.current = null;
     saveComposerText(draft, "");
     saveFiles(draft, []);
+    if (uploads[draft]) setUpload();
     setContent("");
     setReturnTo(undefined);
     setFiles([]);
     if (start) choose(null);
     readings.current.delete(draft);
-    followSent.current = true;
+    followTail.current = true;
     navigate(null);
     requestAnimationFrame(() => input.current?.focus({preventScroll: true}));
   }
@@ -501,10 +529,11 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     <header>{!start && <button type="button" className="brand" disabled={!head} aria-label="主页" onClick={()=>{
       if (head) navigate(NEW_CONVERSATION, true);
     }}><Logo/>{!mobile && "konden"}</button>}
-      {start && <button title="返回最近对话" aria-label="返回最近对话" onClick={()=>navigate(null)}><IconArrowBackUp/></button>}
+      {head && <button className="latest-chat" title="最新会话" aria-label="最新会话" disabled={sending}
+        onClick={openLatest}><IconMessageCircleUp/>{!mobile && "最新会话"}</button>}
       {!!data.agents?.length && <AgentIndicators items={data.agents} offline={offline}/>}
       {head && !start && <button type="button" className="new-chat" title="新对话" aria-label="新对话"
-        disabled={sending || uploading} onClick={()=>navigate(NEW_CONVERSATION,true)}><IconPlus/></button>}
+        disabled={sending} onClick={()=>navigate(NEW_CONVERSATION,true)}><IconPlus/></button>}
       <div className="toolbar">
       {reviewItems.length > 0 && <button className="inbox-tab has-update" aria-label={`待你过目（${reviewItems.length}）`}
         title={`待你过目（${reviewItems.length}）`} aria-expanded={inboxOpen} aria-controls="inbox"
@@ -599,6 +628,7 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
       {(error || pageError || offline) && <div role="alert">{error || pageError || "本地服务未连接，正在重试…"}
         {pageError && !view && <button onClick={()=>retryLoad(n=>n+1)}>重新加载</button>}
       </div>}
+      {uploads[draft] && <div role="alert">{uploads[draft]}</div>}
       {(files.length > 0 || uploading) && <div className="materials pending">
         {files.map((file,i) => <Material key={file.id+i} file={file} onPreview={openPreview}
           remove={sending || uploading ? undefined : () => changeFiles(files.filter((_,j) => i !== j))}/>)}

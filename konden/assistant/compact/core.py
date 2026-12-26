@@ -634,10 +634,11 @@ class CompactBoundary:
             ),
             None,
         )
+        config = self.current_config()
         return {
             "safe": True,
             "position": state.journal_position,
-            "tail_target": self.current_config().compact_threshold_tokens // 10,
+            "tail_target": config.compact_threshold_tokens // 10,
             "window": None
             if self.context.window is None
             else self.context.window["id"],
@@ -645,7 +646,14 @@ class CompactBoundary:
             "inherited": save_document(
                 self.context.projector.gateway,
                 sid,
-                {"messages": prepared.messages},
+                {
+                    "messages": prepared.messages,
+                    "model_settings": {
+                        "model_name": config.model_name,
+                        "reasoning_effort": config.reasoning_effort,
+                        "compact_threshold_tokens": config.compact_threshold_tokens,
+                    },
+                },
             ),
             "catalog": catalog,
             "assignment": next((thaw_value(e.payload.data) for e in events

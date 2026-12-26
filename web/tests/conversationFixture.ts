@@ -21,7 +21,9 @@ export function conversationResponse(value:unknown,url="") {
     return Response.json({...value,entries,more:false});
   }
   const active = messages[head]?.topic ?? null;
-  const topic = params.get("topic") ?? active;
+  const target = params.get("target");
+  const topic = target ? messages[target].topic : params.get("topic") ?? active;
+  const latestUserTopic = Object.values(messages).filter(m=>m.user).at(-1)?.topic ?? null;
   const path = topic && messages[topic]?.topic !== topic ? topic : null;
   if (path && !topics.has(path)) {
     const m = links[path];
@@ -30,7 +32,7 @@ export function conversationResponse(value:unknown,url="") {
   const ancestors = new Set<string>();
   for (let id=path; id; id=messages[id].parent) ancestors.add(id);
   const turns = Object.keys(links).filter(k=>links[k].user).reverse();
-  return Response.json({...value,sequence:Object.values(messages).at(-1)?.sequence ?? 0,active,topics:[...topics.values()],topicCount:topics.size,links,turns,
+  return Response.json({...value,sequence:Object.values(messages).at(-1)?.sequence ?? 0,active,latestUserTopic,topics:[...topics.values()],topicCount:topics.size,links,turns,
     userCount:turns.length,marks:marks.slice(0,6),markCount:marks.length,
     messages:Object.fromEntries(Object.entries(links).filter(([,m])=>m.topic===topic || ancestors.has(m.id))),
     window:{topic,start:0,newer:false,info:topics.get(topic)}});

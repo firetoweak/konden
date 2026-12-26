@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from konden.assistant.conversation import Page
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.main import open_main_session
 from konden.automation import once, routines
@@ -120,7 +121,8 @@ def test_overdue_reminder_returns_to_original_topic_once(tmp_path, monkeypatch):
             await main.send("report", delivery_id="old")
             await main.wait_idle()
             assert "SCHEDULED" in str(llm.chat.await_args.args[0])
-            await main.send("other", delivery_id="other")
+            old_topic = (await main.conversation())["latestUserTopic"]
+            await main.send("other", delivery_id="other", new_conversation=True)
             await main.wait_idle()
         monkeypatch.setattr(once, "datetime", Tomorrow)
         async with open_main_session(home, config, sink) as main:
@@ -129,7 +131,11 @@ def test_overdue_reminder_returns_to_original_topic_once(tmp_path, monkeypatch):
             assert once.TIME_REACHED in str(llm.chat.await_args.args[0])
         async with open_main_session(home, config, sink) as main:
             await main.wait_idle()
-            original, newer, reply, update = (await main.conversation())["messages"].values()
+            snapshot = await main.conversation()
+            newer, reply = snapshot["messages"].values()
+            old = await main.conversation(page=Page(topic=old_topic))
+            original, update = old["messages"].values()
+            assert snapshot["latestUserTopic"] == newer["id"] != original["topic"]
             assert update["parent"] == original["id"] and update["keepTail"]
             assert update["text"] == "checked"
             assert newer["text"] == "other" and reply["text"] == "new"
