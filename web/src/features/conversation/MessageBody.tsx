@@ -8,14 +8,20 @@ import {
   type SelectionTarget,
 } from "./AnnotationOverlay";
 import type { MessageQuote, Quote } from "./quote";
+import { isHtml, type WorkspaceTarget } from "../document/workspace";
+import { Material, type Attachment } from "../../Attachments";
 
 export function QuoteCards({
   quotes,
   jump,
+  openDocument,
+  images,
   remove,
 }: {
   quotes: Quote[];
   jump?: (sequence: number) => void;
+  openDocument?: (target: WorkspaceTarget) => void;
+  images?: (Attachment | undefined)[];
   remove?: (index: number) => void;
 }) {
   if (!quotes.length) return null;
@@ -24,11 +30,23 @@ export function QuoteCards({
     <div className="quote-cards" role="list" aria-label="引用批注列表">
       {quotes.map((quote, index) => {
         const isMessage = quote.kind === "message";
-        const sourceLabel = isMessage ? quote.author : quote.fileName;
+        const web = !isMessage && /^https?:\/\//i.test(quote.fileName) && URL.canParse(quote.fileName);
+        const sourceLabel = isMessage ? quote.author : web ? new URL(quote.fileName).host : quote.fileName;
+        const image = images?.[index];
+        const page = !isMessage && !isHtml(quote.fileName) && quote.target?.page;
+        const element = !isMessage && quote.target?.anchor?.text;
+        const excerpt = web ? quote.text.split("\n", 1)[0]
+          : element ? "“" + element + "”"
+          : image ? (page ? "第 " + page + " 页 · 选区" : "选区")
+          : "“" + quote.text + "”";
         const ariaLabel = isMessage
           ? `查看 ${quote.author} 的原消息 · ${quote.text}`
-          : `文档 ${quote.fileName} · ${quote.text}`;
-        const canJump = isMessage && Boolean(jump);
+          : (web ? "网页 " + sourceLabel + " · " + excerpt : `文档 ${quote.fileName} · ${element || quote.text}`);
+        const visit = isMessage && jump ? () => jump(quote.sequence)
+          : !isMessage && quote.target && openDocument ? () => openDocument(quote.target!) : undefined;
+        const title = !isMessage && quote.target
+          ? "在工作区查看 " + quote.target.path + "\n" + (element || quote.text)
+          : quote.comment ? quote.comment + "\n" + quote.text : quote.text;
         const content = (
           <>
             <span className="quote-card-badge" aria-hidden="true">
@@ -45,13 +63,13 @@ export function QuoteCards({
                 <>
                   <strong className="quote-card-comment">{quote.comment}</strong>
                   <span className="quote-card-excerpt">
-                    {!isMessage ? `${sourceLabel} · ` : ""}“{quote.text}”
+                    {!isMessage ? `${sourceLabel} · ` : ""}{excerpt}
                   </span>
                 </>
               ) : (
                 <>
                   <strong className="quote-card-source">{sourceLabel}</strong>
-                  <span className="quote-card-excerpt">“{quote.text}”</span>
+                  <span className="quote-card-excerpt">{excerpt}</span>
                 </>
               )}
             </span>
@@ -60,12 +78,12 @@ export function QuoteCards({
 
         return (
           <div className="quote-card" role="listitem" key={`${quote.kind}-${sourceLabel}-${index}`}>
-            {canJump ? (
+            {visit ? (
               <button
                 type="button"
                 className="quote-card-main"
-                onClick={() => jump!(quote.sequence)}
-                title={quote.comment ? `${quote.comment}\n${quote.text}` : quote.text}
+                onClick={visit}
+                title={title}
                 aria-label={ariaLabel}
               >
                 {content}
@@ -79,6 +97,7 @@ export function QuoteCards({
                 {content}
               </div>
             )}
+            {image && <Material file={image} inline/>}
             {remove && (
               <button
                 type="button"

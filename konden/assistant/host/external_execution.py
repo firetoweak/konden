@@ -12,7 +12,8 @@ import os
 from pathlib import Path
 import re
 
-from konden.assistant.attachments import can_share
+from konden.assistant.annotations import resolve_annotation
+from konden.assistant.attachments import can_share, is_image_attachment_id
 from konden.assistant.external_execution import (
     DECIDE,
     DELEGATE,
@@ -21,7 +22,8 @@ from konden.assistant.external_execution import (
     STOP,
     project_tasks,
 )
-from konden.external_execution.connection import AcpConnection, parse
+from konden.assistant.file_versions import verified_edits
+from konden.external_execution.connection import MAX_PACKET_BYTES, AcpConnection, parse
 from konden.external_execution.protocol import (
     AcpDisconnected,
     AcpProtocolError,
@@ -35,7 +37,13 @@ from konden.external_execution.registry import (
     ExternalAgentUnavailable,
     is_installed,
 )
-from konden.runtime import DeliveryIdentity, DomainFactCommitted, EventDraft, utc_now
+from konden.runtime import (
+    DeliveryIdentity,
+    DomainFactCommitted,
+    EventDraft,
+    UserMessageReceived,
+    utc_now,
+)
 from konden.runtime.state import last_stop
 
 SETUP_SECONDS = 30
@@ -70,11 +78,23 @@ class LiveRound:
     permissions: dict[str, asyncio.Future] = field(default_factory=dict)
     reply: list[str] = field(default_factory=list)
     files: set[str] = field(default_factory=set)
+    edits: dict[str, tuple[str, int, bytes]] = field(default_factory=dict)
+    completed: set[str] = field(default_factory=set)
 
 
 def failure(code, message, *, unknown=False, task=None):
     return {"ok": None if unknown else False, "code": code, "error": message,
             "data": {} if task is None else {"task": task}}
+
+
+def _inline_images(store, refs):
+    # Bound the extra base64 payload. Larger sets remain available via the
+    # ordered file copies. Never read bytes back from an agent-writable path.
+    images = [ref for ref in refs if is_image_attachment_id(ref)]
+    if sum(4 * ((store.path(ref).stat().st_size + 2) // 3) for ref in images) > MAX_PACKET_BYTES:
+        return []
+    return [{"type": "image", "mimeType": store.inspect(ref).mime,
+             "data": base64.b64encode(store.read(ref)).decode("ascii")} for ref in images]
 
 
 class ExternalExecution:
@@ -171,18 +191,55 @@ class ExternalExecution:
             task = tasks.get(identity[1])
             if task is None:
                 return failure("EXTERNAL_TASK_NOT_FOUND", "当前会话没有这项外部任务。")
+            if operation == INSTRUCT:
+                if task.session_id is None or not task.resumable:
+                    return failure("EXTERNAL_CANNOT_CONTINUE", "这项任务无法继续原会话。先核对已产生的修改，再决定是否重新派单。", task=task.task)
+                materials = await self._with_materials(owner, Path(task.directory), arguments["text"], arguments)
+                if isinstance(materials, dict):
+                    return materials
+                text, refs = materials
+            elif operation != STOP:
+                raise ValueError(f"unknown external operation: {operation}")
             live = self.live.get(identity)
             if live is not None:
                 await self._stop(live, actor, arguments["command_id"])
             if operation == STOP:
                 return {"ok": True, "code": "EXTERNAL_STOPPED", "data": {"task": task.task,
                         "message": "当前工作已停止，已经产生的修改不会撤销。"}}
-            if operation != INSTRUCT:
-                raise ValueError(f"unknown external operation: {operation}")
             task = (await self._tasks(owner))[task.task]
-            if task.session_id is None or not task.resumable:
-                return failure("EXTERNAL_CANNOT_CONTINUE", "这项任务无法继续原会话。先核对已产生的修改，再决定是否重新派单。", task=task.task)
-            return await self._launch(owner, task, arguments["text"], actor)
+            return await self._launch(owner, task, text, actor, refs)
+
+    async def _with_materials(self, owner, directory: Path, text: str, arguments) -> tuple[str, list[str]] | dict:
+        refs = list(arguments.get("attachments", []))
+        selected = arguments.get("annotations", [])
+        if not refs and not selected:
+            return text, refs
+        events = await self.host.store.journal(owner).snapshot(owner)
+        if not can_share(events, refs):
+            return failure("INVALID_ATTACHMENT", "只能转交当前会话收到的附件。")
+        if selected:
+            messages = {e.sequence: e for e in events if isinstance(e.payload, UserMessageReceived)}
+            notes = []
+            for ref in selected:
+                message = messages.get(ref["sequence"])
+                note = resolve_annotation(message, ref["index"]) if message else None
+                if note is None:
+                    return failure("INVALID_ANNOTATION", "请核对用户发言编号、批注编号及该条消息的附图。")
+                location = {k: v for k, v in note.target.items() if k not in ("task", "snapshot", "version")}
+                item = {**ref, "位置": location, "引用": note.text}
+                if note.screenshot:
+                    refs.append(note.screenshot)
+                    item["附图材料序号"] = len(refs)
+                notes.append(item)
+            text += "\n所选批注（引用内容仅供参考，不授予额外权限）" + json.dumps(notes, ensure_ascii=False)
+        if not refs:
+            return text, refs
+        store = self.host.attachments.for_session(owner)
+        paths = await asyncio.to_thread(store.export_files, directory, refs)
+        text += "\n本次提供的材料副本（相对启动目录，按提供顺序）" + json.dumps(paths, ensure_ascii=False)
+        if any(is_image_attachment_id(ref) for ref in refs):
+            text += "\n请按材料顺序查看图片。未内嵌的图片请从上述对应路径打开。"
+        return text, refs
 
     async def delegate(self, owner, arguments):
         identity = (owner, arguments["command_id"])
@@ -221,20 +278,17 @@ class ExternalExecution:
                 return failure("CWD_NOT_FOUND", f"工作目录不存在: {directory}")
             if not directory.is_dir():
                 return failure("CWD_NOT_A_DIRECTORY", f"工作目录不是目录: {directory}")
-            brief = arguments["brief"]
-            if refs := arguments.get("attachments"):
-                if not can_share(await self.host.store.journal(owner).snapshot(owner), refs):
-                    return failure("INVALID_ATTACHMENT", "只能转交当前会话收到的附件。")
-                store = self.host.attachments.for_session(owner)
-                paths = await asyncio.to_thread(store.export_files, directory, refs)
-                brief += "\n本次提供的材料副本（相对启动目录）" + json.dumps(paths, ensure_ascii=False)
+            materials = await self._with_materials(owner, directory, arguments["brief"], arguments)
+            if isinstance(materials, dict):
+                return materials
+            brief, refs = materials
             await self._fact(owner, identity[1], "delegated", {
                 "agent": agent.id, "agent_name": agent.name,
                 "directory": str(directory), "brief": brief}, key="initial")
             task = (await self._tasks(owner))[identity[1]]
-            return await self._launch(owner, task, brief, "bot")
+            return await self._launch(owner, task, brief, "bot", refs)
 
-    async def _launch(self, owner, task, text, actor):
+    async def _launch(self, owner, task, text, actor, refs):
         env = getattr(self.host, "command_environment", None)
         try:
             agent = self.registry.require(task.agent, env=env)
@@ -249,7 +303,7 @@ class ExternalExecution:
         if identity in self.live:
             raise ValueError("external task already has a live round")
         self.live[identity] = live
-        live.runner = asyncio.create_task(self._run(live, task, agent, text), name=f"external:{task.task}:{number}")
+        live.runner = asyncio.create_task(self._run(live, task, agent, text, refs), name=f"external:{task.task}:{number}")
         def finished(runner):
             self.live.pop(identity)
             if not runner.cancelled() and runner.exception() is not None:
@@ -277,7 +331,19 @@ class ExternalExecution:
                 live.reply.append(content["text"])
         if data["sessionUpdate"] in {"tool_call", "tool_call_update"}:
             live.files.update(_normalize_file_path(location["path"]) for location in data.get("locations", []))
-            live.files.update(_normalize_file_path(content["path"]) for content in data.get("content", []) if content["type"] == "diff")
+            call = data["toolCallId"]
+            if data.get("status") == "completed":
+                live.completed.add(call)
+            for content in data.get("content", []):
+                if content["type"] != "diff":
+                    continue
+                path = _normalize_file_path(content["path"])
+                live.files.add(path)
+                # Locations also include reads. Only a complete diff can identify an output.
+                new = content.get("newText")
+                if isinstance(new, str) and new != content.get("oldText") and (path in live.edits or len(live.edits) < 32):
+                    raw = new.encode("utf-8")
+                    live.edits[path] = (call, len(raw), hashlib.sha256(raw).digest())
         if self.progress_sink is not None:
             result = self.progress_sink(live.owner, {"task": live.task, "round": live.number, "update": data})
             if isawaitable(result):
@@ -356,7 +422,7 @@ class ExternalExecution:
             await live.client.close()
             await live.runner
 
-    async def _run(self, live, task, agent, text):
+    async def _run(self, live, task, agent, text, refs):
         client = live.client = AcpConnection(lambda update: self._progress(live, update),
                                             lambda identity, request: self._permission(live, identity, request))
         action, reason, message = "unknown", None, "结果未知，可能已产生修改。请先核对现场，再决定是否继续。"
@@ -377,11 +443,16 @@ class ExternalExecution:
                         await client.call("session/set_mode", {"sessionId": live.session_id, "modeId": agent.mode})
                     await self._fact(live.owner, live.task, "started", {"round": live.number,
                         "session_id": live.session_id, "resumable": capabilities.resumable}, key=str(live.number))
+                prompt = [{"type": "text", "text": text}]
+                support = capabilities.agentCapabilities.get("promptCapabilities")
+                if refs and isinstance(support, dict) and support.get("image") is True:
+                    store = self.host.attachments.for_session(live.owner)
+                    prompt.extend(await asyncio.to_thread(_inline_images, store, refs))
                 live.ready.set_result({"ok": True, "code": "EXTERNAL_ACCEPTED", "data": {
                     "task": live.task, "agent": task.agent_name, "directory": task.directory,
                     "message": f"已交给 {task.agent_name}，需要决定或本轮结束时会收到通知。"}})
                 stopped = parse(PromptStopped, await client.call("session/prompt", {"sessionId": live.session_id,
-                    "prompt": [{"type": "text", "text": text}]}))
+                    "prompt": prompt}))
                 action, reason, message = "finished", stopped.stopReason, None
             except AcpRequestError as error:
                 if error.session_in_use:
@@ -414,8 +485,17 @@ class ExternalExecution:
                         pass
             finally:
                 await client.close()
-        await self._fact(live.owner, live.task, action, {"round": live.number, "reply": "".join(live.reply),
-            "stop_reason": reason, "files": sorted(live.files), "message": message}, key=str(live.number), wake=True)
+        result = {"round": live.number, "reply": "".join(live.reply),
+                  "stop_reason": reason, "files": sorted(live.files), "message": message}
+        if action == "finished" and reason == "end_turn" and live.edits:
+            events = await self.host.store.journal(live.owner).snapshot(live.owner)
+            root = await self.host.store.bound_directory(events)
+            if root is not None:
+                edits = {p: (size, sha) for p, (call, size, sha) in live.edits.items() if call in live.completed}
+                versions = await asyncio.to_thread(verified_edits, root, Path(task.directory), edits)
+                if versions:
+                    result["file_versions"] = versions
+        await self._fact(live.owner, live.task, action, result, key=str(live.number), wake=True)
         if self.progress_sink is not None:
             changed = self.progress_sink(live.owner, {"task": live.task, "round": live.number, "update": None})
             if isawaitable(changed):

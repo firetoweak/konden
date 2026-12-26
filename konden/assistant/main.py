@@ -14,6 +14,7 @@ from konden.assistant.control import (
 )
 from konden.assistant.conversation import Page, read_page
 from konden.assistant.delivery import DeliverySink
+from konden.assistant.external_execution import source_task
 from konden.assistant.file_attachments import is_file_attachment_id
 from konden.assistant.host.data_root import hold_data_root
 from konden.assistant.host.dreams import DreamSettings
@@ -178,6 +179,10 @@ class MainSession:
         if directory is None:
             raise RuntimeError("主线尚未绑定工作目录。")
         return directory.resolve()
+
+    async def workspace_source(self, path: str, version: str) -> str | None:
+        events = await self._host.store.journal(MAIN_SESSION_ID).snapshot(MAIN_SESSION_ID)
+        return source_task(events, path, version)
 
     async def wait_idle(self) -> SessionView:
         """Wait for local activity to settle. Outstanding questions may still exist."""

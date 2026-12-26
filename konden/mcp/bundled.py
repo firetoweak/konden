@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import replace
 import hashlib
+import os
 from pathlib import Path
 import sys
 
@@ -20,14 +21,41 @@ DEEPSEEK_SERVER_ID = "builtin-deepseek"
 OPENAI_SERVER_ID = "builtin-openai-search"
 SEARCH_SERVER_IDS = frozenset({DEEPSEEK_SERVER_ID, OPENAI_SERVER_ID})
 IMAGE_SERVER_ID = "builtin-image-generation"
-RESERVED_SERVER_IDS = PACKAGE_IDS.keys() | SEARCH_SERVER_IDS | {IMAGE_SERVER_ID}
+WORKSPACE_SERVER_ID = "builtin-workspace-browser"
+RESERVED_SERVER_IDS = PACKAGE_IDS.keys() | SEARCH_SERVER_IDS | {IMAGE_SERVER_ID, WORKSPACE_SERVER_ID}
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def workspace_servers(task_root: Path | None) -> tuple[McpServerRecord, ...]:
+    link = os.environ.get("KONDEN_DESKTOP_LINK")
+    if link:
+        script = ROOT / "desktop/mcp.cjs"
+        digest = hashlib.sha256(script.read_bytes())
+        for module in ("share.cjs", "documents.cjs"):
+            digest.update(script.with_name(module).read_bytes())
+        return (McpServerRecord(
+            id=WORKSPACE_SERVER_ID,
+            display_name="工作面板",
+            description=(
+                "查看文档、图片、已共享网页或消息中的批注。展示工作目录内的成果并发送对话卡片，支持交互式 HTML。"
+            ),
+            transport=TransportKind.STDIO,
+            transport_config=StdioTransportConfig(
+                command="node", args=(str(script), link),
+                cwd=None if task_root is None else str(task_root),
+            ),
+            enabled=True,
+            revision=int.from_bytes(digest.digest()[:6]) + 1,
+        ),)
+    return ()
 
 
 def create_bundled_servers(
     home: KondenHome,
     task_root: Path | None = None,
+    *, main_session: bool = True,
 ) -> Callable[[], tuple[McpServerRecord, ...]]:
+    workspace = workspace_servers(task_root) if main_session else ()
     revision = int.from_bytes(hashlib.sha256((ROOT / "konden/mcp/deepseek_web.py").read_bytes()).digest()[:6]) + 1
     deepseek = McpServerRecord(
         id=DEEPSEEK_SERVER_ID,
@@ -80,7 +108,7 @@ def create_bundled_servers(
         image_config = load_image_config(image_file)
         image_enabled = image_config.enabled and connections is not None and bool(connections["openai"]["api_key"].strip())
         image_revision = int.from_bytes(hashlib.sha256(image_content + repr(image_config.model_dump()).encode()).digest()[:6]) + 1
-        return (replace(deepseek, enabled=enabled and config.provider == "deepseek", revision=current_revision),
+        return (*workspace, replace(deepseek, enabled=enabled and config.provider == "deepseek", revision=current_revision),
                 replace(openai, enabled=enabled and config.provider != "deepseek", revision=current_revision),
                 replace(images, enabled=image_enabled, revision=image_revision))
 

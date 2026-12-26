@@ -10,8 +10,8 @@ export type Dictation = {
 };
 
 export function useDictation(draft: string, text: string, input: RefObject<HTMLTextAreaElement | null>,
-                              change: (value: string) => void, disabled: boolean, mic: Dictation) {
-  const disabledMic = disabled || mic.busy;
+                              change: (value: string) => void, disabled: boolean, mic: Dictation | null, target?: unknown) {
+  const disabledMic = disabled || !mic || mic.busy;
   // A quote can change after recording starts. Commit into the current draft.
   const commit = useRef(change);
   useLayoutEffect(() => { commit.current = change; }, [change]);
@@ -40,7 +40,7 @@ export function useDictation(draft: string, text: string, input: RefObject<HTMLT
       window.removeEventListener("pagehide", cancel);
       cancel();
     };
-  }, [draft]);
+  }, [draft, target]);
   useLayoutEffect(() => {
     const field = input.current;
     if (!field || caret.current === null) return;
@@ -90,7 +90,7 @@ export function useDictation(draft: string, text: string, input: RefObject<HTMLT
   }
 
   function begin() {
-    if (disabledMic || session.current || !input.current) return;
+    if (!mic || disabledMic || session.current || !input.current) return;
     if (window.isSecureContext === false) {
       setError("当前连接不安全，浏览器无法录音。请通过受信任的 HTTPS 地址打开，或使用输入法语音输入。");
       return;

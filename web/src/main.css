@@ -6,7 +6,7 @@ button:not(:disabled):hover{background:var(--pale);color:var(--accent)}
 button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 button svg{width:18px;height:18px;flex-shrink:0;stroke-width:1.65}
 .shell{display:flex;flex-direction:column;height:100dvh}
-header,.brand,.panelTitle,.shell form:not(.credentials){display:flex;align-items:center}
+header,.brand,.panelTitle,.shell form:not(.credentials):not(:where(.doc-pane *)){display:flex;align-items:center}
 header{padding:14px clamp(18px,4.2vw,68px);border-bottom:1px solid var(--line);gap:10px}
 .brand{font:bold 29px Georgia,serif;letter-spacing:-1px;color:var(--ink);gap:8px;margin-right:auto}
 .logo{width:32px;height:32px;color:var(--accent);flex-shrink:0}
@@ -80,8 +80,8 @@ footer{padding:8px 0 max(24px,env(safe-area-inset-bottom));position:relative}
 .bottom-anchor{position:relative;z-index:1;height:0}
 .bottom-anchor .bottom{position:absolute;left:50%;bottom:4px;transform:translateX(-50%);width:38px;height:38px;padding:0;border-radius:50%;border:1px solid var(--line);background:var(--surface);box-shadow:var(--shadow)}
 .composer-actions .quote-return{width:34px;height:34px;padding:7px;border-radius:50%;color:var(--accent)}
-.shell form:not(.credentials){border-radius:21px;border:1px solid var(--line);padding:10px 12px 10px 20px;gap:10px;align-items:flex-end;background:var(--surface);box-shadow:var(--shadow)}
-.shell form:not(.credentials):focus-within{border-color:var(--accent);box-shadow:0 0 0 2px var(--pale)}
+.shell form:not(.credentials):not(:where(.doc-pane *)){border-radius:21px;border:1px solid var(--line);padding:10px 12px 10px 20px;gap:10px;align-items:flex-end;background:var(--surface);box-shadow:var(--shadow)}
+.shell form:not(.credentials):not(:where(.doc-pane *)):focus-within{border-color:var(--accent);box-shadow:0 0 0 2px var(--pale)}
 textarea::placeholder{color:var(--muted);opacity:1}
 textarea{flex:1;resize:none;padding:7px 0;line-height:26px;min-width:0;max-height:27vh;outline:0;border:0;background:none}
 .send{background:var(--accent);color:white;width:40px;height:40px;border-radius:13px}
@@ -166,6 +166,12 @@ h2{margin:0;font-size:19px}
 .material small{white-space:nowrap;color:var(--muted);margin-left:3px}
 .material .download,.photo button+button{position:absolute;right:6px;top:6px;padding:7px;display:flex;align-items:center;color:var(--accent);border-radius:50%;background:var(--surface);box-shadow:var(--shadow)}
 .material .download:hover{background:var(--pale)}
+.material.clip-photo{padding:4px;gap:4px;border-radius:10px}
+.clip-photo .image-tile{max-width:10rem;border-radius:6px;overflow:hidden}
+.clip-photo .image-tile img{max-height:5.5rem}
+.material.clip-photo :is(.download,button+button){position:static;display:grid;place-items:center;width:28px;height:28px;padding:0;flex:none;background:transparent;box-shadow:none}
+.material.clip-photo :is(.download,button+button):hover{background:var(--surface)}
+.clip-photo svg{width:16px;height:16px}
 @media(hover:hover) and (pointer:fine){
  .photo:not(:hover,:focus-within) .download{opacity:0}
 }

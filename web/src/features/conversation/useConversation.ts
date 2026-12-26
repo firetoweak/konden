@@ -22,13 +22,14 @@ export function useConversation() {
   const [data, setData] = useState<Snapshot>();
   const [offline, setOffline] = useState(false);
   const reading = useRef<string|null>(null);
+  const refreshTail = useRef<() => Promise<void>>(undefined);
   type Read = Status & Directory & (Page | Delta);
   const cursorRef = useRef<Pick<Status,"space"|"revision"> | undefined>(undefined);
-  function update(next: Read | Status) {
+  function update(next: Read | Status, follow = false) {
     cursorRef.current = {space:next.space,revision:next.revision};
-    const pinned = reading.current;
+    const pinned = follow ? null : reading.current;
     setData(old => {
-      if (old && old.space === next.space && old.revision === next.revision) {
+      if (!follow && old && old.space === next.space && old.revision === next.revision) {
         if (old.busy === next.busy && old.failure === next.failure &&
             JSON.stringify(old.agents) === JSON.stringify(next.agents) &&
             JSON.stringify(old.approvals) === JSON.stringify(next.approvals) &&
@@ -70,30 +71,44 @@ export function useConversation() {
     }
   },[]);
   useEffect(() => {
-    let closed = false;
+    let poll = new AbortController();
+    let confirmed: (() => void) | undefined;
     let timer: number;
     const space = localStorage.getItem("konden.lastSpace");
     const saved = space && localStorage.getItem("konden.topic."+space);
     let cursor = space && saved ? "?"+new URLSearchParams({space,topic:saved}) : "";
     async function refresh() {
       // Keep one read in flight. Changes during this window share the next snapshot.
+      const {signal} = poll;
       let delay = 50;
       try {
-        const response = await request("conversation" + cursor);
+        const response = await request("conversation" + cursor, undefined, signal);
         const next: Read | Status = await response.json();
-        if (closed) return;
+        if (signal.aborted) return;
         if ("messages" in next) localStorage.setItem("konden.lastSpace",next.space);
-        update(next);
+        update(next, !!confirmed);
         setOffline(false);
         cursor = "?" + new URLSearchParams({space: next.space, after: String(next.revision)});
+        confirmed?.();
+        confirmed = undefined;
       } catch {
         delay = 2000;
-        if (!closed) setOffline(true);
+        if (!signal.aborted) setOffline(true);
       }
-      if (!closed) timer = window.setTimeout(refresh, delay);
+      if (!signal.aborted) timer = window.setTimeout(refresh, delay);
     }
+    refreshTail.current = () => new Promise<void>(resolve => {
+      // Start a fresh read after the send was accepted. An earlier poll can
+      // still return the old topic and must never replace the new draft.
+      poll.abort();
+      clearTimeout(timer);
+      poll = new AbortController();
+      cursor = "";
+      confirmed = resolve;
+      void refresh();
+    });
     void refresh();
-    return () => { closed = true; clearTimeout(timer); };
+    return () => { poll.abort(); clearTimeout(timer); refreshTail.current = undefined; };
   }, []);
-  return {data,offline,load,reading};
+  return {data,offline,load,reading,refreshTail: () => refreshTail.current?.()};
 }

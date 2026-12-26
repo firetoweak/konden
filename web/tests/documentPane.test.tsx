@@ -4,6 +4,8 @@ import { VirtuosoMockContext } from "react-virtuoso";
 import { App } from "../src/App";
 import { Material, type Attachment } from "../src/Attachments";
 import { DocumentPane } from "../src/features/document/DocumentPane";
+import { workspaceFile } from "../src/features/document/workspace";
+import { FramePreview } from "../src/nim/FramePreview";
 import {
   classifyAttachment,
   docFromAttachment,
@@ -66,14 +68,15 @@ describe("DocumentPane", () => {
     );
   }
 
-  function renderSingleDoc(doc: WorkbenchDoc, onCite = vi.fn()) {
+  function renderSingleDoc(doc: WorkbenchDoc, onCite = vi.fn(), onOpenDoc = vi.fn(), onLink = vi.fn()) {
     return render(
       <DocumentPane
         tabs={[doc]}
         activeKey={doc.key}
         width={48}
         onSelectTab={vi.fn()}
-        onOpenDoc={vi.fn()}
+        onOpenDoc={onOpenDoc}
+        onLink={onLink}
         onCloseTab={vi.fn()}
         onResize={vi.fn()}
         onClose={vi.fn()}
@@ -81,6 +84,165 @@ describe("DocumentPane", () => {
       />,
     );
   }
+
+  it("HTML 地址栏可撤销输入，只打开工作区内的文件或桌面网页，不把无效路径当地址", async () => {
+    const open = vi.fn();
+    const request = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("<h1>第一页</h1>"));
+    renderSingleDoc(workspaceFile("示例/入口.html"), vi.fn(), open);
+    const frame = await screen.findByTitle("预览 入口.html");
+    const address = screen.getByRole("textbox", { name: "当前地址" });
+    function input(value: string, key = "Enter") {
+      address.focus();
+      fireEvent.change(address, { target: { value } });
+      fireEvent.keyDown(address, { key });
+    }
+    address.focus();
+    fireEvent.change(address, { target: { value: "临时输入" } });
+    fireEvent.keyDown(address, { key: "Enter", isComposing: true });
+    expect(address).toHaveFocus();
+    expect(address).toHaveValue("临时输入");
+    fireEvent.keyDown(address, { key: "Escape" });
+    expect(address).toHaveValue("示例/入口.html");
+    input("../别处.html");
+    expect(await screen.findByRole("alert")).toHaveTextContent("工作区内");
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(open).not.toHaveBeenCalled();
+    input("示例\\下一页.html");
+    await waitFor(() => expect(open).toHaveBeenCalledWith(expect.objectContaining({source:"workspace",path:"示例/下一页.html",name:"下一页.html"})));
+    expect(request).toHaveBeenLastCalledWith(expect.stringContaining("/api/workbench/file?"), expect.objectContaining({ method: "HEAD" }));
+    vi.stubGlobal("workBrowser", {});
+    input("localhost:5173/preview");
+    expect(open).toHaveBeenLastCalledWith(expect.objectContaining({ source: "browser", url: "http://localhost:5173/preview" }));
+    expect(screen.getByTitle("预览 入口.html")).toBe(frame);
+  });
+
+  it("切换标签后取消未完成的地址检查，迟到的响应不能抢回工作区", async () => {
+    const open = vi.fn();
+    const a = workspaceFile("甲.html");
+    const b = workspaceFile("乙.html");
+    const pending = Promise.withResolvers<Response>();
+    let signal: AbortSignal | null | undefined;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
+      if (options?.method === "HEAD") {
+        signal = options.signal;
+        return pending.promise;
+      }
+      return new Response("<p>已打开</p>");
+    });
+    const pane = (key: string) => <DocumentPane tabs={[a,b]} activeKey={key} width={48}
+      onSelectTab={vi.fn()} onOpenDoc={open} onCloseTab={vi.fn()} onResize={vi.fn()} onClose={vi.fn()} onCite={vi.fn()} />;
+    const { rerender } = render(pane(a.key));
+    await screen.findByTitle("预览 甲.html");
+    const address = screen.getByLabelText("当前地址");
+    address.focus();
+    fireEvent.change(address, { target: { value: "丙.html" } });
+    fireEvent.keyDown(address, { key: "Enter" });
+    expect(screen.getByRole("button", { name: "刷新" })).toBeDisabled();
+    rerender(pane(b.key));
+    expect(signal?.aborted).toBe(true);
+    pending.resolve(new Response(null, { status: 200 }));
+    await screen.findByTitle("预览 乙.html");
+    expect(screen.getByLabelText("当前地址")).toHaveValue("乙.html");
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("手动刷新重新运行 HTML，失败保留原预览，只有工作文件确实变更才解除旧结果关联", async () => {
+    // 普通局域网 HTTP 页面只有 getRandomValues 可用。
+    vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
+    const link = vi.fn();
+    const doc = workspaceFile("入口.html", { version: '"v1"', task: "original" });
+    const request = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      new Response("<h1>第一版</h1>", { headers: { ETag: '"v1"' } }));
+    renderSingleDoc(doc, vi.fn(), vi.fn(), link);
+    const original = await screen.findByTitle("预览 入口.html");
+    const refresh = screen.getByRole("button", { name: "刷新" });
+    fireEvent.click(refresh);
+    await waitFor(() => expect(screen.getByTitle("预览 入口.html")).not.toBe(original));
+    const reloaded = screen.getByTitle("预览 入口.html");
+    expect(request).toHaveBeenCalledWith(expect.stringContaining("/api/workbench/file?"), expect.objectContaining({ cache: "no-store" }));
+    expect(link).not.toHaveBeenCalled();
+    request.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    fireEvent.click(refresh);
+    expect(await screen.findByRole("alert")).toHaveTextContent("找不到对应文件");
+    expect(screen.getByTitle("预览 入口.html")).toBe(reloaded);
+    expect(link).not.toHaveBeenCalled();
+    request.mockResolvedValueOnce(new Response("<h1>第二版</h1>", { headers: { ETag: '"v2"' } }));
+    fireEvent.click(refresh);
+    await waitFor(() => expect(screen.getByTitle("预览 入口.html").getAttribute("srcdoc")).toContain("第二版"));
+    expect(link).toHaveBeenCalledWith(doc, { ...doc, result:undefined });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("连续滚动时引用可见的下一张文字，不能套用顶部页码", () => {
+    const cite = vi.fn();
+    render(<FramePreview src="" title="幻灯片" reference="demo.pptx" onCite={cite} onRegion={vi.fn()}
+      open={{kind:"pptx", blob:new Blob()}} />);
+    const frame = screen.getByTitle<HTMLIFrameElement>("幻灯片");
+    const receive = (data:object) => fireEvent(window, new MessageEvent("message", {source:frame.contentWindow, data}));
+    receive({type:"page", current:2, count:8, label:"第 3 张"});
+    receive({type:"visible-pages", pages:[{top:-90,label:"第 3 张"},{top:310,label:"第 4 张"}]});
+    receive({type:"nim-selection", text:"下一张的标题", rect:{x:30,y:340,width:150,height:30}});
+    fireEvent.click(screen.getByRole("button", {name:"引用并批注"}));
+    fireEvent.click(screen.getByRole("button", {name:"引用到对话"}));
+    expect(cite).toHaveBeenCalledWith("demo.pptx", "第 4 张 · 下一张的标题", undefined);
+  });
+
+  it("旧窗口加载不到演示文稿模块时保留标签和下载入口", async () => {
+    mockAttachmentFetch("slides");
+    vi.doMock("../src/nim/Office", () => { throw new TypeError("Failed to fetch dynamically imported module"); });
+    try {
+      renderSingleDoc({ source:"workspace", name:"demo.pptx", key:"ws:demo.pptx", path:"demo.pptx" });
+      expect(await screen.findByRole("alert")).toHaveTextContent("文档预览加载失败");
+      expect(screen.getByRole("button", {name:"下载 demo.pptx"})).toBeEnabled();
+      expect(screen.getByRole("button", {name:"新标签"})).toBeEnabled();
+    } finally {
+      vi.doUnmock("../src/nim/Office");
+    }
+  });
+
+  it("只有当前原型的批注可供确认，其他窗口和未经确认的内容不能写入对话", async () => {
+    mockAttachmentFetch("<button>确认</button>", "text/html");
+    const cite = vi.fn();
+    renderSingleDoc({ source:"workspace", name:"index.html", key:"ws:a/index.html", path:"a/index.html" }, cite);
+    const frame = await screen.findByTitle<HTMLIFrameElement>("预览 index.html");
+    const data = { type:"nim-mark", text:"点选 #save", rect:{x:20,y:35,width:80,height:28} };
+    fireEvent.click(screen.getByRole("button", { name:"批注" }));
+    fireEvent(window, new MessageEvent("message", { source:frame.contentWindow, data }));
+    expect(screen.queryByLabelText("原型批注内容")).toBeNull();
+    const target = document.querySelector(".nim-target")!;
+    Object.assign(target,{setPointerCapture: vi.fn()});
+    fireEvent.pointerDown(target,{pointerId:1,button:0,isPrimary:true});
+    fireEvent.pointerUp(target,{pointerId:1,button:0,isPrimary:true});
+    fireEvent(window, new MessageEvent("message", { source:window, data }));
+    expect(screen.queryByLabelText("原型批注内容")).toBeNull();
+    fireEvent(window, new MessageEvent("message", { source:frame.contentWindow, data }));
+    fireEvent.change(await screen.findByLabelText("原型批注内容"), { target:{ value:"修改颜色" } });
+    expect(cite).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name:"引用到对话" }));
+    expect(cite).toHaveBeenCalledWith("a/index.html", "点选 #save", "修改颜色", expect.any(Function));
+  });
+
+  it("切换标签时保留预览现场，Esc 分层撤销批注，不关闭面板", async () => {
+    const a:WorkbenchDoc = {source:"workspace",name:"a.html",key:"a",path:"a.html"};
+    const b:WorkbenchDoc = {source:"workspace",name:"b.html",key:"b",path:"b.html"};
+    const close=vi.fn();
+    const fetchDoc=vi.spyOn(globalThis,"fetch").mockImplementation(async()=>new Response("<p>内容</p>"));
+    const pane=(activeKey:string)=><DocumentPane activeKey={activeKey} tabs={[a,b]} width={48}
+      onSelectTab={vi.fn()} onOpenDoc={vi.fn()} onCloseTab={vi.fn()} onResize={vi.fn()} onClose={close} onCite={vi.fn()}/>;
+    const {rerender}=render(pane("a"));
+    const first=await screen.findByTitle("预览 a.html");
+    fireEvent.keyDown(document.body,{key:"M",ctrlKey:true,shiftKey:true,code:"KeyM"});
+    expect(screen.getByRole("button",{name:"批注"})).toHaveAttribute("aria-pressed","true");
+    rerender(pane("b"));
+    await screen.findByTitle("预览 b.html");
+    expect(screen.getByRole("button",{name:"批注"})).toHaveAttribute("aria-pressed","false");
+    rerender(pane("a"));
+    expect(screen.getByTitle("预览 a.html")).toBe(first);
+    expect(fetchDoc).toHaveBeenCalledTimes(2);
+    fireEvent.keyDown(document,{key:"Escape"});
+    expect(screen.getByRole("button",{name:"批注"})).toHaveAttribute("aria-pressed","false");
+    expect(close).not.toHaveBeenCalled();
+  });
 
   it("静态 HTML 在安全沙箱 iframe 中渲染，严禁 allow-same-origin，并支持切源码", async () => {
     mockAttachmentFetch("<h1>Hello Draft</h1><button id='cta'>Go</button>", "text/html");
@@ -128,7 +290,7 @@ describe("DocumentPane", () => {
     const commentField = await screen.findByPlaceholderText("添加可选评论...");
     fireEvent.change(commentField, { target: { value: "改成硬约束" } });
     fireEvent.click(screen.getByRole("button", { name: "引用选中文字" }));
-    expect(onCite).toHaveBeenCalledWith("spec.md", "关键设计约束", "改成硬约束");
+    expect(onCite).toHaveBeenCalledWith("spec.md", "关键设计约束", "改成硬约束", expect.any(Function));
 
     fireEvent.click(screen.getByRole("button", { name: "源码" }));
     expect(await screen.findByText("1")).toBeInTheDocument();
@@ -204,7 +366,7 @@ describe("DocumentPane", () => {
       if (url.startsWith("/api/workbench/file")) {
         return new Response("# 交接信\n\n右侧工作区直开内容。", {
           status: 200,
-          headers: { "Content-Type": "text/markdown" },
+          headers: { "Content-Type": "text/markdown", ETag: '"revision-1"' },
         });
       }
       return conversationResponse(
@@ -232,6 +394,12 @@ describe("DocumentPane", () => {
     // 1) 从启动页点开工作区文件并添加带专属评论的文档批注 #1
     fireEvent.click(await screen.findByRole("button", { name: /交接信\.md/ }));
     const docPara = await screen.findByText("右侧工作区直开内容。");
+    // Closing the pane keeps the same document node and scroll container alive.
+    fireEvent.click(screen.getByRole("button",{name:"关闭预览"}));
+    expect(docPara).not.toBeVisible();
+    fireEvent.click(toggle);
+    expect(screen.getByText("右侧工作区直开内容。")).toBe(docPara);
+    expect(docPara).toBeVisible();
     vi.spyOn(window, "getSelection").mockReturnValue({
       isCollapsed: false,
       anchorNode: docPara.firstChild!,
@@ -242,8 +410,10 @@ describe("DocumentPane", () => {
     fireEvent.mouseUp(docPara, { button: 0, clientX: 260, clientY: 160 });
     fireEvent.change(await screen.findByPlaceholderText("添加可选评论..."), { target: { value: "这里改文案" } });
     fireEvent.click(screen.getByRole("button", { name: "引用选中文字" }));
-    expect(await screen.findByText("这里改文案")).toBeInTheDocument();
+    expect(await screen.findByRole("button", {name: /文档 交接信.md/})).toHaveTextContent("这里改文案");
     expect(screen.getByLabelText("消息")).toHaveValue("");
+    expect(screen.getByRole("button", {name: /文档 交接信.md/})).toHaveAttribute("title",
+      expect.stringContaining("在工作区查看 交接信.md"));
 
     // 2) 直接拖拽一个本地 Markdown 文件到右侧面板即时渲染（无需上传到聊天待发区）
     const dropped = new File(["# 本地拖入\n\n直接渲染成功。"], "dropped.md", { type: "text/markdown" });

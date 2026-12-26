@@ -12,7 +12,7 @@ from konden.config import write_json
 from konden.llm.config import initial_connections
 from konden.mcp import officecli, preinstalled
 from konden.mcp.approval import McpInstallProposalInput
-from konden.mcp.bundled import RESERVED_SERVER_IDS
+from konden.mcp.bundled import RESERVED_SERVER_IDS, WORKSPACE_SERVER_ID
 from konden.mcp.client_manager import McpClientError
 from konden.mcp.composition import build_mcp
 from konden.mcp.errors import McpConfigurationError
@@ -89,6 +89,30 @@ def test_officecli_mount_tracks_the_installed_binary(tmp_path, monkeypatch):
     assert second.revision != first.revision
     executable.unlink()
     assert not mounted()
+
+
+def test_workspace_discovery_requires_desktop_and_main_session(tmp_path, monkeypatch):
+    """Document locations and the user's shared tab are private to the main desktop session."""
+    home = KondenHome(tmp_path)
+    toolset_id = f"mcp:{WORKSPACE_SERVER_ID}"
+
+    def available(interactive, *, read_only=False):
+        assembly = build_mcp(home, main_session=interactive)
+        items = assembly.toolset_provider.descriptors(read_only_only=read_only)
+        assert not assembly.client_manager._connections
+        return next((item for item in items if item.id == toolset_id), None)
+
+    monkeypatch.delenv("KONDEN_DESKTOP_LINK", raising=False)
+    assert not available(True)
+    link = str(tmp_path / "desktop.json")
+    monkeypatch.setenv("KONDEN_DESKTOP_LINK", link)
+    (preinstalled.ROOT / "scripts/browser/package-lock.json").unlink()
+    descriptor = available(True)
+    assert descriptor.description.startswith("工作面板: ")
+    assert "文档" in descriptor.description and "网页" in descriptor.description
+    assert link not in descriptor.description
+    assert not available(True, read_only=True)
+    assert not available(False)
 
 
 def test_interactive_browser_is_main_session_only_and_uses_persistent_profile(tmp_path):

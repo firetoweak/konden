@@ -1,0 +1,97 @@
+/* Nimbalyst TabBar 2ce2db3, translated from Tailwind to konden theme tokens. */
+.nim-tabs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  height: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  user-select: none;
+}
+
+.nim-tab {
+  display: flex;
+  position: relative;
+  align-items: center;
+  flex: none;
+  min-width: 88px;
+  max-width: 200px;
+  height: 30px;
+  margin-right: 3px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--muted);
+  background: transparent;
+  overflow: hidden;
+}
+
+.nim-tab:hover, .nim-tab-menu:hover, .nim-tab-new[aria-pressed="true"] {
+  background: var(--pale);
+  color: var(--ink);
+}
+
+.nim-tab[data-active="true"] {
+  color: var(--ink);
+  background: var(--pale);
+  font-weight: 500;
+  border-color: var(--line);
+}
+
+.nim-tab[data-dragging="true"] { opacity: .5; cursor: grabbing; }
+.nim-tab[data-drop="before"] { box-shadow: inset 2px 0 var(--accent); }
+.nim-tab[data-drop="after"] { box-shadow: inset -2px 0 var(--accent); }
+
+.nim-tab button[role="tab"] {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 0 0 12px;
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  outline-offset: -3px;
+  background: transparent;
+}
+
+.nim-tab-close {
+  opacity: 0;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  margin: 0 7px;
+  border-radius: 4px;
+  color: var(--muted);
+}
+
+.nim-tab-close svg { width: 13px; height: 13px; }
+.nim-tab:hover .nim-tab-close, .nim-tab:focus-within .nim-tab-close,
+.nim-tab[data-active="true"] .nim-tab-close { opacity: 1; }
+.nim-tab .nim-tab-close:hover { background: var(--line); color: var(--ink); }
+
+.nim-tab-menu, .nim-tab-new {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--muted);
+  padding: 0;
+}
+
+.nim-tab-menu select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.nim-tab-menu:focus-within { outline: 2px solid var(--accent); }

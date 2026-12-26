@@ -469,6 +469,56 @@ test("首次问候到达时保留正在输入的草稿，新话题不再请求�
   await waitFor(()=>expect(writes[1]).toEqual(["/api/send",{text:"另一个话题",reply_to:null,new_conversation:true,delivery_id:expect.any(String)}]));
 });
 
+test.each([false,true])("发言创建话题时，下一份草稿等到投递后的话题可见才开始，迟到的旧轮询不能清空它（新对话 %s）", async start => {
+  mockViewport();
+  const a = {id:"a", topic:"a", sequence:1, parent:null, text:"原来的话题", user:start,
+    at:"2026-12-17T08:00:00Z", keepTail:false, branch:false};
+  const b = {...a, id:"b", topic:"b", sequence:2, text:"更改列表", user:true};
+  const before = {space:"send", revision:1, head:"a", messages:{a}, marks:[]};
+  const after = {...before, revision:2, head:"b", messages:{a,b}};
+  let release!: () => void;
+  const poll = new Promise<void>(resolve => { release = resolve; });
+  let oldRead!: AbortSignal;
+  let accepted = false;
+  let offline = start;
+  const sent: unknown[] = [];
+  vi.stubGlobal("fetch", async (url:string, init:RequestInit) => {
+    if (url === "/api/send") {
+      sent.push(JSON.parse(String(init.body)));
+      accepted = true;
+      return new Response(null, {status:204});
+    }
+    if (accepted) {
+      if (offline) { offline = false; throw new Error("切换话题时断线"); }
+      return conversationResponse(after);
+    }
+    if (url.includes("after=")) { oldRead = init.signal!; await poll; }
+    return conversationResponse(before);
+  });
+  render(<App/>);
+  const input = await screen.findByLabelText("消息");
+  await waitFor(() => expect(oldRead).toBeDefined());
+  if (start) {
+    fireEvent.change(input,{target:{value:"保留原话题的草稿"}});
+    fireEvent.click(screen.getByLabelText("新对话"));
+  }
+  fireEvent.change(input,{target:{value:"更改列表"}});
+  fireEvent.click(screen.getByLabelText("发送"));
+  if (start) {
+    await screen.findByText(/本地服务未连接/);
+    expect(input).toHaveValue("");
+    expect(input).toHaveAttribute("readonly");
+  }
+  await waitFor(() => expect(input).not.toHaveAttribute("readonly"), {timeout:3500});
+  expect(oldRead.aborted).toBe(true);
+  fireEvent.change(input,{target:{value:"还要改颜色"}});
+  await act(async () => { release(); await poll; });
+  expect(input).toHaveValue("还要改颜色");
+  if (start) expect(localStorage.getItem("konden.composerDraft.send.topic.a")).toContain("保留原话题的草稿");
+  fireEvent.click(screen.getByLabelText("发送"));
+  await waitFor(() => expect(sent[1]).toMatchObject({reply_to:"b",text:"还要改颜色"}));
+});
+
 test("设置不预读轨迹，离开时取消尚未返回的查询", async () => {
   mockViewport();
   const calls:AbortSignal[]=[];

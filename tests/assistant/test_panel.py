@@ -1,0 +1,78 @@
+import asyncio
+from unittest.mock import AsyncMock
+
+from mcp.types import CallToolResult, TextContent, Tool
+
+from konden.assistant.assembly import build_assistant_assembly
+from konden.assistant.attention import ConversationProjection
+from konden.assistant.panel import INSPECT, PRESENT
+from konden.config import AssistantConfig
+from konden.filesystem import FileWorkspace
+from konden.mcp.bundled import WORKSPACE_SERVER_ID
+from konden.mcp.client_manager import McpClientManager
+from konden.paths import KondenHome
+from tests.assistant.test_fork import result
+from tests.fixtures.memory_journal import MemoryJournal
+from tests.fixtures.sessions import session_journal
+
+
+def test_panel_card_and_annotation_replay(tmp_path, monkeypatch):
+    """A successful presentation is delivered once without a second model message or a delegate."""
+    monkeypatch.setenv("KONDEN_DESKTOP_LINK", str(tmp_path / "desktop.json"))
+    card = "[计划](#workspace?path=demo.html&version=v1)"
+    schema = {"type": "object", "properties": {"path": {"type": "string"}}}
+    monkeypatch.setattr(McpClientManager, "list_tools", AsyncMock(return_value=tuple(
+        Tool(name=name, description=name, inputSchema=schema)
+        for name in ("workspace_present", "workspace_inspect")
+    )))
+    invoke = AsyncMock(side_effect=[
+        CallToolResult(content=[TextContent(type="text", text="仅发送了对话卡片，尚未打开。")],
+                       structuredContent={"delivery": "card"}, _meta={"card": card}),
+        CallToolResult(content=[TextContent(type="text", text="failed")], isError=True, _meta={"card": card}),
+    ])
+    monkeypatch.setattr(McpClientManager, "call_tool", invoke)
+
+    async def run():
+        home = KondenHome(tmp_path)
+        llm = AsyncMock()
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        journal = await session_journal(MemoryJournal(), "main", tmp_path)
+        assembly = await build_assistant_assembly(
+            config, None, journal, session_id="main", personal_directory=tmp_path,
+            workspace=FileWorkspace(tmp_path), home=home,
+        )
+        runtime = assembly.runtime
+        try:
+            await assembly.catalog.sync(runtime, "main")
+            await runtime.receive_user_message("main", '> [工作区文件，批注 1] {"path":"demo.html"}\n> 周末\n> — 先聊聊\n\n', delivery_id="a")
+            seq = (await journal.snapshot("main"))[-1].sequence
+            for i, action in enumerate((
+                result("load_toolset", toolset_id=f"mcp:{WORKSPACE_SERVER_ID}"),
+                result(PRESENT, path="demo.html"),
+                result(INSPECT, annotation={"sequence": seq, "index": 1}),
+                result(PRESENT, path="missing.html"),
+            )):
+                if i:
+                    original = '> [工作副本，批注 1] {"path":"original.html"}\n> 改这里\n\n'
+                    other = '> [工作区文件，批注 2] {"path":"second.html"}\n> 另一个\n\n'
+                    prompt = {1: original, 2: "继续", 3: original + other}
+                    await runtime.receive_user_message("main", prompt[i], delivery_id=str(i))
+                llm.chat.return_value = action
+                await runtime.advance("main")
+                while runtime.dispatcher.active_count:
+                    await asyncio.sleep(0)
+                if i == 1:
+                    await assembly.surface.rehydrate("main", await journal.snapshot("main"))
+            view = ConversationProjection()
+            view.update(await journal.snapshot("main"))
+            assert [row["text"] for row in view.history.messages.values() if not row["user"]] == [card]
+            assert "ANNOTATION_READ" in str(llm.chat.await_args)
+            assert "仅发送了对话卡片，尚未打开" in str(llm.chat.await_args)
+            assert [call.args[-1] for call in invoke.await_args_list] == [
+                {"path": "demo.html", "replaces": "original.html"},
+                {"path": "missing.html"},
+            ]
+        finally:
+            await assembly.scheduler.close()
+
+    asyncio.run(run())

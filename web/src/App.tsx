@@ -10,9 +10,10 @@ import {recentTranscript} from "./features/conversation/topics";
 import {windowKey} from "./features/conversation/pages";
 import {useConversation, type Snapshot, type Load} from "./features/conversation/useConversation";
 import {MessageBody, QuoteCards} from "./features/conversation/MessageBody";
-import {splitQuotes, withQuotes, type Quote} from "./features/conversation/quote";
+import {quoteImages, splitQuotes, withQuotes, type Quote} from "./features/conversation/quote";
 import type { HighlightPin } from "./features/conversation/AnnotationOverlay";
 import "./main.css";
+import { CommentMic } from "./features/conversation/CommentVoice";
 import { useDictation } from "./features/conversation/DictationControls";
 import { useModelSettingsState } from "./features/models/ModelSettingsState";
 import { Settings, type Section } from "./Settings";
@@ -22,6 +23,9 @@ import { useMediaQuery } from "@mantine/hooks";
 
 import { Approvals, InboxQuoteBlock, QuestionCard, Retry, ReviewInbox } from "./Interactions";
 import { DocumentPane } from "./features/document/DocumentPane";
+import { useWorkspaceView } from "./features/document/useWorkspaceView";
+import type { FilePin } from "./features/document/FileView";
+import type { CitationSource } from "./features/document/useFileView";
 import { docFromAttachment, type WorkbenchDoc } from "./features/document/preview";
 import { request } from "./request";
 
@@ -41,12 +45,15 @@ function ThreadFooter() {
 }
 
 export function App() {
-  const {data,offline,load,reading} = useConversation();
-  return data ? <Conversation key={data.space} data={data} load={load} reading={reading} offline={offline}/>
+  const {data,offline,load,reading,refreshTail} = useConversation();
+  return data ? <Conversation key={data.space} data={data} load={load} reading={reading} refreshTail={refreshTail} offline={offline}/>
     : offline ? <p className="loading">本地服务未连接，正在重试…</p> : null;
 }
 
-function Conversation({data, load, reading, offline}: {data: Snapshot; reading:React.RefObject<string|null>; load:Load; offline: boolean}) {
+function Conversation({data, load, reading, refreshTail, offline}: {
+  data: Snapshot; reading: React.RefObject<string|null>; load: Load; offline: boolean;
+  refreshTail: () => Promise<void> | undefined;
+}) {
   const {space, head, note, windows} = data;
   const reviewItems = useMemo(() => (data.questions ?? []).filter(q => q.in_inbox), [data.questions]);
   const [noteOpen, setNoteOpen] = useState(Boolean(note));
@@ -87,7 +94,8 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
   const live = !start && current === data.active;
   const replyTo = start ? null : selected ?? (topic?.user ? current : null);
   const [section, setSection] = useState<Section|null>(null);
-  const [paneOpen, setPaneOpen] = useState(false);
+  // Undefined until the reader opens or dismisses the panel.
+  const [paneOpen, setPaneOpen] = useState<boolean>();
   const [openDocs, setOpenDocs] = useState<WorkbenchDoc[]>([]);
   const [activeDocKey, setActiveDocKey] = useState<string>("launcher");
   const [paneWidth, setPaneWidth] = useState(() => {
@@ -100,18 +108,22 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
   }, []);
   const openDoc = useCallback((doc: WorkbenchDoc) => {
     setSide(false);
-    setOpenDocs((prev) => (prev.some((item) => item.key === doc.key) ? prev : [...prev, doc]));
-    setActiveDocKey(doc.key);
+    const existing = openDocs.find(item => item.key === doc.key ||
+      (item.source === "attachment" && doc.source === "attachment" && item.attachmentId === doc.attachmentId) ||
+      (item.source === "workspace" && doc.source === "workspace" && item.path === doc.path));
+    if (!existing) setOpenDocs(prev => [...prev, doc]);
+    setActiveDocKey(existing?.key ?? doc.key);
     setPaneOpen(true);
-  }, []);
+  }, [openDocs]);
   const openPreview = useCallback((file: Attachment) => {
     openDoc(docFromAttachment(file));
   }, [openDoc]);
   const closeDocTab = useCallback((key: string) => {
+    if (key.startsWith("browser:")) void window.workBrowser?.close(key);
     setOpenDocs((prev) => {
       const next = prev.filter((item) => item.key !== key);
       setActiveDocKey((currentKey) =>
-        currentKey !== key ? currentKey : (next.at(-1)?.key ?? "launcher"),
+        currentKey !== key ? currentKey : (next[Math.min(prev.findIndex(item=>item.key===key),next.length-1)]?.key ?? "launcher"),
       );
       return next;
     });
@@ -146,9 +158,10 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
   }, [canGreet, space]);
   const draft = space + "." + (start ? NEW_CONVERSATION : (selected || topic?.user) ? viewKey : "live");
   const [content, setContent] = useState("");
-  const {body:text, quotes} = splitQuotes(content);
+  const {body:text, quotes} = useMemo(() => splitQuotes(content), [content]);
   const [returnTo, setReturnTo] = useState<number>();
   const [files, setFiles] = useState<Attachment[]>([]);
+  const materials = quoteImages(quotes, files);
   const activeDraft = useRef(draft);
   useLayoutEffect(()=>{
     activeDraft.current = draft;
@@ -201,16 +214,39 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     input.current?.focus({preventScroll:true});
   }
   function removeQuote(index: number) {
-    if (sending) return;
+    if (sending || uploading) return;
+    const image = materials.inline[index];
+    if (image) changeFiles(files.filter(file => file !== image));
     changeDraft(withQuotes(text, quotes.filter((_, i) => i !== index)));
   }
-  function citeDocument(fileName: string, excerpt: string, comment?: string) {
-    addQuote({
-      kind: "document",
-      fileName,
-      text: excerpt,
-      ...(comment ? { comment } : {}),
-    });
+  async function citeDocument(name: string, excerpt: string, comment?: string, source?: CitationSource, image?: File) {
+    if (!source && !image) {
+      addQuote({ kind: "document", fileName: name, text: excerpt, comment });
+      return;
+    }
+    if (sending || uploading) throw new Error("请等当前消息或附件发送完毕再引用");
+    const focus = document.activeElement;
+    setUpload(null);
+    try {
+      const target = await source?.();
+      const attachment = image && await upload(image);
+      // Keep typing and draft changes during a copy/upload. The callback is
+      // bound to the draft and document from the original confirmation.
+      const current = splitQuotes(restoreComposerText(draft));
+      const next = withQuotes(current.body, [...current.quotes, {
+        kind:"document", fileName:name, text:excerpt, comment, target, screenshot:attachment?.id,
+      }]);
+      saveComposerText(draft, next);
+      if (attachment) changeFiles([...files, { ...attachment, citation: true }]);
+      if (activeDraft.current === draft) {
+        setContent(next);
+        if (document.activeElement === focus || document.activeElement === document.body) {
+          input.current?.focus({preventScroll:true});
+        }
+      }
+    } finally {
+      setUpload();
+    }
   }
   const pinsByMessage = useMemo(() => {
     const map = new Map<number, HighlightPin[]>();
@@ -223,10 +259,10 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     return map;
   }, [quotes]);
   const pinsByFile = useMemo(() => {
-    const record: Record<string, HighlightPin[]> = {};
+    const record: Record<string, FilePin[]> = Object.create(null);
     quotes.forEach((item, idx) => {
       if (item.kind !== "document") return;
-      (record[item.fileName] ??= []).push({ index: idx + 1, text: item.text });
+      (record[item.target?.path ?? item.fileName] ??= []).push({ index: idx + 1, text: item.text, target: item.target });
     });
     return record;
   }, [quotes]);
@@ -341,6 +377,13 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     },
   };
   const voice = useDictation(draft, text, input, changeText, sending, mic);
+  const visibleDoc = paneOpen ? openDocs.find(doc => doc.key === activeDocKey) : undefined;
+  const workspace = useWorkspaceView(openDoc,
+    !mobile && (visibleDoc?.source === "workspace" ||
+      (live && !section && !sideOpen && !noteOpen && !inboxOpen && paneOpen === undefined &&
+        !voice.active && !uploading && !content && !files.length && !quotes.length)),
+    visibleDoc?.source === "workspace" ? visibleDoc : undefined,
+  );
   const unread = useUnreadMessages(space, viewport, path, data.sequence);
   const fresh = useMemo(()=>path.findIndex(unread),[path,unread]);
   const hasUpdates = useMemo(()=>data.topics.some(t=>unread(t.source)) || path.some(unread),[data.topics,path,unread]);
@@ -446,17 +489,25 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
   }
   function messageBody(reply: TimedReply, user = false) {
     const {body, quotes: replyQuotes} = user ? splitQuotes(reply.text) : {body: reply.text, quotes: []};
-    return <MessageBody
-      source={{sequence:reply.sequence, author:user ? "我" : "Konden", text:body}}
-      nextBadgeNumber={quotes.length + 1}
-      pins={pinsByMessage.get(reply.sequence) ?? []}
-      onQuote={addQuote}>
-      {reply.inboxQuote && <InboxQuoteBlock quote={reply.inboxQuote}/>}
-      {replyQuotes.length > 0 && <QuoteCards quotes={replyQuotes} jump={sequence => jumpToQuote(sequence, reply.sequence)}/>}
-      <QuestionCard mic={mic} reply={reply} space={space} questions={data.questions}>
-        <MarkdownMessage text={body}/>
-      </QuestionCard>
-    </MessageBody>;
+    const {separate, inline} = quoteImages(replyQuotes, reply.attachments ?? []);
+    return <>
+      {!!separate.length && <div className="materials">
+        {separate.map((file, i) => <Material key={file.id+i} file={file} onPreview={openPreview}/>)}
+      </div>}
+      {reply.text && (!user || !reply.attachments?.length || reply.text !== "［附件］") && <MessageBody
+        source={{sequence:reply.sequence, author:user ? "我" : "Konden", text:body}}
+        nextBadgeNumber={quotes.length + 1}
+        pins={pinsByMessage.get(reply.sequence) ?? []}
+        onQuote={addQuote}>
+        {reply.inboxQuote && <InboxQuoteBlock quote={reply.inboxQuote}/>}
+        {replyQuotes.length > 0 && <QuoteCards quotes={replyQuotes} images={inline} openDocument={workspace.visit}
+          jump={sequence => jumpToQuote(sequence, reply.sequence)}/>}
+        <QuestionCard mic={mic} reply={reply} space={space} questions={data.questions}>
+          <MarkdownMessage text={body} openDocument={user ? undefined : workspace.visit}
+            activePath={visibleDoc?.source === "workspace" ? visibleDoc.path : undefined}/>
+        </QuestionCard>
+      </MessageBody>}
+    </>;
   }
   const marks = useMemo(()=>path.filter(m=>m.saved).map(m=>m.id),[path]);
   function bookmark(id: string, saved = !!messages?.[id]?.saved) {
@@ -484,7 +535,7 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     try {
       const body = voice.recording ? await voice.finishForSend() : text;
       if (body === undefined || (!body.trim() && !files.length && !quotes.length)) return;
-      await deliver(voice.recording ? withQuotes(body, quotes) : content);
+      await deliver(voice.recording || materials.inline.some(Boolean) ? withQuotes(body, quotes, files) : content);
     } catch (e) {
       setError(e instanceof Error ? e.message : "未确认送达，请重试。");
     } finally { setSending(false); }
@@ -508,6 +559,9 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
     setContent("");
     setReturnTo(undefined);
     setFiles([]);
+    // The first message and "new conversation" get a topic from the server.
+    // Clear the accepted draft now, then wait for the new draft's identity.
+    if (replyTo === null) await refreshTail();
     if (start) choose(null);
     readings.current.delete(draft);
     followTail.current = true;
@@ -531,13 +585,14 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
   ));
   const failed = !offline && !!data.failure;
   return <MantineProvider forceColorScheme={dark?"dark":"light"} theme={{primaryColor:"dark",defaultRadius:"md"}}>
+  <CommentMic.Provider value={{mic, scope: JSON.stringify([draft, activeDocKey, paneOpen, section])}}>
   <div className={"shell"+(start?" landing":"")+(paneOpen?" has-doc-pane":"")}>
     <div className="conversation-pane">
     <header>{!start && <button type="button" className="brand" disabled={!head} aria-label="主页" onClick={()=>{
       if (head) navigate(NEW_CONVERSATION, true);
     }}><Logo/>{!mobile && "konden"}</button>}
       {head && <button className="latest-chat" title="最新会话" aria-label="最新会话" disabled={sending}
-        onClick={openLatest}><IconMessageCircleUp/>{!mobile && "最新会话"}</button>}
+        onClick={openLatest}><IconMessageCircleUp/></button>}
       {!!data.agents?.length && <AgentIndicators items={data.agents} offline={offline}/>}
       {head && !start && <button type="button" className="new-chat" title="新对话" aria-label="新对话"
         disabled={sending} onClick={()=>navigate(NEW_CONVERSATION,true)}><IconPlus/></button>}
@@ -555,7 +610,7 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
         if (next) setPaneOpen(false);
         setSide(next);
       }}><IconBookmark/></button>
-      <button title="工作面板" aria-label="工作面板" aria-expanded={paneOpen} onClick={togglePane}><IconLayoutSidebarRight/></button>
+      <button title="工作面板" aria-label="工作面板" aria-expanded={!!paneOpen} onClick={togglePane}><IconLayoutSidebarRight/></button>
       <button aria-label="切换主题" title="切换主题" onClick={()=>{
         localStorage.setItem("konden.theme", dark?"light":"dark");setDark(!dark);
       }}>{dark?<IconSun/>:<IconMoon/>}</button>
@@ -615,10 +670,7 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
             {!m.user && <Logo/>}
             <div className="body">
               {!m.user && unread(m) && <i data-unread={m.id} aria-hidden="true"/>}
-              {!!m.attachments?.length && <div className="materials">
-                {m.attachments.map((file, i) => <Material key={file.id+i} file={file} onPreview={openPreview}/>)}
-              </div>}
-              {m.text && (!m.user || !m.attachments?.length || m.text !== "［附件］") && messageBody(m,m.user)}
+              {messageBody(m, m.user)}
               <div className="meta"><time title={time.full}>{time.short}</time>{bookmark(m.id)}
                 {!m.user && <button className="pin" aria-label="查看执行轨迹" title="查看执行轨迹"
                   onClick={()=>{setTraceAnchor(m.id);setSection("trace")}}><IconActivity/></button>}</div>
@@ -640,9 +692,10 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
         {pageError && !view && <button onClick={()=>retryLoad(n=>n+1)}>重新加载</button>}
       </div>}
       {uploads[draft] && <div role="alert">{uploads[draft]}</div>}
-      {(files.length > 0 || uploading) && <div className="materials pending">
-        {files.map((file,i) => <Material key={file.id+i} file={file} onPreview={openPreview}
-          remove={sending || uploading ? undefined : () => changeFiles(files.filter((_,j) => i !== j))}/>)}
+      {workspace.result}
+      {(materials.separate.length > 0 || uploading) && <div className="materials pending">
+        {materials.separate.map((file,i) => <Material key={file.id+i} file={file} onPreview={openPreview}
+          remove={sending || uploading ? undefined : () => changeFiles(files.filter(item => item !== file))}/>)}
         {uploading && <span>正在上传…</span>}
       </div>}
       {voice.panel}
@@ -666,7 +719,8 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
         <span className="composer-activity" role="status" aria-hidden={!running && !failed}
           aria-label={failed ? "主线执行失败" : "正在执行"}
           data-running={running || undefined} data-failed={failed || undefined}/>
-        {quotes.length > 0 && <QuoteCards quotes={quotes} jump={sequence => jumpToQuote(sequence)} remove={removeQuote}/>}
+        {quotes.length > 0 && <QuoteCards quotes={quotes} images={materials.inline} openDocument={workspace.visit}
+          jump={sequence => jumpToQuote(sequence)} remove={sending || uploading ? undefined : removeQuote}/>}
         <input type="file" hidden multiple ref={picker} onChange={e => {
           void addFiles(Array.from(e.target.files ?? [])); e.target.value = "";
         }}/>
@@ -692,8 +746,9 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
       </form>
     </footer>
     </div>
-    {paneOpen && (
+    {(paneOpen || openDocs.length > 0) && (
       <DocumentPane
+        hidden={!paneOpen}
         tabs={openDocs}
         activeKey={activeDocKey}
         conversationFiles={availableFiles}
@@ -701,15 +756,19 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
         pinsByFile={pinsByFile}
         width={paneWidth}
         onSelectTab={setActiveDocKey}
+        onReorder={keys => setOpenDocs(keys.map(key => openDocs.find(doc => doc.key === key)!))}
         onOpenDoc={openDoc}
         onCloseTab={closeDocTab}
         onResize={resizePane}
         onClose={closePreview}
+        view={workspace.view}
+        onLink={(original, copy) => setOpenDocs(tabs => tabs.map(tab => tab === original ? copy : tab))}
         onCite={citeDocument}
+        onClip={(name, text, comment, image, source) => citeDocument(name, text, comment, source, image)}
       />
     )}
     {section && <Settings speechContextKey={speechContextKey} page={section} anchor={traceAnchor} select={page=>{setTraceAnchor(undefined);setSection(page)}} close={()=>{setTraceAnchor(undefined);setSection(null)}} managed={!!data.modelSettings} models={models}>
       <MessageIndex {...links}/>
     </Settings>}
-  </div></MantineProvider>;
+  </div></CommentMic.Provider></MantineProvider>;
 }

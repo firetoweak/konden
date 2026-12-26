@@ -19,8 +19,9 @@ from konden.mcp.toolsets import ToolsetLoadError as ProviderLoadError
 class McpToolsetAdapter:
     """Translate the MCP catalog to the Assistant Toolset port."""
 
-    def __init__(self, mcp, attachments: AttachmentStore, *, read_only_only: bool = False) -> None:
+    def __init__(self, mcp, attachments: AttachmentStore, *, read_only_only: bool = False, bind=None) -> None:
         self._provider = mcp.toolset_provider
+        self._bind = bind
         self._attachments = attachments
         self._read_only_only = read_only_only
 
@@ -67,7 +68,7 @@ class McpToolsetAdapter:
             _loaded_from_spec(
                 item.spec,
                 self._attachments,
-                provider_data=item.provider_data,
+                provider_data=item.provider_data, bind=self._bind,
             )
             for item in discovered
         )
@@ -89,7 +90,7 @@ class McpToolsetAdapter:
                     provider_data=tool.provider_data,
                 ),
                 self._attachments,
-                provider_data=tool.provider_data,
+                provider_data=tool.provider_data, bind=self._bind,
             )
             for tool in tools
         )
@@ -146,6 +147,7 @@ def _loaded_from_spec(
     attachments: AttachmentStore,
     *,
     provider_data: Mapping[str, object],
+    bind=None,
 ) -> LoadedTool:
     async def execute(arguments: Mapping[str, object]) -> object:
         return extract_images(
@@ -153,10 +155,11 @@ def _loaded_from_spec(
             attachments,
         )
 
-    return LoadedTool(
+    tool = LoadedTool(
         name=spec.name,
         description=spec.description,
         parameters=dict(spec.parameters.schema()),
         execute=execute,
         provider_data=provider_data,
     )
+    return bind(tool) if bind else tool

@@ -1,12 +1,34 @@
-"""Read-only workspace file browsing for the web workbench."""
+"""Workspace file browsing and explicit import of editable working copies."""
 from __future__ import annotations
 
 import asyncio
+from contextlib import ExitStack
+from hashlib import sha256
+import json
 import mimetypes
+import os
 from pathlib import Path, PurePosixPath
+from secrets import token_hex
+import shutil
+import stat
+import tempfile
+from typing import BinaryIO
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.datastructures import UploadFile
+
+from konden.assistant.attachments import (
+    AttachmentStore,
+    is_image_attachment_id,
+    is_valid_attachment_id,
+)
+from konden.assistant.file_attachments import (
+    InvalidAttachmentName,
+    validate_attachment_name,
+)
+from konden.assistant.file_versions import file_version
+from konden.paths import KondenHome
 
 _IGNORED_NAMES = frozenset({
     ".git",
@@ -22,6 +44,9 @@ _IGNORED_NAMES = frozenset({
     "konden-env",
 })
 _MAX_ENTRIES = 300
+_COPIES = "工作副本"
+_MAX_HTML = 2 * 1024 * 1024
+_TASK_ID = r"^command_[0-9a-f]{32}$"
 
 
 def _resolve_workspace_path(root: Path, relative: str) -> tuple[Path, str]:
@@ -29,7 +54,7 @@ def _resolve_workspace_path(root: Path, relative: str) -> tuple[Path, str]:
     cleaned = relative.replace("\\", "/").strip()
     if cleaned in {"", "."}:
         return root, ""
-    if cleaned.startswith("/") or "\x00" in cleaned:
+    if cleaned.startswith("/") or "\x00" in cleaned or (os.name == "nt" and ":" in cleaned):
         raise HTTPException(403, "路径超出当前工作区范围。")
     pure = PurePosixPath(cleaned)
     if any(part in {"", ".", ".."} for part in pure.parts):
@@ -73,24 +98,173 @@ def _list_directory(root: Path, target: Path, rel: str) -> dict[str, object]:
     }
 
 
-def mount_workbench(app: FastAPI) -> None:
-    @app.get("/api/workbench/files")
-    async def list_files(path: str = Query(default="")):
+def _copy_file(root: Path, name: str, source: BinaryIO) -> JSONResponse:
+    try:
+        validate_attachment_name(name)
+    except InvalidAttachmentName as error:
+        raise HTTPException(422, str(error)) from error
+    length = len(name.encode("utf-16-le")) // 2 if os.name == "nt" else len(os.fsencode(name))
+    if length > 255 or name != name.rstrip() or (os.name == "nt" and os.path.isreserved(name)):
+        raise HTTPException(422, "文件名过长或包含不支持的字符。")
+
+    copies = root / _COPIES
+    if copies.resolve() != copies:
+        raise HTTPException(403, "工作副本目录不能是链接。")
+    try:
+        copies.mkdir(exist_ok=True)
+    except FileExistsError as error:
+        raise HTTPException(409, "工作副本目录已被同名文件占用。") from error
+
+    with ExitStack() as rollback:
+        directory = Path(tempfile.mkdtemp(prefix="", dir=copies))
+        rollback.callback(directory.rmdir)
+        target = directory / name
+        if os.name == "nt" and len(str(target).encode("utf-16-le")) // 2 >= 260:
+            raise HTTPException(422, "工作副本路径过长，请缩短文件名。")
+        with target.open("xb") as output:
+            rollback.callback(target.unlink, missing_ok=True)
+            shutil.copyfileobj(source, output)
+        info = target.stat()
+        rollback.pop_all()
+    return JSONResponse(
+        {"name": name, "path": target.relative_to(root).as_posix(), "size": info.st_size},
+        status_code=201, headers={"ETag": file_version(info)},
+    )
+
+
+def _copy_attachment(root: Path, store: AttachmentStore, ref: str) -> JSONResponse:
+    if not is_valid_attachment_id(ref) or not store.owns(ref):
+        raise HTTPException(404, "找不到附件。")
+    path = store.path(ref)
+    if not path.is_file():
+        raise HTTPException(404, "找不到附件原件。")
+    name = "image." + store.inspect(ref).mime.split("/")[1] if is_image_attachment_id(ref) else path.name
+    with path.open("rb") as source:
+        return _copy_file(root, name, source)
+
+
+def _file_stat(target: Path) -> os.stat_result:
+    try:
+        info = target.stat()
+    except (FileNotFoundError, NotADirectoryError) as error:
+        raise HTTPException(404, "找不到对应文件。") from error
+    if not stat.S_ISREG(info.st_mode):
+        raise HTTPException(404, "找不到对应文件。")
+    return info
+
+
+def _check_version(target: Path, version: str) -> os.stat_result:
+    if target.resolve() != target:
+        raise HTTPException(403, "不能通过链接操作文件。")
+    info = _file_stat(target)
+    if file_version(info) != version:
+        raise HTTPException(412, "文件已更改，请刷新预览后重试。")
+    return info
+
+
+def _result_file(home: KondenHome, root: Path, path: str, version: str, task: str | None, snapshot: str) -> Path:
+    # Bind every field to the random receipt. The caller's task label is not proof of authorship.
+    key = json.dumps([os.path.normcase(str(root)), path, version, task, snapshot]).encode()
+    target = home.state_root / "results" / sha256(key).hexdigest()
+    if target.resolve() != target or target.is_relative_to(root):
+        raise HTTPException(403, "交付副本必须保存在工作区外的个人数据目录。")
+    return target
+
+
+def _save_result(home: KondenHome, root: Path, path: str, match: str | None, task: str | None):
+    if not match:
+        raise HTTPException(428, "请先预览文件，再按预览版本交付。")
+    target, rel = _resolve_workspace_path(root, path)
+    if target != root / rel or path != rel:
+        raise HTTPException(403, "请使用工作区内文件的原始相对路径。")
+    info = _check_version(target, match)
+    result = {"path": rel, "version": match}
+    if task is not None:
+        result["task"] = task
+    if target.suffix.lower() in {".html", ".htm"}:
+        with target.open("rb") as source:
+            data = source.read(_MAX_HTML + 1)
+        if len(data) > _MAX_HTML:
+            raise HTTPException(413, "仅支持不超过 2 MB 的 HTML 文件。")
         try:
-            root = await app.state.main.workspace_directory()
+            data.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise HTTPException(422, "请将 HTML 文件保存为 UTF-8 编码。") from error
+        _check_version(target, match)
+        return result
+    snapshot = token_hex(32)
+    copy = _result_file(home, root, rel, match, task, snapshot)
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    with ExitStack() as rollback:
+        # Only release the receipt after both the open file and its path have been checked.
+        try:
+            source = target.open("rb")
+        except (FileNotFoundError, NotADirectoryError, IsADirectoryError) as error:
+            raise HTTPException(412, "文件已更改，请刷新预览后重试。") from error
+        with source, copy.open("xb") as output:
+            rollback.callback(copy.unlink, missing_ok=True)
+            shutil.copyfileobj(source, output)
+            if output.tell() != info.st_size or file_version(os.fstat(source.fileno())) != match:
+                raise HTTPException(412, "文件已更改，请刷新预览后重试。")
+        _check_version(target, match)
+        copy.chmod(stat.S_IRUSR)
+        rollback.pop_all()
+    return {**result, "snapshot": snapshot}
+
+
+def _download(target: Path, name: str, version: str | None = None):
+    info = _file_stat(target)
+    media_type, _ = mimetypes.guess_type(name)
+    return FileResponse(target, media_type=media_type or "application/octet-stream", filename=name,
+                        stat_result=info, headers={"ETag": version or file_version(info)})
+
+
+def mount_workbench(app: FastAPI, home: KondenHome) -> None:
+    async def workspace() -> Path:
+        try:
+            return await app.state.main.workspace_directory()
         except RuntimeError as error:
             raise HTTPException(503, str(error)) from error
+
+    @app.get("/api/workbench/files")
+    async def list_files(path: str = Query(default="")):
+        root = await workspace()
         target, rel = _resolve_workspace_path(root, path)
         return await asyncio.to_thread(_list_directory, root, target, rel)
 
     @app.get("/api/workbench/file")
+    @app.head("/api/workbench/file")
     async def read_file(path: str = Query(min_length=1)):
-        try:
-            root = await app.state.main.workspace_directory()
-        except RuntimeError as error:
-            raise HTTPException(503, str(error)) from error
-        target, _ = _resolve_workspace_path(root, path)
-        if not target.is_file():
-            raise HTTPException(404, "找不到对应文件。")
-        media_type, _ = mimetypes.guess_type(target.name)
-        return FileResponse(target, media_type=media_type or "application/octet-stream", filename=target.name)
+        target, _ = _resolve_workspace_path(await workspace(), path)
+        return await asyncio.to_thread(_download, target, target.name)
+
+    @app.post("/api/workbench/result", status_code=201)
+    async def save_result(request: Request, path: str = Query(min_length=1, max_length=2048),
+                          task: str | None = Query(None, pattern=_TASK_ID)):
+        version = request.headers.get("if-match")
+        if task is None and version:
+            task = await app.state.main.workspace_source(path, version)
+        return await asyncio.to_thread(_save_result, home, await workspace(), path, version, task)
+
+    @app.get("/api/workbench/result")
+    @app.head("/api/workbench/result")
+    async def read_result(path: str = Query(min_length=1, max_length=2048),
+                          version: str = Query(min_length=1, max_length=128),
+                          snapshot: str = Query(pattern=r"^[0-9a-f]{64}$"),
+                          task: str | None = Query(None, pattern=_TASK_ID)):
+        if PurePosixPath(path).suffix.lower() in {".html", ".htm"}:
+            raise HTTPException(404, "请直接打开工作区中的 HTML 文件。")
+        copy = _result_file(home, await workspace(), path, version, task, snapshot)
+        return await asyncio.to_thread(_download, copy, PurePosixPath(path).name, version)
+
+    @app.post("/api/workbench/import", status_code=201)
+    async def import_file(request: Request):
+        async with request.form(max_files=1, max_fields=1) as form:
+            if len(form.multi_items()) == 1:
+                file = form.get("file")
+                if isinstance(file, UploadFile):
+                    return await asyncio.to_thread(_copy_file, await workspace(), file.filename or "", file.file)
+                ref = form.get("attachment_id")
+                if isinstance(ref, str):
+                    return await asyncio.to_thread(_copy_attachment, await workspace(), app.state.main.attachments, ref)
+            raise HTTPException(422, "请选择一个文件或一份附件。")

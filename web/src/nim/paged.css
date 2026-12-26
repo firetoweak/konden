@@ -1,0 +1,127 @@
+.nim-pdf {
+  container-type: inline-size;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--pale);
+  font-size: 13px;
+}
+
+.nim-pdf-tools, .nim-pdf-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 9px;
+  background: var(--surface);
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+
+.nim-pdf button {
+  border-radius: 6px;
+  padding: 4px 6px;
+  font-size: inherit;
+  gap: 3px;
+}
+
+.nim-pdf button svg { width: 15px; height: 15px; }
+.nim-pdf button:disabled { opacity: .35; cursor: default; }
+.nim-pdf button[aria-pressed="true"] { background: var(--pale); color: var(--accent); }
+.nim-pdf-tools { padding: 4px 76px 4px 7px; gap: 2px; min-height: 38px; }
+.nim-pdf-tools button { padding: 4px; }
+.nim-pdf-tools button[aria-label="批注"] { margin-left: auto; color: var(--ink); }
+.nim-pdf-tools button[aria-label="批注"][aria-pressed="true"] { background: var(--accent); color: var(--surface); }
+@container (max-width: 405px) {
+  .nim-pdf-tools i { display: none; }
+  .nim-pdf-tools button { padding: 4px 3px; }
+}
+.nim-pdf-tools i { width: 1px; height: 13px; margin: 0 4px; background: var(--line); }
+.nim-pdf input, .nim-pdf textarea {
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  min-width: 0;
+}
+.nim-pdf-tools input { width: 36px; text-align: center; padding: 1px; }
+.nim-pdf-view { flex: 1; min-height: 0; position: relative; }
+.nim-pdf-scroll { height: 100%; padding: 16px; overflow: auto; scrollbar-gutter: stable; position: relative; overscroll-behavior: contain; }
+.nim-pdf-scroll[data-annotating="true"] .nim-pdf-sheet,
+.nim-pdf-scroll[data-annotating="true"] .nim-pdf-text,
+.nim-pdf-scroll[data-annotating="true"] .nim-pdf-text span { user-select: none; cursor: crosshair; touch-action: none; }
+.nim-pdf-scroll[data-annotating="true"] .nim-pdf-text span { cursor: pointer; }
+.nim-pdf-scroll[data-annotating="true"] .nim-pdf-text span:hover { background: #457bdd33; outline: 1px solid #457bdd8c; }
+.nim-pdf-box { position: absolute; pointer-events: none; border: 1.5px solid #346ddd; background: #457bdd1a; z-index: 1; }
+.nim-pdf-scroll [role="status"] {
+  position: absolute;
+  right: 22px;
+  top: 22px;
+  z-index: 2;
+  color: var(--muted);
+  background: var(--surface);
+  border-radius: 6px;
+  padding: 2px 6px;
+}
+.nim-pdf-scroll [role="alert"] { overflow-wrap: anywhere; }
+.nim-pdf-sheet {
+  position: relative;
+  margin: 0 auto;
+  background: white;
+  box-shadow: 0 2px 8px #0002;
+  color-scheme: light;
+}
+.nim-pdf-sheet + .nim-pdf-sheet { margin-top: 16px; }
+.nim-pdf-sheet:empty::before { content: "正在渲染…"; position: absolute; top: 16px; left: 16px; color: #687078; }
+.nim-pdf-scroll::after { content: ""; display: block; height: max(0px, 100% - var(--last-page-height, 100%)); }
+.nim-pdf-sheet canvas { display: block; width: 100%; height: 100%; }
+.nim-pdf-note {
+  width: min(300px, 100% - 16px);
+  max-height: calc(100% - 12px);
+  overflow: auto;
+  position: absolute;
+  z-index: 3;
+  justify-content: flex-end;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 9px;
+  gap: 6px;
+  box-shadow: 0 8px 28px #0002;
+}
+.nim-pdf-note blockquote { flex-basis: 100%; margin: 0; max-height: 3em; line-height: 1.5; overflow: auto; overflow-wrap: anywhere; }
+.nim-pdf-note b { margin-right: 6px; color: var(--ink); }
+.nim-pdf-note textarea { flex-basis: 100%; resize: none; padding: 5px 8px; line-height: 1.45; }
+.nim-pdf-note [role="alert"] { flex: 1; min-width: 0; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nim-pdf-note button[type="submit"] { background: var(--accent); color: var(--surface); }
+
+/* Nimbalyst's text layer geometry with PDF.js v5 span scale variables. */
+.nim-pdf-text {
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  user-select: text;
+}
+.nim-pdf-text[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+.nim-pdf-text[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+.nim-pdf-text[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+.nim-pdf-text :is(span,br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0 0;
+  font-size: calc(var(--total-scale-factor) * var(--min-font-size) * var(--font-height, 0px));
+  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
+}
+.nim-pdf-text span:hover { background: #457bdd1c; border-radius: 2px; }
+.nim-pdf-text span::selection { color: transparent; background: #457bdd47; }
+.nim-pdf-text br::selection { background: transparent; }

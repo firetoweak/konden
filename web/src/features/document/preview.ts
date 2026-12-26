@@ -1,6 +1,7 @@
 import type { Attachment } from "../../Attachments";
+import { createClientId } from "../conversation/clientId";
 
-export type PreviewKind = "markdown" | "html" | "code" | "pdf" | "image" | "binary";
+export type PreviewKind = "markdown" | "html" | "code" | "pdf" | "image" | "binary" | "docx" | "pptx" | "xlsx";
 
 export type AttachmentPreviewSpec = {
   kind: PreviewKind;
@@ -8,7 +9,10 @@ export type AttachmentPreviewSpec = {
   label: string;
 };
 
+export type WorkspaceResult = { version: string; snapshot?: string; task?: string };
+
 export type WorkbenchDoc =
+  | { key: string; source: "browser"; name: string; url: string; size?: never; mime?: never; image?: never }
   | {
       key: string;
       source: "attachment";
@@ -21,6 +25,8 @@ export type WorkbenchDoc =
   | {
       key: string;
       source: "workspace";
+      workingCopy?: true;
+      result?: WorkspaceResult;
       name: string;
       path: string;
       size?: number;
@@ -39,9 +45,13 @@ export type WorkbenchDoc =
 
 export const MAX_TEXT_PREVIEW_BYTES = 2 * 1024 * 1024;
 
+export function docFromWebAddress(url: URL): WorkbenchDoc {
+  return { source: "browser", key: "browser:" + createClientId(), name: url.host, url: url.href };
+}
+
 export function docFromAttachment(file: Attachment): WorkbenchDoc {
   return {
-    key: `att:${file.id}`,
+    key: "att:" + createClientId(),
     source: "attachment",
     name: file.name,
     size: file.size,
@@ -51,9 +61,9 @@ export function docFromAttachment(file: Attachment): WorkbenchDoc {
   };
 }
 
-export function docFromWorkspaceFile(entry: { name: string; path: string; size: number | null }): WorkbenchDoc {
+export function docFromWorkspaceFile(entry: { name: string; path: string; size: number | null }): Extract<WorkbenchDoc, { source: "workspace" }> {
   return {
-    key: `ws:${entry.path}`,
+    key: `ws:${createClientId()}`,
     source: "workspace",
     name: entry.name,
     path: entry.path,
@@ -63,7 +73,8 @@ export function docFromWorkspaceFile(entry: { name: string; path: string; size: 
 
 export function docFromLocalFile(file: File): WorkbenchDoc {
   return {
-    key: `local:${file.name}:${file.size}:${file.lastModified}`,
+    // Two files in different folders can have identical names, lengths and timestamps.
+    key: "local:" + createClientId(),
     source: "local",
     name: file.name,
     size: file.size,
@@ -148,6 +159,9 @@ export function classifyAttachment(
   }
   if (ext === "pdf" || normalizedMime === "application/pdf") {
     return { kind: "pdf", label: "PDF" };
+  }
+  if (ext === "docx" || ext === "pptx" || ext === "xlsx") {
+    return { kind: ext, label: {docx:"Word", pptx:"PowerPoint", xlsx:"Excel"}[ext] };
   }
   if (SPECIAL_NAMES[base]) {
     return { kind: "code", ...SPECIAL_NAMES[base] };

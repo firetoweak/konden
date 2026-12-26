@@ -1,3 +1,5 @@
+import { useCommentVoice } from "./CommentVoice";
+import { usePreviewCitation } from "./usePreviewCitation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useClickOutside, useClipboard } from "@mantine/hooks";
@@ -20,11 +22,13 @@ export function SelectionCommentPopover({
   target: SelectionTarget;
   badgeNumber: number;
   copyText?: string;
-  onSubmit: (comment: string) => void;
+  onSubmit: (comment: string) => void | Promise<void>;
   onClose: () => void;
 }) {
   const [comment, setComment] = useState("");
-  const inputRef = useRef<HTMLInputElement>(null);
+  const citation = usePreviewCitation();
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const voice = useCommentVoice(comment, setComment, target, inputRef, citation.busy);
   const ref = useClickOutside<HTMLDivElement>(onClose, ["pointerdown"]);
   const clipboard = useClipboard();
 
@@ -68,17 +72,23 @@ export function SelectionCommentPopover({
         className="comment-capsule"
         onSubmit={(event) => {
           event.preventDefault();
-          onSubmit(comment.trim());
+          if (!voice.active) void citation.submit(() => onSubmit(comment.trim()));
         }}
       >
-        <input
+        <textarea
           ref={inputRef}
-          type="text"
+          rows={1} readOnly={citation.busy}
           aria-label="添加可选评论"
           placeholder="添加可选评论..."
-          value={comment}
-          onChange={(event) => setComment(event.target.value)}
+          {...voice.field}
+          onKeyDown={e => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+              e.preventDefault();
+              e.currentTarget.form?.requestSubmit();
+            }
+          }}
         />
+        {voice.controls}
         {target.context && copyText !== undefined && (
           <button
             type="button"
@@ -92,7 +102,7 @@ export function SelectionCommentPopover({
           </button>
         )}
         <button
-          type="submit"
+          type="submit" disabled={citation.busy || voice.active}
           className="comment-confirm"
           title={confirmLabel}
           aria-label={confirmLabel}
@@ -105,6 +115,7 @@ export function SelectionCommentPopover({
         {badgeNumber}
       </span>
       {clipboard.error && <span role="alert">请手动复制</span>}
+      {citation.error && <span role="alert">{citation.error}</span>}
     </div>,
     document.body,
   );

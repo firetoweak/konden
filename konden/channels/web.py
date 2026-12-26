@@ -166,7 +166,7 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
 
     mount_dictation(app, home)
     trace = mount_trace(app, home)
-    mount_workbench(app)
+    mount_workbench(app, home)
     managed = config is not None and config.use_model_settings
     mount_connections(app, home, managed)
     if managed:

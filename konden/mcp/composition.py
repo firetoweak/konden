@@ -59,7 +59,7 @@ def build_mcp(
         registry,
         secret_store,
         manager,
-        bundled_servers=create_bundled_servers(home, task_root),
+        bundled_servers=create_bundled_servers(home, task_root, main_session=main_session),
         resolve=session_resolver(home, task_root, main_session),
     )
     control_operations = (

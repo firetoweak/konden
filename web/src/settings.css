@@ -11,7 +11,7 @@
 }
 body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--ink)}
 .shell button.brand{font-size:28px;color:var(--ink);padding:0;background:none}
-.shell button.latest-chat{white-space:nowrap;color:var(--accent)}
+.shell button.latest-chat{color:var(--accent)}
 .shell button.new-chat{background:var(--pale);color:var(--accent);border-radius:50%;padding:11px}
 .shell header{border:none;padding:22px clamp(24px,3vw,56px);min-height:84px;justify-content:flex-end;gap:20px}
 .quick-links,.shell footer>form,.shell dialog,.rail-card{background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow)}
@@ -191,4 +191,20 @@ body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--i
  .greeting{margin-bottom:16px;font-size:30px}
  .greeting .logo{width:30px;height:30px}
  .landing footer{padding-block:6px 16px}
+}
+
+.comment-voice { flex: none; }
+.nim-note-actions .comment-voice { margin-left: auto; }
+.comment-voice .dictation { display: flex; gap: 2px; }
+form .comment-voice .dictation button {
+  display: grid; place-items: center; width: 26px; height: 26px; padding: 0;
+  border-radius: 50%; background: transparent; color: var(--muted);
+}
+form .comment-voice .dictation button:hover { background: var(--pale); color: var(--ink); }
+form .comment-voice .dictation button svg { width: 16px; height: 16px; }
+form .comment-voice .dictation .mic[data-recording] { background: #c63737; color: white; box-shadow: none; }
+.comment-voice-error {
+  position: fixed; z-index: 10000; top: 12px; left: 50%; transform: translateX(-50%);
+  max-width: min(440px, 90vw); padding: 8px 14px; border-radius: 10px; pointer-events: none;
+  background: var(--surface); color: var(--ink); box-shadow: var(--shadow); font-size: 13px;
 }
