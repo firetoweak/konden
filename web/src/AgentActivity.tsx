@@ -53,9 +53,9 @@ function status(item: AgentActivity, now: number, offline: boolean) {
 }
 
 function signal(states: (keyof typeof labels)[]) {
-  if (states.some(s => ["failed", "unavailable", "unknown", "offline"].includes(s))) return "error";
   if (states.some(s => s === "waiting" || s === "review")) return "waiting";
-  return states.includes("quiet") ? "quiet" : "active";
+  if (states.includes("quiet")) return "quiet";
+  if (states.some(s => s === "starting" || s === "running" || s === "stopping")) return "active";
 }
 
 export function AgentIndicators({items, offline}: {items: AgentActivity[]; offline: boolean}) {

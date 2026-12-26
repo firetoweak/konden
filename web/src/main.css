@@ -69,7 +69,6 @@ strong,small{overflow-wrap:anywhere}
 }
 .composer-activity::after{inset-inline:29%;background:linear-gradient(90deg,transparent,#de5147 45% 55%,transparent)}
 .composer-activity[data-running]::before,.composer-activity[data-failed]::after{opacity:1}
-.composer-activity[data-running][data-failed]::after{inset-inline:7% 81%}
 @media(prefers-reduced-motion:no-preference){
  .composer-activity::before,.composer-activity::after{transition:opacity .65s}
  .composer-activity::before{left:0;animation:composer-glide 3.5s linear -1.25s infinite paused}

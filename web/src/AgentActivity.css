@@ -4,10 +4,9 @@
 :root[data-mantine-color-scheme=dark] .codex-icon{color-scheme:dark}
 .agent-icon svg{width:21px;height:21px}
 .agent-icon::after,.agent-icon small{position:absolute;right:-4px;border-radius:12px;box-shadow:0 0 0 2px var(--paper)}
-.agent-icon::after{content:"";top:-3px;width:9px;height:9px}
+.agent-icon[data-signal]::after{content:"";top:-3px;width:9px;height:9px}
 .agent-icon[data-signal=active]::after{background:#23b85c}
 .agent-icon[data-signal=waiting]::after,.agent-icon[data-signal=quiet]::after{background:#f3bb16}
-.agent-icon[data-signal=error]::after{background:#ef4949}
 .agent-icon small{bottom:-4px;min-width:13px;line-height:13px;font-size:10px;background:var(--accent);color:var(--paper)}
 .agent-details{max-height:60dvh;overflow:auto;overflow-wrap:anywhere;font-size:14px;line-height:1.55}
 .agent-details section+section{margin-top:10px;border-top:1px solid var(--line);padding-top:10px}

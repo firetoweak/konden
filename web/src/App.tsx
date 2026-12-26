@@ -529,9 +529,7 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
   const running = !offline && (data.busy || greetingPending || data.agents?.some(
     item => item.state === "starting" || item.state === "running" || item.state === "stopping"
   ));
-  const failed = !offline && (!!data.failure || data.agents?.some(
-    item => item.state === "failed" || item.state === "unavailable"
-  ));
+  const failed = !offline && !!data.failure;
   return <MantineProvider forceColorScheme={dark?"dark":"light"} theme={{primaryColor:"dark",defaultRadius:"md"}}>
   <div className={"shell"+(start?" landing":"")+(paneOpen?" has-doc-pane":"")}>
     <div className="conversation-pane">
@@ -666,7 +664,7 @@ function Conversation({data, load, reading, offline}: {data: Snapshot; reading:R
           void addFiles(Array.from(e.dataTransfer.files));
         }}>
         <span className="composer-activity" role="status" aria-hidden={!running && !failed}
-          aria-label={running ? (failed ? "正在执行，部分任务失败" : "正在执行") : "执行失败"}
+          aria-label={failed ? "主线执行失败" : "正在执行"}
           data-running={running || undefined} data-failed={failed || undefined}/>
         {quotes.length > 0 && <QuoteCards quotes={quotes} jump={sequence => jumpToQuote(sequence)} remove={removeQuote}/>}
         <input type="file" hidden multiple ref={picker} onChange={e => {
