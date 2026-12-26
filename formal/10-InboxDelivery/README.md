@@ -1,6 +1,6 @@
 # 外部事件收件箱接纳与恢复
 
-源码同步提交：待合入提交（相对基线 `89f69eca` 更新），`updated`。本次移除静默窗口（`WakeGate`）与普通内部协作的入箱双轨，[PendingInboxStore](../../konden/assistant/host/inbox.py) 专职承接外部事件（`event.received`），主线与长期分身共用同一套入箱、折叠与恢复协议。
+源码同步提交：`ee8631f493b4b5cad7a9d83256469cfa498b0432`，`in sync`。从模型上次修改的 `83ef343c` 核到 #467。#462 移除了内置事件适配器。外部事件仍经 [PendingInboxStore](../../konden/assistant/host/inbox.py) 接纳，主线和长期分身共用入箱、折叠与恢复协议。内部协作不经过这里。
 
 ## 范围与对应
 
@@ -12,7 +12,9 @@
 
 ## 复核
 
-`python scripts/ci.py formal --model 10` 通过（Temurin JDK 21.0.13.1，TLC 2.19），127 个生成状态、45 个不同状态、深度 8、无死锁；`python scripts/ci.py formal --model 11` 通过（2,672 个不同状态）。本机未安装 `$statechart`（`pstack`），状态图解读部分标记为 `blocked`。
+`python scripts/ci.py formal --model 10` 与 `$statechart` 通过，45 个不同状态，无死锁。图把同一入箱阶段、收取和确认状态的节点合并成 14 个，省略了不改变这些标签的 28 步。
+
+隔离源码跳过已封批记录的复用，[收件箱回归](../../tests/assistant/test_inbox.py) 检出补投的批次身份改变，还原后通过。
 
 在独立临时副本中分别允许并发取件、未入箱即确认完成、未写 Journal 即标记已投递、补投时换批次号，4 项模型负对照依次命中 `OneConsumer`、`CompleteAfterAccept`、`DeliveredImpliesPublished`、`StablePublication`（exit 12）。
 

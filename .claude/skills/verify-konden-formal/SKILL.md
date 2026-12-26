@@ -12,7 +12,7 @@ description: 按要保护的保证选择 konden 现有 TLA+ 检查，运行统�
 | 改动涉及的保证与破坏后果 | 检查条目 | 仓库根目录命令 |
 |---|---|---|
 | 命令接管后不盲目重跑，失权者不能补写终局；否则可能重复副作用或伪造结果。 | [01 命令执行与接管](../../../formal/01-CommandRecovery/README.md) | `python scripts/ci.py formal --model 1` |
-| 冻结输入只消费一次，新发言或紧急事实抢占后旧判断不能提交，取消与提交互斥；否则会吞输入、重复处理或提交已取消批次。 | [02 决策与取消](../../../formal/02-DecisionCancellation/README.md) | `python scripts/ci.py formal --model 2` |
+| 用户和紧急输入优先，普通外部事实等待前序工具后合批，冻结输入只消费一次，新发言或紧急事实抢占后旧判断不能提交，取消与提交互斥；否则会吞输入、重复处理或提交已取消批次。 | [02 决策与取消](../../../formal/02-DecisionCancellation/README.md) | `python scripts/ci.py formal --model 2` |
 | 前台打断禁止旧命令再启动，关闭续步并停止原操作后登记未知，终局按原身份接纳一次；否则可能打断后仍启动或记录已中断却仍执行。 | [03 前台打断](../../../formal/03-ForegroundInterrupt/README.md) | `python scripts/ci.py formal --model 3` |
 | 调用与结果按身份配对，收齐后最多续步一次。休息后仅明确未送达才有纠正机会，叫停后不唤醒。 | [04 并行收口与配对](../../../formal/04-ToolPairing/README.md) | `python scripts/ci.py formal --model 4` |
 | 后台交接不阻塞原轮，补报独立去重，前台打断不误停后台，父级叫停后的补报不重新唤醒旧工作；否则会卡住会话、重复补报或误杀任务。 | [05 后台交接与补报](../../../formal/05-BackgroundReport/README.md) | `python scripts/ci.py formal --model 5` |
@@ -20,6 +20,8 @@ description: 按要保护的保证选择 konden 现有 TLA+ 检查，运行统�
 | MCP 句柄有唯一所有者，失效后不复用，启动与清理错误都保留；否则会泄漏连接或掩盖故障。 | [09 MCP 生命周期](../../../formal/09-McpLifecycle/README.md) | `python scripts/ci.py formal --model 9` |
 | 外部事件先入箱，重试不重复接纳，补投沿用冻结身份。 | [10 收件箱投递](../../../formal/10-InboxDelivery/README.md) | `python scripts/ci.py formal --model 10` |
 | 插话后又发出新工作时仍只有一条决策链，结果不重复唤醒也不丢失；否则会看不到刚发出的操作的结果就继续行动。 | [11 单一决策链](../../../formal/11-SingleContinuation/README.md) | `python scripts/ci.py formal --model 11` |
+| 模型切换从下一次判断生效，纠偏和已开始的整理交接沿用原选择。 | [12 模型选择](../../../formal/12-ModelSelection/README.md) | `python scripts/ci.py formal --model 12` |
+| 切换话题后附件只回原草稿，移除书签和旧回复不改变最新会话目标。 | [13 话题与附件](../../../formal/13-DraftAttachments/README.md) | `python scripts/ci.py formal --model 13` |
 
 这些 README 是本技能的检查条目：各自唯一保存覆盖的文件／函数、模型动作对应、有限范围、公平性假设、指定变异、源码同步提交和日落条件。按链接读取实际记录，不在入口复制同步提交或另建状态表。
 
