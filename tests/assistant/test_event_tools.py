@@ -126,7 +126,7 @@ class EventToolsTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0)
         after_edit = await self.schemas()
         self.assertEqual(after_edit[:len(base)], base)
-        self.assertEqual(after_edit[len(base):], sorted(["apply_patch", "replace_all", "write_file"]))
+        self.assertEqual(after_edit[len(base):], sorted(["apply_patch", "write_file"]))
 
         # Step 2: external event exposes builtin:events automatically, appended after edit.
         await self.runtime.receive_domain_fact("bot", EVENT_FACT, {"kind": "mail_received"},

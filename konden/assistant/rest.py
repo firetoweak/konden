@@ -39,7 +39,7 @@ REVIEW_REST_SCHEMA = {"type": "function", "function": {
 
 DELEGATE_REST_SCHEMA = {"type": "function", "function": {
     "name": REST,
-    "description": _PLAIN_TEXT + "休息并等待新消息或后台结果。先用 send 向 main 汇报。需要核实工具结果时先等结果。" + _DELIVERY,
+    "description": _PLAIN_TEXT + "休息并等待新消息或后台结果。最终汇报可同批调用 send 和 rest。需要核实工具结果时先等结果。" + _DELIVERY,
     "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
 }}
 

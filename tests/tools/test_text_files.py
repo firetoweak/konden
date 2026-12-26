@@ -2,7 +2,6 @@ import asyncio
 from pathlib import Path
 import stat
 import threading
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -17,7 +16,7 @@ from konden.tools.builtin.file_write import create_file_write_specs
 def test_local_edit_preserves_all_unedited_bytes(tmp_path, source):
     path = tmp_path / "file"
     path.write_bytes(source)
-    result = asyncio.run(replace_text(path, "TARGET", "中文", all_matches=False))
+    result = asyncio.run(replace_text(path, [("TARGET", "中文", False)]))
     assert result["ok"]
     assert path.read_bytes() == source.replace(b"TARGET", "中文".encode())
 
@@ -29,7 +28,7 @@ def test_read_and_edit_share_the_same_original_newlines(tmp_path):
         result = await read_text(path, offset=1, limit=1, max_chars=100)
         assert result["content"] == "first\r\n"
         assert result["next_offset"] == 2
-        assert (await replace_text(path, result["content"], "changed\r\n", all_matches=False))["ok"]
+        assert (await replace_text(path, [(result["content"], "changed\r\n", False)]))["ok"]
         assert path.read_bytes() == b"changed\r\nsecond\n"
     asyncio.run(scenario())
 
@@ -39,9 +38,9 @@ def test_duplicate_match_never_writes_without_an_explicit_replace_all(tmp_path):
         path = tmp_path / "file"
         source = b"TARGET\r\nTARGET\n"
         path.write_bytes(source)
-        assert (await replace_text(path, "TARGET", "new", all_matches=False))["code"] == "OLD_BLOCK_NOT_UNIQUE"
+        assert (await replace_text(path, [("TARGET", "new", False)]))["code"] == "OLD_BLOCK_NOT_UNIQUE"
         assert path.read_bytes() == source
-        assert (await replace_text(path, "TARGET", "new", all_matches=True))["replacements"] == 2
+        assert (await replace_text(path, [("TARGET", "new", True)]))["replacements"] == 2
         assert path.read_bytes() == b"new\r\nnew\n"
     asyncio.run(scenario())
 
@@ -68,7 +67,7 @@ def test_slow_file_read_does_not_block_other_async_work(tmp_path):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("tool", ["write_file", "apply_patch", "replace_all"])
+@pytest.mark.parametrize("tool", ["write_file", "apply_patch"])
 @pytest.mark.parametrize("privileged", [False, True])
 def test_full_access_still_respects_a_file_made_read_only_before_approval(tmp_path, tool, privileged):
     async def scenario():
@@ -79,7 +78,7 @@ def test_full_access_still_respects_a_file_made_read_only_before_approval(tmp_pa
         specs = create_file_manage_specs(binding) + create_file_write_specs(binding)
         spec = next(item for item in specs if item.name == tool)
         arguments = {"path": str(path), "content": "new", "overwrite": True} if tool == "write_file" else {
-            "path": str(path), "old_block": "TARGET", "new_block": "new"}
+            "path": str(path), "edits": [{"old_block": "TARGET", "new_block": "new"}]}
         original_open = Path.open
 
         def privileged_open(target, mode="r", *args, **kwargs):
@@ -91,9 +90,28 @@ def test_full_access_still_respects_a_file_made_read_only_before_approval(tmp_pa
         try:
             path.chmod(mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH))
             with patch.object(Path, "open", privileged_open):
-                result = await spec.handler(SimpleNamespace(**arguments))
+                result = await spec.handler(spec.parameters.validate(arguments))
             assert not result["ok"]
             assert path.read_bytes() == b"TARGET\n"
         finally:
             path.chmod(mode)
     asyncio.run(scenario())
+
+
+def test_patch_validates_whole_batch_before_writing(tmp_path):
+    path = tmp_path / "page"
+    path.write_bytes(b"one\r\ntwo two\n")
+    spec, = create_file_write_specs(FileAccess(cwd=tmp_path))
+    edits = [{"old_block": "one", "new_block": "first"},
+             {"old_block": "two", "new_block": "second"}]
+
+    def apply():
+        return asyncio.run(spec.handler(spec.parameters.validate({"path": "page", "edits": edits})))
+
+    result = apply()
+    assert result["code"] == "OLD_BLOCK_NOT_UNIQUE" and result["failed_edit"] == 2
+    assert path.read_bytes() == b"one\r\ntwo two\n"
+    edits[1]["replace_all"] = True
+    edits.append({"old_block": "first", "new_block": "start"})
+    assert apply()["counts"] == [1, 2, 1]
+    assert path.read_bytes() == b"start\r\nsecond second\n"

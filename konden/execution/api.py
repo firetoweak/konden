@@ -23,6 +23,7 @@ class CommandEnvironment:
     shell_name: str
     shell_path: str
     background_supported: bool = True
+    runtime_paths: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.shell_name.strip() or not self.shell_path.strip():
