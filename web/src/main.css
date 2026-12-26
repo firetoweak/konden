@@ -51,15 +51,30 @@ time{font-size:12px}
 footer form>.quote-bar{border-bottom:1px solid var(--line);padding-bottom:8px}
 small,.panel p{font-size:14px;color:var(--muted);display:block}
 strong,small{overflow-wrap:anywhere}
-.typing{display:flex;align-items:center;height:31px;gap:5px;color:var(--accent)}
-.typing i{width:6px;height:6px;border-radius:50%;background:currentColor}
 .stop-reply{width:32px;height:32px;padding:0;color:var(--muted)}
 .stop-reply svg{width:13px;height:13px}
+.shell footer>form{position:relative}
+.composer-activity{
+ --beam:#d57625;--hot:#faad50;
+ position:absolute;inset:-10px 10px auto;height:18px;overflow:hidden;pointer-events:none;
+ mask-image:linear-gradient(90deg,transparent,#000 6%,#000 94%,transparent)
+}
+[data-mantine-color-scheme=dark] .composer-activity{--beam:#e38b40;--hot:#ffc47a}
+.composer-activity::before,.composer-activity::after{
+ content:"";position:absolute;top:8.5px;height:2px;opacity:0
+}
+.composer-activity::before{
+ left:30.5%;width:39%;filter:drop-shadow(0 0 3px color-mix(in srgb,var(--beam) 44%,transparent));
+ background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--beam) 46%,transparent) 36%,var(--beam) 68%,var(--hot) 78%,var(--beam) 84%,transparent)
+}
+.composer-activity::after{inset-inline:29%;background:linear-gradient(90deg,transparent,#de5147 45% 55%,transparent)}
+.composer-activity[data-running]::before,.composer-activity[data-failed]::after{opacity:1}
+.composer-activity[data-running][data-failed]::after{inset-inline:7% 81%}
 @media(prefers-reduced-motion:no-preference){
- .typing i{animation:typing 1.2s ease-in-out infinite}
- .typing i:nth-child(2){animation-delay:.14s}
- .typing i:nth-child(3){animation-delay:.28s}
- @keyframes typing{0%,55%,100%{opacity:.4}27%{opacity:1;transform:translateY(-3px)}}
+ .composer-activity::before,.composer-activity::after{transition:opacity .65s}
+ .composer-activity::before{left:0;animation:composer-glide 3.5s linear -1.25s infinite paused}
+ .composer-activity[data-running]::before{animation-play-state:running;transition-duration:.35s}
+ @keyframes composer-glide{from{transform:translateX(-100%)}to{transform:translateX(257%)}}
 }
 footer{padding:8px 0 max(24px,env(safe-area-inset-bottom));position:relative}
 .composer-actions{display:flex;align-items:center;gap:2px}
