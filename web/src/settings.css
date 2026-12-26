@@ -11,6 +11,7 @@
 }
 body,.shell,.settings-sheet,.settings-body{background:var(--paper);color:var(--ink)}
 .shell button.brand{font-size:28px;color:var(--ink);padding:0;background:none}
+.shell button.latest-chat{white-space:nowrap;color:var(--accent)}
 .shell button.new-chat{background:var(--pale);color:var(--accent);border-radius:50%;padding:11px}
 .shell header{border:none;padding:22px clamp(24px,3vw,56px);min-height:84px;justify-content:flex-end;gap:20px}
 .quick-links,.shell footer>form,.shell dialog,.rail-card{background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow)}

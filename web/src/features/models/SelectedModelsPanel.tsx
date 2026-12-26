@@ -79,7 +79,7 @@ export function SelectedModelsPanel({ models, preferences, saving, onChange, onR
       </div>
     </div>
     <div className="selected-models-default catalog-default">
-      <div><Text size="sm" fw={550}>当前模型</Text><Text size="xs" c="dimmed" mt={4}>保存后，所有会话从下一次请求起使用此模型。</Text></div>
+      <div><Text size="sm" fw={550}>当前模型</Text><Text size="xs" c="dimmed" mt={4}>所有会话从下一次判断起使用此模型。进行中的判断和上下文整理沿用原选择。</Text></div>
       <Select aria-label="当前模型" searchable allowDeselect={false} disabled={saving}
         value={preferences.defaultModel} data={models.map((item) => ({ value: item.id, label: `${providerName(item.provider)} · ${item.name}` }))}
         onChange={(value) => onDefaultChange(value!)} />

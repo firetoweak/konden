@@ -436,6 +436,7 @@ class JournalBackedLlmDecisionMaker:
         return prepared, notice
 
     async def decide(self, frame: DecisionFrame) -> RecordedDecision:
+        config = self._current_config()
         # Journal facts are bounded by the frame position, freezing this Step's visible world.
         started = perf_counter()
         try:
@@ -491,11 +492,10 @@ class JournalBackedLlmDecisionMaker:
 
         current_time = f"<current_time>{local_now().isoformat(timespec='seconds')}</current_time>"
         messages = [*prepared.messages, {"role": "user", "content": current_time}]
+        model, effort = config.model_name, config.reasoning_effort
+        if not model:
+            raise ModelConfigurationError(MODEL_REQUIRED)
         for attempt in range(2):
-            config = self._current_config()
-            model, effort = config.model_name, config.reasoning_effort
-            if not model:
-                raise ModelConfigurationError(MODEL_REQUIRED)
             options = {} if effort is None else {"reasoning_effort": effort}
             if self._cache_session_id is not None:
                 options["session_id"] = self._cache_session_id
