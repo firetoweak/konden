@@ -34,7 +34,6 @@ def test_bundled_catalog_is_available_without_installation_or_connection(tmp_pat
     assert {item.id for item in provider.descriptors()} == {
         "mcp:builtin-chrome-devtools",
         f"mcp:{INTERACTIVE_BROWSER_SERVER_ID}",
-        "mcp:builtin-playwright",
         "mcp:builtin-documents",
     }
     assert provider.descriptors(read_only_only=True) == ()
@@ -67,7 +66,7 @@ def test_interactive_browser_is_main_session_only_and_uses_persistent_profile(tm
     home = KondenHome(tmp_path)
     subagent_ids = {item.id for item in build_mcp(home, include_interactive_browser=False).toolset_provider.descriptors()}
     assert f"mcp:{INTERACTIVE_BROWSER_SERVER_ID}" not in subagent_ids
-    assert {"mcp:builtin-chrome-devtools", "mcp:builtin-playwright"} <= subagent_ids
+    assert "mcp:builtin-chrome-devtools" in subagent_ids
 
     servers = {server.id: server for server in browser_servers(tmp_path, interactive_profile=home.browser_profile_dir)}
     headless_args = servers["builtin-chrome-devtools"].transport_config.args
@@ -193,6 +192,5 @@ class BundledBrowserTest(unittest.IsolatedAsyncioTestCase):
         self.assembly.client_manager.list_tools = AsyncMock(side_effect=McpClientError("HTTP 429"))
         with self.assertRaises(ToolsetLoadError) as caught:
             await self.assembly.toolset_provider.discover_tools("mcp:builtin-deepseek")
-        self.assertIn("web-research", caught.exception.hint)
         self.assertIn("浏览器", caught.exception.hint)
         self.assertNotIn("setup.ps1", caught.exception.hint)

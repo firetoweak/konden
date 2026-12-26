@@ -21,7 +21,6 @@ INTERACTIVE_BROWSER_SERVER_ID = "builtin-chrome-interactive"
 BROWSER_SERVER_IDS = frozenset({
     "builtin-chrome-devtools",
     INTERACTIVE_BROWSER_SERVER_ID,
-    "builtin-playwright",
 })
 DEEPSEEK_SERVER_ID = "builtin-deepseek"
 OPENAI_SERVER_ID = "builtin-openai-search"
@@ -56,7 +55,7 @@ def browser_servers(
         McpServerRecord(
             id="builtin-chrome-devtools",
             display_name="Chrome DevTools",
-            description="内置浏览器调试：查看页面、控制台和网络请求，截图与分析性能。使用独立的无头浏览器，关闭后不保留登录状态。",
+            description="后台浏览器：访问和操作网页、填写表单、截图、检查控制台与网络请求。会话隔离，不保留登录状态。",
             transport=TransportKind.STDIO,
             transport_config=StdioTransportConfig(
                 command="node",
@@ -71,22 +70,6 @@ def browser_servers(
             enabled=True,
             revision=revision,
         ),
-        McpServerRecord(
-            id="builtin-playwright",
-            display_name="Playwright",
-            description="内置浏览器自动化：按页面快照操作网页、填写表单、截图并验证用户流程。使用独立的无头浏览器，关闭后不保留登录状态。",
-            transport=TransportKind.STDIO,
-            transport_config=StdioTransportConfig(
-                command="node",
-                cwd=None if task_root is None else str(task_root),
-                args=(
-                    str(modules / "@playwright/mcp/cli.js"),
-                    "--headless", "--isolated", f"--executable-path={chrome}",
-                ),
-            ),
-            enabled=True,
-            revision=revision,
-        ),
     ]
     if interactive_profile is not None:
         servers.append(
@@ -94,9 +77,8 @@ def browser_servers(
                 id=INTERACTIVE_BROWSER_SERVER_ID,
                 display_name="Chrome Interactive",
                 description=(
-                    "内置可见工作浏览器（保留登录态与 DevTools 批注）：在本机打开可见 Chrome 窗口并持久保存登录状态，"
-                    "适用于需要用户登录、扫码、二次确认，或需要在 Chrome DevTools 中批注页面元素、样式与网络请求的交互协作。"
-                    "无需登录与人工介入时优先使用 Chrome DevTools 或 Playwright；配合人工认证或 DevTools 批注前加载 interactive-browser Skill。"
+                    "打开可见 Chrome，保留独立登录态，支持用户在 DevTools 中批注。"
+                    "登录、扫码或二次验证请用户在窗口中完成，不索取凭据。收到批注后先核对目标，解决后再标记完成。"
                 ),
                 transport=TransportKind.STDIO,
                 transport_config=StdioTransportConfig(
@@ -150,7 +132,7 @@ def create_bundled_servers(
     documents = McpServerRecord(
         id=DOCUMENT_SERVER_ID,
         display_name="PDF Reader · AnyMD",
-        description="PDF 阅读：提取文字与目录、按页查看原始画面、按区域放大，图片直接返回模型。双栏、图表和扫描页可结合页图理解，无需配置 OCR。阅读前加载 pdf-reading Skill；也支持其他常用文档格式。",
+        description="阅读 PDF 等文档：outline 查目录，read 提取文字（ocr=false），search 定位内容。看图表或扫描页用 inspect 的 render_page，局部放大用 extract_regions，均返回图片。",
         transport=TransportKind.STDIO,
         transport_config=StdioTransportConfig(
             command=sys.executable,
@@ -166,7 +148,7 @@ def create_bundled_servers(
     deepseek = McpServerRecord(
         id=DEEPSEEK_SERVER_ID,
         display_name="DeepSeek Web Search",
-        description="内置 DeepSeek 公开网页搜索与原文读取，使用已配置的官方 DeepSeek API Key，按成功请求次数计费。检索前加载 web-research Skill。",
+        description="内置 DeepSeek 公开网页搜索与原文读取，使用已配置的官方 DeepSeek API Key，按成功请求次数计费。",
         transport=TransportKind.STDIO,
         transport_config=StdioTransportConfig(
             command=sys.executable,
@@ -179,7 +161,7 @@ def create_bundled_servers(
     search_file = home.root / "search.json"
     image_file = home.root / "image-generation.json"
     openai = replace(deepseek, id=OPENAI_SERVER_ID, display_name="OpenAI Web Search",
-        description="内置 OpenAI 搜索模型：自动决定是否联网，返回回答、是否检索与来源。使用已配置的 OpenAI API 或 ChatGPT 订阅连接。检索前加载 web-research Skill。",
+        description="内置 OpenAI 搜索模型：自动决定是否联网，返回回答、是否检索与来源。使用已配置的 OpenAI API 或 ChatGPT 订阅连接。",
         transport_config=StdioTransportConfig(command=sys.executable,
             args=("-m", "konden.mcp.openai_web", "--connections", str(home.connections_path),
                   "--settings", str(search_file)), cwd=str(ROOT)))
