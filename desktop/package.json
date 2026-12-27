@@ -9,7 +9,8 @@
   },
   "main": "main.cjs",
   "scripts": {
-    "start": "powershell.exe -NoProfile -File ./start.ps1",
+    "start": "powershell.exe -NoProfile -File ../scripts/start.ps1",
+    "shortcut": "electron shortcut.cjs",
     "test": "electron smoke.cjs"
   },
   "devDependencies": {

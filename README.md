@@ -10,25 +10,36 @@ konden 是一个在本机运行、长期陪你工作的个人 Agent。
 
 ## 快速开始
 
-在仓库根目录运行下面的命令。首次使用先运行 `setup`，以后只需运行 `start`。
+### Windows 桌面版
+
+安装 Git 后在 PowerShell 中运行以下命令。已有源码时直接在仓库根目录执行最后一行。
 
 ```powershell
-# Windows PowerShell
+git clone https://github.com/firetoweak/konden.git
+cd konden
 .\scripts\setup.ps1
-.\scripts\start.ps1
 ```
 
+安装脚本会准备 Python、Node.js、界面和 Electron，创建桌面快捷方式。双击 **Konden** 或在仓库根目录运行 `.\scripts\start.ps1`。关闭窗口时，本次启动的本机服务随之退出。默认自动分配空闲端口。
+
+只用浏览器时，可以用 `.\scripts\setup.ps1 -Web` 跳过桌面安装。运行 `.\scripts\start.ps1 -Web` 后打开[本地对话页](http://127.0.0.1:8765)。局域网和 HTTPS 参数放在 `-Web` 后。桌面和 Web 默认共用用户目录下的 `.konden`，切换前先退出原实例。旧桌面试验版的数据目录不会自动迁移。
+
+### macOS / Linux
+
+在仓库根目录首次运行安装脚本，以后只需启动 Web 服务。
+
 ```sh
-# macOS / Linux
 sh scripts/setup.sh
 sh scripts/start.sh
 ```
+
+### 首次使用
 
 首次对当前数据目录运行 `setup` 会尝试安装 Chrome、AnyMD、[OfficeCLI](https://github.com/iOfficeAI/OfficeCLI) 和两份 Skill。以后只准备仍登记的 MCP，保留停用状态。`start` 不安装扩展。已有用户升级后请运行一次 `setup`。
 
 在项目 Python 环境运行 `python -m scripts.extensions list` 查看登记，使用 `python -m scripts.extensions remove chrome` 卸载两个浏览器入口。操作可换为 `install`、`disable`、`enable`，包名可换为 `anymd`、`officecli`、`web-research`、`konden-guide`。也可在对话里要求助手提交卸载申请。卸载对当前数据目录生效，保留共享运行文件和浏览器登录资料。
 
-打开[本地对话页](http://127.0.0.1:8765)，按提示配置模型或连接 ChatGPT，点击「保存并开始」。首次进入空白主线时，konden 会得知这是你们第一次见面，自行决定如何开场。刷新页面或新建对话不会重复触发。
+在桌面窗口或[本地对话页](http://127.0.0.1:8765)按提示配置模型或连接 ChatGPT，点击「保存并开始」。首次进入空白主线时，konden 会得知这是你们第一次见面，自行决定如何开场。刷新页面或新建对话不会重复触发。
 
 主线、内我和分身共享人格（SOUL），只有内我能根据经历调整它。主线和内我共同维护长期记忆（MEMORY）。分身接到委派时，从自己的任务、工作目录和随附材料开始，不复制主线对话和已加载的工具。需要背景时，分身可以直接查阅记忆和过往经历。休息后仍可以向原分身追问。
 
