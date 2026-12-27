@@ -34,7 +34,20 @@ from .types import (
 
 ADAPTERS_FILENAME = "event_adapters.json"
 MAX_STDERR_TAIL_BYTES = 4096
-MAX_JSONL_BYTES = 64 * 1024
+
+
+async def _read_line(stream: asyncio.StreamReader) -> bytes:
+    """A stream buffer boundary may split a JSON line, including inside a UTF-8 character."""
+    parts = []
+    while True:
+        try:
+            parts.append(await stream.readuntil(b"\n"))
+        except asyncio.LimitOverrunError as error:
+            parts.append(await stream.readexactly(error.consumed))
+            continue
+        except asyncio.IncompleteReadError as error:
+            parts.append(error.partial)
+        return b"".join(parts)
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,7 +179,6 @@ class ManagedCliAdapter:
         kwargs: dict[str, object] = {
             "stdin": asyncio.subprocess.PIPE,
             "stdout": asyncio.subprocess.PIPE,
-            "limit": MAX_JSONL_BYTES,
             "stderr": asyncio.subprocess.PIPE,
             "env": env,
             "cwd": self.spec.cwd,
@@ -199,14 +211,7 @@ class ManagedCliAdapter:
         try:
             assert process.stdout is not None and process.stdin is not None
             while True:
-                try:
-                    raw_line = await process.stdout.readuntil(b"\n")
-                except asyncio.IncompleteReadError as error:
-                    raw_line = error.partial
-                except asyncio.LimitOverrunError as error:
-                    raise SourceUnavailable(
-                        "protocol", f"外部适配器 {self.spec.source} 单行超过 {MAX_JSONL_BYTES} 字节。", retry=False,
-                    ) from error
+                raw_line = await _read_line(process.stdout)
                 if not raw_line:
                     break
                 text = raw_line.decode("utf-8", errors="replace").strip()

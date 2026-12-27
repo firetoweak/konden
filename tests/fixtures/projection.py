@@ -30,6 +30,7 @@ def project_chat_messages(
             state,
             system_prompt,
             attachments,
+            render_external=lambda event, data: (data, None),
         )
     ]
 

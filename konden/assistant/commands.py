@@ -37,8 +37,12 @@ def completed_commands(events):
             and event.payload.fact_type == COMMAND_FINISHED}
 
 
-async def recover_command_attempts(journal, session_id, transport):
+async def recover_command_attempts(journal, session_id, transport, gateway):
     # Import here keeps the Session-bound IPC adapter outside projection imports.
+    from konden.assistant.context.projection import (
+        ModelContextSettings,
+        externalize_tool_result,
+    )
     from konden.assistant.host.command_port import execution_result
 
     events = await journal.snapshot(session_id)
@@ -59,6 +63,7 @@ async def recover_command_attempts(journal, session_id, transport):
         else:
             data = response["command"]
             result = command_result(execution_result(data, interrupted=True), data["cwd"])
+            result = externalize_tool_result(result, session_id, gateway, ModelContextSettings())
         await journal.record_attempt_fact(EventDraft(
             event_id=f"command-recovered:{item.command.command_id}", session_id=session_id,
             payload=CommandOutcomeReceived(item.command.command_id, attempt.attempt_id,

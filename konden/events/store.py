@@ -47,9 +47,7 @@ class EventStore:
                     source_key TEXT NOT NULL, bot_session_id TEXT NOT NULL, fact_json TEXT NOT NULL,
                     source_event_id TEXT NOT NULL, next_cursor_json TEXT NOT NULL,
                     attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, created_at TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS delivery_log (
-                    delivery_id TEXT PRIMARY KEY, bot_session_id TEXT NOT NULL, source TEXT NOT NULL,
-                    source_key TEXT NOT NULL, event_kind TEXT NOT NULL, summary TEXT NOT NULL, delivered_at TEXT NOT NULL);
+                DROP TABLE IF EXISTS delivery_log;
                 CREATE TABLE IF NOT EXISTS tool_results (
                     session_id TEXT NOT NULL, command_id TEXT NOT NULL, result_json TEXT NOT NULL,
                     PRIMARY KEY(session_id, command_id));
@@ -278,24 +276,7 @@ class EventStore:
         with closing(self._connect()) as db, db:
             db.execute("UPDATE pending_deliveries SET attempts=attempts+1,last_error=? WHERE delivery_id=?", (message, identity))
 
-    def complete(self, row: dict, *, skipped: bool = False) -> None:
+    def complete(self, row: dict) -> None:
         with closing(self._connect()) as db, db:
-            if not skipped:
-                data = json.loads(row["fact_json"])["data"]
-                fields = data.get("fields", data)  # The archived experiment stored mail/PR fields at the top level.
-                db.execute("INSERT OR IGNORE INTO delivery_log VALUES (?,?,?,?,?,?,?)", (
-                    row["delivery_id"], row["bot_session_id"], data.get("source", row["source_key"].split(":")[0]),
-                    row["source_key"], data["kind"], " · ".join(
-                        str(value)[:200] for value in (fields.get("subject", fields.get("title", "")),
-                                                      fields.get("sender", fields.get("repo", ""))) if value
-                    ), now_iso()))
-                db.execute("DELETE FROM delivery_log WHERE bot_session_id=? AND delivery_id NOT IN (SELECT delivery_id FROM delivery_log WHERE bot_session_id=? ORDER BY delivered_at DESC LIMIT 50)", (row["bot_session_id"], row["bot_session_id"]))
             db.execute("DELETE FROM pending_deliveries WHERE delivery_id=?", (row["delivery_id"],))
             self._advance(db, row["source_key"])
-
-    def recent(self, bot: str) -> list[dict]:
-        with closing(self._connect()) as db:
-            return [dict(row) for row in db.execute(
-                "SELECT * FROM delivery_log WHERE bot_session_id=?"
-                " ORDER BY delivered_at DESC LIMIT 50", (bot,),
-            )]

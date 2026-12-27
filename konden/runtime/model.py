@@ -11,7 +11,7 @@ from konden.runtime.json_values import thaw_value
 
 Arguments: TypeAlias = tuple[tuple[str, object], ...]
 
-MAX_JSON_VALUE_BYTES = 128 * 1024
+# Bound recursive freezing and replay of provider- or tool-supplied structures.
 MAX_JSON_VALUE_DEPTH = 32
 
 
@@ -89,57 +89,25 @@ def _require_event_ids(value: object) -> None:
 
 
 def freeze_value(value: object) -> object:
-    budget = [MAX_JSON_VALUE_BYTES]
-    return _freeze_value(value, 0, budget)
+    return _freeze_value(value, 0)
 
 
-def _freeze_value(
-    value: object,
-    depth: int,
-    budget: list[int],
-) -> object:
+def _freeze_value(value: object, depth: int) -> object:
     if depth > MAX_JSON_VALUE_DEPTH:
         raise ValueError("JSON value exceeds maximum depth")
     if value is None or type(value) in (bool, int, float, str):
         if type(value) is float and not isfinite(value):
             raise ValueError("JSON number must be finite")
-        encoded = (
-            value.encode("utf-8") if type(value) is str else str(value).encode("ascii")
-        )
-        budget[0] -= len(encoded) + 2
-        if budget[0] < 0:
-            raise ValueError("JSON value exceeds maximum size")
         return value
     if isinstance(value, Mapping):
         if any(type(key) is not str for key in value):
             raise TypeError("JSON object keys must be str")
-        budget[0] -= 2
-        if budget[0] < 0:
-            raise ValueError("JSON value exceeds maximum size")
-        return MappingProxyType(
-            {
-                key: _freeze_mapping_item(key, item, depth, budget)
-                for key, item in value.items()
-            }
-        )
+        return MappingProxyType({
+            key: _freeze_value(item, depth + 1) for key, item in value.items()
+        })
     if isinstance(value, (list, tuple)):
-        budget[0] -= 2
-        if budget[0] < 0:
-            raise ValueError("JSON value exceeds maximum size")
-        return tuple(_freeze_value(item, depth + 1, budget) for item in value)
+        return tuple(_freeze_value(item, depth + 1) for item in value)
     raise TypeError(f"value is not JSON-compatible: {type(value).__name__}")
-
-
-def _freeze_mapping_item(
-    key: str,
-    value: object,
-    depth: int,
-    budget: list[int],
-) -> object:
-    budget[0] -= len(key.encode("utf-8")) + 3
-    if budget[0] < 0:
-        raise ValueError("JSON value exceeds maximum size")
-    return _freeze_value(value, depth + 1, budget)
 
 
 @dataclass(frozen=True, slots=True)

@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import closing
 import json
 import sqlite3
+import zlib
 
 import pytest
 
@@ -72,7 +73,7 @@ def test_prefix_delta_keyframes_restart_and_compaction_round_trip(tmp_path):
         tools = tools_v1 if step < 10 else tools_v2
         manifest = _manifest(ephemeral, tools, step)
         raw_total_bytes += len(json.dumps(manifest, ensure_ascii=False).encode("utf-8"))
-        trace_id = store.save(manifest)
+        trace_id, _ = store.save(manifest)
         saved.append((trace_id, manifest))
 
     # Every single step (first, mid, post-restart, keyframe, post-compaction, last) restores verbatim.
@@ -101,9 +102,9 @@ def test_corrupt_blobs_broken_chain_and_cycles_fail_loudly(tmp_path):
     """Protects fail-loudly contract: trace DB corruption must raise, never return partial prompts."""
     db_path = tmp_path / "model_trace.sqlite"
     store = SqliteModelTraceStore(db_path)
-    first_id = store.save(_manifest([{"role": "system", "content": "s"}, {"role": "user", "content": "u1"}], None, 1))
-    second_id = store.save(_manifest([{"role": "system", "content": "s"}, {"role": "user", "content": "u1"}, {"role": "user", "content": "u2"}], None, 2))
-    third_id = store.save(_manifest([{"role": "system", "content": "s"}, {"role": "user", "content": "u1"}, {"role": "user", "content": "u2"}, {"role": "user", "content": "u3"}], None, 3))
+    first_id, _ = store.save(_manifest([{"role": "system", "content": "s"}, {"role": "user", "content": "u1"}], None, 1))
+    second_id, _ = store.save(_manifest([{"role": "system", "content": "s"}, {"role": "user", "content": "u1"}, {"role": "user", "content": "u2"}], None, 2))
+    third_id, _ = store.save(_manifest([{"role": "system", "content": "s"}, {"role": "user", "content": "u1"}, {"role": "user", "content": "u2"}, {"role": "user", "content": "u3"}], None, 3))
 
     with pytest.raises(ValueError, match="trace_id"):
         store.load("art_" + "0" * 32)
@@ -135,3 +136,25 @@ def test_corrupt_blobs_broken_chain_and_cycles_fail_loudly(tmp_path):
         db.execute("DELETE FROM exchanges WHERE id=?", (second_id,))
     with pytest.raises(ValueError, match="incomplete model trace chain"):
         store.load(third_id)
+
+
+def test_request_and_response_share_one_verified_extension(tmp_path):
+    """Neither the response row nor compressed request blobs should duplicate opaque data."""
+    path = tmp_path / "model_trace.sqlite"
+    store = SqliteModelTraceStore(path)
+    extra = {"vendor_field": [{"payload": "opaque" * 31000}], "other": "你好"}
+    request = [{"role": "assistant", "content": None, **extra}]
+    manifest = _manifest(request, None, 1)
+    manifest["response"]["message_extensions"] = extra
+    trace_id, ref = store.save(manifest)
+    reader = SqliteModelTraceStore(path, create=False)
+    assert reader.load(trace_id) == manifest
+    with closing(sqlite3.connect(path)) as db:
+        assert json.loads(db.execute("SELECT response_json FROM exchanges").fetchone()[0])["message_extensions"] == ref
+        message, = db.execute("SELECT data FROM blobs").fetchall()
+        assert b"opaque" not in zlib.decompress(message[0])
+    with closing(sqlite3.connect(tmp_path / "artifacts/extensions.sqlite")) as db, db:
+        assert db.execute("SELECT sha256 FROM blobs").fetchall() == [(ref,)]
+        db.execute("UPDATE blobs SET data=?", (zlib.compress(b"{}"),))
+    with pytest.raises(ValueError, match="corrupt message extension"):
+        reader.load_response(trace_id)

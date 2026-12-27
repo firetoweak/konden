@@ -3,8 +3,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from konden.execution.command import (
-    BoundedTextCapture,
-    CaptureLimit,
+    CapturedOutput,
     strip_terminal_control,
 )
 from konden.execution.local.child_env import latest_persistent_path
@@ -115,9 +114,7 @@ class StripTerminalControlTest(unittest.TestCase):
     def test_plain_text_unchanged(self):
         self.assertEqual(strip_terminal_control("hello 世界"), "hello 世界")
 
-    def test_capture_feed_sanitizes_and_counts_stripped_chars(self):
-        capture = BoundedTextCapture(CaptureLimit(max_chars=100, head_chars=50))
-        capture.feed("\x1b[31mabc\x1b[0m")
-        output = capture.finish()
+    def test_output_counts_only_visible_characters(self):
+        output = CapturedOutput.complete("\x1b[31mabc\x1b[0m")
         self.assertEqual(output.content, "abc")
         self.assertEqual(output.total_chars, 3)

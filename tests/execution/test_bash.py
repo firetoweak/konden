@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import pytest
 
-from konden.execution.command import CaptureLimit, ShellNotFoundError
+from konden.execution.command import ShellNotFoundError
 from konden.execution.local.bash import (
     BashCommandEnvironmentPolicy,
     BashCommandRunner,
@@ -157,23 +157,12 @@ class BashCommandRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(value, "leftright")
         self.assertEqual(Path(cwd).resolve(), Path(directory).resolve())
 
-    async def test_bounds_stdout_and_stderr(self):
-        runner = BashCommandRunner(
-            capture_limit=CaptureLimit(max_chars=12, head_chars=5),
+    async def test_complete_stdout_and_stderr(self):
+        result = await BashCommandRunner().run(
+            "printf '%08000d' 1; printf '%08000d' 2 >&2", Path.cwd(), 10,
         )
-
-        result = await runner.run(
-            "printf 12345678901234567890; printf abcdefghijklmnopqrst >&2",
-            Path.cwd(),
-            10,
-        )
-
-        self.assertTrue(result.stdout.truncated)
-        self.assertTrue(result.stderr.truncated)
-        self.assertEqual(result.stdout.total_chars, 20)
-        self.assertEqual(result.stderr.total_chars, 20)
-        self.assertTrue(result.stdout.content.startswith("12345"))
-        self.assertTrue(result.stdout.content.endswith("4567890"))
+        self.assertEqual(result.stdout.content, "0" * 7999 + "1")
+        self.assertEqual(result.stderr.content, "0" * 7999 + "2")
 
     async def test_timeout_terminates_child_process_group(self):
         runner = BashCommandRunner()

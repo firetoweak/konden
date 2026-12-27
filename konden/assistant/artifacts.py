@@ -8,6 +8,8 @@ import re
 import sqlite3
 from typing import Protocol
 
+from konden.assistant.message_extensions import ExtensionStore
+
 
 class ArtifactNotFoundError(LookupError):
     pass
@@ -70,6 +72,9 @@ class ArtifactStore(Protocol):
 
 
 class ArtifactGateway(Protocol):
+    def extensions_for(self, session_id: str) -> ExtensionStore:
+        ...
+
     def for_session(self, session_id: str) -> ArtifactStore:
         ...
 
@@ -178,6 +183,9 @@ class FileArtifactGateway:
     def __init__(self, root: Path) -> None:
         self._root = root.resolve()
         self._root.mkdir(parents=True, exist_ok=True)
+
+    def extensions_for(self, session_id: str) -> ExtensionStore:
+        return ExtensionStore(self._session_root(session_id).parent)
 
     def for_session(self, session_id: str) -> FileArtifactStore:
         return FileArtifactStore(self._session_root(session_id))

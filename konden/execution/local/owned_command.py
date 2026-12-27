@@ -2,13 +2,12 @@
 from __future__ import annotations
 
 import asyncio
-import codecs
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
 
 from konden.execution.command import (
-    BoundedTextCapture,
+    CapturedOutput,
     CommandResult,
     CommandStartError,
     wait_process,
@@ -34,7 +33,7 @@ class _Foreground:
         return self.returncode
 
 
-async def run_owned_command(argv, environment, cwd, timeout_seconds, interrupt, capture_limit):
+async def run_owned_command(argv, environment, cwd, timeout_seconds, interrupt):
     started = time.perf_counter()
     with TemporaryDirectory(prefix="konden-command-") as directory:
         spawn = asyncio.create_task(asyncio.to_thread(Running, argv, cwd, environment, directory))
@@ -72,16 +71,14 @@ async def run_owned_command(argv, environment, cwd, timeout_seconds, interrupt, 
         io_errors = []
 
         def output(name):
-            capture = BoundedTextCapture(capture_limit)
-            decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+            data = bytearray()
             try:
                 with (Path(directory) / f"{name}.bin").open("rb") as stream:
                     while chunk := stream.read(4096):
-                        capture.feed(decoder.decode(chunk))
+                        data.extend(chunk)
             except OSError as exc:
                 io_errors.append(f"{name}: {type(exc).__name__}: {exc}")
-            capture.feed(decoder.decode(b"", final=True))
-            return capture.finish()
+            return CapturedOutput.complete(data.decode("utf-8", errors="replace"))
 
         return CommandResult(
             exit_code=process.returncode if kind == "exited" else None,

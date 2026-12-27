@@ -12,7 +12,6 @@ from PIL import Image
 from konden.assistant.attachments import AttachmentGateway
 from konden.assistant.context.projection import (
     ModelContextProjector,
-    ModelContextSettings,
     externalize_payload,
 )
 from konden.runtime import (
@@ -38,8 +37,6 @@ def _image(suffix: str) -> dict[str, object]:
         "mime": "image/png",
         "width": 8,
         "height": 8,
-        "source_width": 8,
-        "source_height": 8,
     }
 
 
@@ -121,37 +118,15 @@ class ToolImageProjectionTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(artifact_id)
         self.assertEqual(stub["images"], [image])
 
-    async def test_oldest_images_leave_first_when_budget_is_exceeded(self):
+    async def test_new_group_of_six_images_keeps_every_image_and_the_previous_observation(self):
         first = _image("first")
-        second = _image("second")
-        events = await self._history((_shot(first), _shot(second)))
-        prepared = ModelContextProjector(
-            gateway=MemoryArtifactGateway(),
-            settings=ModelContextSettings(
-                max_tool_images=1,
-            ),
-        ).prepare(
-            events,
-            StateProjector().project_visible(self.SESSION, events),
-            self.SESSION,
-            "sys",
+        group = [_image(str(i)) for i in range(6)]
+        events = await self._history((_shot(first), {**_shot(group[0]), "images": group}))
+        prepared = ModelContextProjector(MemoryArtifactGateway()).prepare(
+            events, StateProjector().project_visible(self.SESSION, events), self.SESSION, "sys",
         )
-        observations = [
-            message
-            for message in prepared.messages
-            if type(message.get("content")) is list
-            or (
-                type(message.get("content")) is str
-                and "这张图片已不再内嵌显示" in message["content"]
-            )
-        ]
-        self.assertEqual(len(observations), 2)
-        self.assertIsInstance(observations[0]["content"], str)
-        self.assertTrue(observations[0]["content"].startswith("<tool_images>\n"))
-        self.assertTrue(observations[0]["content"].endswith("\n</tool_images>"))
-        self.assertIn(first["id"], observations[0]["content"])
-        self.assertEqual(observations[1]["content"][1], second)
-        self.assertTrue(prepared.evicted_image_command_ids)
+        observations = [m["content"][1:] for m in prepared.messages if isinstance(m["content"], list)]
+        self.assertEqual(observations, [[first], group])
 
     async def test_user_message_refs_become_image_blocks(self):
         with TemporaryDirectory() as directory:

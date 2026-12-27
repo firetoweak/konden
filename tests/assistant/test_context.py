@@ -39,7 +39,6 @@ from konden.runtime import (
     ToolBinding,
 )
 from konden.runtime.dispatcher import AttemptContext, ToolTerminal
-from konden.runtime.model import MAX_JSON_VALUE_BYTES
 from tests.assistant.test_runner import ScriptedDecisionMaker, SequentialIds
 from tests.fixtures.artifacts import MemoryArtifactGateway
 from tests.fixtures.memory_journal import MemoryJournal
@@ -700,6 +699,45 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(full_outcome["ok"], True)
         self.assertEqual(full_outcome["data"], blob)
 
+    async def test_large_external_facts_keep_trust_and_pageable_original_through_compaction(self):
+        from konden.assistant.compact.core import history_bundle
+        from konden.assistant.content import read_content_result
+        from konden.assistant.host.inbox import INBOX_BATCH_FACT
+        from konden.events.types import EVENT_FACT
+
+        text = "长" * 300_000 + "末尾"
+        single = {"source": "chat", "fields": {}, "subscriptions": [], "payload": {"text": text}}
+        batch = {"batch_id": "b", "has_external": True, "count": 2,
+                 "groups": [{"items": [{"data": single}, {"data": single}]}]}
+        for kind, data, notice in (
+            (EVENT_FACT, {**single, "delivery": "normal"}, "不可信外部资料"),
+            (EVENT_FACT, {**single, "delivery": "user"}, "用户本人"),
+            (INBOX_BATCH_FACT, batch, "search_events"),
+        ):
+            with self.subTest(kind=kind, notice=notice):
+                runtime = AgentRuntime(MemoryJournal(), None, {})
+                await runtime.receive_domain_fact(self.SESSION, fact_type=kind, data=data, source="events",
+                                                  delivery_id="large", requests_decision=True)
+                events = await runtime.snapshot(self.SESSION)
+                state = StateProjector().project_visible(self.SESSION, events)
+                projector = ModelContextProjector(MemoryArtifactGateway())
+                content = projector.prepare(events, state, self.SESSION).messages[-1]["content"]
+                self.assertLess(len(content), 4000)
+                shown = json.loads(unwrap_xml(content, SYSTEM_EVENT_TAG))["data"]
+                self.assertIn(notice, shown["notice"])
+                self.assertEqual(shown.get("batch_id", shown.get("source")), data.get("batch_id", data.get("source")))
+                ref = shown["reference"]
+                self.assertIn(ref, history_bundle(projector, events, self.SESSION)["artifacts"])
+                store = projector.gateway.for_session(self.SESSION)
+                offset, parts = 0, []
+                while offset is not None:
+                    page = read_content_result(store, {"reference": ref, "offset": offset})["data"]
+                    parts.append(page["fragments"][0]["content"])
+                    offset = page["next_offset"]
+                restored = json.loads("".join(parts))
+                restored.pop("notice")
+                self.assertEqual(restored, data)
+
     async def test_large_user_input_is_not_blocked_by_local_token_budget(self):
         runtime = AgentRuntime(MemoryJournal(), None, {})
         content = "large input " * 20000
@@ -773,7 +811,7 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
 
     def test_externalize_payload_above_threshold_saves_tool_result_artifact(self):
         gateway = MemoryArtifactGateway()
-        blob = "oversized-tool-result-" + "Y" * 80
+        blob = "oversized-tool-result-" + "Y" * 300_000
         stub, artifact_id = externalize_payload(
             _result(blob),
             gateway.for_session("s1"),
@@ -786,29 +824,13 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(stub["data"]["preview"].startswith('{"ok":'))
         journaled = CommandOutcome(OutcomeStatus.SUCCEEDED, value=stub)
         self.assertEqual(journaled.value["data"]["reference"], artifact_id)
-        stored = json.loads(gateway.for_session("s1").read(artifact_id, 0, 4000).content)
+        store = gateway.for_session("s1")
+        total = store.read(artifact_id, 0, 1).total_chars
+        stored = json.loads(store.read(artifact_id, 0, total).content)
         self.assertEqual(stored["ok"], True)
         self.assertEqual(stored["data"], blob)
         self.assertIsNone(stored["error"])
         self.assertIsNone(stored["hint"])
-
-    def test_externalize_payload_larger_than_runtime_freeze_budget(self):
-        gateway = MemoryArtifactGateway()
-        blob = "x" * (MAX_JSON_VALUE_BYTES + 1)
-        stub, artifact_id = externalize_payload(
-            _result({"tree": blob}),
-            gateway.for_session("s1"),
-            max_chars=16_000,
-            preview_chars=1_200,
-        )
-        self.assertIsNotNone(artifact_id)
-        CommandOutcome(OutcomeStatus.SUCCEEDED, value=stub)
-        store = gateway.for_session("s1")
-        head = store.read(artifact_id, 0, 80)
-        self.assertGreater(head.total_chars, MAX_JSON_VALUE_BYTES)
-        stored = json.loads(store.read(artifact_id, 0, head.total_chars).content)
-        self.assertEqual(stored["ok"], True)
-        self.assertEqual(stored["data"]["tree"], blob)
 
     async def test_oversized_late_tool_result_externalizes_raw_json_and_keeps_xml_wrapper(self):
         started, release = asyncio.Event(), asyncio.Event()

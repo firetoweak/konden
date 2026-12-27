@@ -47,7 +47,6 @@ from konden.assistant.model_trace import (
     ModelTraceGateway,
     model_manifest,
     record_rejected_response,
-    save_model_manifest,
 )
 from konden.assistant.personal_memory import SELF_MEMORY_SCHEMAS
 from konden.assistant.rest import REST, REVIEW_REST_SCHEMA
@@ -582,13 +581,13 @@ class JournalBackedLlmDecisionMaker:
             )
             if show_preview and not decision.content.strip():
                 await self._preview.abort(frame.state.session_id)
-        artifact_ref = save_model_manifest(self._trace_gateway, session_id, manifest)
+        artifact_ref, extension_ref = self._trace_gateway.for_session(session_id).save(manifest)
         metadata = {
             MODEL_USAGE: {"window": window, **manifest["usage"]},
             DECISION_TIME: current_time,
         }
-        if result.response.message_extensions:
-            metadata[MESSAGE_EXTENSIONS] = manifest["response"]["message_extensions"]
+        if extension_ref is not None:
+            metadata[MESSAGE_EXTENSIONS] = extension_ref
         if notice is not None:
             metadata[NOTICE] = notice
         if prepared.work_plan_context is not None:

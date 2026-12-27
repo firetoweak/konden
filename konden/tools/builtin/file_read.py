@@ -41,7 +41,7 @@ READ_FILE_DESCRIPTION = """
 用途：读取已知文本文件的行范围，返回内容、行号和分页状态。
 何时使用：已经知道文件路径、需要查看 grep 命中的完整上下文或在修改前取得真实 old_block 时使用；不知道路径先用 glob/grep，不要用它读取二进制文件。
 关键限制：offset 从 1 开始；单次最多 2000 行和 8000 字符。返回原始文本及换行，可直接用于精确替换。
-失败/截断后：truncated=true 时使用 next_offset 继续；LINE_TOO_LONG 时只返回该行开头 preview，这一行无法用 read_file 读全。
+续读：truncated=true 时将 next_offset 和 next_char_offset 分别传给 offset 和 char_offset。超长行可分段读取，行号可能不变。
 """.strip()
 
 
@@ -71,6 +71,7 @@ class GlobInput(BaseModel):
 class ReadFileInput(BaseModel):
     path: str = Field(description="要读取的文件路径")
     offset: int = Field(default=1, ge=1, description="读取起始行号，从 1 开始")
+    char_offset: int = Field(default=0, ge=0, description="在起始行内跳过的字符数，从 0 开始，续读用 next_char_offset")
     limit: int = Field(default=200, ge=1, le=2000, description="最多读取行数，范围 1 到 2000")
 
 
@@ -533,7 +534,8 @@ def create_file_read_specs(binding: FileAccess) -> list[ToolSpec]:
         path = resolved_path.native_path
         relative_path = resolved_path.display_path
         try:
-            result = await read_text(path, offset=raw.offset, limit=raw.limit, max_chars=MAX_READ_CHARS)
+            result = await read_text(path, offset=raw.offset, char_offset=raw.char_offset,
+                                     limit=raw.limit, max_chars=MAX_READ_CHARS)
         except UnicodeDecodeError:
             result = {"ok": False, "code": "NOT_A_TEXT_FILE"}
         except OSError as exc:

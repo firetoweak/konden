@@ -8,6 +8,7 @@ import os
 from uuid import uuid4
 
 from konden.assistant.agent_messages import recover_message_attempts
+from konden.assistant.artifacts import FileArtifactGateway
 from konden.assistant.attachments import (
     AttachmentGateway,
     AttachmentRejected,
@@ -41,6 +42,7 @@ from konden.assistant.external_execution import TOOLS as EXTERNAL_TOOLS
 from konden.assistant.host.commands import CommandHost
 from konden.assistant.host.external_execution import ExternalExecution
 from konden.assistant.host.inbox import (
+    INBOX_SOURCE,
     PendingInboxStore,
     batch_to_facts,
     is_user_delivery,
@@ -88,6 +90,7 @@ from konden.model_settings import ModelSettings
 from konden.runtime import (
     AgentRuntime,
     CommandPhase,
+    DeliveryIdentity,
     DomainFactCommitted,
     StepCommitted,
 )
@@ -227,7 +230,7 @@ class SessionHost:
         if not any(item.phase is CommandPhase.UNKNOWN for item in state.commands):
             return False
         journal = self.store.journal(identity)
-        await recover_command_attempts(journal, identity, self.commands.route)
+        await recover_command_attempts(journal, identity, self.commands.route, FileArtifactGateway(self.store.root))
         await recover_control_attempts(journal, identity)
         await recover_rest_attempts(journal, identity)
         await recover_memory_attempts(journal, identity, personal_memory_store(self.home))
@@ -327,6 +330,17 @@ class SessionHost:
         return False
 
     async def _commit_sealed_batch(self, batch, *, wake=True) -> None:
+        # The batch notification is committed last. Its original contents may
+        # differ after an upgrade, so acknowledge an existing publication as is.
+        if batch.replaying:
+            target = batch.target_session_id
+            delivery = DeliveryIdentity(INBOX_SOURCE, batch.batch_id)
+            events = await self.store.journal(target).snapshot(target)
+            if any(event.delivery == delivery for event in events):
+                if wake:
+                    await self.wake(target)
+                self.inbox.mark_delivered(batch.batch_id)
+                return
         for payload in batch_to_facts(batch):
             await self.fact(
                 batch.target_session_id,

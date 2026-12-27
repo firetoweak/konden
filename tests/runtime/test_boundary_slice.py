@@ -21,6 +21,7 @@ from konden.runtime import (
     diagnose_artifacts,
     replay,
 )
+from konden.runtime.model import MAX_JSON_VALUE_DEPTH
 from tests.assistant.test_runner import ScriptedDecisionMaker, SequentialIds
 from tests.fixtures.memory_journal import MemoryJournal
 
@@ -75,6 +76,15 @@ def runtime_for(
 
 class AgentRuntimeBoundarySliceTest(unittest.IsolatedAsyncioTestCase):
     SESSION_ID = "boundary-session"
+
+    def test_nested_arguments_are_bounded_before_recursive_replay(self):
+        value = "leaf"
+        for level in range(MAX_JSON_VALUE_DEPTH):
+            value = {"child": value} if level % 2 else [value]
+        call = InvokeTool("echo", (("tree", value),))
+        self.assertEqual(call.argument_dict()["tree"], value)
+        with self.assertRaisesRegex(ValueError, "maximum depth"):
+            InvokeTool("echo", (("tree", [value]),))
 
     async def test_stale_advance_position_does_not_claim_or_consume_decision(self):
         for persistent in (False, True):

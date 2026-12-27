@@ -348,7 +348,6 @@ class EventIngress:
         sources = await self._sources_ready(subs, refresh=refresh)
         return {
             "subscriptions": [self._shown(item, web=True) for item in subs],
-            "recent_deliveries": self.store.recent(bot_session_id),
             "sources": sources,
         }
 
@@ -508,7 +507,7 @@ class EventIngress:
             try:
                 await self.deliver(row["bot_session_id"], json.loads(row["fact_json"]))
             except TargetDeleted:
-                self.store.complete(row, skipped=True)
+                self.store.complete(row)
                 await self.expire_session(row["bot_session_id"])
             except DeliveryUnavailable:
                 self.store.failed(identity, "目标暂时无法接收，将自动重试。")

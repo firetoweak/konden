@@ -9,36 +9,59 @@ import unicodedata
 from .lifecycle import settled
 
 
-async def read_text(path: Path, *, offset: int, limit: int, max_chars: int):
-    return await settled(_read_text, path, offset, limit, max_chars)
+async def read_text(path: Path, *, offset: int, limit: int, max_chars: int, char_offset: int = 0):
+    return await settled(_read_text, path, offset, limit, max_chars, char_offset)
 
 
-def _read_text(path, offset, limit, max_chars):
+def _skip_line(handle):
+    """Skip in bounded chunks, even when the line is larger than memory."""
+    while chunk := handle.readline(DEFAULT_BUFFER_SIZE):
+        if chunk.endswith("\r") and len(chunk) == DEFAULT_BUFFER_SIZE:
+            # readline(size) can stop between the two characters of CRLF.
+            position = handle.tell()
+            if handle.read(1) != "\n":
+                handle.seek(position)
+        if chunk.endswith(("\r", "\n")):
+            return True
+    return False
+
+
+def _read_text(path, offset, limit, max_chars, char_offset):
     if not path.exists():
         return {"ok": False, "code": "NOT_FOUND"}
     if not path.is_file():
         return {"ok": False, "code": "NOT_A_FILE"}
-    selected, length, last_seen = [], 0, 0
-    end_line, next_offset, truncated_by = offset - 1, None, None
+    selected, length = [], 0
+    next_offset = next_char_offset = truncated_by = None
     with path.open("r", encoding="utf-8", newline="") as handle:
-        for number, line in enumerate(handle, start=1):
-            last_seen = number
-            if number < offset:
-                continue
+        for _ in range(offset - 1):
+            if not _skip_line(handle):
+                return {"ok": False, "code": "OFFSET_OUT_OF_RANGE"}
+        remaining = char_offset
+        while remaining:
+            part = handle.readline(min(remaining, DEFAULT_BUFFER_SIZE))
+            if not part or part.endswith(("\r", "\n")):
+                return {"ok": False, "code": "OFFSET_OUT_OF_RANGE"}
+            remaining -= len(part)
+
+        while line := handle.readline(max_chars + 1):
             if len(selected) >= limit or length + len(line) > max_chars:
-                if not selected:
-                    return {"ok": False, "code": "LINE_TOO_LONG", "line": number,
-                            "preview": line[:max_chars], "max_chars": max_chars}
-                next_offset = number
+                next_offset = offset + len(selected)
+                next_char_offset = 0
                 truncated_by = "lines" if len(selected) >= limit else "chars"
+                if not selected:
+                    # Keep ordinary lines whole, and never split CRLF across pages.
+                    cut = max_chars - 1 if line.endswith("\r\n") else max_chars
+                    selected.append(line[:cut])
+                    next_char_offset = char_offset + cut
                 break
             selected.append(line)
             length += len(line)
-            end_line = number
-    if not selected and last_seen < offset and not (offset == 1 and last_seen == 0):
+    if not selected and (offset != 1 or char_offset):
         return {"ok": False, "code": "OFFSET_OUT_OF_RANGE"}
     return {"ok": True, "code": "FILE_READ", "content": "".join(selected),
-            "start_line": offset, "end_line": end_line, "next_offset": next_offset,
+            "start_line": offset, "end_line": offset + len(selected) - 1,
+            "next_offset": next_offset, "next_char_offset": next_char_offset,
             "truncated": truncated_by is not None, "truncated_by": truncated_by}
 
 

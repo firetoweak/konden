@@ -26,7 +26,6 @@ from konden.assistant.context.memory import (
 from konden.assistant.context.projection import (
     HANDOFF_SUMMARY_TAG,
     PreparedModelContext,
-    _translate_visible_events,
     catalog_for_model,
     parse_tool_payload,
     system_event_content,
@@ -346,12 +345,7 @@ class CompactContext:
         return self._history
 
     async def prepare_reader(self, events, state):
-        own = _translate_visible_events(
-            events,
-            state,
-            "",
-            self.projector.attachments_for(self.session_id),
-        )[1:]
+        own = self.projector.translate(events, state, self.session_id)[1:]
         messages = deepcopy(self.request["messages"])
         purpose = PURPOSE + f"\n当前可检索的历史截至消息序号 {self.seed[1]['upto']}。"
         if is_dream(self.seed[1]["source"]):
@@ -520,11 +514,11 @@ def history_bundle(projector, events, session_id):
     whole = StateProjector().project_visible(session_id, events)
     raw = {}
     artifacts = set()
-    for item in _translate_visible_events(
-        events, whole, "", projector.attachments_for(session_id)
-    ):
+    for item in projector.translate(events, whole, session_id):
         if item.sequence:
             raw.setdefault(str(item.sequence), []).append(item.message)
+        if item.event_reference is not None:
+            artifacts.add(item.event_reference)
         if item.kind in {"tool", "late_result"}:
             artifacts.update(content_references(parse_tool_payload(item.message["content"])))
     for event in events:

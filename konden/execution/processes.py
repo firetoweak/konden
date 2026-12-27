@@ -12,8 +12,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from .command import (
-    BoundedTextCapture,
-    CaptureLimit,
+    CapturedOutput,
     CommandStartError,
     strip_terminal_control,
 )
@@ -37,8 +36,12 @@ def read_output(path: Path, offset: int, *, finished: bool) -> dict:
             "has_more": not at_end}
 
 
-def _capture(path: Path, limit: CaptureLimit) -> dict:
-    capture = BoundedTextCapture(limit)
+def _capture(path: Path, *, preview: bool) -> dict:
+    if not preview:
+        return CapturedOutput.complete(path.read_bytes().decode("utf-8", errors="replace")).to_dict()
+
+    # Background commands keep their full logs for read_command.
+    tail, total = "", 0
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     with path.open("rb") as stream:
         # A running command may keep writing; capture only this snapshot.
@@ -46,8 +49,13 @@ def _capture(path: Path, limit: CaptureLimit) -> dict:
         while remaining:
             data = stream.read(min(16_384, remaining))
             remaining -= len(data)
-            capture.feed(decoder.decode(data, final=remaining == 0))
-    return capture.finish().to_dict()
+            if not data:
+                break
+            text = strip_terminal_control(decoder.decode(data, final=remaining == 0))
+            total += len(text)
+            tail = (tail + text)[-4000:]
+    omitted = total - len(tail)
+    return CapturedOutput(tail, total, omitted > 0, omitted).to_dict()
 
 
 @dataclass
@@ -148,8 +156,7 @@ class CommandManager:
             await asyncio.wait_for(asyncio.shield(entry.finished), timeout=wait_seconds)
         except TimeoutError:
             entry.backgrounded = True
-        return await self.result(entry, limit=CaptureLimit(max_chars=4000, head_chars=0)
-                                 if entry.backgrounded else CaptureLimit())
+        return await self.result(entry, preview=entry.backgrounded)
 
     async def _monitor(self, entry: OwnedCommand) -> None:
         try:
@@ -192,10 +199,10 @@ class CommandManager:
         finally:
             temporary.unlink(missing_ok=True)
 
-    async def result(self, entry: OwnedCommand, *, limit: CaptureLimit = CaptureLimit()) -> dict:
+    async def result(self, entry: OwnedCommand, *, preview: bool = False) -> dict:
         status = {**entry.status(), "backgrounded": entry.backgrounded}
         output = await asyncio.to_thread(lambda: {
-            name: _capture(entry.log_dir / f"{name}.bin", limit) for name in ("stdout", "stderr")})
+            name: _capture(entry.log_dir / f"{name}.bin", preview=preview or status["state"] == "running") for name in ("stdout", "stderr")})
         return {**status, **output}
 
     async def lookup(self, session_id: str, command_id: str) -> dict | None:
@@ -212,7 +219,7 @@ class CommandManager:
             if entry is not None:
                 if entry.session_id != session_id:
                     raise ValueError("command belongs to another session")
-                return await self.result(entry)
+                return await self.result(entry, preview=True)
             directory = self.root / identity
             exit_path = directory / "exit.json"
             if exit_path.exists():
@@ -235,7 +242,7 @@ class CommandManager:
             self._commands[identity] = entry
             if not exit_path.exists():
                 self._save_exit(entry)
-            return await self.result(entry)
+            return await self.result(entry, preview=True)
 
     async def wait(self, session_id: str, command_id: str) -> dict:
         entry = self._commands[command_id]
@@ -243,7 +250,7 @@ class CommandManager:
             raise ValueError("command belongs to another session")
         if entry.finished is not None:
             await asyncio.shield(entry.finished)
-        return await self.result(entry, limit=CaptureLimit(max_chars=4000, head_chars=0))
+        return await self.result(entry, preview=True)
 
     def background(self, session_id: str, command_id: str) -> None:
         entry = self._commands[command_id]

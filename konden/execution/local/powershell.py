@@ -1,16 +1,15 @@
 from __future__ import annotations
 
 import asyncio
-import codecs
 from collections.abc import Mapping, Sequence
 import os
 from pathlib import Path
 import shutil
+from tempfile import TemporaryFile
 import time
 
 from konden.execution.command import (
-    BoundedTextCapture,
-    CaptureLimit,
+    CapturedOutput,
     CommandResult,
     CommandStartError,
     ShellNotFoundError,
@@ -93,7 +92,6 @@ class PowerShellCommandRunner:
         self,
         executable: str | None = None,
         environment_policy: CommandEnvironmentPolicy | None = None,
-        capture_limit: CaptureLimit | None = None,
         *,
         environment: Mapping[str, str] | None = None,
     ) -> None:
@@ -118,9 +116,6 @@ class PowerShellCommandRunner:
             CommandEnvironmentPolicy()
             if environment_policy is None
             else environment_policy
-        )
-        self.capture_limit = (
-            CaptureLimit() if capture_limit is None else capture_limit
         )
 
     def _lookup_path(self) -> str:
@@ -153,6 +148,10 @@ class PowerShellCommandRunner:
         interrupt: asyncio.Event | None = None,
     ) -> CommandResult:
         argv, child_env = self.prepare(command)
+        with TemporaryFile() as stdout, TemporaryFile() as stderr:
+            return await self._run(argv, child_env, cwd, timeout_seconds, interrupt, stdout, stderr)
+
+    async def _run(self, argv, child_env, cwd, timeout_seconds, interrupt, stdout, stderr):
         # The Shell waits until the outer Job owns it before evaluating the command.
         argv[-1] = "$null=[Console]::In.Read();" + argv[-1]
         try:
@@ -166,8 +165,8 @@ class PowerShellCommandRunner:
                 cwd=cwd,
                 env=child_env,
                 stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
+                stdout=stdout,
+                stderr=stderr,
             )
         except OSError as exc:
             job.close()
@@ -176,8 +175,6 @@ class PowerShellCommandRunner:
             job.close()
             raise
         assert proc.stdin is not None
-        assert proc.stdout is not None
-        assert proc.stderr is not None
 
         try:
             job.assign(proc.pid)
@@ -187,32 +184,15 @@ class PowerShellCommandRunner:
             job.close()
             raise CommandStartError(str(exc)) from exc
 
-        stdout_capture = BoundedTextCapture(self.capture_limit)
-        stderr_capture = BoundedTextCapture(self.capture_limit)
         io_errors: list[str] = []
 
-        async def drain(stream, capture: BoundedTextCapture, name: str) -> None:
-            decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-            while True:
-                try:
-                    chunk = await stream.read(4_096)
-                except OSError as exc:
-                    io_errors.append(f"{name}: {type(exc).__name__}: {exc}")
-                    break
-                if not chunk:
-                    break
-                capture.feed(decoder.decode(chunk))
-            capture.feed(decoder.decode(b"", final=True))
-
-        readers = (
-            asyncio.create_task(drain(proc.stdout, stdout_capture, "stdout")),
-            asyncio.create_task(drain(proc.stderr, stderr_capture, "stderr")),
-        )
-
-        async def terminate_and_drain() -> None:
+        async def terminate():
             await asyncio.to_thread(job.close)
             await proc.wait()
-            await asyncio.gather(*readers)
+
+        def output(stream):
+            stream.seek(0)
+            return CapturedOutput.complete(stream.read().decode("utf-8", errors="replace"))
 
         timed_out = False
         interrupted = False
@@ -227,7 +207,7 @@ class PowerShellCommandRunner:
             else:
                 kind = await wait_process(proc, timeout_seconds, interrupt)
         except BaseException as run_error:
-            cleanup = asyncio.create_task(terminate_and_drain())
+            cleanup = asyncio.create_task(terminate())
             try:
                 try:
                     await asyncio.shield(cleanup)
@@ -243,7 +223,7 @@ class PowerShellCommandRunner:
         else:
             timed_out = kind == "timed_out"
             interrupted = kind == "interrupted"
-            cleanup = asyncio.create_task(terminate_and_drain())
+            cleanup = asyncio.create_task(terminate())
             try:
                 await asyncio.shield(cleanup)
             except asyncio.CancelledError:
@@ -252,8 +232,8 @@ class PowerShellCommandRunner:
 
         return CommandResult(
             exit_code=None if timed_out or interrupted else proc.returncode,
-            stdout=stdout_capture.finish(),
-            stderr=stderr_capture.finish(),
+            stdout=output(stdout),
+            stderr=output(stderr),
             duration_ms=round((time.perf_counter() - started) * 1_000),
             timed_out=timed_out,
             io_errors=tuple(io_errors),
