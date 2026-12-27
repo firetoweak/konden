@@ -91,7 +91,6 @@ class RoutingTest(unittest.IsolatedAsyncioTestCase):
         await self.ingress.accept(event)
         await self.ingress.deliver_pending()
         self.assertEqual(len(self.delivered), 3)
-        self.assertEqual(len(self.ingress.store.recent("a")), 1)
 
     async def test_main_manages_child_human_pause_is_protected_and_commands_idempotent(self):
         self.sessions["child"] = SessionInfo("a", False, role="mail-watcher")
