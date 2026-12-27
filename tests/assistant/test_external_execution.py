@@ -160,7 +160,8 @@ def test_only_successful_edits_matching_the_workspace_file_can_become_sources(tm
                                                      external_changed=AsyncMock(), command_environment={}))
         execution.registry.save(ExternalAgents(agents=[ExternalAgent(id="peer", name="Peer", command=[sys.executable])]))
         tools = bindings(execution.operate, bind_files(FileWorkspace(work), materials_root=tmp_path / "materials"))
-        paths = ["page.html", "read.html", "changed.html", "failed.html", "../outside.html"]
+        edited = [f"page-{i}.html" for i in range(40)]
+        paths = [*edited, "read.html", "changed.html", "failed.html", "../outside.html"]
         for name in paths:
             (work / name).write_bytes(b"edited")
 
@@ -175,7 +176,7 @@ def test_only_successful_edits_matching_the_workspace_file_can_become_sources(tm
 
             await report(sessionUpdate="tool_call", toolCallId="edit", locations=[{"path": "read.html"}],
                          content=[{"type": "diff", "path": path, "newText": "edited"}
-                                  for path in ("page.html", "changed.html", "../outside.html")])
+                                  for path in (*edited, "changed.html", "../outside.html")])
             await report(sessionUpdate="tool_call_update", toolCallId="edit", status="completed")
             await report(sessionUpdate="tool_call", toolCallId="no", status="failed",
                          content=[{"type": "diff", "path": "failed.html", "newText": "edited"}])
@@ -192,9 +193,9 @@ def test_only_successful_edits_matching_the_workspace_file_can_become_sources(tm
             if live := execution.live.get(("bot", "original")):
                 await live.runner
             events = await store.journal("bot").snapshot("bot")
-            version = file_version((work / "page.html").stat())
-            assert source_task(events, "page.html", version) == "original"
-            assert events[-1].payload.data["file_versions"] == {"page.html": version}
+            versions = {name: file_version((work / name).stat()) for name in edited}
+            assert source_task(events, edited[-1], versions[edited[-1]]) == "original"
+            assert events[-1].payload.data["file_versions"] == versions
             assert "file_versions" not in fact_for_model(events[-1].payload)
         finally:
             await execution.close()
