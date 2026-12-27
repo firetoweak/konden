@@ -523,37 +523,45 @@ def test_explicit_project_is_pinned_and_delegate_validates_cwd_while_allowing_ou
         home = KondenHome(tmp_path / "home")
         llm = AsyncMock()
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
-        materials_ref: list[Path] = []
-        attempts = None
+        store = SessionStore(home.runtime_sessions_root)
         children = []
+        started = asyncio.Event()
+        expected = {".": project.resolve(), "module": module.resolve(), str(sibling): sibling.resolve()}
 
         async def chat(messages, model, tools, **kwargs):
             origin = assignment(messages)
             if origin:
-                children.append(Path(origin["directory"]))
-                return LLMCallResult(LLMResponse(calls=(ToolCall("stop", "rest", "{}"),)),
-                                     LLMUsage(input_tokens=100, output_tokens=10))
-            return result("delegate", task="read", cwd=next(attempts))
+                children.append((origin["task"], Path(origin["directory"])))
+                if len(children) == len(expected):
+                    started.set()
+                return rest()
+            calls = tuple(
+                ToolCall(f"delegate-{i}", "delegate", json.dumps({"task": cwd, "cwd": cwd}))
+                for i, cwd in enumerate(next(batches))
+            )
+            return LLMCallResult(LLMResponse(calls=(*calls, ToolCall("pause", "rest", "{}"))),
+                                 LLMUsage(input_tokens=100, output_tokens=20))
 
         llm.chat.side_effect = chat
         async with open_main_session(home, config, Mock(), workspace=project) as main:
             materials = main.attachments.files.materials
             materials.mkdir(parents=True, exist_ok=True)
-            materials_ref.append(materials)
-            attempts = iter(["missing", "file", str(materials), ".", "module", str(sibling)])
-            for index, code in enumerate(("CWD_NOT_FOUND", "CWD_NOT_A_DIRECTORY", "ENVIRONMENT_PERMISSION_DENIED")):
-                await main.send("reject", delivery_id=str(index))
-                await main.wait_idle()
-                events = await SessionStore(home.runtime_sessions_root).journal("main").snapshot("main")
-                assert code in str([e.payload.outcome.value for e in events if isinstance(e.payload, CommandOutcomeReceived)])
+            rejected = {"missing": "CWD_NOT_FOUND", "file": "CWD_NOT_A_DIRECTORY",
+                        str(materials): "ENVIRONMENT_PERMISSION_DENIED"}
+            batches = iter((rejected, expected))
+            await main.send("reject", delivery_id="reject")
+            await main.wait_idle()
+            _, state = await store.projected("main")
+            assert {
+                dict(c.command.effect.arguments)["cwd"]: c.outcome.value["code"]
+                for c in state.commands if c.command.effect.name == "delegate"
+            } == rejected
             assert not children
-            for index in range(3):
-                await main.send("share", delivery_id=f"share-{index}")
-                await main.wait_idle()
-                while len(children) <= index:
-                    await asyncio.sleep(.02)
-        assert children == [project.resolve(), module.resolve(), sibling.resolve()]
-        store = SessionStore(home.runtime_sessions_root)
+            assert set(await store.identities()) - {"self"} == {"main"}
+            await main.send("share", delivery_id="share")
+            await main.wait_idle()
+            await started.wait()
+        assert sorted(children) == sorted(expected.items())
         for identity in set(await store.identities()) - {"self"}:
             observed = memory_observations(await store.journal(identity).snapshot(identity))
             assert set(observed) == ({PERSONAL_MEMORY, SOUL} if identity == "main" else {SOUL})
