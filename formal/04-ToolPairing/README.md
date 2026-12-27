@@ -1,6 +1,6 @@
 # 并行结果收口与调用配对
 
-源码同步提交：`ee8631f493b4b5cad7a9d83256469cfa498b0432`，`in sync`。从 `67615b20` 核到 #467。#459 改了外部输入的选择，见 [02](../02-DecisionCancellation/README.md)。单组结果收齐、休息和叫停条件未变。跨组结果交错由 [11](../11-SingleContinuation/README.md) 检查。
+源码同步提交：`34646fa011d3c151d2edd7c14b3328643e63e125`，`in sync`。从 `ee8631f4` 核到 #475。#474 明示分身可同批汇报和休息，已有 `resting` 分支覆盖这一组合。#475 的[面板展示](../../konden/assistant/panel.py)复用消息交付，模型只检查调用的最终结果，不检查展示或卡片送达。跨组交错见 [11](../11-SingleContinuation/README.md)。
 
 ## 范围与对应
 

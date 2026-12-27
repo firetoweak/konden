@@ -1,6 +1,6 @@
 # 外部事件收件箱接纳与恢复
 
-源码同步提交：`ee8631f493b4b5cad7a9d83256469cfa498b0432`，`in sync`。从模型上次修改的 `83ef343c` 核到 #467。#462 移除了内置事件适配器。外部事件仍经 [PendingInboxStore](../../konden/assistant/host/inbox.py) 接纳，主线和长期分身共用入箱、折叠与恢复协议。内部协作不经过这里。
+源码同步提交：`34646fa011d3c151d2edd7c14b3328643e63e125`，`in sync`。从 `ee8631f4` 核到 #475。#470 调整了宿主的目录解析，#475 增加面板消息。两者均未改动外部事件入箱与冻结批次的写入路径。内部协作和面板消息不经外部收件箱。
 
 ## 范围与对应
 
@@ -16,6 +16,6 @@
 
 隔离源码跳过已封批记录的复用，[收件箱回归](../../tests/assistant/test_inbox.py) 检出补投的批次身份改变，还原后通过。
 
-在独立临时副本中分别允许并发取件、未入箱即确认完成、未写 Journal 即标记已投递、补投时换批次号，4 项模型负对照依次命中 `OneConsumer`、`CompleteAfterAccept`、`DeliveredImpliesPublished`、`StablePublication`（exit 12）。
+在独立临时副本中分别允许并发取件、未入箱即确认完成、未写 Journal 即标记已投递、补投时换批次号，4 项模型负对照依次命中 `OneConsumer`、`CompleteAfterAccept`、`DeliveredImpliesPublished`、`StablePublication`。未入箱即确认还触发 `NoDeadlock`，取件后直接确认会使后续投递无法继续。
 
 消费入口或冻结协议移除时删除失效部分。

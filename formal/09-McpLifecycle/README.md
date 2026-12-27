@@ -1,6 +1,6 @@
 # MCP 连接所有权、失效与清理
 
-源码同步提交：`ee8631f493b4b5cad7a9d83256469cfa498b0432`，`in sync`。从 `64cdb073` 核到 #467。[连接管理器](../../konden/mcp/client_manager.py) 的取得、失效、关闭与错误传播未变。审批与注册表更新另见[审批](../../tests/mcp/test_approval.py)和[登记回归](../../tests/mcp/test_mcp.py)。
+源码同步提交：`34646fa011d3c151d2edd7c14b3328643e63e125`，`in sync`。从 `ee8631f4` 核到 #475。#469、#473 和 #475 改变了可用服务和[登记解析](../../konden/mcp/toolset_provider.py)。解析发生在取得连接之前，[连接管理器](../../konden/mcp/client_manager.py)仍按代次发布和清理。安装、审批和登记变更不在模型内。
 
 ## 范围与对应
 
