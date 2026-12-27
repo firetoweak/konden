@@ -249,7 +249,7 @@ test("长对话只挂载末尾附近的消息，同一版本的状态更新保�
   const input = screen.getByRole("textbox",{name:"消息"});
   expect(input).not.toHaveAttribute("readonly");
   expect(input.closest("form")).toContainElement(screen.getByRole("status",{name:"正在执行"}));
-  expect(input.closest("form")).toContainElement(screen.getByRole("button",{name:"请求停止"}));
+  expect(screen.queryByRole("button",{name:"请求停止"})).toBeNull();
   expect(await screen.findByText("对话 499")).toBeInTheDocument();
   expect(screen.queryByText("对话 0")).toBeNull();
   expect(container.querySelectorAll(".tick").length).toBeLessThan(500);

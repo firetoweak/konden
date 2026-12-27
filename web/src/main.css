@@ -46,8 +46,6 @@ time{font-size:12px}
 footer form>.quote-bar{border-bottom:1px solid var(--line);padding-bottom:8px}
 small,.panel p{font-size:14px;color:var(--muted);display:block}
 strong,small{overflow-wrap:anywhere}
-.stop-reply{width:32px;height:32px;padding:0;color:var(--muted)}
-.stop-reply svg{width:13px;height:13px}
 .shell footer>form{position:relative}
 .composer-activity{
  --beam:#d57625;--hot:#faad50;
