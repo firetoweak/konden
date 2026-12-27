@@ -1,6 +1,12 @@
 {
   "name": "konden-workspace-poc",
   "private": true,
+  "productName": "Konden",
+  "build": {
+    "appId": "io.github.firetoweak.konden",
+    "win": { "icon": "icon.ico" },
+    "nsis": { "installerIcon": "icon.ico", "uninstallerIcon": "icon.ico" }
+  },
   "main": "main.cjs",
   "scripts": {
     "start": "powershell.exe -NoProfile -File ./start.ps1",
