@@ -73,7 +73,7 @@ def create_mcp_management_specs(
         )
         return {
             "ok": available,
-            "code": code,
+            "code": runtime.toolset_error_code or code,
             "data": {
                 "server_id": record.id,
                 "enabled": record.enabled,
@@ -81,7 +81,7 @@ def create_mcp_management_specs(
                 "runtime": runtime.to_dict(),
             },
             "error": None if available else runtime.last_error_summary,
-            "hint": None if available else (connection_hint(runtime.last_http_status) if main_session else "请向主线汇报服务名和失败原因。"),
+            "hint": None if available else (connection_hint(runtime.last_http_status, runtime.toolset_error_code) if main_session else "请向主线汇报服务名和失败原因。"),
         }
 
     return (
@@ -100,7 +100,7 @@ def create_mcp_management_specs(
         ToolSpec(
             name="test_mcp_server",
             description=(
-                "按已登记的配置真实测试一个 MCP Server，disabled 项也可测试。"
+                "按已登记的配置真实测试一个 MCP Server，校验工具定义但不执行工具，disabled 项也可测试。"
                 "失败只证明本次连接不可用，不代表 Server 未安装。"
             ),
             parameters=PydanticParameters(McpServerInput),

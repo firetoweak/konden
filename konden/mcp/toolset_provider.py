@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import anyio
 
@@ -30,6 +30,9 @@ from konden.mcp.toolsets import (
     ToolsetLoadError,
 )
 from konden.tools.spec import ToolSpec
+
+if TYPE_CHECKING:
+    from mcp.types import Tool
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +131,12 @@ class McpToolsetProvider:
                 data={"server_id": server_id},
             ) from exc
 
+        return self.bind_tools(record, tools)
+
+    def bind_tools(
+        self, record: McpServerRecord, tools: tuple[Tool, ...],
+    ) -> tuple[McpDiscoveredTool, ...]:
+        """连接测试和实际加载使用同一份绑定规则，不调用远程工具。"""
         discovered: list[McpDiscoveredTool] = []
         for tool in tools:
             parameters = build_parameters(tool.name, tool.input_schema)

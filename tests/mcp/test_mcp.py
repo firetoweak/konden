@@ -871,6 +871,36 @@ class McpProviderTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(stale_result["ok"])
         self.assertEqual(stale_result["code"], "MCP_SERVER_CHANGED")
 
+    async def test_activation_requires_loadable_tools_and_recovers_after_schema_fix(self):
+        session = self.sessions["notes"] = FakeMcpSession(tools=[
+            _tool("read"),
+            _tool("post", schema={"type": "object", "properties": {
+                "title": {"type": "string", "pattern": r"^[^\p{Cc}]+$"},
+            }}),
+        ])
+        await self.service.upsert_server(server_id="notes", display_name="Notes", transport="streamable_http",
+                                         transport_config={"url": "https://notes.invalid/mcp"})
+        failed = await self.service.test_and_enable("notes")
+        self.assertFalse(failed.succeeded)
+        self.assertFalse(failed.record.enabled)
+        self.assertEqual(failed.runtime.toolset_error_code, "MCP_INVALID_TOOL_SCHEMA")
+        self.assertIn("post", failed.record.last_error_summary)
+        self.assertIn("inputSchema.properties.title.pattern", failed.record.last_error_summary)
+        self.assertIsNone(failed.record.last_http_status)
+        self.assertEqual(failed.runtime.tools, ())
+        session.tools = [_tool("read"), _tool("post")]
+        self.assertTrue((await self.service.test_and_enable("notes")).succeeded)
+        self.assertEqual(len(await self.service.toolset_provider.tool_specs("mcp:notes")), 2)
+        self.assertEqual(session.calls, [])
+
+    async def test_connection_rejects_conflicting_encoded_tool_names(self):
+        self.sessions["clash"] = FakeMcpSession(tools=[_tool("notes.find"), _tool("notes_find")])
+        await self.service.upsert_server(server_id="clash", display_name="Clash", transport="stdio",
+                                         transport_config={"command": "python"})
+        result = await self.service.test_server("clash")
+        self.assertEqual(result.toolset_error_code, "MCP_TOOL_NAME_CONFLICT")
+        self.assertEqual((await self.registry.get("clash")).last_status, RuntimeAvailability.UNAVAILABLE)
+
     async def test_invalid_schema_fails_whole_toolset(self):
         self.sessions["bad"] = FakeMcpSession(
             tools=[
@@ -903,6 +933,9 @@ class McpProviderTest(unittest.IsolatedAsyncioTestCase):
             transport_config={"command": "python"},
             enabled=True,
         )
+        tested = await self.service.test_server("bad_output")
+        self.assertEqual(tested.toolset_error_code, "MCP_INVALID_TOOL_SCHEMA")
+        self.assertIn("outputSchema", tested.last_error_summary)
         with self.assertRaises(ToolsetLoadError) as ctx:
             await self.service.toolset_provider.tool_specs("mcp:bad_output")
         self.assertEqual(ctx.exception.code, "MCP_INVALID_TOOL_SCHEMA")

@@ -51,16 +51,24 @@ def parse_toolset_id(toolset_id: str) -> str:
     return server_id
 
 
+def _schema_error(tool_name: str, field: str, exc: Exception) -> ToolsetLoadError:
+    # 诊断会持久化，只定位失败字段，不把远端提供的整段定义或示例值带入记录。
+    path = ""
+    if isinstance(exc, SchemaError):
+        path = "".join(f".{part}" for part in exc.absolute_path)
+    return ToolsetLoadError(
+        "MCP_INVALID_TOOL_SCHEMA",
+        f"工具 {tool_name} 的 {field}{path} 非法，无法加载。",
+        hint="请修正工具定义后重新测试。",
+        data={"tool_name": tool_name},
+    )
+
+
 def build_parameters(tool_name: str, input_schema: Mapping[str, Any]) -> JsonSchemaParameters:
     try:
         return JsonSchemaParameters(input_schema)
     except (SchemaError, TypeError, ValueError) as exc:
-        raise ToolsetLoadError(
-            "MCP_INVALID_TOOL_SCHEMA",
-            f"工具 {tool_name} 的 inputSchema 非法: {exc}",
-            hint="这是该 Server 的问题，重试无效；告诉用户该 Toolset 当前不可用。",
-            data={"tool_name": tool_name},
-        ) from exc
+        raise _schema_error(tool_name, "inputSchema", exc) from exc
 
 
 def build_output_validator(
@@ -75,12 +83,7 @@ def build_output_validator(
         validator_class.check_schema(schema)
         return validator_class(schema)
     except (SchemaError, TypeError, ValueError) as exc:
-        raise ToolsetLoadError(
-            "MCP_INVALID_TOOL_SCHEMA",
-            f"工具 {tool_name} 的 outputSchema 非法: {exc}",
-            hint="这是该 Server 的问题，重试无效；告诉用户该 Toolset 当前不可用。",
-            data={"tool_name": tool_name},
-        ) from exc
+        raise _schema_error(tool_name, "outputSchema", exc) from exc
 
 
 def adapt_call_result(
