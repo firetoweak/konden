@@ -697,7 +697,17 @@ test("引用只发送选中的原文，换话题和重试都不把引用变成�
   const original = await screen.findByText(a.text, {selector:".message p"});
   const selection = window.getSelection()!;
   selection.setBaseAndExtent(original.firstChild!, 1, original.firstChild!, 4);
+  selection.getRangeAt(0).getBoundingClientRect = () => new DOMRect(80, 110, 60, 18);
   fireEvent.mouseUp(original);
+  expect(screen.getByRole("button", {name:"添加到对话"})).toBeVisible();
+  expect(screen.queryByLabelText("批注操作")).toBeNull();
+  expect(selection.toString()).toBe("北山街");
+  fireEvent.contextMenu(original);
+  expect(screen.getByRole("button", {name:"复制"})).toBeVisible();
+  expect(screen.queryByLabelText("添加可选评论")).toBeNull();
+  fireEvent.click(screen.getByRole("button", {name:"添加到对话"}));
+  expect(screen.getByLabelText("添加可选评论")).toHaveFocus();
+  expect(screen.queryByLabelText("取消引用")).toBeNull();
   selection.removeAllRanges();
   fireEvent.click(screen.getByLabelText("引用选中文字"));
   expect(input).toHaveValue("这里呢？");
