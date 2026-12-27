@@ -259,11 +259,16 @@ class EventIngress:
         await self._changed()
         return result
 
-    def _shown(self, item: dict) -> dict:
-        error = self.store.source_state(item["source_key"])
+    def _shown(self, item: dict, *, web: bool = False) -> dict:
+        key = f"{item['source']}:*"
+        source = self.store.source_state(key)
+        error = source if item["source_key"] == key else self.store.source_state(item["source_key"])
         if not error.get("last_error"):
-            error = self.store.source_state(f"{item['source']}:*")
-        return {**item, "last_error": error.get("last_error"), "error_kind": error.get("error_kind")}
+            error = source
+        shown = {**item, "last_error": error.get("last_error"), "error_kind": error.get("error_kind")}
+        if web:
+            shown["source_updated_at"] = source.get("updated_at")
+        return shown
 
     def _for_model(self, item: dict, *, role: str | None = None) -> dict:
         """Model-facing subscription view: single unambiguous owner, no legacy bot_session_id."""
@@ -342,7 +347,7 @@ class EventIngress:
         subs = self.store.subscriptions(bot_session_id)
         sources = await self._sources_ready(subs, refresh=refresh)
         return {
-            "subscriptions": [self._shown(item) for item in subs],
+            "subscriptions": [self._shown(item, web=True) for item in subs],
             "recent_deliveries": self.store.recent(bot_session_id),
             "sources": sources,
         }

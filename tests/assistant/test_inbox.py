@@ -393,7 +393,12 @@ def test_fork_owns_multiple_subscriptions_and_search_is_session_scoped(tmp_path)
                     "kind": "change", "occurred_at": datetime.now(UTC).isoformat(),
                     "fields": {}, "payload": {"text": "待核实"},
                 })
+            store = host.subscriptions.ingress.store
+            store.error("crm:*", "连接中断", "connection")
             plans = await main.settings.plans()
+            assert {s["source"]: s["source_updated_at"] for s in plans["subscriptions"]} == {
+                source: store.source_state(f"{source}:*")["updated_at"] for source in ("crm", "tickets")
+            }
             assert [s["owner_session_id"] for s in plans["subscriptions"]] == [child, child]
             sid = saved["data"]["subscription_id"]
             await main.settings.change("subscription", sid, "pause")
