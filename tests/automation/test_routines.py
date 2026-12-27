@@ -35,11 +35,12 @@ class RoutineStoreTest(unittest.TestCase):
         self.assertEqual(first["code"], "ROUTINE_SAVED")
         self.assertEqual(self.save(name="换了名字"), first)
         self.assertEqual(len(self.store.list("agent")), 1)
-        refused = self.save("cmd-2", schedule="@every 4m")
+        refused = self.save("cmd-2", schedule="@every 0m")
         self.assertEqual(self.save("cmd-2"), refused)
 
-    def test_schedules_run_at_most_every_five_minutes(self):
-        for schedule, code in (("@every 4m", "SCHEDULE_TOO_FREQUENT"), ("* * * * *", "SCHEDULE_TOO_FREQUENT"),
+    def test_one_minute_schedules_are_valid_but_must_advance(self):
+        for schedule, code in (("@every 1m", "ROUTINE_SAVED"), ("* * * * *", "ROUTINE_SAVED"),
+                               ("@every 0m", "INVALID_SCHEDULE"), ("@every -1h", "INVALID_SCHEDULE"),
                                ("0 0 31 2 *", "INVALID_SCHEDULE"), ("@every 99999999d", "INVALID_SCHEDULE"),
                                ("every day", "INVALID_SCHEDULE"), ("@every 5m", "ROUTINE_SAVED"),
                                ("0 9 * * 1-5", "ROUTINE_SAVED")):
@@ -75,6 +76,16 @@ class RoutineStoreTest(unittest.TestCase):
         self.assertIsNotNone(resumed.next_due)
         self.assertEqual(self.store.set_state("cmd-4", "agent", routine_id, "deleted")["code"], "ROUTINE_DELETED")
         self.assertEqual(self.store.list("agent"), ())
+
+    def test_retired_automatic_pause_still_requires_human_resume(self):
+        identity = self.save()["data"]["routine_id"]
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("PRAGMA ignore_check_constraints = ON")
+            db.execute("UPDATE routines SET state = 'paused_unwatched', next_due = NULL")
+        reopened = RoutineStore(self.path)
+        self.assertIsNone(reopened.next_due())
+        self.assertEqual(reopened.set_state("resume", "agent", identity, ACTIVE)["code"], "PAUSED_BY_USER")
+        self.assertIsNotNone(reopened.set_state_by_user(identity, ACTIVE).next_due)
 
     def test_schema_without_frozen_fire_content_is_rejected(self):
         with closing(sqlite3.connect(self.path)) as connection:

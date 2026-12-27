@@ -35,6 +35,18 @@ def _make_app(workspace: Path, home: Path | None = None, *, events=()) -> TestCl
     return TestClient(app, base_url="http://127.0.0.1:8765", client=("127.0.0.1", 50000))
 
 
+def test_workspace_listing_includes_files_after_large_folder_groups(tmp_path):
+    """目录排在文件前，按总数裁剪会让文件既不能浏览也搜不到。"""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    for n in range(301):
+        (workspace / f"dir-{n:03}").mkdir()
+    (workspace / "last.md").write_text("ok", encoding="utf-8")
+    entries = _make_app(workspace).get("/api/workbench/files").json()["entries"]
+    assert len(entries) == 302
+    assert [item["name"] for item in entries[-2:]] == ["dir-300", "last.md"]
+
+
 def test_workbench_lists_and_reads_workspace_files_while_blocking_escape(tmp_path):
     workspace = tmp_path / "workspace"
     (workspace / "docs").mkdir(parents=True)

@@ -62,8 +62,8 @@ def parse_external_event(raw: object) -> ExternalEvent:
     if occurred.tzinfo is None:
         raise ValueError("occurred_at 必须包含时区。")
     group_key = raw.get("group_key")
-    if group_key is not None and (type(group_key) is not str or not group_key.strip() or len(group_key) > 256):
-        raise ValueError("group_key 必须是非空字符串且不超过 256 字符。")
+    if group_key is not None and (type(group_key) is not str or not group_key.strip()):
+        raise ValueError("group_key 必须是非空字符串。")
     fields = raw.get("fields", {})
     if not isinstance(fields, Mapping):
         raise ValueError("fields 必须是扁平映射对象。")

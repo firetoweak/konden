@@ -53,13 +53,14 @@ function serializeOne(quote: Quote, label: string): string {
     quote.kind === "message"
       ? `> [${quote.author}](#message-${quote.sequence})`
       : documentHeader(quote, label);
-  const excerpt = quote.text.replace(/\r?\n/g, "\n> ");
+  // Reserve "> — " for the user's comment. Markdown also permits ">— " for quoted dialogue.
+  const excerpt = quote.text.split(/\r?\n/).map(line => (line.startsWith("— ") ? ">" : "> ") + line).join("\n");
   const comment = quote.comment?.trim();
   if (!comment) {
-    return `${header}\n> ${excerpt}`;
+    return `${header}\n${excerpt}`;
   }
   const commentLines = comment.replace(/\r?\n/g, "\n> ");
-  return `${header}\n> ${excerpt}\n> — ${commentLines}`;
+  return `${header}\n${excerpt}\n> — ${commentLines}`;
 }
 
 export function withQuotes(body: string, quotes: Quote[], files?: Attachment[]): string {
@@ -79,13 +80,14 @@ export function splitQuotes(content: string): { body: string; quotes: Quote[] } 
   const quotes: Quote[] = [];
   let rest = content;
   const blockPattern =
-    /^> (?:\[(我|Konden)\]\(#message-(\d+)\)|\[文档：([^\]\n]+)\]|\[(工作区文件|工作副本|网页批注)，[^\]\n]+\] ([^\n]+))\n((?:> [^\n]*(?:\n|$))+)(?:\n|$)/;
+    /^> (?:\[(我|Konden)\]\(#message-(\d+)\)|\[文档：([^\]\n]+)\]|\[(工作区文件|工作副本|网页批注)，[^\]\n]+\] ([^\n]+))\n((?:>(?: |— )[^\n]*(?:\n|$))+)(?:\n|$)/;
 
   while (true) {
     const match = blockPattern.exec(rest);
     if (!match) break;
-    const rawLines = match[6].replace(/\n$/, "").split("\n").map((line) => line.replace(/^> /, ""));
-    const commentIndex = rawLines.findIndex((line) => line.startsWith("— "));
+    const lines = match[6].replace(/\n$/, "").split("\n");
+    const commentIndex = lines.findIndex(line => line.startsWith("> — "));
+    const rawLines = lines.map(line => line.replace(/^> ?/, ""));
     let text: string;
     let comment: string | undefined;
     if (commentIndex >= 0) {

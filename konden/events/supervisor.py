@@ -14,7 +14,6 @@ Protocol messages (one JSON object per line):
 from __future__ import annotations
 
 import asyncio
-from collections import deque
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -190,22 +189,21 @@ class ManagedCliAdapter:
         if job is not None and process.pid is not None:
             with suppress(OSError):
                 job.assign(process.pid)
-        stderr_chunks: deque[bytes] = deque()
-        stderr_size = 0
+        stderr_tail = bytearray()
+        omitted = False
 
         async def drain_stderr() -> None:
-            nonlocal stderr_size
+            nonlocal omitted
             if process.stderr is None:
                 return
             while True:
                 chunk = await process.stderr.read(1024)
                 if not chunk:
                     return
-                stderr_chunks.append(chunk)
-                stderr_size += len(chunk)
-                while stderr_size > MAX_STDERR_TAIL_BYTES and stderr_chunks:
-                    dropped = stderr_chunks.popleft()
-                    stderr_size -= len(dropped)
+                stderr_tail.extend(chunk)
+                if len(stderr_tail) > MAX_STDERR_TAIL_BYTES:
+                    del stderr_tail[:-MAX_STDERR_TAIL_BYTES]
+                    omitted = True
 
         stderr_task = asyncio.create_task(drain_stderr())
         try:
@@ -289,10 +287,11 @@ class ManagedCliAdapter:
             code = await process.wait()
             with suppress(asyncio.CancelledError):
                 await stderr_task
-            stderr_text = b"".join(stderr_chunks)[-MAX_STDERR_TAIL_BYTES:].decode("utf-8", errors="replace").strip()
+            stderr_text = stderr_tail.decode("utf-8", errors="replace").strip()
             detail = f"{self.spec.label} 适配器已退出（退出码 {code}）"
             if stderr_text:
-                detail += f"：{stderr_text[:240]}"
+                prefix = "…" if omitted or len(stderr_text) > 240 else ""
+                detail += f"：{prefix}{stderr_text[-240:]}"
             raise SourceUnavailable("connection", detail, retry=True)
         finally:
             await _terminate_process(process, job)

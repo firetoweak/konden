@@ -32,6 +32,10 @@ def test_parse_external_event_enforces_namespace_and_rejects_privilege_fields():
     parsed = parse_external_event(valid)
     assert parsed.source == "crm" and parsed.group_key == "deal:42"
 
+    for invalid in ("  ", 1):
+        with pytest.raises(ValueError, match="group_key"):
+            parse_external_event({**valid, "group_key": invalid})
+
     # P1-3: 禁止跨来源伪造 source_key 或使用通配符。
     for bad_source_key in ("github:owner/repo", "mail:agently", "crm:", "crm:*", "crm:prod*"):
         with pytest.raises(ValueError):
@@ -336,7 +340,7 @@ import json, sys
 for ident, text in [('large', '大' * 100000), ('next', 'ok')]:
     event = dict(source='crm', source_key='crm:a', kind='message', event_id=ident,
                  occurred_at='2026-01-01T00:00:00Z', fields={str(i): i for i in range(33)},
-                 payload={'text': text})
+                 group_key='分组' * 200, payload={'text': text})
     print(json.dumps(dict(type='event', event=event), ensure_ascii=False), flush=True)
     assert json.loads(input()) == {'type': 'ack', 'event_id': ident}
 print(json.dumps(dict(type='status', state='ok')), flush=True)
@@ -348,8 +352,19 @@ print(json.dumps(dict(type='status', state='ok')), flush=True)
         asyncio.run(asyncio.wait_for(adapter.stream(received, lambda state, _: statuses.append(state)), 10))
     assert error.value.kind == "connection" and error.value.retry  # normal child exit
     large, following = [call.args[0] for call in received.await_args_list]
+    assert large.group_key == "分组" * 200
     assert large.fields["32"] == 32 and large.payload["text"] == "大" * 100000
     assert following.event_id == "next" and statuses == ["ok"]
+
+
+def test_cli_exit_keeps_last_error_after_noisy_stderr():
+    script = "import sys; print('x' * 9000, file=sys.stderr); sys.exit('连接已断开')"
+    adapter = ManagedCliAdapter(AdapterSpec("crm", (sys.executable, "-X", "utf8", "-c", script), "CRM"))
+    with pytest.raises(SourceUnavailable) as error:
+        asyncio.run(asyncio.wait_for(adapter.stream(AsyncMock()), 10))
+    detail = str(error.value)
+    assert "…" in detail and detail.endswith("连接已断开")
+    assert len(detail.split("…")[-1]) == 240
 
 
 def test_connector_config_takes_effect_without_restart_and_a_broken_file_never_blocks_startup(tmp_path):

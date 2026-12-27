@@ -341,7 +341,7 @@ class ExternalExecution:
                 live.files.add(path)
                 # Locations also include reads. Only a complete diff can identify an output.
                 new = content.get("newText")
-                if isinstance(new, str) and new != content.get("oldText") and (path in live.edits or len(live.edits) < 32):
+                if isinstance(new, str) and new != content.get("oldText"):
                     raw = new.encode("utf-8")
                     live.edits[path] = (call, len(raw), hashlib.sha256(raw).digest())
         if self.progress_sink is not None:

@@ -47,13 +47,13 @@ describe("document preview classification and citation formatting", () => {
   it("格式化多条独立引用批注并可无损解析还原，彼此不混淆", () => {
     const serialized = withQuotes("请一并修改", [
       { kind: "message", sequence: 3, author: "Konden", text: "仅凭记忆回答", comment: "请联网核实" },
-      { kind: "document", fileName: "spec.md", text: "第一行\n第二行", comment: "这里重写" },
+      { kind: "document", fileName: "spec.md", text: "— 第一行\n第二行\n— 原文", comment: "这里重写\n— 还有这里" },
     ]);
     const parsed = splitQuotes(serialized);
     expect(parsed.body).toBe("请一并修改");
     expect(parsed.quotes).toEqual([
       { kind: "message", sequence: 3, author: "Konden", text: "仅凭记忆回答", comment: "请联网核实" },
-      { kind: "document", fileName: "spec.md", text: "第一行\n第二行", comment: "这里重写" },
+      { kind: "document", fileName: "spec.md", text: "— 第一行\n第二行\n— 原文", comment: "这里重写\n— 还有这里" },
     ]);
     expect(formatDocumentCitation("spec.md", "要点", "请改一下这里")).toBe(
       "请改一下这里\n\n> [文档：spec.md]\n> 要点\n\n",
@@ -360,7 +360,10 @@ describe("DocumentPane", () => {
           root_name: "workspace",
           path: "",
           parent: null,
-          entries: [{ name: "交接信.md", path: "交接信.md", is_dir: false, size: 42 }],
+          entries: [
+            ...Array.from({length: 300}, (_, i) => ({name: String(i), path: String(i), is_dir: true})),
+            { name: "交接信.md", path: "交接信.md", is_dir: false, size: 42 },
+          ],
         });
       }
       if (url.startsWith("/api/workbench/file")) {
@@ -391,6 +394,15 @@ describe("DocumentPane", () => {
     expect(leftPane!.contains(header)).toBe(true);
     expect(leftPane!.parentElement).toBe(pane.parentElement);
 
+    // 目录按需展开，但搜索要能直接找到尚未渲染的文件。
+    await screen.findByText("显示更多（剩余 1 项）");
+    expect(screen.queryByText("交接信.md")).toBeNull();
+    const search = screen.getByLabelText("搜索工作区或对话文件");
+    fireEvent.change(search, {target: {value: "交接"}});
+    expect(screen.getByText("交接信.md")).toBeVisible();
+    expect(screen.queryByText("显示更多（剩余 1 项）")).toBeNull();
+    fireEvent.change(search, {target: {value: ""}});
+    fireEvent.click(screen.getByText("显示更多（剩余 1 项）"));
     // 1) 从启动页点开工作区文件并添加带专属评论的文档批注 #1
     fireEvent.click(await screen.findByRole("button", { name: /交接信\.md/ }));
     const docPara = await screen.findByText("右侧工作区直开内容。");

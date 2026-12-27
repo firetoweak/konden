@@ -31,6 +31,7 @@ def project_chat_messages(
             system_prompt,
             attachments,
             render_external=lambda event, data: (data, None),
+            render_quotes=lambda event, text: (text, None),
         )
     ]
 

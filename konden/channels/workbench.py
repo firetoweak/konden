@@ -43,7 +43,6 @@ _IGNORED_NAMES = frozenset({
     "node_modules",
     "konden-env",
 })
-_MAX_ENTRIES = 300
 _COPIES = "工作副本"
 _MAX_HTML = 2 * 1024 * 1024
 _TASK_ID = r"^command_[0-9a-f]{32}$"
@@ -93,8 +92,7 @@ def _list_directory(root: Path, target: Path, rel: str) -> dict[str, object]:
         "root_name": root.name,
         "path": rel,
         "parent": None if not rel else parent,
-        "entries": entries[:_MAX_ENTRIES],
-        "truncated": len(entries) > _MAX_ENTRIES,
+        "entries": entries,
     }
 
 

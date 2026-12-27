@@ -8,6 +8,7 @@ from datetime import datetime
 from itertools import pairwise
 import json
 
+from konden.assistant.annotations import quote_block
 from konden.assistant.artifacts import (
     ArtifactGateway,
     ArtifactStore,
@@ -50,7 +51,6 @@ from konden.assistant.model_trace import MODEL_RESPONSE_REJECTED
 from konden.assistant.session_tools import DELEGATION_FACT
 from konden.assistant.work_plan import WORK_PLAN_CONTEXT, render_work_plan
 from konden.assistant.workspaces import SESSION_DIRECTORY_FACT, SESSION_WORKSPACE_FACT
-from konden.automation.absence import RESUME_REQUESTED
 from konden.automation.once import TIME_REACHED
 from konden.automation.routines import ROUTINE_DUE
 from konden.events.ingress import EVENT_FACT
@@ -72,7 +72,7 @@ from konden.runtime.model import (
     argument_rejection,
 )
 
-PROJECTOR_VERSION = 45
+PROJECTOR_VERSION = 46
 MESSAGE_EXTENSIONS = "message_extensions"
 DECISION_TIME = "decision_time"
 DEFAULT_SIZE_EXTERNALIZE_CHARS = 32_000
@@ -92,7 +92,7 @@ _INTERNAL_FACT_TYPES = frozenset({
     "compact.task", "compact.handoff_created", "compact.window_rolled_over",
     "bot.memory_review", USER_MESSAGE_SENT, QUESTION_SENT, AUTHORIZATION_REQUESTED,
     MODEL_RESPONSE_REJECTED,
-    RESUME_REQUESTED,
+    "automation.absence_resume_requested",
 })
 _USER_ATTACHMENT_HINT = "图片附件 id：{ids}；用 read_image 可以再次查看。"
 
@@ -387,7 +387,7 @@ def _translate_visible_events(
     system_prompt: str,
     attachments: AttachmentStore | None = None,
     extensions: Mapping[str, dict] | None = None,
-    *, render_external,
+    *, render_external, render_quotes,
 ) -> list[_Projected]:
     # Compact 只改变可见窗口；已经提交的材料仍属于此 Session。
     file_refs = {
@@ -463,7 +463,7 @@ def _translate_visible_events(
             continue
         payload = event.payload
         if isinstance(payload, UserMessageReceived):
-            text = user_text(event, history)
+            text, quote_ref = render_quotes(event, user_text(event, history))
             if clue := switches.get(event.event_id):
                 author = "用户" if clue["user"] else "助手"
                 excerpt = clue["text"]
@@ -490,6 +490,7 @@ def _translate_visible_events(
                     },
                     "user",
                     sequence=event.sequence,
+                    event_reference=quote_ref,
                 )
             )
             continue
@@ -885,6 +886,33 @@ class ModelContextProjector:
             return None
         return self._attachments.for_session(session_id)
 
+    def _quoted_text(self, session_id, event, text):
+        """Keep the user's comments and message visible when the leading citations are large."""
+        if len(text) <= self._settings.size_externalize_chars or not text.startswith("> ["):
+            return text, None
+        blocks = text.split("\n\n")
+        clues = []
+        for block in blocks:
+            parts = quote_block(block)
+            if not parts:
+                break
+            header, _ = parts
+            if not header.startswith(("> [文档：", "> [工作区文件，", "> [工作副本，",
+                                      "> [网页批注，", "> [我](#message-", "> [Konden](#message-")):
+                break
+            _, marker, comment = block.partition("\n> — ")
+            clues.append(header + marker + comment)
+        original = "\n\n".join(blocks[:len(clues)])
+        if len(original) <= self._settings.size_externalize_chars:
+            return text, None
+        ref = self._save(session_id, f"quotes:{event.event_id}", original)
+        # A very long comment or a legacy quote with an ambiguous marker can itself exceed the budget.
+        body = blocks[len(clues):]
+        if sum(map(len, clues)) > self._settings.size_externalize_chars:
+            clues = []
+        hint = f"引用较长。用 read_content 传入 reference={ref} 读取完整引用和批注或查找关键词。"
+        return "\n\n".join([*clues, hint, *body]), ref
+
     def _external_event(self, session_id, event, data):
         encoded = json.dumps(data, ensure_ascii=False)
         if len(encoded) <= self._settings.size_externalize_chars:
@@ -909,6 +937,7 @@ class ModelContextProjector:
         return _translate_visible_events(
             events, state, system_prompt, self.attachments_for(session_id), extensions,
             render_external=lambda event, data: self._external_event(session_id, event, data),
+            render_quotes=lambda event, text: self._quoted_text(session_id, event, text),
         )
 
     def prepare(

@@ -40,8 +40,8 @@ ROUTINE_SCHEMAS: list[dict[str, object]] = [
                 "intent": {"type": "string", "minLength": 1, "maxLength": 4000,
                            "description": "每次到点时要做的事与判断规则。"},
                 "schedule": {"type": "string", "minLength": 1, "description": (
-                    "5 段 cron，按本机本地时间，例如 '*/10 9-18 * * 1-5'；或 '@every 30m'、'@every 2h'、"
-                    "'@every 1d'。两次运行至少间隔 5 分钟。")},
+                    "5 段 cron，按本机本地时间，例如 '*/10 9-18 * * 1-5'；或 '@every 1m'、'@every 2h'、"
+                    "'@every 1d'。固定间隔使用正整数。")},
             },
             "required": ["name", "intent", "schedule"],
             "additionalProperties": False,

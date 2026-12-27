@@ -738,6 +738,47 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
                 restored.pop("notice")
                 self.assertEqual(restored, data)
 
+    async def test_long_selection_keeps_annotations_and_instructions_visible_after_externalization(self):
+        from konden.assistant.compact.core import history_bundle
+        from konden.assistant.content import read_content_result
+
+        selected = "开头" + "中" * 40000 + "结尾"
+        quotes = ("> [我](#message-1)\n> 第一段\n\n"
+                  '> [工作区文件，路径相对工作目录，批注 2] {"path":"demo.html"}\n'
+                  f">— 原文第一行\n> {selected}\n> 第二行\n> — 核实末尾\n> 保留格式")
+        runtime = AgentRuntime(MemoryJournal(), None, {})
+        await runtime.receive_user_message(self.SESSION, quotes + "\n\n只做分析", delivery_id="quoted")
+        events = await runtime.snapshot(self.SESSION)
+        projector = ModelContextProjector(MemoryArtifactGateway())
+        state = StateProjector().project_visible(self.SESSION, events)
+        shown = projector.prepare(events, state, self.SESSION).messages[-1]["content"]
+        self.assertIn("批注 2", shown)
+        self.assertIn("核实末尾\n> 保留格式", shown)
+        self.assertTrue(shown.endswith("只做分析"))
+        self.assertNotIn(selected, shown)
+        ref, = history_bundle(projector, events, self.SESSION)["artifacts"]
+        self.assertIn(ref, shown)
+        store = projector.gateway.for_session(self.SESSION)
+        offset, parts = 0, []
+        while offset is not None:
+            page = read_content_result(store, {"reference": ref, "offset": offset})["data"]
+            parts.append(page["fragments"][0]["content"])
+            offset = page["next_offset"]
+        self.assertEqual("".join(parts), quotes)
+
+    async def test_comment_marker_inside_a_long_selection_cannot_put_it_back_in_context(self):
+        selected = "原文" * 20000
+        text = f"> [文档：记录]\n> 第一段\n> — {selected}\n\n请核对引用。"
+        runtime = AgentRuntime(MemoryJournal(), None, {})
+        await runtime.receive_user_message(self.SESSION, text, delivery_id="quoted")
+        events = await runtime.snapshot(self.SESSION)
+        state = StateProjector().project_visible(self.SESSION, events)
+        projector = ModelContextProjector(MemoryArtifactGateway())
+        shown = projector.prepare(events, state, self.SESSION).messages[-1]["content"]
+        self.assertNotIn(selected, shown)
+        self.assertIn("read_content", shown)
+        self.assertTrue(shown.endswith("请核对引用。"))
+
     async def test_large_user_input_is_not_blocked_by_local_token_budget(self):
         runtime = AgentRuntime(MemoryJournal(), None, {})
         content = "large input " * 20000

@@ -226,7 +226,7 @@ export function Browser({ tabKey, url, onClip, nextBadgeNumber = 1, pinsByFile }
       {(error || state?.error) && <div role="alert">{error || state?.error}</div>}
       {confirmShare && (
         <div className="nim-browser-review">
-          只读共享期间，Konden 可以查看当前网页的网址、标题、可见文字和截图。截图会遮挡常见输入框和嵌入页面，其他可见内容可能包含敏感信息。可随时撤销，切换标签、刷新或跳转后共享自动结束。
+          只读共享期间，Konden 可以查看当前网页的网址、标题和当前视口内的文字与截图。视口外的文字不在共享范围内。截图会遮挡常见输入框和嵌入页面，其他可见内容可能包含敏感信息。可随时撤销，切换标签、刷新或跳转后共享自动结束。
           <div>
             <button type="button" onClick={() => setConfirmShare(false)}>取消</button>
             <button type="button" disabled={!state || state.loading || state.picking}
