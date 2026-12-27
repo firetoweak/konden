@@ -330,11 +330,26 @@ def test_distinct_events_keep_separate_pending_batches(tmp_path, pairs):
     asyncio.run(run())
 
 
-def test_cli_oversized_line_is_a_source_protocol_error():
-    adapter = ManagedCliAdapter(AdapterSpec("crm", (sys.executable, "-c", "print('x' * 70000)"), "CRM"))
+def test_cli_large_event_is_acknowledged_and_next_event_still_arrives():
+    script = """
+import json, sys
+for ident, text in [('large', '大' * 100000), ('next', 'ok')]:
+    event = dict(source='crm', source_key='crm:a', kind='message', event_id=ident,
+                 occurred_at='2026-01-01T00:00:00Z', fields={str(i): i for i in range(33)},
+                 payload={'text': text})
+    print(json.dumps(dict(type='event', event=event), ensure_ascii=False), flush=True)
+    assert json.loads(input()) == {'type': 'ack', 'event_id': ident}
+print(json.dumps(dict(type='status', state='ok')), flush=True)
+"""
+    adapter = ManagedCliAdapter(AdapterSpec("crm", (sys.executable, "-X", "utf8", "-c", script), "CRM"))
+    received = AsyncMock()
+    statuses = []
     with pytest.raises(SourceUnavailable) as error:
-        asyncio.run(adapter.stream(AsyncMock()))
-    assert error.value.kind == "protocol" and not error.value.retry
+        asyncio.run(asyncio.wait_for(adapter.stream(received, lambda state, _: statuses.append(state)), 10))
+    assert error.value.kind == "connection" and error.value.retry  # normal child exit
+    large, following = [call.args[0] for call in received.await_args_list]
+    assert large.fields["32"] == 32 and large.payload["text"] == "大" * 100000
+    assert following.event_id == "next" and statuses == ["ok"]
 
 
 def test_connector_config_takes_effect_without_restart_and_a_broken_file_never_blocks_startup(tmp_path):

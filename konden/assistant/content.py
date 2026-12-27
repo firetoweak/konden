@@ -25,7 +25,7 @@ READ_CONTENT_SCHEMA = {
     "function": {
         "name": READ_CONTENT,
         "description": (
-            "读取工具结果或历史检索提供的真实 reference。"
+            "读取外部事件、工具结果或历史检索提供的真实 reference。"
             "省略 query 从 offset 读取连续原文；query 非空时从 offset 查找字面关键词，"
             "直接返回命中附近原文。offset 从 0 开始，所有位置按字符计。"
             "limit 是本次所有片段的正文总量，默认 12000、最大 32000。"

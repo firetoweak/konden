@@ -517,6 +517,8 @@ def history_bundle(projector, events, session_id):
     for item in projector.translate(events, whole, session_id):
         if item.sequence:
             raw.setdefault(str(item.sequence), []).append(item.message)
+        if item.event_reference is not None:
+            artifacts.add(item.event_reference)
         if item.kind in {"tool", "late_result"}:
             artifacts.update(content_references(parse_tool_payload(item.message["content"])))
     for event in events:

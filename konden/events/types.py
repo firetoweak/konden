@@ -16,7 +16,6 @@ _ALLOWED_ENVELOPE_KEYS = frozenset({
     "source", "source_key", "event_id", "kind", "occurred_at", "group_key", "fields", "payload",
 })
 _FORBIDDEN_FIELDS = frozenset({"target", "urgent", "urgency", "preempt", "delivery_target", "session_id"})
-MAX_EVENT_FIELDS = 32
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,7 +65,7 @@ def parse_external_event(raw: object) -> ExternalEvent:
     if group_key is not None and (type(group_key) is not str or not group_key.strip() or len(group_key) > 256):
         raise ValueError("group_key 必须是非空字符串且不超过 256 字符。")
     fields = raw.get("fields", {})
-    if not isinstance(fields, Mapping) or len(fields) > MAX_EVENT_FIELDS:
+    if not isinstance(fields, Mapping):
         raise ValueError("fields 必须是扁平映射对象。")
     clean_fields: dict[str, object] = {}
     for key, value in fields.items():

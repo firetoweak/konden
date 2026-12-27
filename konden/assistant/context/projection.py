@@ -72,7 +72,7 @@ from konden.runtime.model import (
     argument_rejection,
 )
 
-PROJECTOR_VERSION = 42
+PROJECTOR_VERSION = 43
 MESSAGE_EXTENSIONS = "message_extensions"
 DECISION_TIME = "decision_time"
 DEFAULT_SIZE_EXTERNALIZE_CHARS = 32_000
@@ -173,6 +173,7 @@ class _Projected:
     command_id: str | None = None
     sequence: int = 0
     externalizable: bool = False
+    event_reference: str | None = None
 
 
 def outcome_text(outcome: CommandOutcome, tool_name: str | None = None) -> str:
@@ -392,6 +393,7 @@ def _translate_visible_events(
     system_prompt: str,
     attachments: AttachmentStore | None = None,
     extensions: Mapping[str, dict] | None = None,
+    *, render_external,
 ) -> list[_Projected]:
     # Compact 只改变可见窗口；已经提交的材料仍属于此 Session。
     file_refs = {
@@ -505,6 +507,7 @@ def _translate_visible_events(
                 ref, = event.artifact_refs
                 shown_data["attachment"]["path"] = str(attachments.files.materialize(ref))
                 shown_data["notice"] = "来信附带的文件只读。需要向用户转交原件时，由 main 使用 send_file 的 attachment_id。"
+            event_reference = None
             if payload.fact_type == "assistant.catalog":
                 content: object = wrap_xml(
                     "capability_catalog",
@@ -520,12 +523,18 @@ def _translate_visible_events(
                 continue
             elif payload.fact_type == DELEGATION_FACT:
                 content = assignment_content(event, shown_data, attachments)
+            elif payload.fact_type == EVENT_FACT or (
+                payload.fact_type == INBOX_BATCH_FACT and shown_data.get("has_external")
+            ):
+                shown_data, event_reference = render_external(event, shown_data)
+                content = system_event_content(payload.fact_type, shown_data)
             else:
                 content = system_event_content(payload.fact_type, shown_data)
             items.append(_Projected(
                 {"role": "user", "content": content},
                 "fact",
                 sequence=event.sequence,
+                event_reference=event_reference,
             ))
             continue
         if isinstance(payload, StepCommitted):
@@ -855,7 +864,7 @@ def catalog_for_model(data: Mapping[str, object]) -> dict[str, object]:
 class ModelContextProjector:
     """按单条结果体积和工具图片预算组装模型上下文。
 
-    Journal 事实不变。command_id → artifact_id 只活在投影缓存里。
+    Journal 事实不变。调用或事件标识 → artifact_id 只活在投影缓存里。
     """
 
     def __init__(
@@ -882,6 +891,20 @@ class ModelContextProjector:
             return None
         return self._attachments.for_session(session_id)
 
+    def _external_event(self, session_id, event, data):
+        encoded = json.dumps(data, ensure_ascii=False)
+        if len(encoded) <= self._settings.size_externalize_chars:
+            return data, None
+        # Keep the host's identity and trust decision outside the untrusted preview.
+        ref = self._save(session_id, f"event:{event.event_id}", encoded)
+        shown = {key: data[key] for key in ("source", "delivery", "batch_id", "count", "notice") if key in data}
+        shown.update(
+            externalized=True, reference=ref, size_chars=len(encoded),
+            preview=encoded[:self._settings.preview_chars],
+            hint="用 read_content 传入 reference 分段读取完整事件或按关键词查找。",
+        )
+        return shown, ref
+
     def translate(self, events, state, session_id, system_prompt=""):
         refs = {
             value for step in state.steps
@@ -891,6 +914,7 @@ class ModelContextProjector:
         extensions = self.gateway.extensions_for(session_id).load(refs) if refs else {}
         return _translate_visible_events(
             events, state, system_prompt, self.attachments_for(session_id), extensions,
+            render_external=lambda event, data: self._external_event(session_id, event, data),
         )
 
     def prepare(
@@ -906,8 +930,7 @@ class ModelContextProjector:
             replace(item, message=deepcopy(item.message))
             for item in self.translate(events, state, session_id, system_prompt)
         ]
-        store = self._gateway.for_session(session_id)
-        size_ids = self._externalize_oversized(items, session_id, store)
+        size_ids = self._externalize_oversized(items, session_id)
         evicted_ids = self._evict_images(items, session_id)
         messages = [
             items[0].message,
@@ -966,7 +989,6 @@ class ModelContextProjector:
         self,
         items: list[_Projected],
         session_id: str,
-        store: ArtifactStore,
     ) -> list[str]:
         changed: list[str] = []
         for item in items:
@@ -990,12 +1012,7 @@ class ModelContextProjector:
                     ensure_ascii=False,
                 )
             )
-            artifact_id = self._save(
-                session_id,
-                item.command_id,
-                original,
-                store,
-            )
+            artifact_id = self._save(session_id, f"command:{item.command_id}", original)
             stub = _stub_content(
                 original,
                 len(original),
@@ -1009,14 +1026,13 @@ class ModelContextProjector:
     def _save(
         self,
         session_id: str,
-        command_id: str,
+        identity: str,
         content: str,
-        store: ArtifactStore,
     ) -> str:
-        key = (session_id, command_id)
+        key = (session_id, identity)
         existing = self._index.get(key)
         if existing is not None:
             return existing
-        artifact_id = store.save(content).artifact_id
+        artifact_id = self._gateway.for_session(session_id).save(content).artifact_id
         self._index[key] = artifact_id
         return artifact_id

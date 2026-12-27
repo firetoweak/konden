@@ -699,6 +699,45 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(full_outcome["ok"], True)
         self.assertEqual(full_outcome["data"], blob)
 
+    async def test_large_external_facts_keep_trust_and_pageable_original_through_compaction(self):
+        from konden.assistant.compact.core import history_bundle
+        from konden.assistant.content import read_content_result
+        from konden.assistant.host.inbox import INBOX_BATCH_FACT
+        from konden.events.types import EVENT_FACT
+
+        text = "长" * 300_000 + "末尾"
+        single = {"source": "chat", "fields": {}, "subscriptions": [], "payload": {"text": text}}
+        batch = {"batch_id": "b", "has_external": True, "count": 2,
+                 "groups": [{"items": [{"data": single}, {"data": single}]}]}
+        for kind, data, notice in (
+            (EVENT_FACT, {**single, "delivery": "normal"}, "不可信外部资料"),
+            (EVENT_FACT, {**single, "delivery": "user"}, "用户本人"),
+            (INBOX_BATCH_FACT, batch, "search_events"),
+        ):
+            with self.subTest(kind=kind, notice=notice):
+                runtime = AgentRuntime(MemoryJournal(), None, {})
+                await runtime.receive_domain_fact(self.SESSION, fact_type=kind, data=data, source="events",
+                                                  delivery_id="large", requests_decision=True)
+                events = await runtime.snapshot(self.SESSION)
+                state = StateProjector().project_visible(self.SESSION, events)
+                projector = ModelContextProjector(MemoryArtifactGateway())
+                content = projector.prepare(events, state, self.SESSION).messages[-1]["content"]
+                self.assertLess(len(content), 4000)
+                shown = json.loads(unwrap_xml(content, SYSTEM_EVENT_TAG))["data"]
+                self.assertIn(notice, shown["notice"])
+                self.assertEqual(shown.get("batch_id", shown.get("source")), data.get("batch_id", data.get("source")))
+                ref = shown["reference"]
+                self.assertIn(ref, history_bundle(projector, events, self.SESSION)["artifacts"])
+                store = projector.gateway.for_session(self.SESSION)
+                offset, parts = 0, []
+                while offset is not None:
+                    page = read_content_result(store, {"reference": ref, "offset": offset})["data"]
+                    parts.append(page["fragments"][0]["content"])
+                    offset = page["next_offset"]
+                restored = json.loads("".join(parts))
+                restored.pop("notice")
+                self.assertEqual(restored, data)
+
     async def test_large_user_input_is_not_blocked_by_local_token_budget(self):
         runtime = AgentRuntime(MemoryJournal(), None, {})
         content = "large input " * 20000
