@@ -188,7 +188,7 @@ class BundledBrowserTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_bundled_connection_failure_points_to_product_preparation(self):
         assembly = self.assembly
-        assembly.client_manager.list_tools = AsyncMock(side_effect=McpClientError("node missing"))
+        assembly.client_manager.discover = AsyncMock(side_effect=McpClientError("node missing"))
         for server_id in sorted(BROWSER_SERVER_IDS | {OFFICECLI_SERVER_ID, DOCUMENT_SERVER_ID}):
             with self.subTest(server_id=server_id):
                 with self.assertRaises(ToolsetLoadError) as caught:
@@ -204,18 +204,18 @@ class BundledBrowserTest(unittest.IsolatedAsyncioTestCase):
         provider = self.assembly.toolset_provider
         for server_id in sorted(BROWSER_SERVER_IDS):
             with self.subTest(server_id=server_id):
-                manager.list_tools = AsyncMock(return_value=(
+                manager.discover = AsyncMock(return_value=((
                     Tool(name="navigate", inputSchema={"type": "object", "properties": {}}),
-                ))
-                (discovered,) = await provider.discover_tools(f"mcp:{server_id}")
-                manager.list_tools.reset_mock()
+                ), None))
+                (discovered,), _ = await provider.discover_tools(f"mcp:{server_id}")
+                manager.discover.reset_mock()
                 restored = provider.restore_spec(
                     toolset_id=f"mcp:{server_id}", revision=next(d.revision for d in provider.descriptors() if d.id == f"mcp:{server_id}"),
                     name=discovered.spec.name, description=discovered.spec.description,
                     parameters=discovered.spec.parameters.schema(),
                     provider_data=discovered.provider_data,
                 )
-                manager.list_tools.assert_not_awaited()
+                manager.discover.assert_not_awaited()
                 manager.call_tool = AsyncMock(side_effect=McpClientError("connection closed"))
                 result = await restored.handler({})
                 self.assertIsNone(result["ok"])
@@ -243,7 +243,7 @@ class BundledBrowserTest(unittest.IsolatedAsyncioTestCase):
         settings = initial_connections()
         settings["deepseek"]["api_key"] = "test-key"
         self.home.connections_path.write_text(json.dumps(settings), encoding="utf-8")
-        self.assembly.client_manager.list_tools = AsyncMock(side_effect=McpClientError("HTTP 429"))
+        self.assembly.client_manager.discover = AsyncMock(side_effect=McpClientError("HTTP 429"))
         with self.assertRaises(ToolsetLoadError) as caught:
             await self.assembly.toolset_provider.discover_tools("mcp:builtin-deepseek")
         self.assertIn("浏览器", caught.exception.hint)

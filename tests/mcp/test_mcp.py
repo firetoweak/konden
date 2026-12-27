@@ -783,9 +783,7 @@ class McpProviderTest(unittest.IsolatedAsyncioTestCase):
             transport_config={"command": "python", "args": ["lazy.py"]},
             enabled=True,
         )
-        discovered = (
-            await self.service.toolset_provider.discover_tools("mcp:lazy")
-        )[0]
+        (discovered,), _ = await self.service.toolset_provider.discover_tools("mcp:lazy")
         await self.manager.invalidate("lazy")
         replacement = FakeMcpSession(tools=[_tool("search")])
         self.sessions["lazy"] = replacement

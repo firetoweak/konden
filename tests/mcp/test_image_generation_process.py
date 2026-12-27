@@ -30,7 +30,7 @@ def test_image_tool_starts_restores_and_obeys_disable_and_read_only(tmp_path):
         toolset_id = "mcp:" + IMAGE_SERVER_ID
         assert toolset_id not in {item.id for item in first.toolset_provider.descriptors(read_only_only=True)}
         async with first.client_manager:
-            (loaded,) = await first.toolset_provider.discover_tools(toolset_id)
+            (loaded,), _ = await first.toolset_provider.discover_tools(toolset_id)
         second = build_mcp(home, task_root=root)
         async with second.client_manager:
             descriptor = next(item for item in second.toolset_provider.descriptors() if item.id == toolset_id)

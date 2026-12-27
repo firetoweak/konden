@@ -21,10 +21,12 @@ def test_panel_card_and_annotation_replay(tmp_path, monkeypatch):
     monkeypatch.setenv("KONDEN_DESKTOP_LINK", str(tmp_path / "desktop.json"))
     card = "[计划](#workspace?path=demo.html&version=v1)"
     schema = {"type": "object", "properties": {"path": {"type": "string"}}}
-    monkeypatch.setattr(McpClientManager, "list_tools", AsyncMock(return_value=tuple(
+    instructions = "展示前先核对工作区文件版本。"
+    tools = tuple(
         Tool(name=name, description=name, inputSchema=schema)
         for name in ("workspace_present", "workspace_inspect")
-    )))
+    )
+    monkeypatch.setattr(McpClientManager, "discover", AsyncMock(return_value=(tools, instructions)))
     invoke = AsyncMock(side_effect=[
         CallToolResult(content=[TextContent(type="text", text="仅发送了对话卡片，尚未打开。")],
                        structuredContent={"delivery": "card"}, _meta={"card": card}),
@@ -63,6 +65,11 @@ def test_panel_card_and_annotation_replay(tmp_path, monkeypatch):
                     await asyncio.sleep(0)
                 if i == 1:
                     await assembly.surface.rehydrate("main", await journal.snapshot("main"))
+            assert instructions not in str(llm.chat.await_args_list[0])
+            for call in llm.chat.await_args_list[1:]:
+                visible = [msg for msg in call.args[0] if instructions in str(msg)]
+                assert len(visible) == 1 and visible[0]["role"] == "tool"
+                assert instructions not in str(call.kwargs["tools"])
             view = ConversationProjection()
             view.update(await journal.snapshot("main"))
             assert [row["text"] for row in view.history.messages.values() if not row["user"]] == [card]

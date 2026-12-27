@@ -113,6 +113,12 @@ class LoadedTool:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class LoadedToolset:
+    tools: tuple[LoadedTool, ...]
+    instructions: str | None = None
+
+
 class ToolsetProvider(Protocol):
     def descriptors(self) -> tuple[ToolsetDescriptor, ...]:
         ...
@@ -124,7 +130,7 @@ class ToolsetProvider(Protocol):
         self,
         toolset_id: str,
         revision: int,
-    ) -> tuple[LoadedTool, ...]:
+    ) -> LoadedToolset:
         ...
 
     def restore(
@@ -171,7 +177,7 @@ class BoundToolset:
 @dataclass
 class _LoadedSet:
     revision: int
-    tools: tuple[LoadedTool, ...]
+    contents: LoadedToolset
     activation_command_ids: set[str | None]
 
 
@@ -183,6 +189,7 @@ class ToolsetActivation:
     revision: int
     command_id: str
     tools: tuple[LoadedToolSnapshot, ...]
+    instructions: str | None = None
 
     def __post_init__(self) -> None:
         if type(self.toolset_id) is not str or not self.toolset_id:
@@ -243,6 +250,7 @@ def project_toolset_activations(
             revision,
             payload.command_id,
             tuple(snapshots),
+            data.get("instructions"),
         )
     return tuple(activations.values())
 
@@ -327,7 +335,7 @@ class ToolSurface:
             if key in self._bound:
                 groups.append((key, list(self._bound[key].schemas)))
             else:
-                groups.append((key, [tool.schema() for tool in loaded.tools]))
+                groups.append((key, [tool.schema() for tool in loaded.contents.tools]))
         return groups
 
     def toolset_schemas(
@@ -365,7 +373,7 @@ class ToolSurface:
         if toolset_id in self._bound:
             group = self._bound[toolset_id]
             loaded = self._loaded.setdefault(session_id, {}).setdefault(
-                toolset_id, _LoadedSet(current.revision, (), set())
+                toolset_id, _LoadedSet(current.revision, LoadedToolset(()), set())
             )
             loaded.activation_command_ids.add(activation_command_id)
             return {
@@ -380,10 +388,10 @@ class ToolSurface:
         existing = self._loaded.get(session_id, {}).get(toolset_id)
         if existing is not None and existing.revision == current.revision:
             existing.activation_command_ids.add(activation_command_id)
-            return _loaded_payload(toolset_id, current.revision, existing.tools)
+            return _loaded_payload(toolset_id, current.revision, existing.contents)
         provider = self._provider_for(toolset_id)
         try:
-            tools = await provider.load(toolset_id, current.revision)
+            contents = await provider.load(toolset_id, current.revision)
         except ToolsetLoadError as exc:
             return {
                 "ok": False,
@@ -392,7 +400,7 @@ class ToolSurface:
                 "error": exc.message,
                 "hint": exc.hint,
             }
-        conflict = self._conflicting_names(toolset_id, tools)
+        conflict = self._conflicting_names(toolset_id, contents.tools)
         if conflict:
             return {
                 "ok": False,
@@ -405,10 +413,10 @@ class ToolSurface:
             session_id,
             toolset_id,
             current.revision,
-            tools,
+            contents,
             activation_command_id,
         )
-        return _loaded_payload(toolset_id, current.revision, tools)
+        return _loaded_payload(toolset_id, current.revision, contents)
 
     async def rehydrate(
         self,
@@ -424,7 +432,7 @@ class ToolSurface:
             command_id = activation.command_id
             if key in self._bound:
                 if not self._bound[key].resident:
-                    restored[key] = _LoadedSet(activation.revision, (), {command_id})
+                    restored[key] = _LoadedSet(activation.revision, LoadedToolset(()), {command_id})
                 continue
             tools = self._provider_for(activation.toolset_id).restore(
                 activation.toolset_id,
@@ -444,7 +452,7 @@ class ToolSurface:
             self._bind_tools(activation.toolset_id, tools)
             restored[activation.toolset_id] = _LoadedSet(
                 activation.revision,
-                tools,
+                LoadedToolset(tools, activation.instructions),
                 {command_id},
             )
         if restored:
@@ -493,13 +501,13 @@ class ToolSurface:
         session_id: str,
         toolset_id: str,
         revision: int,
-        tools: tuple[LoadedTool, ...],
+        contents: LoadedToolset,
         activation_command_id: str | None,
     ) -> None:
-        self._bind_tools(toolset_id, tools)
+        self._bind_tools(toolset_id, contents.tools)
         self._loaded.setdefault(session_id, {})[toolset_id] = _LoadedSet(
             revision,
-            tools,
+            contents,
             {activation_command_id},
         )
 
@@ -551,7 +559,7 @@ def load_toolset_binding(surface: ToolSurface) -> dict[str, ToolBinding]:
 def _loaded_payload(
     toolset_id: str,
     revision: int,
-    tools: tuple[LoadedTool, ...],
+    contents: LoadedToolset,
 ) -> dict[str, object]:
     return {
         "ok": True,
@@ -559,6 +567,7 @@ def _loaded_payload(
         "data": {
             "toolset_id": toolset_id,
             "revision": revision,
+            **({"instructions": contents.instructions} if contents.instructions else {}),
             "tools": [
                 {
                     "name": tool.name,
@@ -566,7 +575,7 @@ def _loaded_payload(
                     "parameters": tool.parameters,
                     "provider_data": dict(tool.provider_data),
                 }
-                for tool in tools
+                for tool in contents.tools
             ],
         },
     }

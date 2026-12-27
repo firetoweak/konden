@@ -34,7 +34,8 @@ def test_configured_search_is_available_without_registration_or_a_second_secret_
         assembly = build_mcp(home)
         provider = assembly.toolset_provider
         async with assembly.client_manager:
-            discovered = await provider.discover_tools(f"mcp:{server_id}")
+            discovered, instructions = await provider.discover_tools(f"mcp:{server_id}")
+            assert instructions and "保留来源链接" in instructions
             assert {tool.provider_data["tool_name"] for tool in discovered} == (
                 {"web_search", "web_fetch"} if provider_name == "deepseek" else {"web_search"})
         reopened = build_mcp(home)

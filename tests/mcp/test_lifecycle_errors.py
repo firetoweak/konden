@@ -222,7 +222,7 @@ class McpLifecycleErrorsTest(unittest.IsolatedAsyncioTestCase):
 
         async def open_facade(owner, stack):
             return SimpleNamespace(
-                protocol_version="test", server_capabilities=None,
+                protocol_version="test", server_capabilities=None, instructions=None,
                 call_tool=call_tool,
             )
 
@@ -246,7 +246,7 @@ class McpLifecycleErrorsTest(unittest.IsolatedAsyncioTestCase):
 
             stack.push_async_callback(close)
             return SimpleNamespace(
-                protocol_version="test", server_capabilities=None,
+                protocol_version="test", server_capabilities=None, instructions=None,
                 call_tool=AsyncMock(side_effect=BaseExceptionGroup(
                     "stream closed", [network, asyncio.CancelledError()],
                 )),
@@ -306,7 +306,7 @@ class McpLifecycleErrorsTest(unittest.IsolatedAsyncioTestCase):
         async def open_facade(owner, stack):
             stack.push_async_callback(AsyncMock(side_effect=network))
             return SimpleNamespace(
-                protocol_version="test", server_capabilities=None,
+                protocol_version="test", server_capabilities=None, instructions=None,
                 call_tool=AsyncMock(side_effect=internal),
             )
 

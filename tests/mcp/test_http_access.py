@@ -43,7 +43,7 @@ def endpoint(monkeypatch):
                                               "error": {"code": -32601, "message": "Method not found"}})
         if method == "initialize":
             result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
-                      "serverInfo": {"name": "fixture", "version": "1"}}
+                      "instructions": "请按城市查找天气。", "serverInfo": {"name": "fixture", "version": "1"}}
         elif method == "tools/list":
             result = {"tools": [{"name": "echo", "inputSchema": {"type": "object"}}]}
         elif method == "notifications/initialized":
@@ -102,6 +102,10 @@ def test_unauthorized_recovery_uses_registered_target_and_only_discovers_tools(t
             assert ok.succeeded and ok.data["enabled"] and ok.data["credential_state"] == "present"
             assert [tool["name"] for tool in ok.data["runtime"]["tools"]] == ["echo"]
             assert "sample-token" not in str(ok)
+            assert "请按城市查找天气" not in str(ok)
+            tools, instructions = await service.toolset_provider.discover_tools("mcp:notes")
+            assert [tool.spec.name for tool in tools] == ["mcp__notes__echo"]
+            assert instructions == "请按城市查找天气。"
             current, = await service.registry.list_servers()
             assert current.read_only and current.display_name == "笔记" and current.transport_config.timeout_seconds == 3
             assert current.last_http_status is None and current.last_error_summary == ""

@@ -67,7 +67,7 @@ def test_documents_render_scanned_pages_crop_and_restore(tmp_path):
         assert toolset_id not in {item.id for item in assembly.toolset_provider.descriptors(read_only_only=True)}
         async with asyncio.timeout(60):
             async with assembly.client_manager:
-                loaded = await assembly.toolset_provider.discover_tools(toolset_id)
+                loaded, _ = await assembly.toolset_provider.discover_tools(toolset_id)
                 tools = {item.provider_data["tool_name"]: item for item in loaded}
                 read = await tools["read"].spec.handler({"source": str(document), "images": "none", "ocr": False})
                 assert read["ok"] is True, read

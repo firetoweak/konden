@@ -92,14 +92,13 @@ class McpToolsetProvider:
         return "不要原样重试；可 load_management_tools 加载 mcp 后用 test_mcp_server 诊断。"
 
     async def tool_specs(self, toolset_id: str) -> tuple[ToolSpec, ...]:
-        return tuple(
-            item.spec for item in await self.discover_tools(toolset_id)
-        )
+        tools, _ = await self.discover_tools(toolset_id)
+        return tuple(item.spec for item in tools)
 
     async def discover_tools(
         self,
         toolset_id: str,
-    ) -> tuple[McpDiscoveredTool, ...]:
+    ) -> tuple[tuple[McpDiscoveredTool, ...], str | None]:
         server_id = parse_toolset_id(toolset_id)
         record = await self._record(server_id)
         if record is None or not record.enabled:
@@ -110,7 +109,7 @@ class McpToolsetProvider:
                 data={"toolset_id": toolset_id},
             )
         try:
-            tools = await self._client_manager.list_tools(record)
+            tools, instructions = await self._client_manager.discover(record)
         except asyncio.CancelledError:
             raise
         except (
@@ -131,7 +130,7 @@ class McpToolsetProvider:
                 data={"server_id": server_id},
             ) from exc
 
-        return self.bind_tools(record, tools)
+        return self.bind_tools(record, tools), instructions
 
     def bind_tools(
         self, record: McpServerRecord, tools: tuple[Tool, ...],
