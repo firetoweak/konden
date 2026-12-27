@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock
@@ -74,6 +75,7 @@ class McpInstallProposalTest(unittest.IsolatedAsyncioTestCase):
         })
         self.assertEqual(original["transport_config"], {"url": "https://example.org/mcp"})
         for invalid in ({"url": "https://other.example/"}, {"env": {}}, {"query": "a#part"},
+                        {"query": "   "}, {"headers": {"X-Key": " "}}, {"headers": {"X-Key": "值"}},
                         {"bearer": "x", "headers": {"authorization": "other"}},
                         {"headers": {"A": "one", "a": "two"}}, {"headers": {"key": "value\nnext"}}):
             with self.subTest(invalid=invalid), self.assertRaises(McpInputError):
@@ -87,6 +89,7 @@ class McpInstallProposalTest(unittest.IsolatedAsyncioTestCase):
             {**stdio, "command": "cmd.exe", "args": ["/c", "npm install x && x"]},
             {**stdio, "source": "model_inference"},
             {**http, "url": "https://user:pass@example.com/mcp"},
+            {**http, "url": "https://example.com/mcp\nextra"},
             {**stdio, "headers": {"Authorization": "secret"}},
             {**stdio, "bearer": "secret"},
             {**http, "env": {"KEY": "secret"}},
@@ -117,7 +120,7 @@ class McpInstallProposalTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["code"], "MCP_SERVER_ALREADY_REGISTERED")
 
     async def test_update_is_explicit_and_freezes_existing_revision(self):
-        existing = SimpleNamespace(id="demo", enabled=True, revision=7)
+        existing = SimpleNamespace(id="demo", enabled=True, revision=7, created_at=datetime.now(UTC))
         service = SimpleNamespace(
             registry=SimpleNamespace(get=AsyncMock(return_value=existing)),
         )
@@ -166,11 +169,12 @@ class McpInstallApprovalHandlerTest(unittest.IsolatedAsyncioTestCase):
         self.service.upsert_server.return_value = SimpleNamespace(
             id="demo",
             revision=1,
+            created_at=datetime.now(UTC),
         )
         runtime = McpServerRuntimeState(status=RuntimeAvailability.AVAILABLE)
         enabled = SimpleNamespace(
             id="demo",
-            revision=2,
+            revision=2, enabled=True, credential_state="none",
             toolset_id="mcp:demo",
         )
         self.service.test_and_enable.return_value = SimpleNamespace(
@@ -187,6 +191,7 @@ class McpInstallApprovalHandlerTest(unittest.IsolatedAsyncioTestCase):
         self.service.test_and_enable.assert_awaited_once_with(
             "demo",
             expected_revision=1,
+            expected_created_at=self.service.upsert_server.return_value.created_at.isoformat(),
         )
 
     async def test_stale_install_does_not_start_a_second_target(self):
@@ -200,6 +205,7 @@ class McpInstallApprovalHandlerTest(unittest.IsolatedAsyncioTestCase):
         self.service.upsert_server.return_value = SimpleNamespace(
             id="demo",
             revision=1,
+            created_at=datetime.now(UTC),
         )
         runtime = McpServerRuntimeState(
             status=RuntimeAvailability.UNAVAILABLE,
@@ -208,7 +214,7 @@ class McpInstallApprovalHandlerTest(unittest.IsolatedAsyncioTestCase):
         self.service.test_and_enable.return_value = SimpleNamespace(
             succeeded=False,
             runtime=runtime,
-            record=SimpleNamespace(id="demo", revision=1),
+            record=SimpleNamespace(id="demo", revision=1, enabled=False, credential_state="none"),
         )
 
         result = await self.handler.execute(self.payload)
@@ -223,6 +229,8 @@ class McpRecoveryApprovalTest(unittest.IsolatedAsyncioTestCase):
             id="demo",
             display_name="Demo",
             enabled=False,
+            last_http_status=None,
+            transport_config=None,
             revision=4,
         )
         service = SimpleNamespace(
@@ -252,7 +260,7 @@ class McpRecoveryApprovalTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_handler_tests_and_enables_expected_revision(self):
         runtime = McpServerRuntimeState(status=RuntimeAvailability.AVAILABLE)
-        enabled = SimpleNamespace(id="demo", revision=5, toolset_id="mcp:demo")
+        enabled = SimpleNamespace(id="demo", revision=5, toolset_id="mcp:demo", enabled=True, credential_state="none")
         service = SimpleNamespace(
             test_and_enable=AsyncMock(return_value=SimpleNamespace(
                 succeeded=True,
@@ -313,7 +321,7 @@ class McpRecoveryApprovalTest(unittest.IsolatedAsyncioTestCase):
             test_and_enable=AsyncMock(return_value=SimpleNamespace(
                 succeeded=False,
                 runtime=runtime,
-                record=SimpleNamespace(id="demo", revision=4),
+                record=SimpleNamespace(id="demo", revision=4, enabled=False, credential_state="none"),
             )),
         )
         handler = McpRecoveryApprovalHandler(service)

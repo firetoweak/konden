@@ -32,6 +32,10 @@ class _BundledCheck(BaseModel):
 _bundled_checks = TypeAdapter(dict[str, _BundledCheck])
 
 
+def _same_configuration(current: McpServerRecord | None, expected: McpServerRecord) -> bool:
+    return current is not None and (current.created_at, current.revision) == (expected.created_at, expected.revision)
+
+
 class McpRegistry:
     """用户安装配置与 MCP 检测结果的持久读写。"""
 
@@ -119,8 +123,7 @@ class McpRegistry:
                     raise McpRecoveryPreconditionError(f"MCP Server 已注册: {record.id}")
                 stored = record
             else:
-                if (current is None or current.created_at != expected.created_at
-                        or current.revision != expected.revision):
+                if not _same_configuration(current, expected):
                     raise McpRecoveryPreconditionError(f"MCP Server 已变更: {record.id}")
                 stored = replace(record, revision=current.revision + 1, created_at=current.created_at)
             index[record.id] = stored
@@ -132,29 +135,19 @@ class McpRegistry:
         self,
         server_id: str,
         enabled: bool,
+        *,
+        expected: McpServerRecord | None = None,
     ) -> McpServerRecord:
         with exclusive(self._lock_path):
             index = self._index_unlocked()
             existing = index.get(server_id)
+            if expected is not None and not _same_configuration(existing, expected):
+                raise McpRecoveryPreconditionError("测试期间服务配置已改变，请重新核对")
             if existing is None:
                 raise KeyError(server_id)
             if existing.enabled == enabled:
                 return existing
-            updated = McpServerRecord(
-                id=existing.id,
-                display_name=existing.display_name,
-                description=existing.description,
-                transport=existing.transport,
-                transport_config=existing.transport_config,
-                enabled=enabled,
-                read_only=existing.read_only,
-                revision=existing.revision + 1,
-                created_at=existing.created_at,
-                updated_at=utc_now(),
-                last_status=existing.last_status,
-                last_checked_at=existing.last_checked_at,
-                last_error_summary=existing.last_error_summary,
-            )
+            updated = replace(existing, enabled=enabled, revision=existing.revision + 1, updated_at=utc_now())
             index[server_id] = updated
             self._write_unlocked(
                 tuple(sorted(index.values(), key=lambda item: item.id))
@@ -167,27 +160,20 @@ class McpRegistry:
         status: RuntimeAvailability,
         *,
         error_summary: str = "",
+        http_status: int | None = None,
+        expected: McpServerRecord | None = None,
     ) -> McpServerRecord:
         """持久化最近一次测试结果，不改变配置 revision。"""
         with exclusive(self._lock_path):
             index = self._index_unlocked()
             existing = index.get(server_id)
+            if expected is not None and not _same_configuration(existing, expected):
+                raise McpRecoveryPreconditionError("测试期间服务配置已改变，请重新核对")
             if existing is None:
                 raise KeyError(server_id)
-            updated = McpServerRecord(
-                id=existing.id,
-                display_name=existing.display_name,
-                description=existing.description,
-                transport=existing.transport,
-                transport_config=existing.transport_config,
-                enabled=existing.enabled,
-                read_only=existing.read_only,
-                revision=existing.revision,
-                created_at=existing.created_at,
-                updated_at=utc_now(),
-                last_status=status,
-                last_checked_at=utc_now(),
-                last_error_summary=error_summary,
+            updated = replace(
+                existing, updated_at=utc_now(), last_status=status, last_checked_at=utc_now(),
+                last_error_summary=error_summary, last_http_status=http_status,
             )
             index[server_id] = updated
             self._write_unlocked(

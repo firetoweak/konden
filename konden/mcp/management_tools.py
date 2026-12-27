@@ -3,7 +3,9 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict
 
 from konden.mcp.application import McpApplicationService
-from konden.mcp.models import RuntimeAvailability
+from konden.mcp.approval import connection_hint, public_url
+from konden.mcp.errors import McpRecoveryPreconditionError
+from konden.mcp.models import RuntimeAvailability, StreamableHttpTransportConfig
 from konden.tools.spec import EmptyInput, PydanticParameters, ToolSpec
 
 
@@ -26,7 +28,11 @@ def create_mcp_management_specs(
                 "display_name": record.display_name,
                 "description": record.description,
                 "transport": record.transport.value,
+                **({"url": public_url(record.transport_config.url)}
+                   if isinstance(record.transport_config, StreamableHttpTransportConfig) else {}),
                 "enabled": record.enabled,
+                "credential_state": record.credential_state,
+                "last_http_status": record.last_http_status,
                 "last_status": record.last_status.value,
                 "last_checked_at": (
                     record.last_checked_at.isoformat()
@@ -53,7 +59,11 @@ def create_mcp_management_specs(
                 "error": f"未注册 MCP Server `{input_data.server_id}`",
                 "hint": "先调用 list_mcp_servers 核对精确 ID。",
             }
-        runtime = await service.test_server(record.id)
+        try:
+            runtime = await service.test_server(record.id)
+        except McpRecoveryPreconditionError as exc:
+            return {"ok": False, "code": "MCP_SERVER_CHANGED", "data": {"server_id": record.id},
+                    "error": str(exc), "hint": "用 list_mcp_servers 核对当前配置。"}
         available = runtime.status is RuntimeAvailability.AVAILABLE
         code = (
             "MCP_SERVER_AVAILABLE"
@@ -66,12 +76,11 @@ def create_mcp_management_specs(
             "data": {
                 "server_id": record.id,
                 "enabled": record.enabled,
+                "credential_state": record.credential_state,
                 "runtime": runtime.to_dict(),
             },
             "error": None if available else runtime.last_error_summary,
-            "hint": None if available else (
-                "按 error 判断：配置本身有误用 propose_mcp_update；配置没问题只是连不上，用 propose_mcp_recovery。"
-            ),
+            "hint": None if available else connection_hint(runtime.last_http_status),
         }
 
     return (
@@ -79,8 +88,9 @@ def create_mcp_management_specs(
             name="list_mcp_servers",
             description=(
                 "列出所有已注册 MCP Server，包括 disabled 项及最近测试状态。"
+                "credential_state 的 none 或 present 只说明有无配置凭据，不保证有效。"
                 "last_status 是上次真实测试结果（unknown 表示从未测试）。"
-                "用户询问某个 MCP 是否安装、可用或可恢复时，应先调用本工具；"
+                "在 Konden 接入、诊断或恢复 MCP 时先用本工具核对服务名和地址。"
                 "Toolset 目录只包含 enabled 项，不能代替管理状态。"
             ),
             parameters=PydanticParameters(EmptyInput),

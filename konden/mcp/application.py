@@ -8,7 +8,7 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from konden.mcp.bundled import RESERVED_SERVER_IDS
-from konden.mcp.client_manager import McpClientError, McpClientManager
+from konden.mcp.client_manager import McpClientError, McpClientManager, http_test_error
 from konden.mcp.errors import (
     McpConfigurationError,
     McpRecoveryPreconditionError,
@@ -126,6 +126,7 @@ class McpApplicationService:
         *,
         server_id: str,
         expected_revision: int,
+        expected_created_at: str | None = None,
         display_name: str,
         description: str,
         transport: str,
@@ -138,7 +139,9 @@ class McpApplicationService:
                 raise McpRecoveryPreconditionError(
                     f"MCP Server 不存在: {server_id}"
                 )
-            if current.revision != expected_revision:
+            if current.revision != expected_revision or (
+                expected_created_at is not None and current.created_at.isoformat() != expected_created_at
+            ):
                 raise McpRecoveryPreconditionError(
                     f"MCP Server `{server_id}` 在提交后已被修改"
                 )
@@ -275,7 +278,7 @@ class McpApplicationService:
         if record is None:
             raise McpServerNotFoundError(f"MCP Server 不存在: {server_id}")
         runtime = await self._test_record(record)
-        await self._persist_test_result(server_id, runtime)
+        await self._persist_test_result(record, runtime)
         return runtime
 
     async def test_and_enable(
@@ -283,6 +286,8 @@ class McpApplicationService:
         server_id: str,
         *,
         expected_revision: int | None = None,
+        credential_config: Mapping[str, Any] | None = None,
+        expected_created_at: str | None = None,
     ) -> ServerActivationResult:
         """测试冻结配置，并仅在测试成功后原子推进到 enabled。"""
         async with self._management_lock:
@@ -298,23 +303,54 @@ class McpApplicationService:
                 raise McpRecoveryPreconditionError(
                     f"MCP Server `{server_id}` 在提交后已被修改"
                 )
+            if expected_created_at is not None and record.created_at.isoformat() != expected_created_at:
+                raise McpRecoveryPreconditionError("原服务已被替换，请重新核对")
+            if credential_config is not None:
+                if not expected_created_at or expected_revision is None:
+                    raise McpRecoveryPreconditionError("请重新提交凭据审批并核对目标")
+                record = await self._apply_credentials_locked(record, credential_config)
             runtime = await self._test_record(record)
-            tested_record = await self._persist_test_result(server_id, runtime)
+            tested_record = await self._persist_test_result(record, runtime)
             if runtime.status is not RuntimeAvailability.AVAILABLE:
                 return ServerActivationResult(tested_record, runtime)
-            enabled = await self.registry.set_enabled(server_id, True)
+            enabled = await self.registry.set_enabled(server_id, True, expected=tested_record)
             await self.client_manager.invalidate(server_id)
             return ServerActivationResult(enabled, runtime)
 
+    async def _apply_credentials_locked(
+        self, record: McpServerRecord, supplied: Mapping[str, Any],
+    ) -> McpServerRecord:
+        """仅更新核对过的同一 HTTP 目标，保留其余请求头、查询参数和服务设置。"""
+        config = record.transport_config
+        if not isinstance(config, StreamableHttpTransportConfig) or supplied["url"].partition("?")[0] != config.url:
+            raise McpRecoveryPreconditionError("连接目标已变化，请重新核对")
+        replaced = {key.casefold() for key in supplied.get("headers", {})}
+        if "bearer" in supplied:
+            replaced.add("authorization")
+        if "?" in supplied["url"]:
+            replaced.add(QUERY_SECRET_KEY.casefold())
+        if not replaced:
+            return record
+        keep = {key: ref for key, ref in record.credential_refs.items() if key.casefold() not in replaced}
+        return await self._upsert_server_locked(
+            existing=record, server_id=record.id, display_name=record.display_name,
+            description=record.description, transport=record.transport.value,
+            transport_config={**supplied, "timeout_seconds": config.timeout_seconds},
+            secrets=self.secret_store.resolve_many(keep),
+            enabled=False, read_only=record.read_only,
+        )
+
     async def _persist_test_result(
         self,
-        server_id: str,
+        record: McpServerRecord,
         runtime: McpServerRuntimeState,
     ) -> McpServerRecord:
         return await self.registry.mark_tested(
-            server_id,
+            record.id,
             runtime.status,
             error_summary=runtime.last_error_summary or "",
+            http_status=runtime.last_http_status,
+            expected=record,
         )
 
     async def _test_record(
@@ -328,9 +364,11 @@ class McpApplicationService:
             return await self.client_manager.test_connection(resolved)
         except (TimeoutError, OSError, McpClientError) as exc:
             state = self.client_manager.runtime_state(record.id)
-            state.mark_unavailable(
-                self.client_manager.sanitized_error(record, exc)
-            )
+            if record.transport is TransportKind.STREAMABLE_HTTP:
+                status = exc.http_status if isinstance(exc, McpClientError) else None
+                state.mark_unavailable(http_test_error(record, status, exc), http_status=status)
+            else:
+                state.mark_unavailable(self.client_manager.sanitized_error(record, exc))
             return state
 
     def _validated_configuration(

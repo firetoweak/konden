@@ -75,7 +75,11 @@ class ControlApprovalRequest:
 
     @property
     def credential_transport(self):
-        return self.payload["transport"] if self.tool in CONFIGURATION_TOOLS else None
+        return self.payload.get("transport") if self.tool in CONFIGURATION_TOOLS else None
+
+    @property
+    def credential_requirement(self):
+        return self.payload.get("credential_requirement") if self.credential_transport else None
 
     def with_credentials(self, credentials):
         if not self.credential_transport:

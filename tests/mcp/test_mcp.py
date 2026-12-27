@@ -413,10 +413,11 @@ class McpRegistrySecretTest(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual(listed["data"]["servers"][0]["id"], "demo")
             self.assertFalse(listed["data"]["servers"][0]["enabled"])
+            self.assertEqual(listed["data"]["servers"][0]["credential_state"], "none")
             self.assertEqual(tested["code"], "MCP_SERVER_AVAILABLE")
             self.assertEqual(
                 set(tested["data"]),
-                {"server_id", "enabled", "runtime"},
+                {"server_id", "enabled", "credential_state", "runtime"},
             )
 
     async def test_test_and_enable_only_enables_available_server(self):

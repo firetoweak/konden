@@ -226,6 +226,34 @@ def test_mcp_private_input_stays_out_of_decisions_and_only_reaches_the_approved_
     asyncio.run(asyncio.wait_for(run(), 50))
 
 
+def test_mcp_bearer_required_before_decision_and_decline_does_not_register(tmp_path):
+    async def run():
+        home = KondenHome(tmp_path)
+        llm = AsyncMock()
+        llm.chat.side_effect = [
+            action("load_management_tools", domain="mcp"),
+            result("propose_mcp_install", server_id="notes", display_name="测试笔记", source="user_input",
+                   transport="streamable_http", url="https://example.invalid/mcp", authentication="bearer"),
+            rest(), rest(),
+        ]
+        async with open_main_session(home, AssistantConfig("openai/gpt-6.1-sol", 200000, llm), None) as main:
+            await main.send("连接笔记", delivery_id="notes")
+            assert not (await main.wait_idle()).last_error
+            card, = (await main.conversation())["controls"]
+            assert card["credential_requirement"] == "bearer"
+            for invalid in (None, {}, {"query": "key=not-a-token"}, {"bearer": "Bearer test"}):
+                with pytest.raises(InputConflict):
+                    await main.interactions.decide("main", card["request"], True, credentials=invalid)
+                assert (await main.conversation())["controls"] == [card]
+            await main.interactions.decide("main", card["request"], False)
+            assert not (await main.wait_idle()).last_error
+            assert not (await main.conversation())["controls"]
+            assert not McpSecretStore.from_home(home).snapshot_namespace("notes")
+            assert "not-a-token" not in str(llm.chat.await_args_list)
+
+    asyncio.run(asyncio.wait_for(run(), 30))
+
+
 @pytest.mark.process
 def test_extension_approval_survives_restart_and_chat_cannot_approve_it(tmp_path):
     async def run():

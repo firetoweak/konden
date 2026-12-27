@@ -9,11 +9,12 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from konden.mcp.application import McpApplicationService
+from konden.mcp.application import McpApplicationService, ServerActivationResult
 from konden.mcp.bundled import RESERVED_SERVER_IDS
 from konden.mcp.errors import McpInputError, McpRecoveryPreconditionError
 from konden.mcp.models import (
     QUERY_SECRET_KEY,
+    McpServerRecord,
     StreamableHttpTransportConfig,
     validate_server_id,
 )
@@ -28,9 +29,20 @@ PROPOSE_MCP_INSTALL = "propose_mcp_install"
 PROPOSE_MCP_RECOVERY = "propose_mcp_recovery"
 PROPOSE_MCP_UPDATE = "propose_mcp_update"
 PROPOSE_MCP_REMOVE = "propose_mcp_remove"
-_TEST_FAILED_NEXT_STEP = (
-    "按 data.runtime.last_error_summary 判断：配置有误用 propose_mcp_update，"
-    "仅连接问题用 propose_mcp_recovery。"
+
+
+def connection_hint(status: int | None) -> str:
+    if status == 401:
+        return ("用 propose_mcp_recovery 补填凭据并重连，已知需要 Bearer 时指定 authentication=bearer。"
+                "等待用户在审批卡填写，勿在聊天中索取或原样重试。")
+    if status == 403:
+        return "先核对服务端授权和访问限制。需要更换凭据时用 propose_mcp_recovery，勿反复重试。"
+    return "请先核对失败原因。更改地址用 propose_mcp_update，补填凭据或恢复连接用 propose_mcp_recovery。"
+
+
+_AUTHENTICATION = Field(
+    default=None,
+    description="HTTP 服务已知需要 Bearer 令牌时选 bearer，需要其他连接凭据时选 credentials。只填方式，密钥由用户在审批卡填写。",
 )
 
 _SHELL_EXECUTABLES = {
@@ -53,6 +65,7 @@ class McpInstallProposalInput(BaseModel):
     description: str = ""
     read_only: bool = Field(default=False, description="仅当该 Server 的所有工具都只读时设为 true。")
     transport: Literal["stdio", "streamable_http"]
+    authentication: Literal["bearer", "credentials"] | None = _AUTHENTICATION
     command: str | None = None
     args: list[str] = Field(default_factory=list)
     cwd: str | None = Field(default=None, description="仅 stdio：Server 进程的工作目录；省略时使用该 Server 自己的默认目录。")
@@ -69,6 +82,8 @@ class McpInstallProposalInput(BaseModel):
         if self.server_id in RESERVED_SERVER_IDS:
             raise ValueError("此 ID 由应用保留，请为外部 MCP 选择其他 ID。")
         if self.transport == "stdio":
+            if self.authentication:
+                raise ValueError("authentication 只适用于 HTTP 服务")
             if self.command is None or not self.command.strip():
                 raise ValueError("stdio proposal 必须提供 command")
             if self.url is not None:
@@ -88,7 +103,8 @@ class McpInstallProposalInput(BaseModel):
                     "streamable_http proposal 不能提供 command/args/cwd"
                 )
             StreamableHttpTransportConfig(url=self.url)
-            if public_url(self.url) != self.url or "?" in self.url or "#" in self.url:
+            if (public_url(self.url) != self.url or "?" in self.url or "#" in self.url
+                    or not self.url.isprintable() or any(c.isspace() for c in self.url)):
                 raise ValueError("请提供不含凭据、查询参数或片段的 HTTP(S) 服务地址。")
         return self
 
@@ -110,15 +126,14 @@ class McpInstallProposalInput(BaseModel):
             "read_only": self.read_only,
             "transport": self.transport,
             "transport_config": self.transport_config(),
+            **({"credential_requirement": self.authentication} if self.authentication else {}),
             "source": self.source,
         }
 
-    def approval_summary(self) -> str:
+    def approval_summary(self, *, updating: bool = False) -> str:
+        source = {"user_input": "用户提供", "official_documentation": "官方文档", "registry": "MCP 注册表"}[self.source]
         lines = [
-            f"准备安装 MCP Server `{self.server_id}`（{self.display_name}）",
-            f"传输方式：{self.transport}",
-            f"只读声明：{self.read_only}",
-            f"来源：{self.source}",
+            f"准备{'更新' if updating else '安装'} MCP 服务 `{self.server_id}`（{' '.join(self.display_name.splitlines())}）",
         ]
         if self.transport == "stdio":
             lines.extend([
@@ -127,15 +142,19 @@ class McpInstallProposalInput(BaseModel):
                 f"工作目录：{self.cwd or '(未指定，使用该 Server 自己的默认目录)'}",
             ])
         else:
-            lines.append(f"URL：{self.url}")
-        lines.append(f"超时：{self.timeout_seconds}s")
+            lines.append(f"服务地址：{self.url}")
+        transport = "标准输入输出（stdio）" if self.transport == "stdio" else "Streamable HTTP"
+        lines.extend([
+            f"连接方式：{transport}，超时 {self.timeout_seconds:g} 秒",
+            f"配置来源：{source}，{'声明所有工具只读' if self.read_only else '工具可能执行写入'}",
+        ])
         return "\n".join(lines)
 
 
-CONFIGURATION_TOOLS = frozenset({PROPOSE_MCP_INSTALL, PROPOSE_MCP_UPDATE})
+CONFIGURATION_TOOLS = frozenset({PROPOSE_MCP_INSTALL, PROPOSE_MCP_UPDATE, PROPOSE_MCP_RECOVERY})
 CREDENTIAL_GUIDANCE = (
     "只提供公开配置。不要索取或传入密钥、环境变量、请求头或带查询参数的网址。"
-    "需要鉴权时，请用户在审批卡中填写，勿在聊天中发送。"
+    "已知需要 Bearer 时指定 authentication=bearer。请用户在审批卡中填写，勿在聊天中发送。"
 )
 
 
@@ -162,6 +181,8 @@ def public_configuration(arguments):
     }
     if isinstance(result.get("url"), str):
         result["url"] = public_url(result["url"])
+    if result.get("authentication") not in ("bearer", "credentials", None):
+        result.pop("authentication")
     return result
 
 
@@ -173,6 +194,8 @@ def with_user_credentials(payload, credentials):
     allowed = {"env"} if stdio else {"headers", "bearer", "query"}
     if not isinstance(credentials, dict) or not credentials or credentials.keys() - allowed:
         raise McpInputError("凭据字段与连接方式不符。")
+    if payload.get("credential_requirement") == "bearer" and not credentials.get("bearer"):
+        raise McpInputError("请在审批卡填写 Bearer 令牌，只填令牌本身。")
     # Replace any inline credentials in outstanding proposals from older versions.
     if not stdio:
         config["url"] = public_url(config["url"])
@@ -189,19 +212,24 @@ def with_user_credentials(payload, credentials):
                     or not value or any(c in value for c in "\r\n\0")):
                 raise McpInputError("请核对凭据名称和值，名称不可重复，值不可为空或含换行。")
             keys.add(key.casefold())
+            if not stdio and (value != value.strip() or not value.isascii() or not value.isprintable()):
+                raise McpInputError("请求头值请使用可打印的 ASCII 字符，并去掉首尾空格。")
         config[field] = fields
     if "bearer" in credentials:
         token = credentials["bearer"]
-        if (not isinstance(token, str) or not token or any(c.isspace() or c == "\0" for c in token)
+        if (not isinstance(token, str) or not token or not token.isascii() or not token.isprintable() or " " in token
                 or any(k.lower() == "authorization" for k in config.get("headers", {}))):
-            raise McpInputError("请核对 Bearer 令牌，不要同时填写 Authorization 请求头。")
+            raise McpInputError("只填写令牌本身，去掉 Bearer 前缀和空格，不要同时填写 Authorization 请求头。")
         config["bearer"] = token
     if "query" in credentials:
         query = credentials["query"]
-        if not isinstance(query, str) or not query or any(c in query for c in "?#\r\n\0"):
+        if (not isinstance(query, str) or not query or not query.isascii() or not query.isprintable()
+                or any(c in query for c in "?# ")):
             raise McpInputError("请填写编码后的查询参数，省略开头的问号。")
         config["url"] += "?" + query
-    return {**payload, "transport_config": config}
+    execution = {**payload, "transport_config": config}
+    execution.pop("credential_requirement", None)
+    return execution
 
 
 def create_mcp_install_proposal_spec(
@@ -220,15 +248,14 @@ def create_mcp_install_proposal_spec(
                     "enabled": existing.enabled,
                 },
                 "error": f"MCP Server 已注册: {existing.id}",
-                "hint": "用 test_mcp_server 诊断；需要改配置用 propose_mcp_update。",
+                "hint": "用 list_mcp_servers 核对已有服务。只补凭据或重连用 propose_mcp_recovery，改配置用 propose_mcp_update。",
             }
         return ControlApprovalProposal(
             action=MCP_INSTALL_ACTION,
             payload=input_data.frozen_payload(),
             summary=input_data.approval_summary(),
-            risk=(
-                "批准后会保存配置并启动该外部 MCP Server。"
-            ),
+            risk=("批准后会保存配置并启动该外部 MCP Server。" if input_data.transport == "stdio" else
+                  "批准后保存配置并连接上方地址。只获取工具列表，测试成功才启用。"),
         )
 
     return ToolSpec(
@@ -241,6 +268,34 @@ def create_mcp_install_proposal_spec(
         handler=propose,
         control_boundary=True,
     )
+
+
+def _activation_result(activation: ServerActivationResult, operation: str) -> ControlApprovalExecution:
+    record, runtime = activation.record, activation.runtime
+    if activation.succeeded:
+        message = (f"MCP Server `{record.id}` 已{operation}并启用。"
+                   f"需要时用 load_toolset 加载 `{record.toolset_id}`。")
+    else:
+        message = (f"MCP Server `{record.id}` 连接测试失败。{runtime.last_error_summary or ''}"
+                   f"{connection_hint(runtime.last_http_status)}")
+    return ControlApprovalExecution(
+        succeeded=activation.succeeded,
+        message=message,
+        data={"server_id": record.id, "enabled": record.enabled,
+              "credential_state": record.credential_state, "runtime": runtime.to_dict()},
+    )
+
+
+async def _activate_registered(
+    service: McpApplicationService, record: McpServerRecord, operation: str,
+) -> ControlApprovalExecution:
+    try:
+        activation = await service.test_and_enable(
+            record.id, expected_revision=record.revision, expected_created_at=record.created_at.isoformat(),
+        )
+    except McpRecoveryPreconditionError as exc:
+        return ControlApprovalExecution(False, f"配置已保存，测试未完成：{exc}。请核对现有服务。")
+    return _activation_result(activation, operation)
 
 
 class McpInstallApprovalHandler:
@@ -278,38 +333,7 @@ class McpInstallApprovalHandler:
             )
         except McpRecoveryPreconditionError as exc:
             return ControlApprovalExecution(False, f"未执行：{exc}。用 list_mcp_servers 核对登记。")
-        activation = await self._service.test_and_enable(
-            record.id,
-            expected_revision=record.revision,
-        )
-        runtime = activation.runtime
-        if not activation.succeeded:
-            return ControlApprovalExecution(
-                succeeded=False,
-                message=(
-                    f"MCP Server `{record.id}` 已注册但连接测试失败，"
-                    "配置保持 disabled。"
-                    f"{_TEST_FAILED_NEXT_STEP}"
-                ),
-                data={
-                    "server_id": record.id,
-                    "enabled": False,
-                    "runtime": runtime.to_dict(),
-                },
-            )
-        enabled = activation.record
-        return ControlApprovalExecution(
-            succeeded=True,
-            message=(
-                f"MCP Server `{enabled.id}` 已安装并启用；"
-                f"需要时 load_toolset 加载 `{enabled.toolset_id}`。"
-            ),
-            data={
-                "server_id": enabled.id,
-                "enabled": True,
-                "runtime": runtime.to_dict(),
-            },
-        )
+        return await _activate_registered(self._service, record, "安装")
 
 
 def create_mcp_update_proposal_spec(
@@ -327,19 +351,22 @@ def create_mcp_update_proposal_spec(
                 "error": f"MCP Server 未注册: {input_data.server_id}",
                 "hint": "新增 Server 应走 propose_mcp_install。",
             }
+        same_endpoint = (input_data.transport == "streamable_http"
+                         and isinstance(existing.transport_config, StreamableHttpTransportConfig)
+                         and existing.transport_config.url == input_data.url)
+        required = input_data.authentication or ("credentials" if same_endpoint and existing.last_http_status == 401 else None)
         return ControlApprovalProposal(
             action=MCP_UPDATE_ACTION,
             payload={
                 **input_data.frozen_payload(),
                 "expected_revision": existing.revision,
+                "expected_created_at": existing.created_at.isoformat(),
+                **({"credential_requirement": required} if required else {}),
             },
-            summary=(
-                f"准备更新 MCP Server `{existing.id}`\n"
-                f"{input_data.approval_summary()}"
-            ),
+            summary=input_data.approval_summary(updating=True),
             risk=(
-                "批准后将替换配置并连接测试。目标不变且留空时沿用原凭据。"
-                "若变更了启动命令、参数、目录或网址，原有凭据不会转用，请重新填写全部所需凭据。"
+                "批准后将替换配置并连接测试。填写时请提供全部所需凭据。"
+                "只有目标不变且允许留空时才可沿用原凭据。"
                 "测试失败时新配置保持 disabled。"
             ),
         )
@@ -349,7 +376,7 @@ def create_mcp_update_proposal_spec(
         description=(
             "在诊断证明已登记 MCP Server 的配置需要变化时，"
             "提交新配置的更新审批。"
-            "仅需重连时用 propose_mcp_recovery。" + CREDENTIAL_GUIDANCE
+            "仅补凭据或重连时用 propose_mcp_recovery。" + CREDENTIAL_GUIDANCE
         ),
         parameters=PydanticParameters(McpInstallProposalInput),
         handler=propose,
@@ -376,11 +403,13 @@ class McpUpdateApprovalHandler:
             "transport_config",
             "source",
             "expected_revision",
+            *({"expected_created_at"} if "expected_created_at" in payload else ()),
         })
         try:
             record = await self._service.update_server(
                 server_id=data["server_id"],
                 expected_revision=data["expected_revision"],
+                expected_created_at=data.get("expected_created_at"),
                 display_name=data["display_name"],
                 description=data["description"],
                 transport=data["transport"],
@@ -392,32 +421,14 @@ class McpUpdateApprovalHandler:
                 False,
                 f"未执行：{exc}；用 list_mcp_servers 核对后重新提交。",
             )
-        activation = await self._service.test_and_enable(
-            record.id,
-            expected_revision=record.revision,
-        )
-        return ControlApprovalExecution(
-            activation.succeeded,
-            (
-                f"MCP Server `{record.id}` 已更新并启用。"
-                if activation.succeeded
-                else (
-                    f"MCP Server `{record.id}` 已更新，但连接测试失败，保持 disabled。"
-                    f"{_TEST_FAILED_NEXT_STEP}"
-                )
-            ),
-            {
-                "server_id": record.id,
-                "enabled": activation.record.enabled,
-                "runtime": activation.runtime.to_dict(),
-            },
-        )
+        return await _activate_registered(self._service, record, "更新")
 
 
 class McpRecoveryProposalInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     server_id: str
+    authentication: Literal["bearer", "credentials"] | None = _AUTHENTICATION
 
 
 def create_mcp_recovery_proposal_spec(
@@ -434,6 +445,31 @@ def create_mcp_recovery_proposal_spec(
                 "data": {"server_id": input_data.server_id},
                 "error": f"未注册 MCP Server `{input_data.server_id}`",
                 "hint": "先调用 list_mcp_servers 核对状态；确需新增时用 propose_mcp_install。",
+            }
+        requirement = input_data.authentication or ("credentials" if record.last_http_status == 401 else None)
+        config = record.transport_config
+        if isinstance(config, StreamableHttpTransportConfig) and public_url(config.url) == config.url:
+            # 老版本只保存通用错误。即使没有状态码，也允许在这一次重连时直接补填。
+            reason = f"上次连接返回 HTTP {record.last_http_status}。" if record.last_http_status else ""
+            state = "已有凭据，只替换本次填写的项。" if record.credential_refs else "尚未配置凭据。"
+            action = "补填凭据并重连" if requirement else "重新连接"
+            return ControlApprovalProposal(
+                action=MCP_RECOVER_ACTION,
+                payload={
+                    "server_id": record.id, "expected_revision": record.revision,
+                    "expected_created_at": record.created_at.isoformat(),
+                    "transport": record.transport.value, "transport_config": {"url": config.url},
+                    **({"credential_requirement": requirement} if requirement else {}),
+                },
+                summary=(f"{action} `{record.id}`（{' '.join(record.display_name.splitlines())}）\n"
+                         f"服务地址：{config.url}\n{reason}{state}"),
+                risk="批准后保存所填凭据并测试连接，测试成功才启用。其他设置不变。",
+            )
+        if requirement:
+            return {
+                "ok": False, "code": "MCP_CREDENTIAL_TARGET_UNSUPPORTED",
+                "data": {"server_id": record.id}, "error": "补填凭据需要公开的 HTTP 服务地址。",
+                "hint": "请核对服务配置。其他连接方式使用 propose_mcp_update。",
             }
         return ControlApprovalProposal(
             action=MCP_RECOVER_ACTION,
@@ -454,8 +490,9 @@ def create_mcp_recovery_proposal_spec(
     return ToolSpec(
         name=PROPOSE_MCP_RECOVERY,
         description=(
-            "用已登记配置重新连接测试 MCP Server，成功后启用；"
-            "配置本身有误时改用 propose_mcp_update。"
+            "为已登记的 MCP 补填或更换连接凭据并重连，测试成功后启用。"
+            "已知需要补填时指定 authentication，HTTP 401 后会自动要求填写。"
+            "仅重连时省略认证方式。更改地址用 propose_mcp_update。" + CREDENTIAL_GUIDANCE
         ),
         parameters=PydanticParameters(McpRecoveryProposalInput),
         handler=propose,
@@ -473,10 +510,10 @@ class McpRecoveryApprovalHandler:
         self,
         payload: Mapping[str, Any],
     ) -> ControlApprovalExecution:
-        data = _approval_payload(
-            payload,
-            {"server_id", "expected_revision"},
-        )
+        fields = {"server_id", "expected_revision"}
+        if "transport_config" in payload:
+            fields.update({"transport", "transport_config", "expected_created_at"})
+        data = _approval_payload(payload, fields)
         server_id = data["server_id"]
         expected_revision = data["expected_revision"]
         if type(server_id) is not str or type(expected_revision) is not int:
@@ -485,6 +522,8 @@ class McpRecoveryApprovalHandler:
             activation = await self._service.test_and_enable(
                 server_id,
                 expected_revision=expected_revision,
+                **({"credential_config": data["transport_config"],
+                    "expected_created_at": data["expected_created_at"]} if "transport_config" in data else {}),
             )
         except McpRecoveryPreconditionError as exc:
             return ControlApprovalExecution(
@@ -492,33 +531,7 @@ class McpRecoveryApprovalHandler:
                 message=f"未执行：{exc}；用 list_mcp_servers 核对后重新提交。",
                 data={"server_id": server_id, "enabled": False},
             )
-        runtime = activation.runtime
-        if not activation.succeeded:
-            return ControlApprovalExecution(
-                succeeded=False,
-                message=(
-                    f"MCP Server `{server_id}` 连接测试失败，"
-                    "配置保持 disabled。"
-                    f"{_TEST_FAILED_NEXT_STEP}"
-                ),
-                data={
-                    "server_id": server_id,
-                    "enabled": False,
-                    "runtime": runtime.to_dict(),
-                },
-            )
-        return ControlApprovalExecution(
-            succeeded=True,
-            message=(
-                f"MCP Server `{server_id}` 已恢复并启用；"
-                f"需要时 load_toolset 加载 `{activation.record.toolset_id}`。"
-            ),
-            data={
-                "server_id": server_id,
-                "enabled": True,
-                "runtime": runtime.to_dict(),
-            },
-        )
+        return _activation_result(activation, "恢复")
 
 
 class McpRemoveProposalInput(BaseModel):

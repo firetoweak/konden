@@ -33,6 +33,8 @@ def pending(events):
             item = {"owner": owner, "request": request.id, "summary": request.summary, "risk": request.risk}
             if request.credential_transport:
                 item["credential_transport"] = request.credential_transport
+                if request.credential_requirement:
+                    item["credential_requirement"] = request.credential_requirement
             controls.append(item)
     if owner != MAIN_SESSION_ID:
         return controls, [], []
