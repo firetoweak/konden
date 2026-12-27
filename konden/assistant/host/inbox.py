@@ -24,7 +24,6 @@ from konden.runtime import DeliveryConflictError, utc_now
 MAIN_SESSION_ID = "main"
 INBOX_BATCH_FACT = "inbox.batch"
 INBOX_SOURCE = "inbox"
-MAX_INLINE_ITEMS_PER_SOURCE = 8
 
 
 def _now_iso() -> str:
@@ -55,6 +54,7 @@ class SealedBatch:
     batch_id: str
     target_session_id: str
     items: tuple[InboxItem, ...]
+    replaying: bool = False
 
 
 def summarize_delivery(fact_type: str, source: str, data: dict) -> str:
@@ -227,7 +227,8 @@ class PendingInboxStore:
                     "SELECT * FROM inbox_items WHERE batch_id = ? ORDER BY created_at, rowid",
                     (batch_id,),
                 ).fetchall()
-                return SealedBatch(batch_id, target_session_id, tuple(self._from_row(r) for r in rows))
+                return SealedBatch(batch_id, target_session_id, tuple(self._from_row(r) for r in rows),
+                                   replaying=True)
 
             sql = "SELECT * FROM inbox_items WHERE target_session_id = ? AND status = 'pending'"
             params: list[object] = [target_session_id]
@@ -319,7 +320,7 @@ def batch_to_facts(batch: SealedBatch) -> list[dict[str, object]]:
 
     User-confirmed deliveries, messages with attachments, or causal links are
     emitted individually with their original identity intact. Multiple plain
-    external events fold per (source, fact_type) into one bounded batch.
+    external events fold per (source, fact_type) into one batch.
     """
     preserved: list[dict[str, object]] = []
     foldable: list[InboxItem] = []
@@ -341,8 +342,6 @@ def batch_to_facts(batch: SealedBatch) -> list[dict[str, object]]:
 
     entries: list[dict[str, object]] = []
     for (source, fact_type), items in grouped.items():
-        kept = items[-MAX_INLINE_ITEMS_PER_SOURCE:]
-        omitted = len(items) - len(kept)
         entry: dict[str, object] = {
             "source": source,
             "fact_type": fact_type,
@@ -354,11 +353,9 @@ def batch_to_facts(batch: SealedBatch) -> list[dict[str, object]]:
                     "summary": item.summary,
                     "data": item.data,
                 }
-                for item in kept
+                for item in items
             ],
         }
-        if omitted > 0:
-            entry["omitted"] = omitted
         entries.append(entry)
 
     preserved.append({

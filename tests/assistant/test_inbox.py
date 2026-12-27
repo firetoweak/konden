@@ -9,7 +9,7 @@ import pytest
 from konden.assistant.experience import ExperienceQuery, read_experience
 from konden.assistant.host.inbox import (
     INBOX_BATCH_FACT,
-    MAX_INLINE_ITEMS_PER_SOURCE,
+    INBOX_SOURCE,
     PendingInboxStore,
     batch_to_facts,
 )
@@ -97,13 +97,13 @@ def test_pending_inbox_seals_deterministically_folds_plain_events_and_migrates_v
     assert single_fact["delivery_id"] == "d3"
     reopened.mark_delivered(next_batch.batch_id)
 
-    # 本人账号发言不参与折叠，纯外部事件风暴正常按来源折叠并保留上限。
+    # 本人账号发言不参与折叠，纯外部事件风暴正常按来源折叠并保留全部内容。
     reopened.enqueue(
         delivery_id="user-msg", target_session_id="main", source="events",
         fact_type="event.received",
         data={"source": "feishu", "delivery": "user", "fields": {"text": "我是本人"}},
     )
-    for index in range(MAX_INLINE_ITEMS_PER_SOURCE + 5):
+    for index in range(13):
         reopened.enqueue(
             delivery_id=f"burst-{index}", target_session_id="main", source="events",
             fact_type="event.received", data={"source": "feishu", "fields": {"text": f"msg-{index}"}},
@@ -118,9 +118,10 @@ def test_pending_inbox_seals_deterministically_folds_plain_events_and_migrates_v
     assert folded["delivery_id"] == mixed.batch_id
     assert folded["data"]["has_external"] is True
     group, = folded["data"]["groups"]
-    assert group["total"] == MAX_INLINE_ITEMS_PER_SOURCE + 5
-    assert group["omitted"] == 5
-    assert len(group["items"]) == MAX_INLINE_ITEMS_PER_SOURCE
+    assert group["total"] == 13
+    assert [(item["delivery_id"], item["data"]["fields"]["text"]) for item in group["items"]] == [
+        (f"burst-{i}", f"msg-{i}") for i in range(13)
+    ]
 
 
 def test_internal_collaboration_wakes_idle_main_immediately_and_batches_while_busy(tmp_path):
@@ -268,7 +269,39 @@ def test_plain_text_send_recovery_never_duplicates_journal_delivery(tmp_path, mo
     asyncio.run(asyncio.wait_for(run(), timeout=35))
 
 
-def test_main_search_includes_pending_and_omitted_events(tmp_path):
+def test_recover_published_batch_after_notification_format_changed(tmp_path):
+    """已写入旧版通知后中断，重启只补确认，避免同一批次重交不同内容。"""
+    async def run():
+        home = KondenHome(tmp_path)
+        llm = AsyncMock()
+        llm.chat.return_value = action("rest")
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        async with open_main_session(home, config, Mock()) as main:
+            host = main._host
+            async with host._inbox_flush_lock:
+                for i in range(9):
+                    host.inbox.enqueue(delivery_id=str(i), target_session_id="main", source="events",
+                                       fact_type="event.received", data={"source": "mail", "event_id": str(i)})
+                batch = host.inbox.seal_batch("main")
+                previous = batch_to_facts(batch)[0]["data"]
+                group, = previous["groups"]
+                group["items"].pop(0)
+                group["omitted"] = 1
+                await host.fact("main", INBOX_BATCH_FACT, previous, source=INBOX_SOURCE,
+                                delivery_id=batch.batch_id, requests_decision=True, wake=False)
+
+        async with open_main_session(home, config, Mock()) as main:
+            host = main._host
+            await main.wait_idle()
+            assert not host.inbox.list_pending("main")
+            events = await host.store.journal("main").snapshot("main")
+            notification, = [e for e in events if e.delivery and e.delivery.delivery_id == batch.batch_id]
+            assert notification.payload.data["groups"][0]["omitted"] == 1
+
+    asyncio.run(asyncio.wait_for(run(), timeout=35))
+
+
+def test_main_search_includes_pending_and_batched_events(tmp_path):
     async def run():
         home = KondenHome(tmp_path)
         llm = AsyncMock()
@@ -305,17 +338,17 @@ def test_main_search_includes_pending_and_omitted_events(tmp_path):
 
             # 主线忙碌期间到达的外部事件自动入箱折叠，忙完后立刻 flush。
             await deliver("mail", "early")
-            for i in range(MAX_INLINE_ITEMS_PER_SOURCE):
+            for i in range(12):
                 await deliver("github", f"ci-{i}")
-            assert len(host.inbox.list_pending("main")) == MAX_INLINE_ITEMS_PER_SOURCE + 1
+            assert len(host.inbox.list_pending("main")) == 13
             release.set()
             await batch_seen.wait()
             await main.wait_idle()
             batch_call = llm.chat.await_args_list[-2]
             after_search = llm.chat.await_args_list[-1]
             assert "search_events" in {s["function"]["name"] for s in batch_call.kwargs["tools"]}
-            assert "Contract early" not in str(batch_call.args[0])
-            assert "Contract early" in str(after_search.args[0])
+            assert "Contract early" in str(batch_call.args[0])
+            assert "Contract early" in str(after_search.args[0][len(batch_call.args[0]):])
             batch = next(e.payload.data["batch_id"] for e in await host.store.journal("main").snapshot("main")
                          if isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == INBOX_BATCH_FACT)
 
