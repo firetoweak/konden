@@ -33,13 +33,18 @@ export function Settings({speechContextKey, page, anchor, select, close, models,
   models:ReturnType<typeof useModelSettingsState>; managed:boolean; children:ReactNode;
 }) {
   const { colorScheme, toggleColorScheme } = useMantineColorScheme();
-  const [target, setTarget] = useState<string>();
+  const [target, setTarget] = useState(page === "connections" ? models.missingProvider : undefined);
   const chatGPT = useChatGPTAuthorization(models.refresh);
   function configure(provider:string) {
     setTarget(provider);
     select("connections");
   }
   const [visited, setVisited] = useState(page === "models" || page === "context");
+  function navigate(id:Section) {
+    if (id==="models" || id==="context") setVisited(true);
+    setTarget(undefined);
+    select(id);
+  }
   const modelPage = page === "models" || page === "context";
   const title = page === "models" && models.data && !models.data.config.model.default
     ? "选择第一个对话模型" : sections[page][0];
@@ -55,11 +60,7 @@ export function Settings({speechContextKey, page, anchor, select, close, models,
           <div className="nav-group-label">{group.label}</div>
           {group.items.map(id => {
             const [name, Icon] = sections[id];
-            return <button key={id} aria-current={page===id?"page":undefined} onClick={()=>{
-              if (id==="models" || id==="context") setVisited(true);
-              setTarget(undefined);
-              select(id);
-            }}><Icon/>{name}</button>;
+            return <button key={id} aria-current={page===id?"page":undefined} onClick={()=>navigate(id)}><Icon/>{name}</button>;
           })}
         </div>
       ))}</nav>
@@ -73,7 +74,7 @@ export function Settings({speechContextKey, page, anchor, select, close, models,
             configure={configure} update={models.update} close={close}/>
         </div>}
         {page==="connections" && <Connections speechContextKey={speechContextKey} target={target} chatGPT={chatGPT}
-          refresh={managed ? models.refresh : undefined} back={()=>select("models")}/>}
+          refresh={managed ? models.refresh : undefined} back={()=>navigate("models")}/>}
         {page==="abilities" && <Capabilities/>}
         {page==="authorizations" && <AuthorizationsPanel/>}
         {page==="memory" && <MemoryPanel openTrace={()=>select("selfTrace")}/>}

@@ -1,3 +1,4 @@
+import {MantineProvider} from "@mantine/core";
 import {conversationResponse} from "./conversationFixture";
 import {mockViewport} from "./mockViewport";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -17,6 +18,24 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
+});
+
+test("默认模型缺少连接时直接展开对应供应商，其他已配置连接不能替代它", async () => {
+  mockViewport();
+  const providers = [{provider:"deepseek",configured:true}, {provider:"openai",configured:false}];
+  vi.stubGlobal("fetch", async (url:string) => {
+    if (url.includes("model-settings")) return Response.json({config:{model:{default:"openai/test"}},providers});
+    if (url.includes("connections")) return Response.json({providers:Object.fromEntries(providers.map(p=>[p.provider,p]))});
+    return conversationResponse({space:"setup",revision:1,head:null,messages:{},marks:[],modelSettings:true},url);
+  });
+  Object.defineProperty(HTMLElement.prototype,"scrollIntoView",{configurable:true,value:vi.fn()});
+  try {
+    render(<MantineProvider><App/></MantineProvider>);
+    const provider = await screen.findByRole("region",{name:/openai/i});
+    expect(within(provider).getByPlaceholderText("粘贴 API Key")).toBeVisible();
+  } finally {
+    Reflect.deleteProperty(HTMLElement.prototype,"scrollIntoView");
+  }
 });
 
 test.each([true, false])("空草稿隐藏发送键，输入文字后可发送（手机布局：%s）", async mobile => {
