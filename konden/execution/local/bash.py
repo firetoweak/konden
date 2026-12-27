@@ -7,7 +7,6 @@ from pathlib import Path
 import shutil
 
 from konden.execution.command import (
-    CaptureLimit,
     CommandResult,
     ShellNotFoundError,
 )
@@ -62,7 +61,6 @@ class BashCommandRunner:
         self,
         executable: str | None = None,
         environment_policy: BashCommandEnvironmentPolicy | None = None,
-        capture_limit: CaptureLimit | None = None,
         *,
         environment: Mapping[str, str] | None = None,
     ) -> None:
@@ -78,9 +76,6 @@ class BashCommandRunner:
             BashCommandEnvironmentPolicy()
             if environment_policy is None
             else environment_policy
-        )
-        self.capture_limit = (
-            CaptureLimit() if capture_limit is None else capture_limit
         )
 
     def _lookup_path(self) -> str:
@@ -107,4 +102,4 @@ class BashCommandRunner:
         from konden.execution.local.owned_command import run_owned_command
 
         argv, child_env = self.prepare(command)
-        return await run_owned_command(argv, child_env, cwd, timeout_seconds, interrupt, self.capture_limit)
+        return await run_owned_command(argv, child_env, cwd, timeout_seconds, interrupt)

@@ -15,7 +15,6 @@ import pytest
 from konden.execution.api import CommandEnvironment
 from konden.execution.command import (
     CapturedOutput,
-    CaptureLimit,
     CommandResult,
     ShellNotFoundError,
 )
@@ -323,22 +322,14 @@ class PowerShellCommandRunnerTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result.stdout.content.strip(), "hidden")
 
-    async def test_large_output_keeps_head_and_tail(self):
-        runner = PowerShellCommandRunner(
-            capture_limit=CaptureLimit(max_chars=100, head_chars=40)
+    async def test_large_output_keeps_the_middle_of_both_streams(self):
+        result = await PowerShellCommandRunner().run(
+            '[Console]::Out.Write("A" * 8000 + "中" + "B" * 8000); '
+            '[Console]::Error.Write("C" * 8000 + "间" + "D" * 8000)',
+            Path.cwd(), 10,
         )
-
-        result = await runner.run(
-            '[Console]::Out.Write(("A" * 8000) + "TAIL")',
-            Path.cwd(),
-            10,
-        )
-
-        self.assertTrue(result.stdout.truncated)
-        self.assertEqual(result.stdout.total_chars, 8004)
-        self.assertEqual(result.stdout.omitted_chars, 7904)
-        self.assertTrue(result.stdout.content.startswith("A" * 40))
-        self.assertTrue(result.stdout.content.endswith("TAIL"))
+        self.assertEqual(result.stdout.content, "A" * 8000 + "中" + "B" * 8000)
+        self.assertEqual(result.stderr.content, "C" * 8000 + "间" + "D" * 8000)
 
     async def test_timeout_returns_partial_result_and_stops_waiting(self):
         runner = PowerShellCommandRunner()

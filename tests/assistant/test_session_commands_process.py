@@ -28,6 +28,42 @@ def action(name, /, **arguments):
                          LLMUsage(input_tokens=100, output_tokens=20))
 
 
+def test_large_foreground_output_can_be_read_without_rerunning_command(tmp_path):
+    async def run():
+        home = KondenHome(tmp_path)
+        llm = AsyncMock()
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        command = (
+            '[Console]::Out.Write("a"*20000 + "OUT_MIDDLE" + "b"*20000); '
+            '[Console]::Error.Write("c"*20000 + "ERR_MIDDLE" + "d"*20000); exit 7'
+            if sys.platform == "win32" else
+            "printf '%020000dOUT_MIDDLE%020000d' 1 2; printf '%020000dERR_MIDDLE%020000d' 3 4 >&2; exit 7"
+        )
+        llm.chat.side_effect = [
+            action("load_toolset", toolset_id="builtin:commands"),
+            action("execute_command", command=command, wait_seconds=30),
+            action("rest"),
+        ]
+        async with open_main_session(home, config, None) as main:
+            await main.send("run", delivery_id="run")
+            await main.wait_idle()
+            journal = await main._host.store.journal("main").snapshot("main")
+            outcome, = (e.payload.outcome.value for e in journal if isinstance(e.payload, CommandOutcomeReceived)
+                        and e.payload.outcome.value.get("code") == "COMMAND_EXIT_NONZERO")
+            assert outcome["data"]["externalized"]
+            ref = outcome["data"]["reference"]
+            assert ref in str(llm.chat.await_args.args[0])
+        llm.chat.side_effect = [action("read_content", reference=ref, query="_MIDDLE"), action("rest")]
+        async with open_main_session(home, config, None) as main:
+            await main.send("read", delivery_id="read")
+            await main.wait_idle()
+            page = next(json.loads(m["content"]) for m in reversed(llm.chat.await_args.args[0])
+                        if m["role"] == "tool")
+            assert [s in str(page["data"]["fragments"]) for s in ("OUT_MIDDLE", "ERR_MIDDLE")] == [True, True]
+
+    asyncio.run(asyncio.wait_for(run(), 40))
+
+
 def test_late_command_returns_to_original_message_once_across_restart(tmp_path):
     async def run():
         home = KondenHome(tmp_path)
