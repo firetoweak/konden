@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import {MarkdownMessage} from "./features/conversation/MarkdownMessage";
 import { Material, restoreFiles, saveFiles, upload, type Attachment } from "./Attachments";
-import { IconMessageCircleUp, IconActivity, IconPlayerStopFilled, IconChevronUp, IconNote, IconInbox, IconPlus, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconAdjustments, IconLayoutSidebarRight } from "@tabler/icons-react";
+import { IconMessageCircleUp, IconActivity, IconChevronUp, IconNote, IconInbox, IconPlus, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconAdjustments, IconLayoutSidebarRight } from "@tabler/icons-react";
 import { createClientId, formatMessageTime, restoreComposerText, saveComposerText } from "./index";
 import { ConversationRail, useUnreadMessages, type TimedReply } from "./ConversationRail";
 import {recentTranscript} from "./features/conversation/topics";
@@ -506,14 +506,6 @@ function Conversation({data, load, reading, refreshTail, offline}: {
         } catch { setError("未能更新书签，请重试。"); }
       }}>{saved ? <IconBookmarkFilled size={16}/> : <IconBookmark size={16}/>}</button>;
   }
-  async function requestStop() {
-    setSending(true);
-    try {
-      await request("send", {text:"请停止刚才正在进行的工作，不再继续。", reply_to:null, delivery_id:createClientId()});
-      setError("");
-    } catch { setError("未确认停止请求是否送达，请检查对话。"); }
-    finally { setSending(false); }
-  }
   const empty = !voice.recording && !text.trim() && !files.length && !quotes.length;
   const sendDisabled = (!start && !view) || (voice.active && !voice.recording) || empty || sending || uploading;
   async function send() {
@@ -722,8 +714,6 @@ function Conversation({data, load, reading, refreshTail, offline}: {
         <div className="composer-actions">
           <button type="button" className="attach" title="添加附件" aria-label="添加附件" disabled={sending || uploading}
             onClick={() => picker.current?.click()}><IconPaperclip/></button>
-          {live && data.busy && <button type="button" className="stop-reply" disabled={sending}
-            title="请求停止" aria-label="请求停止" onClick={requestStop}><IconPlayerStopFilled/></button>}
           {returnTo !== undefined && <button type="button" className="quote-return" title="返回引用处" aria-label="返回引用处" onClick={()=>jumpToQuote(returnTo)}><IconArrowBackUp/></button>}
         </div>
         {voice.controls}
