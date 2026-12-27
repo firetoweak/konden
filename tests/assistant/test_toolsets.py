@@ -40,6 +40,7 @@ async def _ping(arguments: Mapping[str, object]) -> object:
 class FakeEchoProvider:
     def __init__(self, revision: int = 1) -> None:
         self.revision = revision
+        self.instructions: str | None = "只查询已确认的行程。"
         self.load_calls = 0
         self.restore_calls = 0
 
@@ -64,7 +65,7 @@ class FakeEchoProvider:
                 parameters={"type": "object", "properties": {"text": {"type": "string"}}},
                 execute=_ping,
             ),
-        ), instructions="只查询已确认的行程。")
+        ), instructions=self.instructions)
 
     def restore(
         self,
@@ -257,7 +258,9 @@ class ToolsetProgressiveLoadTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([echo["data"]["echo"] for echo in echoes], ["hi"])
 
     async def test_loaded_toolset_cache_can_be_rehydrated_from_journal(self):
-        events = await self._committed_load_events()
+        original = FakeEchoProvider()
+        original.instructions = None
+        events = await self._committed_load_events(original)
         provider = FakeEchoProvider()
         surface, _runtime = _attached(provider)
 
@@ -267,6 +270,7 @@ class ToolsetProgressiveLoadTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(_schema_names(surface.schemas(SESSION_ID)), {LOAD_TOOLSET, "demo_ping"})
         self.assertEqual(provider.load_calls, 0)
         self.assertEqual(provider.restore_calls, 1)
+        self.assertIsNone(activations[0].instructions)
         receipt = public_result(await surface.load(SESSION_ID, "demo"), LOAD_TOOLSET)
         self.assertEqual(receipt["data"], {
             "toolset_id": "demo", "names": ["demo_ping"], "instructions": "只查询已确认的行程。",
@@ -274,7 +278,18 @@ class ToolsetProgressiveLoadTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("不能扩大用户授权", receipt["hint"])
         self.assertEqual(public_result(receipt, LOAD_TOOLSET), receipt)
         self.assertNotIn("只查询已确认的行程", str(surface.schemas(SESSION_ID)))
-        self.assertEqual(provider.load_calls, 0)
+        self.assertEqual(provider.load_calls, 1)
+
+    async def test_reload_at_same_revision_drops_removed_instructions(self):
+        provider = FakeEchoProvider()
+        surface, _runtime = _attached(provider)
+        first = await surface.load(SESSION_ID, "demo")
+        self.assertIn("instructions", first["data"])
+
+        provider.instructions = None
+        refreshed = await surface.load(SESSION_ID, "demo")
+        self.assertEqual(refreshed["code"], "TOOLSET_LOADED")
+        self.assertNotIn("instructions", refreshed["data"])
 
     async def test_rehydrate_hands_plain_json_containers_to_provider(self):
         events = await self._committed_load_events(NestedSchemaProvider())
