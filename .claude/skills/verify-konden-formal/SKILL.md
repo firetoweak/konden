@@ -16,7 +16,7 @@ description: 按要保护的保证选择 konden 现有 TLA+ 检查，运行统�
 | 前台打断禁止旧命令再启动，关闭续步并停止原操作后登记未知，终局按原身份接纳一次；否则可能打断后仍启动或记录已中断却仍执行。 | [03 前台打断](../../../formal/03-ForegroundInterrupt/README.md) | `python scripts/ci.py formal --model 3` |
 | 调用与结果按身份配对，收齐后最多续步一次。休息后仅明确未送达才有纠正机会，叫停后不唤醒。 | [04 并行收口与配对](../../../formal/04-ToolPairing/README.md) | `python scripts/ci.py formal --model 4` |
 | 后台交接不阻塞原轮，补报独立去重，前台打断不误停后台，父级叫停后的补报不重新唤醒旧工作；否则会卡住会话、重复补报或误杀任务。 | [05 后台交接与补报](../../../formal/05-BackgroundReport/README.md) | `python scripts/ci.py formal --model 5` |
-| 事实重放一致，旧页不能越过轮询游标写入当前窗口，缓存不能反写当前值；否则会展示倒退或从旧观察恢复错误状态。 | [08 事实与投影](../../../formal/08-FactProjection/README.md) | `python scripts/ci.py formal --model 8` |
+| 事实重放一致，已取消的轮询不能覆盖新投影，旧页不能越过轮询游标写入当前窗口，缓存不能反写当前值；否则会展示倒退或从旧观察恢复错误状态。 | [08 事实与投影](../../../formal/08-FactProjection/README.md) | `python scripts/ci.py formal --model 8` |
 | MCP 句柄有唯一所有者，失效后不复用，启动与清理错误都保留；否则会泄漏连接或掩盖故障。 | [09 MCP 生命周期](../../../formal/09-McpLifecycle/README.md) | `python scripts/ci.py formal --model 9` |
 | 外部事件先入箱，重试不重复接纳，补投沿用冻结身份。 | [10 收件箱投递](../../../formal/10-InboxDelivery/README.md) | `python scripts/ci.py formal --model 10` |
 | 插话后又发出新工作时仍只有一条决策链，结果不重复唤醒也不丢失；否则会看不到刚发出的操作的结果就继续行动。 | [11 单一决策链](../../../formal/11-SingleContinuation/README.md) | `python scripts/ci.py formal --model 11` |
