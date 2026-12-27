@@ -24,8 +24,10 @@ from konden.runtime import DomainFactCommitted, UserMessageReceived
 
 
 def pending(events):
-    stopped = stopped_commands(events)
     owner = events[0].session_id
+    if owner != MAIN_SESSION_ID:
+        return [], [], []
+    stopped = stopped_commands(events)
     controls = []
     for state in project_control(events).states:
         request = state.request
@@ -36,8 +38,6 @@ def pending(events):
                 if request.credential_requirement:
                     item["credential_requirement"] = request.credential_requirement
             controls.append(item)
-    if owner != MAIN_SESSION_ID:
-        return controls, [], []
     answered = {e.delivery.delivery_id for e in events if isinstance(e.payload, UserMessageReceived)
                 and e.delivery is not None and e.delivery.source == ANSWER_SOURCE}
     reached = {e.payload.data["question_id"] for e in events if isinstance(e.payload, DomainFactCommitted)

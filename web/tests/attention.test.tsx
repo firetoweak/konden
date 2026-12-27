@@ -314,6 +314,20 @@ test("MCP 凭据只随所属提案的批准发送，拒绝不发送输入值", a
   ]);
 });
 
+test("OAuth 重连只需批准，无需填写令牌", async () => {
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", async (_: string, options: RequestInit) => {
+    writes.push(JSON.parse(String(options.body)));
+    return new Response(null, {status:204});
+  });
+  render(<Approvals controls={[{owner:"main", request:"login", summary:"授权重连", risk:"上次返回 HTTP 401。",
+    credential_transport:"streamable_http", credential_requirement:"oauth"}]}/>);
+  expect(screen.getByText(/浏览器授权/)).toBeVisible();
+  expect(screen.queryByLabelText("Bearer 令牌")).toBeNull();
+  fireEvent.click(screen.getByRole("button", {name:"批准并连接"}));
+  await waitFor(() => expect(writes).toEqual([{owner:"main", request:"login", approved:true}]));
+});
+
 test("需要 Bearer 的重连直接展示目标和输入框，空白、带前缀或其他凭据均不能代替令牌", async () => {
   const writes: unknown[] = [];
   vi.stubGlobal("fetch", async (_: string, options: RequestInit) => {

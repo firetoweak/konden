@@ -5,8 +5,31 @@ import json
 from pathlib import Path
 import stat
 
-from konden.mcp.models import validate_server_id
+from filelock import AsyncFileLock
+
+from konden.mcp.models import McpServerRecord, TransportKind, validate_server_id
 from konden.paths import KondenHome
+
+
+class OAuthSession:
+    """每个登记目标共享一份授权。只在换码成功后一起保存注册信息、令牌与续期端点。"""
+
+    def __init__(self, store: McpSecretStore, record: McpServerRecord):
+        self.store = store
+        self.id = record.id
+        self.url = record.transport_config.url
+        self.created = record.created_at.isoformat()
+
+    @property
+    def lock(self):
+        # 不复用可重入锁对象。不同协程和不同 Worker 都必须等待上一次续期落盘。
+        return AsyncFileLock(self.store._path_for(self.id).with_suffix(".lock"))
+
+    def load(self) -> dict[str, str]:
+        saved = self.store.snapshot_namespace(self.id)
+        if saved.get("url") == self.url and saved.get("created") == self.created:
+            return saved
+        return {}
 
 
 class McpSecretStore:
@@ -14,6 +37,24 @@ class McpSecretStore:
 
     def __init__(self, root: Path) -> None:
         self._root = root.resolve()
+
+    def oauth_session(self, record: McpServerRecord) -> OAuthSession:
+        return OAuthSession(McpSecretStore(self._root / "oauth"), record)
+
+    async def clear_oauth(self, record: McpServerRecord) -> None:
+        if record.transport is TransportKind.STREAMABLE_HTTP:
+            session = self.oauth_session(record)
+            async with session.lock:
+                if session.load():
+                    session.store.delete_namespace(record.id)
+
+    def credential_state(self, record: McpServerRecord) -> str:
+        """只描述是否配置，不推断凭据是否有效。"""
+        if record.credential_refs:
+            return "present"
+        if record.transport is TransportKind.STREAMABLE_HTTP and self.oauth_session(record).load():
+            return "present"
+        return "none"
 
     @classmethod
     def from_home(cls, home: KondenHome) -> McpSecretStore:

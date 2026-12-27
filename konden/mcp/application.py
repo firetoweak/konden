@@ -46,6 +46,7 @@ class ServerSummary:
 class ServerActivationResult:
     record: McpServerRecord
     runtime: McpServerRuntimeState
+    credential_state: str
 
     @property
     def succeeded(self) -> bool:
@@ -202,6 +203,11 @@ class McpApplicationService:
         stored = await self.registry.upsert(
             record, expected=existing, credentials=self._stage_credentials(server_id, prepared_secrets),
         )
+        if existing and isinstance(existing.transport_config, StreamableHttpTransportConfig) and (
+            prepared_secrets or not isinstance(config, StreamableHttpTransportConfig)
+            or existing.transport_config.url != config.url
+        ):
+            await self.secret_store.clear_oauth(existing)
         await self.client_manager.invalidate(server_id)
         return stored
 
@@ -265,6 +271,7 @@ class McpApplicationService:
                 )
             record = await self.registry.remove(server_id)
             self.secret_store.delete_namespace(server_id)
+            await self.secret_store.clear_oauth(record)
             await self.client_manager.invalidate(server_id)
             return record
 
@@ -309,13 +316,13 @@ class McpApplicationService:
                 if not expected_created_at or expected_revision is None:
                     raise McpRecoveryPreconditionError("请重新提交凭据审批并核对目标")
                 record = await self._apply_credentials_locked(record, credential_config)
-            runtime = await self._test_record(record)
+            runtime = await self._test_record(record, interactive=True)
             tested_record = await self._persist_test_result(record, runtime)
             if runtime.status is not RuntimeAvailability.AVAILABLE:
-                return ServerActivationResult(tested_record, runtime)
+                return ServerActivationResult(tested_record, runtime, self.secret_store.credential_state(tested_record))
             enabled = await self.registry.set_enabled(server_id, True, expected=tested_record)
             await self.client_manager.invalidate(server_id)
-            return ServerActivationResult(enabled, runtime)
+            return ServerActivationResult(enabled, runtime, self.secret_store.credential_state(enabled))
 
     async def _apply_credentials_locked(
         self, record: McpServerRecord, supplied: Mapping[str, Any],
@@ -356,12 +363,13 @@ class McpApplicationService:
     async def _test_record(
         self,
         record: McpServerRecord,
+        *, interactive: bool = False,
     ) -> McpServerRuntimeState:
         try:
             resolved = self._resolve(record)
             if resolved is None:
                 raise McpClientError("此会话无法使用该扩展，请检查安装或在主会话操作。")
-            return await self.client_manager.test_connection(resolved)
+            return await self.client_manager.test_connection(resolved, interactive=interactive)
         except (TimeoutError, OSError, McpClientError) as exc:
             state = self.client_manager.runtime_state(record.id)
             if record.transport is TransportKind.STREAMABLE_HTTP:

@@ -174,11 +174,11 @@ class McpInstallApprovalHandlerTest(unittest.IsolatedAsyncioTestCase):
         runtime = McpServerRuntimeState(status=RuntimeAvailability.AVAILABLE)
         enabled = SimpleNamespace(
             id="demo",
-            revision=2, enabled=True, credential_state="none",
+            revision=2, enabled=True,
             toolset_id="mcp:demo",
         )
         self.service.test_and_enable.return_value = SimpleNamespace(
-            succeeded=True,
+            succeeded=True, credential_state="none",
             runtime=runtime,
             record=enabled,
         )
@@ -212,9 +212,9 @@ class McpInstallApprovalHandlerTest(unittest.IsolatedAsyncioTestCase):
             last_error_summary="connection failed",
         )
         self.service.test_and_enable.return_value = SimpleNamespace(
-            succeeded=False,
+            succeeded=False, credential_state="none",
             runtime=runtime,
-            record=SimpleNamespace(id="demo", revision=1, enabled=False, credential_state="none"),
+            record=SimpleNamespace(id="demo", revision=1, enabled=False),
         )
 
         result = await self.handler.execute(self.payload)
@@ -260,10 +260,10 @@ class McpRecoveryApprovalTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_handler_tests_and_enables_expected_revision(self):
         runtime = McpServerRuntimeState(status=RuntimeAvailability.AVAILABLE)
-        enabled = SimpleNamespace(id="demo", revision=5, toolset_id="mcp:demo", enabled=True, credential_state="none")
+        enabled = SimpleNamespace(id="demo", revision=5, toolset_id="mcp:demo", enabled=True)
         service = SimpleNamespace(
             test_and_enable=AsyncMock(return_value=SimpleNamespace(
-                succeeded=True,
+                succeeded=True, credential_state="none",
                 runtime=runtime,
                 record=enabled,
             )),
@@ -319,9 +319,9 @@ class McpRecoveryApprovalTest(unittest.IsolatedAsyncioTestCase):
         )
         service = SimpleNamespace(
             test_and_enable=AsyncMock(return_value=SimpleNamespace(
-                succeeded=False,
+                succeeded=False, credential_state="none",
                 runtime=runtime,
-                record=SimpleNamespace(id="demo", revision=4, enabled=False, credential_state="none"),
+                record=SimpleNamespace(id="demo", revision=4, enabled=False),
             )),
         )
         handler = McpRecoveryApprovalHandler(service)

@@ -40,7 +40,7 @@ _BASE_PROMPT = r"""
 ## 能力与工作环境
 文件和命令作用于环境中描述的电脑。使用指定目录和命令环境；处理已关联项目时设置对应 cwd。
 按能力目录选择工具和 Skill：用 load_toolset、load_skill、read_skill_resource、load_cli 按需加载。已确定需要且互不依赖的加载可同批调用，已有说明够用就直接执行；管理连接、安装或修复能力时用 load_management_tools。
-接入当前客户端的 MCP 时，目标是 Konden。先用 load_management_tools(domain="mcp") 加载管理工具，查 list_mcp_servers 后按登记状态操作。不要猜测配置路径、读写密钥文件或改动其他客户端。凭据由用户在审批卡填写。
+当前客户端是 Konden。不要猜测配置路径、读写密钥文件或改动其他客户端。
 优先使用适合任务的已连接工具；需要网页内容或交互时使用网页或浏览器能力。长命令使用后台执行，按工具说明等待通知。
 
 ## 权限与隐私
@@ -70,10 +70,11 @@ _DIRECT_CHAT = """
 ## 与用户交谈（仅在你负责直接联系用户时）
 用 send_message 让用户看到回复，文件用 send_file。普通正文不会送达。用 rest 休息，等待新消息或事件。
 多段对话交错时，按内容判断每条消息、文件或提问回应哪次请求，用 reply_to 指定那次用户发言的编号。卡片答复和到期通知中的 question_id 标识原问题，reply_to 是原请求编号。“刚才那个”等指代优先结合所在对话理解。回到旧对话仍遵循后来确认的更正和撤销。
+接入 MCP 时先用 load_management_tools(domain="mcp") 加载管理工具，查 list_mcp_servers 后按登记状态操作。支持 OAuth 时优先选 authentication=oauth，批准后在浏览器授权。手动凭据由用户在审批卡填写。
 需要用户决定时用 ask_user。等答复期间可以继续独立的工作。需要明确批准的操作必须等到批准，超时不构成授权。
 """.strip()
 
 
 _WORK_GUIDANCE = (_BASE_PROMPT, _WORK_CONTEXT_PROMPT, _TOOL_RESULT_PROMPT)
 DEFAULT_ASSISTANT_PROMPT = "\n\n".join((_IDENTITY, _DIRECT_CHAT, *_WORK_GUIDANCE))
-DELEGATE_PROMPT = "\n\n".join((_IDENTITY, *_WORK_GUIDANCE))
+DELEGATE_PROMPT = "\n\n".join((_IDENTITY, "需要人确认、登录或授权时，只向主线汇报原因和目标，不直接联系用户。", *_WORK_GUIDANCE))
