@@ -8,7 +8,6 @@ import unittest
 from PIL import Image
 
 from konden.assistant.attachments import (
-    NORMALIZED_MAX_DIMENSION,
     AttachmentGateway,
     AttachmentRejected,
     AttachmentStore,
@@ -67,16 +66,26 @@ class AttachmentStoreTest(unittest.TestCase):
         self.assertEqual(inspected.attachment_id, ref.attachment_id)
         self.assertEqual(inspected.mime, "image/png")
         self.assertEqual((inspected.width, inspected.height), (320, 240))
-        self.assertEqual((inspected.source_width, inspected.source_height), (320, 240))
 
-    def test_oversized_image_is_normalized_and_keeps_source_facts(self):
-        ref = self.store.save_image(png((4096, 2048)), "image/png")
+    def test_large_image_reaches_the_model_without_resizing_or_reencoding(self):
+        from base64 import b64decode
 
-        self.assertEqual(ref.width, NORMALIZED_MAX_DIMENSION)
-        self.assertEqual(ref.height, NORMALIZED_MAX_DIMENSION // 2)
-        self.assertEqual((ref.source_width, ref.source_height), (4096, 2048))
-        with Image.open(BytesIO(self.store.read(ref.attachment_id))) as stored:
-            self.assertEqual(stored.size, (ref.width, ref.height))
+        from konden.llm.images import encode_images
+
+        original = png((4096, 2048))
+        ref = self.store.save_image(original, "image/png")
+        self.assertEqual((ref.width, ref.height), (4096, 2048))
+        inspected = self.store.inspect(ref.attachment_id)
+        message, = encode_images([{"role": "user", "content": [inspected.to_block()]}], self.store.read)
+        url = message["content"][0]["image_url"]["url"]
+        self.assertEqual(b64decode(url.split(",", 1)[1]), original)
+
+    def test_decoder_pixel_rejection_is_an_attachment_error(self):
+        from unittest.mock import patch
+
+        data = png()
+        with patch.object(Image, "MAX_IMAGE_PIXELS", 10), self.assertRaises(AttachmentRejected):
+            self.store.save_image(data, "image/png")
 
     def test_declared_mime_must_match_actual_format(self):
         with self.assertRaises(AttachmentRejected):

@@ -34,8 +34,6 @@ from konden.runtime.events import (
 from konden.runtime.json_values import thaw_value
 
 MAX_SOURCE_BYTES = 20 * 1024 * 1024
-MAX_PIXELS = 64_000_000
-NORMALIZED_MAX_DIMENSION = 2048
 
 _MIME_BY_FORMAT = {
     "PNG": "image/png",
@@ -79,8 +77,6 @@ class AttachmentRef:
     mime: str
     width: int
     height: int
-    source_width: int
-    source_height: int
 
     def to_block(self) -> dict[str, object]:
         """模型侧引用块；Client 在请求边界据此读字节。"""
@@ -91,19 +87,17 @@ class AttachmentRef:
             "mime": self.mime,
             "width": self.width,
             "height": self.height,
-            "source_width": self.source_width,
-            "source_height": self.source_height,
         }
 
 
-def _admit(data: bytes, declared_mime: str) -> tuple[bytes, str, tuple[int, int], tuple[int, int]]:
+def _admit(data: bytes, declared_mime: str) -> tuple[int, int]:
     if len(data) > MAX_SOURCE_BYTES:
         raise AttachmentRejected(
             f"图片字节数 {len(data)} 超过上限 {MAX_SOURCE_BYTES}"
         )
     try:
         image = Image.open(BytesIO(data))
-    except OSError as exc:
+    except (OSError, Image.DecompressionBombError) as exc:
         raise AttachmentRejected(f"无法识别图片: {exc}") from exc
     with image:
         mime = _MIME_BY_FORMAT.get(image.format)
@@ -113,26 +107,11 @@ def _admit(data: bytes, declared_mime: str) -> tuple[bytes, str, tuple[int, int]
             raise AttachmentRejected(
                 f"声明 MIME {declared_mime} 与实际格式 {mime} 不符"
             )
-        source_size = image.size
-        if source_size[0] * source_size[1] > MAX_PIXELS:
-            raise AttachmentRejected(
-                f"图片像素数 {source_size[0] * source_size[1]} 超过上限 {MAX_PIXELS}"
-            )
         try:
             image.load()
-        except OSError as exc:
+        except (OSError, Image.DecompressionBombError) as exc:
             raise AttachmentRejected(f"图片数据损坏: {exc}") from exc
-        longest = max(source_size)
-        if longest <= NORMALIZED_MAX_DIMENSION:
-            return data, mime, source_size, source_size
-        scale = NORMALIZED_MAX_DIMENSION / longest
-        size = (
-            max(1, round(source_size[0] * scale)),
-            max(1, round(source_size[1] * scale)),
-        )
-        buffer = BytesIO()
-        image.resize(size, Image.LANCZOS).save(buffer, format=image.format)
-        return buffer.getvalue(), mime, size, source_size
+        return image.size
 
 
 def _pin_image(path: Path) -> Path:
@@ -193,9 +172,8 @@ class AttachmentStore:
         if saved.size <= MAX_SOURCE_BYTES:
             try:
                 with Image.open(self.path(saved.attachment_id), formats=list(_MIME_BY_FORMAT)) as image:
-                    if image.width * image.height <= MAX_PIXELS:
-                        image.load()
-                        mime = _MIME_BY_FORMAT[image.format]
+                    image.load()
+                    mime = _MIME_BY_FORMAT[image.format]
             except (OSError, SyntaxError, Image.DecompressionBombError):
                 pass
         return {"id": saved.attachment_id, "name": saved.name, "size": saved.size,
@@ -223,8 +201,8 @@ class AttachmentStore:
             ) from error
 
     def save_image(self, data: bytes, declared_mime: str, *, snapshot: AttachmentSnapshot | None = None) -> AttachmentRef:
-        stored, mime, size, source_size = _admit(data, declared_mime)
-        digest = sha256(stored).hexdigest()
+        width, height = _admit(data, declared_mime)
+        digest = sha256(data).hexdigest()
         path = self._root / digest
         # A share can discard only its private name. Another writer of the same
         # digest always acquires the durable name before returning its reference.
@@ -233,7 +211,7 @@ class AttachmentStore:
             self._root.mkdir(parents=True, exist_ok=True)
             staging = self._root / f".staging-{uuid4().hex}"
             try:
-                staging.write_bytes(stored)
+                staging.write_bytes(data)
                 staging.replace(target)
                 if snapshot is not None:
                     snapshot._rollback.callback(target.unlink, missing_ok=True)
@@ -244,14 +222,7 @@ class AttachmentStore:
                 except OSError as cleanup_error:
                     raise BaseExceptionGroup("image write and cleanup failed", [error, cleanup_error]) from None
                 raise
-        return AttachmentRef(
-            f"{_ATTACHMENT_ID_PREFIX}{digest}",
-            mime,
-            size[0],
-            size[1],
-            source_size[0],
-            source_size[1],
-        )
+        return AttachmentRef(f"{_ATTACHMENT_ID_PREFIX}{digest}", declared_mime, width, height)
 
     def path(self, attachment_id: str) -> Path:
         if is_file_attachment_id(attachment_id):
@@ -302,7 +273,7 @@ class AttachmentStore:
         with Image.open(self.path(attachment_id)) as image:
             mime = _MIME_BY_FORMAT[image.format]
             width, height = image.size
-        return AttachmentRef(attachment_id, mime, width, height, width, height)
+        return AttachmentRef(attachment_id, mime, width, height)
 
 
 def _outcome_images(event) -> list[dict[str, object]]:
