@@ -66,6 +66,7 @@ class DreamSettings:
         return {
             "version": current.version,
             "content": current.content,
+            "soul": self.memory.read("SOUL").content,
             "ref": current.ref,
             "tokens": await asyncio.to_thread(token_count, current.content),
             "limit": LIMIT,

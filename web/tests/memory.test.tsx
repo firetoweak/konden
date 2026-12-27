@@ -8,7 +8,7 @@ afterEach(() => {
 });
 
 test("没有修订出处时仍可查看初始记忆，且支持直接编辑保存", async () => {
-  let current = { version: 0, content: "我的初始记忆", ref: null as string | null, tokens: 6, limit: 3000, running: false, postponements: [] };
+  let current = { version: 0, content: "我的初始记忆", soul: "我喜欢探索未知。", ref: null as string | null, tokens: 6, limit: 3000, running: false, postponements: [] };
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === "/api/memory" && init?.method === "POST") {
       const body = JSON.parse(String(init.body));
@@ -23,9 +23,12 @@ test("没有修订出处时仍可查看初始记忆，且支持直接编辑保�
   vi.stubGlobal("fetch", fetchMock);
   render(<MemoryPanel openTrace={vi.fn()} />);
   expect(await screen.findByText("我的初始记忆")).toBeVisible();
+  expect(screen.getByRole("region", { name: "人格（SOUL）" })).toHaveTextContent("我喜欢探索未知。");
   expect(screen.queryByTitle("查看本次修订出处")).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+  expect(screen.getByRole("textbox")).toHaveValue("我的初始记忆");
+  expect(screen.getByText("我喜欢探索未知。")).toBeVisible();
   fireEvent.change(screen.getByLabelText("长期记忆正文"), { target: { value: "用户修改后的记忆" } });
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
@@ -40,13 +43,14 @@ test("空档检查不显示为唤醒，能从休眠状态进入内我轨迹", as
   const checked_at = "2026-12-23T09:00:00Z";
   const next_due = "2026-12-23T10:00:00Z";
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({
-    version: 0, content: "", ref: null, tokens: 0, limit: 3000, running: false,
+    version: 0, content: "", soul: "", ref: null, tokens: 0, limit: 3000, running: false,
     last_wake: {at: "2026-12-23T08:00:00Z", reason: "启动回顾"},
     next_check: {at: next_due, purpose: "核实项目进度"},
     postponements: [{id: 1, checked_at, next_due, purpose: "核实项目进度"}],
   })));
   render(<MemoryPanel openTrace={openTrace}/>);
   expect(await screen.findByText("内我 · 休眠中")).toBeVisible();
+  expect(screen.getByText("暂无人格内容")).toBeVisible();
   expect(screen.getByText(/启动回顾/)).toBeVisible();
   fireEvent.click(screen.getByText(/顺延记录/));
   expect(screen.getByText(/未唤醒内我/)).toBeVisible();

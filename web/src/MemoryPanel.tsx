@@ -5,6 +5,7 @@ import "./memory.css";
 
 type Postponement = { id: number; checked_at: string; next_due: string; purpose: string };
 type Memory = {
+  soul: string;
   version: number; ref: string | null; content: string; tokens: number; limit: number;
   running: boolean; failure: string | null;
   last_wake: { at: string; reason: string } | null;
@@ -159,6 +160,11 @@ export function MemoryPanel({openTrace}: {openTrace: () => void}) {
           </small>}
         </div>}
       </>}
+      <section aria-labelledby="soul-title" className="memory-entry">
+        <h2 id="soul-title">人格（SOUL）</h2>
+        <p>主线、内我和分身共享这份人格，只有内我可以修改。</p>
+        <div style={{ whiteSpace: "pre-wrap" }}>{data.soul || "暂无人格内容"}</div>
+      </section>
       <div className="dream-title"><h2>经历回顾</h2>
         <button className="dream-start" disabled={pending || data.running} onClick={() => void requestReview()}>
           <IconMoon />{data.running ? "正在整理" : "立即回顾"}</button>
