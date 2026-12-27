@@ -10,7 +10,14 @@ konden 是一个在本机运行、长期陪你工作的个人 Agent。
 
 ## 快速开始
 
-### Windows 桌面版
+| 本机运行平台 | Web 版 | 桌面版 |
+| --- | --- | --- |
+| Windows x64 | 支持 | 支持 |
+| macOS（Apple Silicon） | 支持 | 不支持 |
+| macOS（Intel） | 不支持 | 不支持 |
+| Linux x64 | 支持 | 不支持 |
+
+### Windows x64
 
 安装 Git 后在 PowerShell 中运行以下命令。已有源码时直接在仓库根目录执行最后一行。
 
@@ -24,9 +31,9 @@ cd konden
 
 只用浏览器时，可以用 `.\scripts\setup.ps1 -Web` 跳过桌面安装。运行 `.\scripts\start.ps1 -Web` 后打开[本地对话页](http://127.0.0.1:8765)。局域网和 HTTPS 参数放在 `-Web` 后。桌面和 Web 默认共用用户目录下的 `.konden`，切换前先退出原实例。旧桌面试验版的数据目录不会自动迁移。
 
-### macOS / Linux
+### macOS（Apple Silicon）和 Linux x64 的 Web 版
 
-在仓库根目录首次运行安装脚本，以后只需启动 Web 服务。
+在仓库根目录执行以下命令。首次使用时运行 `setup.sh`，以后只需运行 `start.sh`，然后在浏览器中打开[本地对话页](http://127.0.0.1:8765)。
 
 ```sh
 sh scripts/setup.sh
