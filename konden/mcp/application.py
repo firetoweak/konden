@@ -28,6 +28,7 @@ from konden.mcp.models import (
 from konden.mcp.registry import McpRegistry
 from konden.mcp.secrets import McpSecretStore
 from konden.mcp.toolset_provider import McpToolsetProvider
+from konden.mcp.toolsets import ToolsetLoadError
 
 
 @dataclass(frozen=True)
@@ -369,7 +370,17 @@ class McpApplicationService:
             resolved = self._resolve(record)
             if resolved is None:
                 raise McpClientError("此会话无法使用该扩展，请检查安装或在主会话操作。")
-            return await self.client_manager.test_connection(resolved, interactive=interactive)
+            tools = await self.client_manager.probe_tools(resolved, interactive=interactive)
+            self.toolset_provider.bind_tools(resolved, tools)
+            # 仅在本次测试回包中展示已通过绑定的清单。
+            return replace(
+                self.client_manager.runtime_state(record.id),
+                tools=tuple(tool.model_dump(mode="json", exclude_none=True) for tool in tools),
+            )
+        except ToolsetLoadError as exc:
+            state = self.client_manager.runtime_state(record.id)
+            state.mark_unavailable(self.client_manager.sanitized_error(record, exc))
+            return replace(state, toolset_error_code=exc.code)
         except (TimeoutError, OSError, McpClientError) as exc:
             state = self.client_manager.runtime_state(record.id)
             if record.transport is TransportKind.STREAMABLE_HTTP:

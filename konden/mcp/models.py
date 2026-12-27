@@ -367,6 +367,7 @@ class McpServerRuntimeState:
     last_error_summary: str | None = None
     last_checked_at: datetime | None = None
     tools: tuple[dict[str, Any], ...] = ()
+    toolset_error_code: str | None = None
     last_http_status: int | None = None
 
     def mark_available(

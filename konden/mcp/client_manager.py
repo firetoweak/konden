@@ -694,19 +694,15 @@ class McpClientManager:
         if errors:
             raise BaseExceptionGroup("关闭 MCP 连接时发生多个错误", errors)
 
-    async def test_connection(
+    async def probe_tools(
         self,
         record: McpServerRecord,
         *, interactive: bool = False,
-    ) -> McpServerRuntimeState:
+    ) -> tuple[Tool, ...]:
         connection = await self._ensure_connection(record, force_refresh=True, interactive=interactive)
         try:
             tools, _ = await self._paginate_tools(connection.session)
-            # 清单只属于本次测试返回体，不成为连接状态的第二份工具缓存。
-            return replace(
-                self.runtime_state(record.id),
-                tools=tuple(tool.model_dump(mode="json", exclude_none=True) for tool in tools),
-            )
+            return tools
         finally:
             await self._release_connection(connection)
             if not record.enabled:

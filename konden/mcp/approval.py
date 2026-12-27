@@ -38,7 +38,9 @@ def _manual_conflict(server_id: str) -> dict[str, Any]:
     }
 
 
-def connection_hint(status: int | None) -> str:
+def connection_hint(status: int | None, toolset_error_code: str | None = None) -> str:
+    if toolset_error_code:
+        return f"（{toolset_error_code}）服务已连接，但工具无法加载。请修正工具定义后重新测试，无需更换凭据。"
     if status == 401:
         return ("用 propose_mcp_recovery 重连。支持浏览器授权时指定 authentication=oauth，已知需要 Bearer 时指定 authentication=bearer。"
                 "使用手动凭据时等待用户在审批卡填写，勿在聊天中索取或原样重试。")
@@ -265,7 +267,7 @@ def create_mcp_install_proposal_spec(
             payload=input_data.frozen_payload(),
             summary=input_data.approval_summary(),
             risk=("批准后会保存配置并启动该外部 MCP Server。" if input_data.transport == "stdio" else
-                  "批准后保存配置并连接上方地址。只获取工具列表，测试成功才启用。"),
+                  "批准后保存配置并连接上方地址。只获取并校验工具定义，不执行工具，测试成功才启用。"),
         )
 
     return ToolSpec(
@@ -287,7 +289,7 @@ def _activation_result(activation: ServerActivationResult, operation: str) -> Co
                    f"需要时用 load_toolset 加载 `{record.toolset_id}`。")
     else:
         message = (f"MCP Server `{record.id}` 连接测试失败。{runtime.last_error_summary or ''}"
-                   f"{connection_hint(runtime.last_http_status)}")
+                   f"{connection_hint(runtime.last_http_status, runtime.toolset_error_code)}")
     return ControlApprovalExecution(
         succeeded=activation.succeeded,
         message=message,
