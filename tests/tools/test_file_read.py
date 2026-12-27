@@ -144,6 +144,28 @@ class ReadFilePagingTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result["next_offset"], 1)
             self.assertNotIn(root / "docs" / "b.md", resolved)
 
+    async def test_long_line_continues_by_character_then_returns_to_whole_lines(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = "首行\n" + "汉🐈" * 7999 + "尾\r\n下一行\r最后"
+            (root / "data").write_bytes(source.encode())
+            read = _handlers(root)["read_file"].handler
+            offset, char_offset = 1, 0
+            for expected, position in [
+                ("首行\n", (2, 0)),
+                ("汉🐈" * 4000, (2, 8000)),
+                ("汉🐈" * 3999 + "尾", (2, 15999)),
+                ("\r\n下一行\r", (4, 0)),
+                ("最后", (None, None)),
+            ]:
+                page = await read(ReadFileInput(path="data", offset=offset, char_offset=char_offset, limit=2))
+                self.assertEqual(page["content"], expected)
+                offset, char_offset = page["next_offset"], page["next_char_offset"]
+                self.assertEqual((offset, char_offset), position)
+                self.assertEqual(page["truncated"], offset is not None)
+            invalid = await read(ReadFileInput(path="data", offset=1, char_offset=3))
+            self.assertEqual(invalid["code"], "OFFSET_OUT_OF_RANGE")
+
     async def test_read_file_does_not_reject_by_total_size(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
