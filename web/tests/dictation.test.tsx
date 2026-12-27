@@ -16,7 +16,9 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
 });
 
-async function setup(withQuestion = false, historicalWindow = false) {
+async function setup(mode?: "inline" | "inbox" | "history") {
+  const inbox = mode === "inbox";
+  const withQuestion = mode === "inline" || inbox;
   vi.stubGlobal("matchMedia", (media: string) => Object.assign(new EventTarget(), {
     media, matches: false, addListener() {}, removeListener() {},
   }));
@@ -32,13 +34,13 @@ async function setup(withQuestion = false, historicalWindow = false) {
       return Response.json({space:"main",turns:[{speaker:"bot",text:"话题最新进展"}]});
     }
     const response = conversationResponse({space: "main", revision: 3, head: "c", marks: ["a", "b", "c"],
-      questions: withQuestion ? [{...question, question:"选哪个？", options:["第一个"], deadline:null}] : [],
+      questions: withQuestion ? [{...question, in_inbox:inbox, question:"选哪个？", options:["第一个"], deadline:null}] : [],
       messages: {
       b: {...base, id: "b", topic: "b", sequence: 1, text: "其他话题"},
       a: {...base, id: "a", topic: "a", sequence: 2, text: "原话题"},
-      c: {...base, id: "c", topic: "a", sequence: 3, text: "最新消息", parent: "a", user: !withQuestion, question: withQuestion ? question : undefined},
+      c: {...base, id: "c", topic: "a", sequence: 3, text: "最新消息", parent: "a", user: mode !== "inline", question: mode === "inline" ? question : undefined},
     }},url);
-    if (!historicalWindow) return response;
+    if (mode !== "history") return response;
     const page = await response.json();
     page.window.newer = true;
     return Response.json(page);
@@ -77,7 +79,7 @@ async function setup(withQuestion = false, historicalWindow = false) {
 }
 
 test("定位旧消息不改变听写背景，取话题末尾并保留光标前的草稿",async()=>{
-  const {start,socket} = await setup(false,true);
+  const {start,socket} = await setup("history");
   localStorage.setItem("konden.dictation.context.main","1");
   localStorage.setItem("konden.dictation.context.main.draft","1");
   start();
@@ -409,11 +411,15 @@ test("听写上下文按时间截取 500 字，保留完整字符，回看不带
   ]);
 });
 
-test("卡片听写仅使用回答草稿，收尾前禁交，结束后点回答才提交", async () => {
-  const {input, emit, socket, writes} = await setup(true);
+test.each([
+  {inbox:false, label:"回答问题", field:"自定义回答", submit:"回答"},
+  {inbox:true, label:"待你过目", field:"回复待你过目", submit:"回复"},
+])("$label 听写只改本卡草稿，收尾前禁交，确认后才提交", async ({inbox, label, field, submit}) => {
+  const {input, emit, socket, writes} = await setup(inbox ? "inbox" : "inline");
   localStorage.setItem("konden.dictation.context.main.draft","1");
-  const card = within(await screen.findByLabelText("回答问题"));
-  const answer = card.getByLabelText("自定义回答") as HTMLTextAreaElement;
+  if (inbox) fireEvent.click(await screen.findByRole("button", {name:"待你过目（1）"}));
+  const card = within(await screen.findByLabelText(label));
+  const answer = card.getByLabelText(field) as HTMLTextAreaElement;
   fireEvent.change(answer, {target:{value:"我想。"}});
   answer.setSelectionRange(2,2);
   fireEvent.click(card.getByLabelText("开始听写"));
@@ -425,18 +431,19 @@ test("卡片听写仅使用回答草稿，收尾前禁交，结束后点回答�
   expect(answer).toHaveValue("我想选。");
   expect(card.getByText("第一个")).toBeDisabled();
   fireEvent.click(card.getByLabelText("停止听写"));
-  expect(card.getByText("回答")).toBeDisabled();
+  expect(card.getByText(submit)).toBeDisabled();
+  fireEvent.keyDown(answer, {key:"Enter"});
   emit("final","选第二个");
   expect(answer).toHaveValue("我想选第二个。");
   expect(input).toHaveValue("前后");
   expect(writes).toEqual([]);
-  fireEvent.click(card.getByText("回答"));
-  await waitFor(() => expect(answer).toHaveValue(""));
+  fireEvent.click(card.getByText(submit));
+  await waitFor(() => inbox ? expect(answer).not.toBeInTheDocument() : expect(answer).toHaveValue(""));
   expect(writes.map(v => JSON.parse(String(v)))).toEqual([{owner:"main",question:"q",text:"我想选第二个。"}]);
 });
 
 test("录音中加入引用，晚到的终稿只改正文，不能覆盖引用", async () => {
-  const {input, emit, socket, writes} = await setup(true);
+  const {input, emit, socket, writes} = await setup("inline");
   fireEvent.click(within(input.closest("form")!).getByLabelText("开始听写"));
   emit("configured");
   await waitFor(() => expect(socket.send).toHaveBeenCalled());
@@ -453,7 +460,7 @@ test("录音中加入引用，晚到的终稿只改正文，不能覆盖引用",
 });
 
 test("批注听写只写入当前批注，收尾前不能引用，确认后才加入草稿", async () => {
-  const {input, emit, socket, writes} = await setup(true);
+  const {input, emit, socket, writes} = await setup("inline");
   fireEvent.contextMenu(await screen.findByText("原话题", {selector:".message p"}));
   const popup = within(screen.getByRole("group", {name:"批注操作"}));
   const field = popup.getByLabelText("添加可选评论") as HTMLTextAreaElement;
@@ -478,7 +485,7 @@ test("批注听写只写入当前批注，收尾前不能引用，确认后才�
 });
 
 test("听写收尾时关闭批注会释放麦克风，迟到的结果不能写进下一条", async () => {
-  const {input, emit, socket} = await setup(true);
+  const {input, emit, socket} = await setup("inline");
   const message = await screen.findByText("原话题", {selector:".message p"});
   fireEvent.contextMenu(message);
   const popup = within(screen.getByRole("group", {name:"批注操作"}));
