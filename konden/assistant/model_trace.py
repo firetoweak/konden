@@ -4,24 +4,27 @@ from __future__ import annotations
 
 from contextlib import closing
 from hashlib import sha256
-from itertools import batched
 import json
 from pathlib import Path
 import re
 import sqlite3
 from typing import Protocol
 from uuid import uuid4
-import zlib
 
 from konden.assistant.context.tool_view import public_arguments, public_extensions
+from konden.assistant.message_extensions import (
+    ExtensionStore,
+    pack_message,
+    reference,
+    unpack_messages,
+)
+from konden.assistant.model_blobs import canonical_bytes, put_blobs, read_blobs
 from konden.runtime.clock import utc_now
 from konden.runtime.events import DeliveryIdentity, DomainFactCommitted, EventDraft
 
 MODEL_RESPONSE_REJECTED = "assistant.model_response_rejected"
 TRACE_SCHEMA = "decision-replay-manifest/v3"
 KEYFRAME_INTERVAL = 64
-_SQL_BATCH = 500
-_ZLIB_LEVEL = 6
 _TRACE_ID_PATTERN = re.compile(r"^trc_[0-9a-f]{32}$")
 
 
@@ -38,10 +41,6 @@ def _require_trace_id(trace_id: str) -> None:
         raise ValueError("trace_id 格式无效")
 
 
-def _canonical_bytes(value: object) -> bytes:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-
-
 def _common_prefix_len(left: list[str], right: list[str]) -> int:
     limit = min(len(left), len(right))
     index = 0
@@ -51,7 +50,7 @@ def _common_prefix_len(left: list[str], right: list[str]) -> int:
 
 
 class ModelTraceStore(Protocol):
-    def save(self, manifest: dict[str, object]) -> str:
+    def save(self, manifest: dict[str, object]) -> tuple[str, str | None]:
         ...
 
     def load(self, trace_id: str) -> dict[str, object]:
@@ -71,6 +70,7 @@ class SqliteModelTraceStore:
 
     def __init__(self, path: Path, *, create: bool = True) -> None:
         self._path = path.resolve()
+        self._extensions = ExtensionStore(self._path.parent)
         self._last: tuple[str, list[str], int] | None = None
         if not create:
             return
@@ -98,7 +98,7 @@ class SqliteModelTraceStore:
                 );
             """)
 
-    def save(self, manifest: dict[str, object]) -> str:
+    def save(self, manifest: dict[str, object]) -> tuple[str, str | None]:
         request = manifest["request"]
         if not isinstance(request, dict):
             raise TypeError("manifest request 必须是 dict")
@@ -109,15 +109,23 @@ class SqliteModelTraceStore:
 
         cur_refs: list[str] = []
         raw_by_hash: dict[str, bytes] = {}
+        values = {}
+        response = dict(manifest["response"])
+        extension_ref = None
+        if response["message_extensions"]:
+            extension_ref = reference(response["message_extensions"], values)
+            response["message_extensions"] = extension_ref
         for message in messages:
-            raw = _canonical_bytes(message)
+            raw = canonical_bytes(pack_message(message, values))
             digest = sha256(raw).hexdigest()
             cur_refs.append(digest)
             raw_by_hash.setdefault(digest, raw)
 
+        # Commit content before publishing either trace or decision references.
+        self._extensions.save(values)
         tools_ref: str | None = None
         if tools is not None:
-            raw_tools = _canonical_bytes(tools)
+            raw_tools = canonical_bytes(tools)
             tools_ref = sha256(raw_tools).hexdigest()
             raw_by_hash.setdefault(tools_ref, raw_tools)
 
@@ -153,13 +161,7 @@ class SqliteModelTraceStore:
             needed = set(appended_refs)
             if tools_ref is not None:
                 needed.add(tools_ref)
-            existing = self._existing_hashes(db, needed)
-            missing = needed - existing
-            if missing:
-                db.executemany(
-                    "INSERT OR IGNORE INTO blobs (sha256, data) VALUES (?, ?)",
-                    ((digest, zlib.compress(raw_by_hash[digest], _ZLIB_LEVEL)) for digest in missing),
-                )
+            put_blobs(db, {key: raw_by_hash[key] for key in needed})
 
             db.execute(
                 """
@@ -178,12 +180,19 @@ class SqliteModelTraceStore:
                     request["tool_choice"],
                     request["projector"],
                     json.dumps(manifest["decision_basis"], ensure_ascii=False, sort_keys=True, separators=(",", ":")),
-                    json.dumps(manifest["response"], ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+                    json.dumps(response, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
                     json.dumps(manifest["usage"], ensure_ascii=False, sort_keys=True, separators=(",", ":")),
                 ),
             )
         self._last = (trace_id, cur_refs, chain_depth)
-        return trace_id
+        return trace_id, extension_ref
+
+    def _response(self, raw):
+        response = json.loads(raw)
+        ref = response["message_extensions"]
+        if isinstance(ref, str):
+            response["message_extensions"] = self._extensions.load({ref})[ref]
+        return response
 
     def load(self, trace_id: str) -> dict[str, object]:
         _require_trace_id(trace_id)
@@ -204,20 +213,19 @@ class SqliteModelTraceStore:
             hashes = set(message_refs)
             if tools_ref is not None:
                 hashes.add(tools_ref)
-            raw_blobs = self._fetch_blobs(db, hashes)
+            decoded = read_blobs(db, hashes, "model trace")
 
-        decoded = {digest: json.loads(zlib.decompress(blob).decode("utf-8")) for digest, blob in raw_blobs.items()}
         return {
             "schema": TRACE_SCHEMA,
             "decision_basis": json.loads(basis_json),
             "request": {
                 "projector": projector,
                 "model": model,
-                "messages": [decoded[digest] for digest in message_refs],
+                "messages": unpack_messages([decoded[digest] for digest in message_refs], self._extensions),
                 "tools": None if tools_ref is None else decoded[tools_ref],
                 "tool_choice": tool_choice,
             },
-            "response": json.loads(response_json),
+            "response": self._response(response_json),
             "usage": json.loads(usage_json),
         }
 
@@ -229,25 +237,7 @@ class SqliteModelTraceStore:
             row = db.execute("SELECT response_json FROM exchanges WHERE id=?", (trace_id,)).fetchone()
         if row is None:
             raise ModelTraceNotFoundError(trace_id)
-        return json.loads(row[0])
-
-    def _existing_hashes(self, db: sqlite3.Connection, hashes: set[str]) -> set[str]:
-        found: set[str] = set()
-        for chunk in batched(hashes, _SQL_BATCH, strict=False):
-            placeholders = ",".join("?" * len(chunk))
-            rows = db.execute(f"SELECT sha256 FROM blobs WHERE sha256 IN ({placeholders})", chunk)
-            found.update(row[0] for row in rows)
-        return found
-
-    def _fetch_blobs(self, db: sqlite3.Connection, hashes: set[str]) -> dict[str, bytes]:
-        blobs: dict[str, bytes] = {}
-        for chunk in batched(hashes, _SQL_BATCH, strict=False):
-            placeholders = ",".join("?" * len(chunk))
-            rows = db.execute(f"SELECT sha256, data FROM blobs WHERE sha256 IN ({placeholders})", chunk)
-            blobs.update(rows)
-        if len(blobs) != len(hashes):
-            raise ValueError("incomplete model trace blobs")
-        return blobs
+        return self._response(row[0])
 
     def _resolve_refs_with_depth(self, db: sqlite3.Connection, exchange_id: str) -> tuple[list[str], int]:
         chain: list[tuple[int, list[str]]] = []
@@ -338,10 +328,6 @@ def model_manifest(frame, model, messages, tools, tool_choice, result):
     }
 
 
-def save_model_manifest(gateway: ModelTraceGateway, session_id: str, manifest: dict[str, object]) -> str:
-    return gateway.for_session(session_id).save(manifest)
-
-
 async def record_rejected_response(
     journal,
     gateway: ModelTraceGateway,
@@ -351,7 +337,7 @@ async def record_rejected_response(
     correcting: bool,
 ) -> None:
     session_id = frame.state.session_id
-    ref = save_model_manifest(gateway, session_id, manifest)
+    ref, _ = gateway.for_session(session_id).save(manifest)
     exchange_id = uuid4().hex
     await journal.accept_delivery(EventDraft(
         event_id=f"event_{exchange_id}",

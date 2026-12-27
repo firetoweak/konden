@@ -64,10 +64,10 @@ class MemoryModelTraceStore:
     def __init__(self) -> None:
         self.manifests: dict[str, dict[str, object]] = {}
 
-    def save(self, manifest: dict[str, object]) -> str:
+    def save(self, manifest: dict[str, object]) -> tuple[str, str | None]:
         trace_id = f"trc_{uuid4().hex}"
         self.manifests[trace_id] = deepcopy(manifest)
-        return trace_id
+        return trace_id, None
 
     def load(self, trace_id: str) -> dict[str, object]:
         if not is_valid_trace_id(trace_id):

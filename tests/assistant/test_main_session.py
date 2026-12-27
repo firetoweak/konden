@@ -1,6 +1,9 @@
 import asyncio
+from contextlib import closing
+from dataclasses import replace
 import json
 import shutil
+import sqlite3
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -10,6 +13,7 @@ from konden.assistant.conversation import Page
 from konden.assistant.host.data_root import DataRootInUse
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.main import FIRST_VISIT_NOTICE, MAIN_SESSION_ID, open_main_session
+from konden.assistant.model_trace import SqliteModelTraceGateway
 from konden.config import AssistantConfig
 from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
 from konden.paths import KondenHome
@@ -401,3 +405,36 @@ def test_delegate_report_does_not_steal_new_user_topic(tmp_path):
             ]
 
     asyncio.run(asyncio.wait_for(run(), 30))
+
+
+def test_large_extensions_survive_restart_without_trace_archive(tmp_path):
+    """A large provider item must not prevent delivery or require trace history to resume."""
+    async def run():
+        home = KondenHome(tmp_path)
+        config = AssistantConfig("openai-chatgpt/gpt-6.3-astra", 200000, AsyncMock())
+        sink = Mock()
+        output = [{"type": "reasoning", "encrypted_content": "opaque" * 31000}]
+        first = reply("已交付")
+        response = replace(first.response, message_extensions={"responses_output": output})
+        config.llm.chat.side_effect = [replace(first, response=response), reply("已恢复")]
+        async with open_main_session(home, config, sink) as main:
+            await main.send("第一次", delivery_id="one")
+            await main.wait_idle()
+        assert [call.args[2] for call in sink.call_args_list] == ["已交付"]
+        journal = SessionStore(home.runtime_sessions_root).require(MAIN_SESSION_ID)
+        with closing(sqlite3.connect(journal)) as db:
+            payload, refs = db.execute(
+                "SELECT payload_json, artifact_refs_json FROM events WHERE event_type='step.committed'"
+            ).fetchone()
+        assert "opaque" not in payload
+        archive = SqliteModelTraceGateway(home.runtime_sessions_root).existing_session(MAIN_SESSION_ID)
+        assert archive.load_response(json.loads(refs)[0])["message_extensions"] == response.message_extensions
+        (journal.parent / "model_trace.sqlite").rename(journal.parent / "detached.sqlite")
+        async with open_main_session(home, config, sink) as main:
+            await main.send("继续", delivery_id="two")
+            await main.wait_idle()
+        assert [call.args[2] for call in sink.call_args_list] == ["已交付", "已恢复"]
+        previous, = (m for m in config.llm.chat.await_args.args[0] if m["role"] == "assistant")
+        assert previous["responses_output"] == output
+
+    asyncio.run(asyncio.wait_for(run(), timeout=40))

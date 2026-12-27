@@ -391,6 +391,7 @@ def _translate_visible_events(
     state: DecisionState,
     system_prompt: str,
     attachments: AttachmentStore | None = None,
+    extensions: Mapping[str, dict] | None = None,
 ) -> list[_Projected]:
     # Compact 只改变可见窗口；已经提交的材料仍属于此 Session。
     file_refs = {
@@ -529,7 +530,7 @@ def _translate_visible_events(
             continue
         if isinstance(payload, StepCommitted):
             step = steps[event.event_id]
-            items.extend(_project_step(step, sequences, next_view.get(event.event_id), late))
+            items.extend(_project_step(step, sequences, next_view.get(event.event_id), late, extensions))
         elif event.event_id in late:
             items.append(_received_at(event))
             items.extend(late[event.event_id])
@@ -577,6 +578,7 @@ def _shown_tool(state: CommandState) -> InvokeTool | None:
 def _project_step(
     step: StepState, sequences: Mapping[str, int], next_view: int | None,
     late: dict[str, list[_Projected]],
+    extensions: Mapping[str, dict] | None,
 ) -> list[_Projected]:
     """一个回合译成一组消息：assistant 及其每个命令的表示，缺一不可。
 
@@ -609,11 +611,11 @@ def _project_step(
     content = step.step.decision.content
     if not content and not shown:
         return items
-    message: dict[str, object] = (
-        {}
-        if metadata is None or MESSAGE_EXTENSIONS not in metadata
-        else public_extensions(thaw_value(metadata[MESSAGE_EXTENSIONS]))
-    )
+    payload = metadata.get(MESSAGE_EXTENSIONS, {}) if metadata is not None else {}
+    # Existing journals contain the inline object. New decisions carry only its content address.
+    if isinstance(payload, str):
+        payload = extensions[payload]
+    message = public_extensions(thaw_value(payload))
     message.update({"role": "assistant", "content": content or None})
     if shown:
         message["tool_calls"] = [
@@ -880,6 +882,17 @@ class ModelContextProjector:
             return None
         return self._attachments.for_session(session_id)
 
+    def translate(self, events, state, session_id, system_prompt=""):
+        refs = {
+            value for step in state.steps
+            if step.decision_metadata is not None
+            and isinstance(value := step.decision_metadata.get(MESSAGE_EXTENSIONS), str)
+        }
+        extensions = self.gateway.extensions_for(session_id).load(refs) if refs else {}
+        return _translate_visible_events(
+            events, state, system_prompt, self.attachments_for(session_id), extensions,
+        )
+
     def prepare(
         self,
         events: tuple[Event, ...],
@@ -891,12 +904,7 @@ class ModelContextProjector:
     ) -> PreparedModelContext:
         items = [
             replace(item, message=deepcopy(item.message))
-            for item in _translate_visible_events(
-                events,
-                state,
-                system_prompt,
-                self.attachments_for(session_id),
-            )
+            for item in self.translate(events, state, session_id, system_prompt)
         ]
         store = self._gateway.for_session(session_id)
         size_ids = self._externalize_oversized(items, session_id, store)
