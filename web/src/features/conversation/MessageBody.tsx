@@ -128,7 +128,7 @@ export function QuoteBar({
   return <QuoteCards quotes={[quote]} jump={jump} remove={remove ? () => remove() : undefined} />;
 }
 
-function selectionIn(body: HTMLElement) {
+function selectionIn(body: HTMLElement, x: number, y: number, context: boolean): SelectionTarget {
   const selection = window.getSelection();
   if (
     !selection ||
@@ -136,10 +136,13 @@ function selectionIn(body: HTMLElement) {
     !body.contains(selection.anchorNode) ||
     !body.contains(selection.focusNode)
   ) {
-    return "";
+    return { x, y, selected: "" };
   }
-  const text = selection.toString();
-  return text.trim() ? text : "";
+  const selected = selection.toString();
+  if (!selected.trim()) return { x, y, selected: "" };
+  if (context) return { x, y, selected, actions: "menu" };
+  const rect = selection.getRangeAt(0).getBoundingClientRect();
+  return { x: rect.left + rect.width / 2, y: rect.top, selected, actions: "add" };
 }
 
 export function MessageBody({
@@ -164,7 +167,7 @@ export function MessageBody({
       if (!("touches" in event)) return;
       const { clientX: x, clientY: y } = event.touches[0];
       const body = (event.target as Element).closest<HTMLElement>(".message");
-      if (body) setTarget({ x, y, selected: selectionIn(body) });
+      if (body) setTarget(selectionIn(body, x, y, true));
     },
     { events: ["touch"], cancelOnMove: true },
   );
@@ -181,11 +184,12 @@ export function MessageBody({
       onContextMenu={(event) => {
         if ((event.target as Element).closest("a,button,textarea,input")) return;
         event.preventDefault();
-        setTarget({
-          x: event.clientX,
-          y: event.clientY,
-          selected: selectionIn(event.currentTarget),
-        });
+        setTarget(selectionIn(event.currentTarget, event.clientX, event.clientY, true));
+      }}
+      onMouseUp={(event) => {
+        if (event.button !== 0 || (event.target as Element).closest("button,textarea,input")) return;
+        const selection = selectionIn(event.currentTarget, event.clientX, event.clientY, false);
+        if (selection.selected) setTarget(selection);
       }}
     >
       <AnnotationPins containerRef={bodyRef} pins={stablePins} />

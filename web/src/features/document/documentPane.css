@@ -480,6 +480,26 @@ body:has(.shell.has-doc-pane) { overflow: hidden; }
   gap: 6px;
 }
 
+.selection-actions {
+  display: flex;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  box-shadow: var(--shadow);
+  white-space: nowrap;
+}
+
+.selection-actions button {
+  padding: 5px 10px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.selection-actions button + button {
+  border-left: 1px solid var(--line);
+}
+
 .comment-capsule {
   display: flex;
   align-items: center;

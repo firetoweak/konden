@@ -9,6 +9,7 @@ export type SelectionTarget = {
   x: number;
   y: number;
   selected: string;
+  actions?: "add" | "menu";
 };
 
 export function SelectionCommentPopover({
@@ -24,6 +25,8 @@ export function SelectionCommentPopover({
   onSubmit: (comment: string) => void | Promise<void>;
   onClose: () => void;
 }) {
+  const [editing, setEditing] = useState(false);
+  const actions = !editing && target.actions;
   const [comment, setComment] = useState("");
   const citation = usePreviewCitation();
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -49,7 +52,34 @@ export function SelectionCommentPopover({
     };
   }, [onClose]);
 
-  const copyLabel = target.selected ? "复制选中文字" : "复制消息";
+  useEffect(() => {
+    if (!actions) return;
+    const changed = () => {
+      if (window.getSelection()?.toString() !== target.selected) onClose();
+    };
+    document.addEventListener("selectionchange", changed);
+    window.addEventListener("scroll", onClose, true);
+    return () => {
+      document.removeEventListener("selectionchange", changed);
+      window.removeEventListener("scroll", onClose, true);
+    };
+  }, [actions, target, onClose]);
+
+  if (actions) {
+    const margin = actions === "menu" ? 88 : 56;
+    const left = Math.max(margin, Math.min(window.innerWidth - margin, target.x));
+    const top = target.y < 46 ? target.y + 26 : target.y - 42;
+    return createPortal(
+      <div ref={ref} className="comment-popover" style={{left, top}}>
+        <div className="selection-actions" onMouseDown={event => event.preventDefault()}>
+          {actions === "menu" && <button type="button" onClick={() => clipboard.copy(target.selected)}>复制</button>}
+          <button type="button" onClick={() => setEditing(true)}>添加到对话</button>
+        </div>
+        {clipboard.error && <span role="alert">请手动复制</span>}
+      </div>, document.body,
+    );
+  }
+
   const confirmLabel = target.selected ? "引用选中文字" : "引用消息";
   const clampedLeft = Math.max(152, Math.min(window.innerWidth - 152, target.x));
   const top = target.y < 78 ? target.y + 24 : target.y - 66;
@@ -70,7 +100,7 @@ export function SelectionCommentPopover({
         }}
       >
         <textarea
-          ref={inputRef}
+          ref={inputRef} autoFocus={editing}
           rows={1} readOnly={citation.busy}
           aria-label="添加可选评论"
           placeholder="添加可选评论..."
@@ -83,14 +113,14 @@ export function SelectionCommentPopover({
           }}
         />
         {voice.controls}
-        {copyText !== undefined && (
+        {!target.selected && copyText !== undefined && (
           <button
             type="button"
             className="comment-copy"
-            title={copyLabel}
-            aria-label={copyLabel}
+            title="复制消息"
+            aria-label="复制消息"
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => clipboard.copy(target.selected || copyText)}
+            onClick={() => clipboard.copy(copyText)}
           >
             <IconCopy size={16} />
           </button>
