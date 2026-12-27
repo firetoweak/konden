@@ -60,13 +60,18 @@ def main():
     parser = argparse.ArgumentParser(description="启动 Konden 本地主线")
     parser.add_argument("--host", type=IPv4Address, default="127.0.0.1",
                         help="监听 IPv4 地址，0.0.0.0 开启所有网卡的访问")
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--desktop", action="store_true", help="以 Windows 桌面窗口运行")
+    parser.add_argument("--port", type=int, help="Web 默认 8765，桌面默认分配空闲端口")
     parser.add_argument("--https", type=Path, metavar="PEM", help="启用 HTTPS，指定包含证书和私钥的 PEM 文件")
     parser.add_argument("--home", type=Path)
     parser.add_argument("--workspace", type=Path, help="首次启动时绑定已有项目目录，重启沿用")
     parser.add_argument("--connections", type=Path)
     parser.add_argument("--model")
     args = parser.parse_args()
+    if args.desktop and (args.host != IPv4Address("127.0.0.1") or args.https):
+        parser.error("桌面仅支持本机 HTTP，局域网或 HTTPS 请用 scripts/start.ps1 -Web")
+    if args.port is None:
+        args.port = 0 if args.desktop else 8765
     home = KondenHome(
         args.home or KondenHome.default().root,
         connection_file=args.connections.resolve(strict=True) if args.connections else None,
@@ -92,11 +97,16 @@ def main():
             # Never send the persistent HTTPS credential over plain HTTP.
             password = secrets.token_hex(8)
             print(f"仅在可信网络使用，HTTP 未加密。局域网用户名 konden，本次密码 {password}", flush=True)
+    if args.desktop:
+        from konden.desktop import DesktopServer, prepare_desktop
+        prepare_desktop(home.root)
+        server = DesktopServer
+    else:
+        # A wildcard already covers loopback and cannot share its port with a second socket.
+        server = LanServer if password and not args.host.is_unspecified else uvicorn.Server
     app = create_app(home, config, assets, workspace=args.workspace, lan_password=password)
     config = uvicorn.Config(app, host=str(args.host), port=args.port, ssl_certfile=args.https,
                             proxy_headers=False, access_log=False)
-    # A wildcard already covers loopback and cannot share its port with a second socket.
-    server = LanServer if password and not args.host.is_unspecified else uvicorn.Server
     server(config).run()
 
 

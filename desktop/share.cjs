@@ -127,7 +127,7 @@ function listen(current, document, captureSelection) {
         })
     })
   })
-  if (!endpoint || !path.isAbsolute(endpoint)) throw new Error('请使用 desktop/start.ps1 启动工作区')
+  if (!endpoint || !path.isAbsolute(endpoint)) throw new Error('请使用 scripts/start.ps1 启动工作区')
   server.listen(pipe, () => {
     if (!closed) fs.writeFileSync(endpoint, JSON.stringify({ token, pipe }))
   })

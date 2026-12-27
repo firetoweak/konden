@@ -1,6 +1,8 @@
 param(
     [switch]$Configure,
-    [switch]$Check
+    [switch]$Check,
+    [switch]$Web,
+    [string]$ShortcutDirectory
 )
 $ErrorActionPreference = "Stop"
 
@@ -60,6 +62,8 @@ try {
     $setupArgs = @()
     if ($Configure) { $setupArgs += "--configure" }
     if ($Check) { $setupArgs += "--check" }
+    if ($Web) { $setupArgs += "--web" }
+    if ($ShortcutDirectory) { $setupArgs += @("--shortcut-directory", $ShortcutDirectory) }
     & $python -m scripts.setup @setupArgs
     if ($LASTEXITCODE -ne 0) {
         Write-Host "Project setup failed. See the failed step above." -ForegroundColor Red

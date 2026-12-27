@@ -13,7 +13,7 @@ def test_preflight_collects_missing_project_tools_and_node_version(monkeypatch):
         assert dependency in message
 
 
-@pytest.mark.parametrize("arguments,configure", [([], False), (["--configure"], True)])
+@pytest.mark.parametrize("arguments,configure", [([], False), (["--configure"], True), (["--web"], False)])
 def test_preparation_uses_locked_dependencies_and_configures_only_when_requested(monkeypatch, arguments, configure):
     monkeypatch.setattr(setup, "check_dependencies", lambda: [])
     monkeypatch.setattr(setup.runtime_tools, "prepare", lambda root, **kwargs: None)
@@ -21,6 +21,8 @@ def test_preparation_uses_locked_dependencies_and_configures_only_when_requested
     commands = []
     monkeypatch.setattr(setup.subprocess, "run", lambda command, **kwargs: (commands.append((command, kwargs)) or CompletedProcess(command, 0)))
     assert setup.main(arguments) == 0
+    desktop = [command[3] for command, _ in commands if command[1:3] == ["--prefix", "desktop"]]
+    assert desktop == (["ci", "run"] if setup.WINDOWS and "--web" not in arguments else [])
     assert any("scripts.extensions" in command for command, _ in commands)
     install, = [(command, kwargs) for command, kwargs in commands if "--require-hashes" in command]
     command, options = install

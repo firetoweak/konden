@@ -26,17 +26,6 @@ app.whenReady().then(async () => {
     })
   }
   mount(win,target.origin,require('./share.cjs').listen)
-  // The demo server starts alongside the desktop process.
-  const deadline = Date.now() + 20000
-  for (;;) {
-    try {
-      await fetch(target, { signal: AbortSignal.timeout(1000) })
-      break
-    } catch (error) {
-      if (Date.now() >= deadline || error.cause?.code !== 'ECONNREFUSED') throw error
-      await new Promise(resolve => setTimeout(resolve, 250))
-    }
-  }
   await win.loadURL(target.href)
 }).catch(error => { console.error(error); app.exit(1) })
 app.on('window-all-closed', () => app.quit())
