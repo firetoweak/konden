@@ -27,6 +27,16 @@ function onDocument(handler) {
 }
 
 const agent = new URL(location.href).searchParams.get('workspace-agent') === '1'
+if (!agent) {
+  window.addEventListener('DOMContentLoaded', () => {
+    const root = document.documentElement
+    const attribute = 'data-mantine-color-scheme'
+    const syncTheme = () => ipcRenderer.send('window:theme', root.getAttribute(attribute))
+    new MutationObserver(syncTheme).observe(root, { attributeFilter: [attribute] })
+    syncTheme()
+  })
+}
+
 contextBridge.exposeInMainWorld('workBrowser', agent ? { onDocument } : {
   onDocument,
   chooseFiles: () => ipcRenderer.invoke('workspace', 'choose-files', ''),

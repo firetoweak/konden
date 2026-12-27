@@ -1,4 +1,4 @@
-const { app, BrowserWindow } = require('electron')
+const { app, BrowserWindow, nativeTheme } = require('electron')
 const path = require('node:path')
 const { mount } = require('./browser.cjs')
 const target = new URL(process.argv.find(arg => arg.startsWith('http://')) ?? 'http://127.0.0.1:8765')
@@ -19,6 +19,10 @@ app.whenReady().then(async () => {
     },
   })
   if (appId) win.setAppDetails({ appId, appIconPath: icon, appIconIndex: 0 })
+  win.webContents.ipc.on('window:theme', (event, scheme) => {
+    if (event.senderFrame !== win.webContents.mainFrame) return
+    if (scheme === 'dark' || scheme === 'light') nativeTheme.themeSource = scheme
+  })
   win.webContents.setWindowOpenHandler(() => ({action:'deny'}))
   for (const event of ['will-navigate','will-redirect']) {
     win.webContents.on(event, (e,url) => {
