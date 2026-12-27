@@ -19,6 +19,7 @@ const optionLabels: Record<string, string> = {
 type Control = {
   owner: string; request: string; summary: string; risk: string;
   credential_transport?: "stdio" | "streamable_http";
+  credential_requirement?: "bearer" | "credentials";
 };
 
 export type AuthorizationRequest = {
@@ -65,24 +66,32 @@ export function Retry({message, busy}: {message: string; busy: boolean}) {
   </div>;
 }
 
-function CredentialFields({http}: {http: boolean}) {
+function CredentialFields({http, requirement}: {http: boolean; requirement: Control["credential_requirement"]}) {
   const [rows, setRows] = useState(1);
   const kind = http ? "请求头" : "环境变量";
-  return <details className="parameters">
-    <summary>填写连接凭据（可选）</summary>
-    <div className="connection-fields">
-      <small>仅在批准时用于配置此服务，不写入对话。请核对上方的连接目标。</small>
-      {http && <>
-        <label>Bearer 令牌<input type="password" name="bearer" autoComplete="new-password"/></label>
-        <label>查询参数<input type="password" name="query" autoComplete="new-password" placeholder="已编码，省略开头的 ?"/></label>
-      </>}
-      {Array.from({length: rows}, (_, i) => <div key={i}>
-        <input name="key" aria-label={kind + "名称 " + (i + 1)} placeholder={kind + "名称"} autoComplete="off"/>
-        <input name="value" aria-label={kind + "值 " + (i + 1)} placeholder="值" type="password" autoComplete="new-password"/>
-      </div>)}
-      <button type="button" onClick={() => setRows(n => n + 1)}>添加{kind}</button>
-    </div>
-  </details>;
+  return <>
+    {http && <div className="connection-fields">
+      {requirement !== "bearer" && <strong>{requirement
+        ? "请填写令牌或其他连接凭据" : "服务需要认证时，请在此填写凭据"}</strong>}
+      <label><strong>Bearer 令牌{requirement === "bearer" && <span aria-hidden="true">（必填）</span>}</strong>
+        <input type="password" name="bearer" autoComplete="new-password" aria-label="Bearer 令牌"
+          placeholder="只粘贴令牌，不加 Bearer 前缀" required={requirement === "bearer"}/>
+      </label>
+      <small>仅在批准时用于此服务，不写入对话。请先核对服务地址。</small>
+    </div>}
+    <details className="parameters">
+      <summary>{http ? "附加请求头或查询参数" : "填写环境变量"}</summary>
+      <div className="connection-fields">
+        {http ? <label>查询参数<input type="password" name="query" autoComplete="new-password" placeholder="已编码，省略开头的 ?"/></label>
+          : <small>仅在批准时用于配置此服务，不写入对话。请核对上方的连接目标。</small>}
+        {Array.from({length: rows}, (_, i) => <div key={i}>
+          <input name="key" aria-label={kind + "名称 " + (i + 1)} placeholder={kind + "名称"} autoComplete="off"/>
+          <input name="value" aria-label={kind + "值 " + (i + 1)} placeholder="值" type="password" autoComplete="new-password"/>
+        </div>)}
+        <button type="button" onClick={() => setRows(n => n + 1)}>添加{kind}</button>
+      </div>
+    </details>
+  </>;
 }
 
 function ExtensionApproval({item}: {item: Control}) {
@@ -92,6 +101,17 @@ function ExtensionApproval({item}: {item: Control}) {
   const form = useRef<HTMLFormElement>(null);
   const [invalid, setInvalid] = useState("");
   const http = item.credential_transport === "streamable_http";
+  const required = item.credential_requirement;
+  const [ready, setReady] = useState(!required);
+  function checkFields() {
+    if (!form.current) return;
+    const data = new FormData(form.current);
+    const token = String(data.get("bearer") || "");
+    const badToken = /[^!-~]/.test(token);
+    setInvalid(badToken ? "只填写令牌本身，请去掉 Bearer 前缀和空格。" : "");
+    const other = String(data.get("query") || "").trim() || data.getAll("value").some(value => String(value).trim());
+    setReady(!badToken && (!required || !!token || (required === "credentials" && !!other)));
+  }
   async function decide(approved: boolean) {
     setInvalid("");
     const credentials: Record<string, unknown> = {};
@@ -109,18 +129,22 @@ function ExtensionApproval({item}: {item: Control}) {
       if (data.get("query")) credentials.query = data.get("query");
     }
     const body = {owner, request, approved, ...(Object.keys(credentials).length ? {credentials} : {})};
-    if (await post("control/decision", body)) form.current?.reset();
+    if (await post("control/decision", body)) {
+      form.current?.reset();
+      setReady(!required);
+    }
   }
-  return <details>
-    <summary>扩展操作 · {title.replaceAll("`", "")}</summary>
+  return <details open={required ? true : undefined}>
+    <summary>{!required && "扩展操作 · "}{title.replaceAll("`", "")}</summary>
     {lines.length > 0 && <p>{lines.join("\n")}</p>}
     <p>{risk}</p>
-    {item.credential_transport && <form className="credentials" ref={form} onSubmit={e => e.preventDefault()} autoComplete="off">
-      <CredentialFields http={http}/>
+    {item.credential_transport && <form className="credentials" ref={form} onChange={checkFields}
+      onSubmit={e => e.preventDefault()} autoComplete="off">
+      <CredentialFields http={http} requirement={required}/>
       {invalid && <div role="alert">{invalid}</div>}
     </form>}
     <button disabled={sending} onClick={() => void decide(false)}>拒绝</button>
-    <button disabled={sending} onClick={() => void decide(true)}>批准并执行</button>
+    <button disabled={sending || !ready} onClick={() => void decide(true)}>{required ? "批准并连接" : "批准并执行"}</button>
     {error}
   </details>;
 }

@@ -124,6 +124,7 @@ class McpServerRecord:
     last_status: RuntimeAvailability = RuntimeAvailability.UNKNOWN
     last_checked_at: datetime | None = None
     last_error_summary: str = ""
+    last_http_status: int | None = None
 
     def __post_init__(self) -> None:
         validate_server_id(self.id)
@@ -165,6 +166,10 @@ class McpServerRecord:
             raise TypeError("last_checked_at 必须是带时区的 datetime|null")
         if type(self.last_error_summary) is not str:
             raise TypeError("last_error_summary 必须是 string")
+        if self.last_http_status is not None and (
+            type(self.last_http_status) is not int or not 400 <= self.last_http_status <= 599
+        ):
+            raise ValueError("last_http_status 必须是 HTTP 错误状态码")
 
     @property
     def toolset_id(self) -> str:
@@ -176,6 +181,11 @@ class McpServerRecord:
         if isinstance(config, StdioTransportConfig):
             return dict(config.env_refs)
         return {**dict(config.header_refs), **dict(config.query_refs)}
+
+    @property
+    def credential_state(self) -> str:
+        """只描述是否配置，不推断凭据是否有效。"""
+        return "present" if self.credential_refs else "none"
 
     def to_dict(self) -> dict[str, Any]:
         config = self.transport_config
@@ -212,10 +222,13 @@ class McpServerRecord:
                 else None
             ),
             "last_error_summary": self.last_error_summary,
+            "last_http_status": self.last_http_status,
         }
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> McpServerRecord:
+        # 已有登记没有 HTTP 诊断记录。
+        payload = {"last_http_status": None, **payload}
         _require_exact_keys(
             payload,
             {
@@ -232,6 +245,7 @@ class McpServerRecord:
                 "last_status",
                 "last_checked_at",
                 "last_error_summary",
+                "last_http_status",
             },
             "MCP server record",
         )
@@ -299,6 +313,7 @@ class McpServerRecord:
                 if payload["last_checked_at"] is not None
                 else None
             ),
+            last_http_status=payload["last_http_status"],
             last_error_summary=_require_str(
                 payload["last_error_summary"],
                 "last_error_summary",
@@ -357,6 +372,7 @@ class McpServerRuntimeState:
     last_error_summary: str | None = None
     last_checked_at: datetime | None = None
     tools: tuple[dict[str, Any], ...] = ()
+    last_http_status: int | None = None
 
     def mark_available(
         self,
@@ -370,14 +386,16 @@ class McpServerRuntimeState:
             {} if capabilities is None else capabilities
         )
         self.last_error_summary = None
+        self.last_http_status = None
         self.last_checked_at = utc_now()
 
-    def mark_unavailable(self, error_summary: str) -> None:
+    def mark_unavailable(self, error_summary: str, *, http_status: int | None = None) -> None:
         self.tools = ()
         self.status = RuntimeAvailability.UNAVAILABLE
         self.negotiated_version = None
         self.capabilities = {}
         self.last_error_summary = sanitize_error_summary(error_summary)
+        self.last_http_status = http_status
         self.last_checked_at = utc_now()
 
     def to_dict(self) -> dict[str, Any]:
@@ -387,6 +405,7 @@ class McpServerRuntimeState:
             "negotiated_version": self.negotiated_version,
             "capabilities": dict(self.capabilities),
             "last_error_summary": self.last_error_summary,
+            "last_http_status": self.last_http_status,
             "last_checked_at": (
                 self.last_checked_at.isoformat()
                 if self.last_checked_at is not None

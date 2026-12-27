@@ -35,6 +35,8 @@ if TYPE_CHECKING:
 class McpClientError(RuntimeError):
     """MCP 外部连接边界的预期失败。"""
 
+    http_status: int | None = None
+
 
 class McpSdkError(McpClientError):
     """MCP SDK/transport 在外部调用边界返回的失败。"""
@@ -98,6 +100,30 @@ def _leaves(exc: BaseException) -> tuple[BaseException, ...]:
     if isinstance(exc, BaseExceptionGroup):
         return tuple(leaf for item in exc.exceptions for leaf in _leaves(item))
     return (exc,)
+
+
+def http_test_error(record: McpServerRecord, status: int | None, exc: BaseException) -> str:
+    """测试结果会持久化并展示给模型，不回显远端正文、请求头或完整网址。"""
+    if status == 401:
+        reason = "已配置的凭据未通过认证" if record.credential_refs else "未配置连接凭据"
+        return f"HTTP 401 · {reason}，请在审批卡中填写有效凭据。"
+    if status == 403:
+        return "HTTP 403 · 服务拒绝访问，请核对授权范围、应用状态和访问限制。"
+    if status in (404, 405, 406, 415):
+        return f"HTTP {status} · 请核对 MCP 端点和 Streamable HTTP 支持。"
+    if status:
+        return f"HTTP {status} · 服务返回错误，请核对服务状态。"
+    import httpx2
+    from mcp import MCPError
+
+    causes = _leaves(exc.__cause__ or exc)
+    if any(_is_timeout(cause) for cause in causes):
+        return "连接或响应超时，请检查网络和服务状态。"
+    if any(isinstance(cause, (OSError, httpx2.TransportError)) for cause in causes):
+        return "网络连接失败，请检查地址、网络和服务状态。"
+    if any(isinstance(cause, MCPError) for cause in causes):
+        return "MCP 协议错误，请核对服务地址和 Streamable HTTP 支持。"
+    return "MCP 连接中断，请检查网络和服务状态。"
 
 
 def _is_transport_failure(exc: BaseException) -> bool:
@@ -332,6 +358,17 @@ class _SdkConnectionOwner:
             name=f"mcp-owner:{record.id}",
         )
         self._closing = False
+        self._http_status: int | None = None
+
+    async def _observe_response(self, response) -> None:
+        # SDK 会将非 JSON-RPC 错误折叠为通用消息。只观察当前请求的状态，不读取响应内容。
+        if response.request.method == "POST":
+            self._http_status = response.status_code if 400 <= response.status_code <= 599 else None
+
+    def _failure(self, exc: BaseException) -> McpSdkError:
+        error = _sdk_error(exc)
+        error.http_status = self._http_status
+        return error
 
     async def start(self) -> ManagedMcpConnection:
         try:
@@ -397,13 +434,13 @@ class _SdkConnectionOwner:
             except asyncio.CancelledError as exc:
                 if not _is_transport_failure(exc):
                     raise
-                raise _sdk_error(exc) from exc
+                raise self._failure(exc) from exc
             except _expected_sdk_errors() as exc:
-                raise _sdk_error(exc) from exc
+                raise self._failure(exc) from exc
             except BaseExceptionGroup as exc:
                 if not _is_transport_failure(exc):
                     raise
-                raise _sdk_error(exc) from exc
+                raise self._failure(exc) from exc
             connection = ManagedMcpConnection(
                 session=_OwnedSdkSession(
                     self,
@@ -422,13 +459,14 @@ class _SdkConnectionOwner:
                 current = await self._queue.get()
                 if current is None:
                     break
+                self._http_status = None
                 operation = getattr(facade, current.method)
                 try:
                     value = await operation(*current.args, **current.kwargs)
                 except asyncio.CancelledError as exc:
                     if _is_transport_failure(exc):
                         if not current.result.done():
-                            error = _sdk_error(exc)
+                            error = self._failure(exc)
                             error.__cause__ = exc
                             current.result.set_exception(error)
                     else:
@@ -437,13 +475,13 @@ class _SdkConnectionOwner:
                         raise
                 except _expected_sdk_errors() as exc:
                     if not current.result.done():
-                        error = _sdk_error(exc)
+                        error = self._failure(exc)
                         error.__cause__ = exc
                         current.result.set_exception(error)
                 except BaseExceptionGroup as exc:
                     if _is_transport_failure(exc):
                         if not current.result.done():
-                            error = _sdk_error(exc)
+                            error = self._failure(exc)
                             error.__cause__ = exc
                             current.result.set_exception(error)
                     else:
@@ -510,6 +548,7 @@ class _SdkConnectionOwner:
             http_client = await stack.enter_async_context(
                 httpx2.AsyncClient(
                     headers=secrets,
+                    event_hooks={"response": [self._observe_response]},
                     timeout=read_timeout,
                     follow_redirects=False,
                 )

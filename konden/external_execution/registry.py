@@ -80,7 +80,8 @@ def _effective_path(path: str | None, env: Mapping[str, str] | None) -> str | No
     if path is not None:
         return path
     if env is not None:
-        return env.get("PATH") or env.get("Path")
+        # 显式空 PATH 表示不搜索，不能把 None 传给 which 再探测宿主机。
+        return env.get("PATH", env.get("Path"))
     return os.environ.get("PATH")
 
 

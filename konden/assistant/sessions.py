@@ -154,6 +154,8 @@ class AssistantSessions:
                 return await self._execute_approved(session_id, state.request, missing_credentials=state.needs_credentials)
             assert state.phase == "proposed"
             request = state.request
+            if approved and request.credential_requirement and not credentials:
+                raise ControlDecisionConflict("此服务需要连接凭据，请填写后再批准。")
             if credentials is not None:
                 if not approved:
                     raise ControlDecisionConflict("拒绝操作时不能提交凭据。")

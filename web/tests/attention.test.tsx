@@ -299,7 +299,7 @@ test("MCP 凭据只随所属提案的批准发送，拒绝不发送输入值", a
     {...base, request:"two", credential_transport:"stdio"},
   ]}/>);
   for (const title of screen.getAllByText("扩展操作 · 安装服务")) fireEvent.click(title);
-  for (const title of screen.getAllByText("填写连接凭据（可选）")) fireEvent.click(title);
+  fireEvent.click(screen.getByText("填写环境变量"));
   const token = screen.getByLabelText("Bearer 令牌");
   expect(token).toHaveAttribute("type", "password");
   fireEvent.change(token, {target:{value:"fake-bearer"}});
@@ -312,6 +312,56 @@ test("MCP 凭据只随所属提案的批准发送，拒绝不发送输入值", a
     ["/api/control/decision", {owner:"main", request:"one", approved:true, credentials:{bearer:"fake-bearer"}}],
     ["/api/control/decision", {owner:"main", request:"two", approved:false}],
   ]);
+});
+
+test("需要 Bearer 的重连直接展示目标和输入框，空白、带前缀或其他凭据均不能代替令牌", async () => {
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", async (_: string, options: RequestInit) => {
+    writes.push(JSON.parse(String(options.body)));
+    return new Response(null, {status:204});
+  });
+  const item = {owner:"main", request:"retry", summary:"补填凭据并重连\nhttps://example.invalid/mcp",
+    risk:"上次返回 HTTP 401。", credential_transport:"streamable_http" as const, credential_requirement:"bearer" as const};
+  render(<Approvals controls={[item]}/>);
+  expect(screen.getByText("https://example.invalid/mcp")).toBeVisible();
+  const token = screen.getByLabelText("Bearer 令牌");
+  expect(token).toBeVisible();
+  expect(token).toBeRequired();
+  const approve = screen.getByRole("button", {name:"批准并连接"});
+  expect(approve).toBeDisabled();
+  expect(screen.getByRole("button", {name:"拒绝"})).toBeEnabled();
+  fireEvent.click(screen.getByText("附加请求头或查询参数"));
+  const query = screen.getByLabelText("查询参数");
+  fireEvent.change(query, {target:{value:"sample=value"}});
+  expect(approve).toBeDisabled();
+  fireEvent.change(query, {target:{value:""}});
+  fireEvent.change(token, {target:{value:"Bearer sample-token"}});
+  expect(screen.getByRole("alert")).toHaveTextContent("去掉 Bearer 前缀");
+  fireEvent.click(approve);
+  expect(writes).toEqual([]);
+  fireEvent.change(token, {target:{value:"sample-token"}});
+  fireEvent.click(approve);
+  await waitFor(() => expect(token).toHaveValue(""));
+  expect(writes).toEqual([{owner:"main", request:"retry", approved:true, credentials:{bearer:"sample-token"}}]);
+});
+
+test("HTTP 401 未指定认证方式时允许填写其他请求头，普通公开服务可匿名连接", () => {
+  const base = {owner:"main", summary:"安装服务", risk:"核对服务地址", credential_transport:"streamable_http" as const};
+  render(<Approvals controls={[
+    {...base, request:"auth", credential_requirement:"credentials", summary:"补填凭据"},
+    {...base, request:"public"},
+  ]}/>);
+  const approve = screen.getByRole("button", {name:"批准并连接"});
+  expect(approve).toBeDisabled();
+  fireEvent.click(screen.getAllByText("附加请求头或查询参数")[0]);
+  fireEvent.change(screen.getAllByLabelText("查询参数")[0], {target:{value:"  "}});
+  expect(approve).toBeDisabled();
+  fireEvent.change(screen.getAllByLabelText("查询参数")[0], {target:{value:""}});
+  fireEvent.change(screen.getAllByLabelText("请求头名称 1")[0], {target:{value:"X-Test"}});
+  fireEvent.change(screen.getAllByLabelText("请求头值 1")[0], {target:{value:"demo"}});
+  expect(approve).toBeEnabled();
+  fireEvent.click(screen.getByText("扩展操作 · 安装服务"));
+  expect(screen.getByRole("button", {name:"批准并执行"})).toBeEnabled();
 });
 
 test("主线对话没变化时分身审批也能刷新，扩展和外部操作按各自身份独立处理", async () => {

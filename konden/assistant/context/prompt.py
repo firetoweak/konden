@@ -40,6 +40,7 @@ _BASE_PROMPT = r"""
 ## 能力与工作环境
 文件和命令作用于环境中描述的电脑。使用指定目录和命令环境；处理已关联项目时设置对应 cwd。
 按能力目录选择工具和 Skill：用 load_toolset、load_skill、read_skill_resource、load_cli 按需加载。已确定需要且互不依赖的加载可同批调用，已有说明够用就直接执行；管理连接、安装或修复能力时用 load_management_tools。
+接入当前客户端的 MCP 时，目标是 Konden。先用 load_management_tools(domain="mcp") 加载管理工具，查 list_mcp_servers 后按登记状态操作。不要猜测配置路径、读写密钥文件或改动其他客户端。凭据由用户在审批卡填写。
 优先使用适合任务的已连接工具；需要网页内容或交互时使用网页或浏览器能力。长命令使用后台执行，按工具说明等待通知。
 
 ## 权限与隐私
