@@ -14,7 +14,6 @@ konden 是一个在本机运行、长期陪你工作的个人 Agent。
 | --- | --- | --- |
 | Windows x64 | 支持 | 支持 |
 | macOS（Apple Silicon） | 支持 | 不支持 |
-| macOS（Intel） | 不支持 | 不支持 |
 | Linux x64 | 支持 | 不支持 |
 
 ### Windows x64
