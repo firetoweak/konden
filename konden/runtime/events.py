@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from enum import Enum
 from typing import TypeAlias
 
 from konden.runtime.model import CommandOutcome, Step, _require_event_ids, freeze_value
@@ -16,10 +14,6 @@ def _require_str_tuple(value: object, name: str) -> None:
         raise ValueError(f"{name} are invalid")
     if len(value) != len(set(value)):
         raise ValueError(f"{name} contain duplicates")
-
-
-MAX_EVENT_PAYLOAD_BYTES = 256 * 1024
-MAX_EVENT_PAYLOAD_DEPTH = 48
 
 
 def _require_str(value: object, name: str) -> None:
@@ -42,39 +36,6 @@ class DeliveryIdentity:
     def __post_init__(self) -> None:
         _require_str(self.source, "delivery source")
         _require_str(self.delivery_id, "delivery id")
-
-
-def _payload_size(value: object, depth: int = 0) -> int:
-    if depth > MAX_EVENT_PAYLOAD_DEPTH:
-        raise ValueError("event payload exceeds maximum depth")
-    if value is None:
-        return 4
-    if isinstance(value, Enum):
-        return _payload_size(value.value, depth + 1)
-    if isinstance(value, str):
-        return len(value.encode("utf-8")) + 2
-    if isinstance(value, (bool, int, float)):
-        return len(str(value).encode("ascii"))
-    if isinstance(value, Mapping):
-        return 2 + sum(
-            len(key.encode("utf-8")) + _payload_size(item, depth + 1) + 3
-            for key, item in value.items()
-        )
-    if isinstance(value, (list, tuple)):
-        return 2 + sum(_payload_size(item, depth + 1) + 1 for item in value)
-    if is_dataclass(value) and not isinstance(value, type):
-        return 2 + sum(
-            len(field.name.encode("utf-8"))
-            + _payload_size(getattr(value, field.name), depth + 1)
-            + 3
-            for field in fields(value)
-        )
-    raise TypeError(f"event payload value is unsupported: {type(value).__name__}")
-
-
-def _validate_payload_size(payload: object) -> None:
-    if _payload_size(payload) > MAX_EVENT_PAYLOAD_BYTES:
-        raise ValueError("event payload exceeds maximum size")
 
 
 def _validate_envelope(
@@ -265,7 +226,6 @@ class EventDraft:
             self.artifact_refs,
             self.delivery,
         )
-        _validate_payload_size(self.payload)
 
 
 @dataclass(frozen=True, slots=True)
@@ -298,7 +258,6 @@ class Event:
             self.artifact_refs,
             self.delivery,
         )
-        _validate_payload_size(self.payload)
 
     @property
     def kind(self) -> str:

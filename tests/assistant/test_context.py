@@ -39,7 +39,6 @@ from konden.runtime import (
     ToolBinding,
 )
 from konden.runtime.dispatcher import AttemptContext, ToolTerminal
-from konden.runtime.model import MAX_JSON_VALUE_BYTES
 from tests.assistant.test_runner import ScriptedDecisionMaker, SequentialIds
 from tests.fixtures.artifacts import MemoryArtifactGateway
 from tests.fixtures.memory_journal import MemoryJournal
@@ -773,7 +772,7 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
 
     def test_externalize_payload_above_threshold_saves_tool_result_artifact(self):
         gateway = MemoryArtifactGateway()
-        blob = "oversized-tool-result-" + "Y" * 80
+        blob = "oversized-tool-result-" + "Y" * 300_000
         stub, artifact_id = externalize_payload(
             _result(blob),
             gateway.for_session("s1"),
@@ -786,29 +785,13 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(stub["data"]["preview"].startswith('{"ok":'))
         journaled = CommandOutcome(OutcomeStatus.SUCCEEDED, value=stub)
         self.assertEqual(journaled.value["data"]["reference"], artifact_id)
-        stored = json.loads(gateway.for_session("s1").read(artifact_id, 0, 4000).content)
+        store = gateway.for_session("s1")
+        total = store.read(artifact_id, 0, 1).total_chars
+        stored = json.loads(store.read(artifact_id, 0, total).content)
         self.assertEqual(stored["ok"], True)
         self.assertEqual(stored["data"], blob)
         self.assertIsNone(stored["error"])
         self.assertIsNone(stored["hint"])
-
-    def test_externalize_payload_larger_than_runtime_freeze_budget(self):
-        gateway = MemoryArtifactGateway()
-        blob = "x" * (MAX_JSON_VALUE_BYTES + 1)
-        stub, artifact_id = externalize_payload(
-            _result({"tree": blob}),
-            gateway.for_session("s1"),
-            max_chars=16_000,
-            preview_chars=1_200,
-        )
-        self.assertIsNotNone(artifact_id)
-        CommandOutcome(OutcomeStatus.SUCCEEDED, value=stub)
-        store = gateway.for_session("s1")
-        head = store.read(artifact_id, 0, 80)
-        self.assertGreater(head.total_chars, MAX_JSON_VALUE_BYTES)
-        stored = json.loads(store.read(artifact_id, 0, head.total_chars).content)
-        self.assertEqual(stored["ok"], True)
-        self.assertEqual(stored["data"]["tree"], blob)
 
     async def test_oversized_late_tool_result_externalizes_raw_json_and_keeps_xml_wrapper(self):
         started, release = asyncio.Event(), asyncio.Event()

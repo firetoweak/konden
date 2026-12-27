@@ -114,13 +114,18 @@ class DurableRuntimeSliceTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(duplicate.event_id, event.event_id)
             self.assertEqual(len(await restarted.snapshot("session")), 1)
 
-    async def test_step_and_command_outcome_survive_restart(self):
+    async def test_large_input_parallel_arguments_and_outcomes_survive_restart(self):
+        # A large user message, single argument or aggregate step used to abort the session.
+        text = "消息" * 50000
+        values = ("a" * 150_000, "b" * 70_000, "c" * 70_000)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "journal.sqlite"
             model = ScriptedDecisionMaker(
                 (
                     lambda _frame: ModelDecision(
-                        command_requests=(InvokeTool("echo"),),
+                        command_requests=tuple(
+                            InvokeTool("echo", (("value", value),)) for value in values
+                        ),
                     ),
                     lambda _frame: ModelDecision(content="done"),
                 )
@@ -136,7 +141,7 @@ class DurableRuntimeSliceTest(unittest.IsolatedAsyncioTestCase):
             try:
                 await runtime.receive_user_message(
                     "session",
-                    "go",
+                    text,
                     delivery_id="delivery-1",
                 )
                 await scheduler.wake("session")
@@ -151,7 +156,9 @@ class DurableRuntimeSliceTest(unittest.IsolatedAsyncioTestCase):
                 SequentialIds(),
             )
             state = await restarted.state("session")
+            self.assertEqual((await restarted.snapshot("session"))[0].payload.content, text)
             self.assertEqual(len(state.steps), 2)
+            self.assertEqual(tuple(command.outcome.value for command in state.commands), values)
             self.assertTrue(
                 all(
                     command.phase is CommandPhase.TERMINAL for command in state.commands
@@ -277,8 +284,8 @@ class DurableRuntimeSliceTest(unittest.IsolatedAsyncioTestCase):
                 await restored_scheduler.close()
 
 
-async def _echo(_context, _arguments):
-    return "ok"
+async def _echo(_context, arguments):
+    return arguments["value"]
 
 
 async def _explode(_context, _arguments):
