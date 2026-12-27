@@ -9,7 +9,6 @@ export type SelectionTarget = {
   x: number;
   y: number;
   selected: string;
-  context?: boolean;
 };
 
 export function SelectionCommentPopover({
@@ -37,12 +36,6 @@ export function SelectionCommentPopover({
   }, [clipboard.copied, onClose]);
 
   useEffect(() => {
-    if (!target.context) {
-      inputRef.current?.focus({ preventScroll: true });
-    }
-  }, [target.context]);
-
-  useEffect(() => {
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.stopPropagation();
@@ -56,6 +49,7 @@ export function SelectionCommentPopover({
     };
   }, [onClose]);
 
+  const copyLabel = target.selected ? "复制选中文字" : "复制消息";
   const confirmLabel = target.selected ? "引用选中文字" : "引用消息";
   const clampedLeft = Math.max(152, Math.min(window.innerWidth - 152, target.x));
   const top = target.y < 78 ? target.y + 24 : target.y - 66;
@@ -89,14 +83,14 @@ export function SelectionCommentPopover({
           }}
         />
         {voice.controls}
-        {target.context && copyText !== undefined && (
+        {copyText !== undefined && (
           <button
             type="button"
             className="comment-copy"
-            title="复制消息"
-            aria-label="复制消息"
+            title={copyLabel}
+            aria-label={copyLabel}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => clipboard.copy(copyText)}
+            onClick={() => clipboard.copy(target.selected || copyText)}
           >
             <IconCopy size={16} />
           </button>
@@ -106,7 +100,7 @@ export function SelectionCommentPopover({
           className="comment-confirm"
           title={confirmLabel}
           aria-label={confirmLabel}
-          autoFocus={target.context}
+          autoFocus={!target.selected}
         >
           <IconCheck size={16} />
         </button>

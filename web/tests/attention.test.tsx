@@ -648,6 +648,10 @@ test("引用只发送选中的原文，换话题和重试都不把引用变成�
   const selection = window.getSelection()!;
   selection.setBaseAndExtent(original.firstChild!, 1, original.firstChild!, 4);
   fireEvent.mouseUp(original);
+  expect(screen.queryByLabelText("批注操作")).toBeNull();
+  expect(selection.toString()).toBe("北山街");
+  fireEvent.contextMenu(original);
+  expect(screen.getByLabelText("复制选中文字")).toBeVisible();
   selection.removeAllRanges();
   fireEvent.click(screen.getByLabelText("引用选中文字"));
   expect(input).toHaveValue("这里呢？");

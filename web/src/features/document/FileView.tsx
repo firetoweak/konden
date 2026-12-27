@@ -153,7 +153,7 @@ export function FileView({
       x: (rect.x - bounds.x) / bounds.width, y: (rect.y - bounds.y) / bounds.height,
       width: rect.width / bounds.width, height: rect.height / bounds.height,
     }) : undefined;
-    setSelectionTarget({ x: event.clientX, y: event.clientY, selected: text, location, context: false });
+    setSelectionTarget({ x: event.clientX, y: event.clientY, selected: text, location });
   }
 
   const canSwitchSource =

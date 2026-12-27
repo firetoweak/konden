@@ -138,7 +138,8 @@ function selectionIn(body: HTMLElement) {
   ) {
     return "";
   }
-  return selection.toString().trim();
+  const text = selection.toString();
+  return text.trim() ? text : "";
 }
 
 export function MessageBody({
@@ -163,7 +164,7 @@ export function MessageBody({
       if (!("touches" in event)) return;
       const { clientX: x, clientY: y } = event.touches[0];
       const body = (event.target as Element).closest<HTMLElement>(".message");
-      if (body) setTarget({ x, y, selected: selectionIn(body), context: true });
+      if (body) setTarget({ x, y, selected: selectionIn(body) });
     },
     { events: ["touch"], cancelOnMove: true },
   );
@@ -184,13 +185,7 @@ export function MessageBody({
           x: event.clientX,
           y: event.clientY,
           selected: selectionIn(event.currentTarget),
-          context: true,
         });
-      }}
-      onMouseUp={(event) => {
-        if (event.button !== 0 || (event.target as Element).closest("button,textarea,input")) return;
-        const selected = selectionIn(event.currentTarget);
-        if (selected) setTarget({ x: event.clientX, y: event.clientY, selected, context: false });
       }}
     >
       <AnnotationPins containerRef={bodyRef} pins={stablePins} />
@@ -206,7 +201,7 @@ export function MessageBody({
               kind: "message",
               sequence: source.sequence,
               author: source.author,
-              text: target.selected || source.text,
+              text: target.selected.trim() || source.text,
               ...(comment ? { comment } : {}),
             });
             window.getSelection()?.removeAllRanges();
