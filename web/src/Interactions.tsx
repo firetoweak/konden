@@ -210,10 +210,9 @@ export function QuestionCard({mic, reply, space, questions, children}: {
   return <QuestionForm mic={mic} key={draft} card={card} draft={draft}/>;
 }
 
-function QuestionForm({mic, card, draft}: {mic: Dictation; card: Question; draft: string}) {
+function useQuestionReply(mic: Dictation, card: Question, draft: string, onAnswered?: () => void) {
   const {sending, post, error} = useSubmission();
   const [text, setText] = useState(() => restoreComposerText(draft));
-  const {question, options, deadline, id, owner} = card;
   const input = useRef<HTMLTextAreaElement>(null);
   const voice = useDictation(draft, text, input, value => {
     setText(value);
@@ -226,11 +225,18 @@ function QuestionForm({mic, card, draft}: {mic: Dictation; card: Question; draft
     field.style.height = field.scrollHeight + "px";
   }, [voice.field.value]);
   async function answer(value: string) {
-    if (await post("answer", {owner, question: id, text: value})) {
+    if (await post("answer", {owner: card.owner, question: card.id, text: value})) {
       saveComposerText(draft, "");
       setText("");
+      onAnswered?.();
     }
   }
+  return {text, input, voice, busy, sending, answer, error};
+}
+
+function QuestionForm({mic, card, draft}: {mic: Dictation; card: Question; draft: string}) {
+  const {question, options, deadline} = card;
+  const {text, input, voice, busy, sending, answer, error} = useQuestionReply(mic, card, draft);
   return <section className="question" aria-label="回答问题">
     <div>{question}</div>
     {options.map(option => <button key={option} disabled={busy}
@@ -248,16 +254,10 @@ function QuestionForm({mic, card, draft}: {mic: Dictation; card: Question; draft
   </section>;
 }
 
-function ReviewInboxItem({item, draft, onAnswered}: {item: Question; draft: string; onAnswered: () => void}) {
-  const {sending, post, error} = useSubmission();
-  const [text, setText] = useState(() => restoreComposerText(draft));
-  async function answer(value: string) {
-    if (await post("answer", {owner: item.owner, question: item.id, text: value})) {
-      saveComposerText(draft, "");
-      setText("");
-      onAnswered();
-    }
-  }
+function ReviewInboxItem({mic, item, draft, onAnswered}: {
+  mic: Dictation; item: Question; draft: string; onAnswered: () => void;
+}) {
+  const {text, input, voice, busy, sending, answer, error} = useQuestionReply(mic, item, draft, onAnswered);
   const time = item.at ? formatMessageTime(item.at) : null;
   return <div className="review-item">
     {(item.title || time) && <div className="review-head">
@@ -271,29 +271,31 @@ function ReviewInboxItem({item, draft, onAnswered}: {item: Question; draft: stri
       {" · "}{item.deadline.plan}
     </small>}
     {item.options.length > 0 && <div className="review-options">
-      {item.options.map(option => <button type="button" key={option} disabled={sending}
+      {item.options.map(option => <button type="button" key={option} disabled={busy}
         onClick={() => void answer(option)}>{option}</button>)}
     </div>}
     <form className="review-reply" onSubmit={e => {
       e.preventDefault();
-      if (text.trim() && !sending) void answer(text.trim());
+      if (text.trim() && !busy) void answer(text.trim());
     }}>
-      <textarea rows={1} aria-label="回复待你过目" placeholder="或直接回复你的想法…"
-        value={text} readOnly={sending}
-        onChange={e => { setText(e.target.value); saveComposerText(draft, e.target.value); }}
+      <textarea ref={input} rows={1} aria-label="回复待你过目" placeholder="或直接回复你的想法…"
+        readOnly={sending} {...voice.field}
         onKeyDown={e => {
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
-            if (text.trim() && !sending) void answer(text.trim());
+            if (!busy) e.currentTarget.form?.requestSubmit();
           }
         }}/>
-      <button type="submit" disabled={sending || !text.trim()}>回复</button>
+      {voice.controls}
+      <button type="submit" disabled={busy || !text.trim()}>回复</button>
     </form>
+    {voice.panel}
     {error}
   </div>;
 }
 
-export function ReviewInbox({items, space, onAnswered, onClose}: {
+export function ReviewInbox({mic, items, space, onAnswered, onClose}: {
+  mic: Dictation;
   items: Question[]; space: string; onAnswered: () => void; onClose: () => void;
 }) {
   return <section id="inbox" aria-label="待你过目">
@@ -302,8 +304,10 @@ export function ReviewInbox({items, space, onAnswered, onClose}: {
       <button type="button" aria-label="收起待你过目" title="收起待你过目" onClick={onClose}><IconChevronUp/></button>
     </div>
     <div className="inbox-list">
-      {items.map(item => <ReviewInboxItem key={JSON.stringify([item.owner, item.id])} item={item}
-        draft={JSON.stringify([space, item.owner, item.id])} onAnswered={onAnswered}/>)}
+      {items.map(item => {
+        const draft = JSON.stringify([space, item.owner, item.id]);
+        return <ReviewInboxItem key={draft} mic={mic} item={item} draft={draft} onAnswered={onAnswered}/>;
+      })}
     </div>
   </section>;
 }

@@ -602,7 +602,7 @@ function Conversation({data, load, reading, refreshTail, offline}: {
         setSection("marks");
       }}/>
     </>}
-    {reviewItems.length > 0 && inboxOpen && <ReviewInbox items={reviewItems} space={space}
+    {reviewItems.length > 0 && inboxOpen && <ReviewInbox mic={mic} items={reviewItems} space={space}
       onClose={() => setInboxOpen(false)}
       onAnswered={() => { setInboxOpen(false); choose(null); navigate(null); }}/>}
     {note && noteOpen && <section id="note" aria-label="主线便签">
