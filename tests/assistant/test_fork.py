@@ -371,6 +371,9 @@ def test_delegate_loads_its_own_tools_and_reports_through_main(tmp_path):
             )), LLMUsage(input_tokens=100, output_tokens=20)),
             result("delegate", task="搜索"),
             LLMCallResult(LLMResponse(calls=(
+                ToolCall("diagnose", "load_management_tools", '{"domain":"mcp"}'),
+                ToolCall("check_cli", "load_management_tools", '{"domain":"cli"}'),
+                ToolCall("check_skill", "load_management_tools", '{"domain":"skill"}'),
                 ToolCall("memory", "load_toolset", '{"toolset_id":"builtin:memory"}'),
             )), LLMUsage(input_tokens=100, output_tokens=20)),
             LLMCallResult(LLMResponse(calls=(
@@ -408,6 +411,9 @@ def test_delegate_loads_its_own_tools_and_reports_through_main(tmp_path):
         assert not any(m["role"] in ("assistant", "tool") for m in child.args[0])
         assert "原始线索" not in str(child.args[0])
         assert "read_experience" in names(lookup) and "update_personal_memory" not in names(lookup)
+        assert {"list_mcp_servers", "test_mcp_server"} <= names(lookup)
+        assert not any(name.startswith("propose_") for name in names(lookup))
+        assert not MAIN_TOOLS.intersection(names(lookup))
         assert "青柠" in str(found.args[0])
         sink.assert_called_once()
         assert sink.call_args.args[0] == "main"

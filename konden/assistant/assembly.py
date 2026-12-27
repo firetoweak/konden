@@ -264,45 +264,42 @@ async def build_assistant_assembly(
         diff_summarizer=LlmSkillDiffSummarizer(current_config),
     )
     cli = build_cli(home)
-    operations = (
-        *mcp.control_operations,
-        *skills.control_operations,
-        *cli.control_operations,
-    )
-    control = AssistantControlPlane(operations)
-    management = ManagementSurface(
-        (
-            ManagementDomain(
-                "mcp",
-                "MCP Server 的发现、诊断、安装、更新与修复",
-                mcp.management_specs,
-                mcp.control_operations,
-                (ResidentTool(LOAD_TOOLSET, LOAD_TOOLSET_DESCRIPTION),),
-            ),
-            ManagementDomain(
-                "skill",
-                "Skill 的查询、检查、安装、更新、启停与卸载",
-                skills.management_specs,
-                skills.control_operations,
-                tuple(
-                    ResidentTool(spec.name, spec.description)
-                    for spec in skills.tool_catalog.tool_specs()
-                ),
-            ),
-            ManagementDomain(
-                "cli",
-                "CLI 的登记、诊断、安装、更新与修复",
-                cli.management_specs,
-                cli.control_operations,
-                tuple(
-                    ResidentTool(spec.name, spec.description)
-                    for spec in cli.tool_catalog.tool_specs()
-                ),
+    user_contact = session_tools is None or session_id == MAIN_SESSION_ID
+    domains = (
+        ManagementDomain(
+            "mcp",
+            "MCP Server 的发现、诊断、安装、更新与修复",
+            mcp.management_specs,
+            mcp.control_operations,
+            (ResidentTool(LOAD_TOOLSET, LOAD_TOOLSET_DESCRIPTION),),
+        ),
+        ManagementDomain(
+            "skill",
+            "Skill 的查询、检查、安装、更新、启停与卸载",
+            skills.management_specs,
+            skills.control_operations,
+            tuple(
+                ResidentTool(spec.name, spec.description)
+                for spec in skills.tool_catalog.tool_specs()
             ),
         ),
-        gateway,
-        settings,
+        ManagementDomain(
+            "cli",
+            "CLI 的登记、诊断、安装、更新与修复",
+            cli.management_specs,
+            cli.control_operations,
+            tuple(
+                ResidentTool(spec.name, spec.description)
+                for spec in cli.tool_catalog.tool_specs()
+            ),
+        ),
     )
+    if not user_contact:
+        domains = tuple(replace(domain, control_operations=(), description="查询和诊断，需批准的操作请汇报给主线")
+                        for domain in domains)
+    operations = tuple(op for domain in domains for op in domain.control_operations)
+    control = AssistantControlPlane(operations)
+    management = ManagementSurface(domains, gateway, settings)
     skill_tools = SkillToolAdapter(skills, gateway, settings,
                                   project_root=workspace.task_root)
     cli_tools = CliToolAdapter(cli, gateway, settings)
@@ -316,7 +313,6 @@ async def build_assistant_assembly(
             await observed
 
     question_model = TimedQuestion if automation_transport is not None else Question
-    user_contact = session_tools is None or session_id == MAIN_SESSION_ID
     groups = _builtin_toolsets(
         builtin_tools,
         automation=automation_transport is not None, delegated=not user_contact,

@@ -31,10 +31,17 @@ PROPOSE_MCP_UPDATE = "propose_mcp_update"
 PROPOSE_MCP_REMOVE = "propose_mcp_remove"
 
 
+def _manual_conflict(server_id: str) -> dict[str, Any]:
+    return {
+        "ok": False, "code": "MCP_MANUAL_CREDENTIALS", "data": {"server_id": server_id},
+        "error": "此连接已有手动凭据。", "hint": "请保留原连接，使用新 ID 登记 OAuth 连接。",
+    }
+
+
 def connection_hint(status: int | None) -> str:
     if status == 401:
-        return ("用 propose_mcp_recovery 补填凭据并重连，已知需要 Bearer 时指定 authentication=bearer。"
-                "等待用户在审批卡填写，勿在聊天中索取或原样重试。")
+        return ("用 propose_mcp_recovery 重连。支持浏览器授权时指定 authentication=oauth，已知需要 Bearer 时指定 authentication=bearer。"
+                "使用手动凭据时等待用户在审批卡填写，勿在聊天中索取或原样重试。")
     if status == 403:
         return "先核对服务端授权和访问限制。需要更换凭据时用 propose_mcp_recovery，勿反复重试。"
     return "请先核对失败原因。更改地址用 propose_mcp_update，补填凭据或恢复连接用 propose_mcp_recovery。"
@@ -42,7 +49,7 @@ def connection_hint(status: int | None) -> str:
 
 _AUTHENTICATION = Field(
     default=None,
-    description="HTTP 服务已知需要 Bearer 令牌时选 bearer，需要其他连接凭据时选 credentials。只填方式，密钥由用户在审批卡填写。",
+    description="HTTP 浏览器授权选 oauth，无需填写令牌。已知需要 Bearer 令牌时选 bearer，需要其他连接凭据时选 credentials。只填方式，密钥由用户在审批卡填写。",
 )
 
 _SHELL_EXECUTABLES = {
@@ -65,7 +72,7 @@ class McpInstallProposalInput(BaseModel):
     description: str = ""
     read_only: bool = Field(default=False, description="仅当该 Server 的所有工具都只读时设为 true。")
     transport: Literal["stdio", "streamable_http"]
-    authentication: Literal["bearer", "credentials"] | None = _AUTHENTICATION
+    authentication: Literal["oauth", "bearer", "credentials"] | None = _AUTHENTICATION
     command: str | None = None
     args: list[str] = Field(default_factory=list)
     cwd: str | None = Field(default=None, description="仅 stdio：Server 进程的工作目录；省略时使用该 Server 自己的默认目录。")
@@ -154,6 +161,7 @@ class McpInstallProposalInput(BaseModel):
 CONFIGURATION_TOOLS = frozenset({PROPOSE_MCP_INSTALL, PROPOSE_MCP_UPDATE, PROPOSE_MCP_RECOVERY})
 CREDENTIAL_GUIDANCE = (
     "只提供公开配置。不要索取或传入密钥、环境变量、请求头或带查询参数的网址。"
+    "支持 OAuth 时优先指定 authentication=oauth，批准后在本机浏览器授权，无需手填令牌。"
     "已知需要 Bearer 时指定 authentication=bearer。请用户在审批卡中填写，勿在聊天中发送。"
 )
 
@@ -181,13 +189,15 @@ def public_configuration(arguments):
     }
     if isinstance(result.get("url"), str):
         result["url"] = public_url(result["url"])
-    if result.get("authentication") not in ("bearer", "credentials", None):
+    if result.get("authentication") not in ("oauth", "bearer", "credentials", None):
         result.pop("authentication")
     return result
 
 
 def with_user_credentials(payload, credentials):
     """Merge only human-entered connection fields into an ephemeral execution copy."""
+    if payload.get("credential_requirement") == "oauth":
+        raise McpInputError("OAuth 授权无需填写凭据。")
     config = dict(payload["transport_config"])
     stdio = payload["transport"] == "stdio"
     field = "env" if stdio else "headers"
@@ -282,7 +292,7 @@ def _activation_result(activation: ServerActivationResult, operation: str) -> Co
         succeeded=activation.succeeded,
         message=message,
         data={"server_id": record.id, "enabled": record.enabled,
-              "credential_state": record.credential_state, "runtime": runtime.to_dict()},
+              "credential_state": activation.credential_state, "runtime": runtime.to_dict()},
     )
 
 
@@ -354,6 +364,8 @@ def create_mcp_update_proposal_spec(
         same_endpoint = (input_data.transport == "streamable_http"
                          and isinstance(existing.transport_config, StreamableHttpTransportConfig)
                          and existing.transport_config.url == input_data.url)
+        if input_data.authentication == "oauth" and existing.credential_refs:
+            return _manual_conflict(existing.id)
         required = input_data.authentication or ("credentials" if same_endpoint and existing.last_http_status == 401 else None)
         return ControlApprovalProposal(
             action=MCP_UPDATE_ACTION,
@@ -428,7 +440,7 @@ class McpRecoveryProposalInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     server_id: str
-    authentication: Literal["bearer", "credentials"] | None = _AUTHENTICATION
+    authentication: Literal["oauth", "bearer", "credentials"] | None = _AUTHENTICATION
 
 
 def create_mcp_recovery_proposal_spec(
@@ -446,6 +458,8 @@ def create_mcp_recovery_proposal_spec(
                 "error": f"未注册 MCP Server `{input_data.server_id}`",
                 "hint": "先调用 list_mcp_servers 核对状态；确需新增时用 propose_mcp_install。",
             }
+        if input_data.authentication == "oauth" and record.credential_refs:
+            return _manual_conflict(record.id)
         requirement = input_data.authentication or ("credentials" if record.last_http_status == 401 else None)
         config = record.transport_config
         if isinstance(config, StreamableHttpTransportConfig) and public_url(config.url) == config.url:
@@ -453,6 +467,10 @@ def create_mcp_recovery_proposal_spec(
             reason = f"上次连接返回 HTTP {record.last_http_status}。" if record.last_http_status else ""
             state = "已有凭据，只替换本次填写的项。" if record.credential_refs else "尚未配置凭据。"
             action = "补填凭据并重连" if requirement else "重新连接"
+            if requirement == "oauth":
+                action, state = "OAuth 授权并重连", "无需填写令牌。"
+            elif not record.credential_refs and service.secret_store.credential_state(record) == "present":
+                state = "已保存 OAuth 授权。"
             return ControlApprovalProposal(
                 action=MCP_RECOVER_ACTION,
                 payload={
@@ -625,6 +643,9 @@ def _approval_payload(
     payload: Mapping[str, Any],
     expected: set[str],
 ) -> dict[str, Any]:
+    if payload.get("credential_requirement") == "oauth" and payload.get("transport") == "streamable_http":
+        payload = dict(payload)
+        payload.pop("credential_requirement")
     if set(payload) != expected:
         raise McpInputError("MCP approval payload 字段不匹配")
     return dict(payload)

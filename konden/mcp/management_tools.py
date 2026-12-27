@@ -17,6 +17,7 @@ class McpServerInput(BaseModel):
 
 def create_mcp_management_specs(
     service: McpApplicationService,
+    *, main_session: bool = True,
 ) -> tuple[ToolSpec, ...]:
     async def list_servers(_input: EmptyInput) -> dict:
         items = await service.list_servers(include_runtime=False)
@@ -31,7 +32,7 @@ def create_mcp_management_specs(
                 **({"url": public_url(record.transport_config.url)}
                    if isinstance(record.transport_config, StreamableHttpTransportConfig) else {}),
                 "enabled": record.enabled,
-                "credential_state": record.credential_state,
+                "credential_state": service.secret_store.credential_state(record),
                 "last_http_status": record.last_http_status,
                 "last_status": record.last_status.value,
                 "last_checked_at": (
@@ -76,11 +77,11 @@ def create_mcp_management_specs(
             "data": {
                 "server_id": record.id,
                 "enabled": record.enabled,
-                "credential_state": record.credential_state,
+                "credential_state": service.secret_store.credential_state(record),
                 "runtime": runtime.to_dict(),
             },
             "error": None if available else runtime.last_error_summary,
-            "hint": None if available else connection_hint(runtime.last_http_status),
+            "hint": None if available else (connection_hint(runtime.last_http_status) if main_session else "请向主线汇报服务名和失败原因。"),
         }
 
     return (
