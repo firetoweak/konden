@@ -8,6 +8,7 @@ from konden.assistant.attachments import AttachmentRejected, AttachmentStore
 from konden.assistant.tool_results import runtime_tool_result
 from konden.assistant.toolsets import (
     LoadedTool,
+    LoadedToolset,
     LoadedToolSnapshot,
     ToolsetDescriptor,
     ToolsetLoadError,
@@ -46,7 +47,7 @@ class McpToolsetAdapter:
         self,
         toolset_id: str,
         revision: int,
-    ) -> tuple[LoadedTool, ...]:
+    ) -> LoadedToolset:
         try:
             current = {item.id: item for item in self.descriptors()}.get(toolset_id)
             if current is None or current.revision != revision:
@@ -56,7 +57,7 @@ class McpToolsetAdapter:
                     hint="重新 load_toolset。",
                     data={"toolset_id": toolset_id},
                 )
-            discovered = await self._provider.discover_tools(toolset_id)
+            discovered, instructions = await self._provider.discover_tools(toolset_id)
         except ProviderLoadError as exc:
             raise ToolsetLoadError(
                 exc.code,
@@ -64,7 +65,7 @@ class McpToolsetAdapter:
                 hint=exc.hint,
                 data=exc.data,
             ) from exc
-        return tuple(
+        tools = tuple(
             _loaded_from_spec(
                 item.spec,
                 self._attachments,
@@ -72,6 +73,7 @@ class McpToolsetAdapter:
             )
             for item in discovered
         )
+        return LoadedToolset(tools, (instructions or "").strip() or None)
 
     def restore(
         self,

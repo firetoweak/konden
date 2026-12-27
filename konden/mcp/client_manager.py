@@ -238,6 +238,10 @@ class _SdkClientFacade:
     client: Client
 
     @property
+    def instructions(self) -> str | None:
+        return self.client.instructions
+
+    @property
     def protocol_version(self) -> str:
         return self.client.protocol_version
 
@@ -278,6 +282,7 @@ class ManagedMcpConnection:
     cacheable: bool = True
     close_handler: Callable[[], Awaitable[None]] | None = None
     alive_handler: Callable[[], bool] | None = None
+    instructions: str | None = None
 
     async def aclose(self) -> None:
         try:
@@ -457,6 +462,7 @@ class _SdkConnectionOwner:
                 stack=None,
                 record=self._record,
                 negotiated_version=facade.protocol_version,
+                instructions=facade.instructions,
                 close_handler=self.close,
                 alive_handler=self.is_alive,
             )
@@ -708,7 +714,8 @@ class McpClientManager:
             if not record.enabled:
                 await self.invalidate(record.id)
 
-    async def list_tools(self, record: McpServerRecord) -> tuple[Tool, ...]:
+    async def discover(self, record: McpServerRecord) -> tuple[tuple[Tool, ...], str | None]:
+        """从同一条连接取得工具清单和服务说明，连接释放后不再查询。"""
         connection = await self._ensure_connection(record)
         try:
             now = asyncio.get_running_loop().time()
@@ -717,11 +724,11 @@ class McpClientManager:
                 and connection.tools_cache_expires_at is not None
                 and connection.tools_cache_expires_at > now
             ):
-                return connection.tools_cache
+                return connection.tools_cache, connection.instructions
             tools, ttl_seconds = await self._paginate_tools(connection.session)
             connection.tools_cache = tools
             connection.tools_cache_expires_at = now + ttl_seconds
-            return tools
+            return tools, connection.instructions
         finally:
             await self._release_connection(connection)
 

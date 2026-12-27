@@ -160,8 +160,8 @@ def test_approved_recovery_refresh_restart_and_remove(tmp_path, oauth):
         mcp, other = build_mcp(home), build_mcp(home, main_session=False)
         try:
             record = await mcp.service.registry.get("notes")
-            results = await asyncio.gather(*(client.client_manager.list_tools(record) for client in (mcp, other)))
-            assert [[tool.name for tool in tools] for tools in results] == [["echo"], ["echo"]]
+            results = await asyncio.gather(*(client.client_manager.discover(record) for client in (mcp, other)))
+            assert [[tool.name for tool in tools] for tools, _ in results] == [["echo"], ["echo"]]
             assert oauth.count("browser") == oauth.count("registration") == oauth.count("refresh_token") == 1
             await mcp.service.remove_server(record.id)
             assert not session.load()

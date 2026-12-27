@@ -31,7 +31,8 @@ def test_bundled_browser_launches_and_evaluates_page(tmp_path):
         ))
         try:
             async with asyncio.timeout(90):
-                names = {tool.name for tool in await manager.list_tools(record)}
+                tools, _ = await manager.discover(record)
+                names = {tool.name for tool in tools}
                 assert {"new_page", "evaluate_script"} <= names
                 assert "get_devtools_comments" not in names
                 opened = await manager.call_tool(record, "new_page", {"url": "about:blank"})
@@ -93,7 +94,8 @@ def test_interactive_browser_persists_storage_and_supports_devtools_comments(tmp
         manager1 = McpClientManager(McpSecretStore.from_home(home), runtime_root=tmp_path / "runtime-1")
         try:
             async with asyncio.timeout(90):
-                names = {tool.name for tool in await manager1.list_tools(record)}
+                tools, _ = await manager1.discover(record)
+                names = {tool.name for tool in tools}
                 assert {
                     "new_page", "evaluate_script", "open_devtools",
                     "get_devtools_comments", "resolve_devtools_comment", "reveal_in_devtools",

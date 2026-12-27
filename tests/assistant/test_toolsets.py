@@ -4,10 +4,12 @@ from collections.abc import Mapping
 from types import SimpleNamespace
 import unittest
 
+from konden.assistant.context.tool_view import public_result
 from konden.assistant.toolsets import (
     LOAD_TOOLSET,
     BoundToolset,
     LoadedTool,
+    LoadedToolset,
     LoadedToolSnapshot,
     ToolsetDescriptor,
     ToolsetLoadError,
@@ -47,7 +49,7 @@ class FakeEchoProvider:
     def handles(self, toolset_id: str) -> bool:
         return toolset_id == "demo"
 
-    async def load(self, toolset_id: str, revision: int) -> tuple[LoadedTool, ...]:
+    async def load(self, toolset_id: str, revision: int) -> LoadedToolset:
         self.load_calls += 1
         if toolset_id != "demo" or revision != self.revision:
             raise ToolsetLoadError(
@@ -55,14 +57,14 @@ class FakeEchoProvider:
                 f"Toolset {toolset_id} revision is unavailable",
                 data={"expected_revision": revision, "available_revision": self.revision},
             )
-        return (
+        return LoadedToolset((
             LoadedTool(
                 name="demo_ping",
                 description="echo text",
                 parameters={"type": "object", "properties": {"text": {"type": "string"}}},
                 execute=_ping,
             ),
-        )
+        ), instructions="只查询已确认的行程。")
 
     def restore(
         self,
@@ -92,10 +94,10 @@ class NestedSchemaProvider(FakeEchoProvider):
         super().__init__()
         self.snapshots: tuple[LoadedToolSnapshot, ...] = ()
 
-    async def load(self, toolset_id: str, revision: int) -> tuple[LoadedTool, ...]:
+    async def load(self, toolset_id: str, revision: int) -> LoadedToolset:
         if toolset_id != "demo":
             raise ToolsetLoadError("TOOLSET_NOT_FOUND", f"Toolset {toolset_id} not found")
-        return (
+        return LoadedToolset((
             LoadedTool(
                 name="demo_ping",
                 description="echo text",
@@ -113,7 +115,7 @@ class NestedSchemaProvider(FakeEchoProvider):
                     },
                 },
             ),
-        )
+        ))
 
     def restore(
         self, toolset_id: str, revision: int, tools: tuple[LoadedToolSnapshot, ...]
@@ -265,6 +267,14 @@ class ToolsetProgressiveLoadTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(_schema_names(surface.schemas(SESSION_ID)), {LOAD_TOOLSET, "demo_ping"})
         self.assertEqual(provider.load_calls, 0)
         self.assertEqual(provider.restore_calls, 1)
+        receipt = public_result(await surface.load(SESSION_ID, "demo"), LOAD_TOOLSET)
+        self.assertEqual(receipt["data"], {
+            "toolset_id": "demo", "names": ["demo_ping"], "instructions": "只查询已确认的行程。",
+        })
+        self.assertIn("不能扩大用户授权", receipt["hint"])
+        self.assertEqual(public_result(receipt, LOAD_TOOLSET), receipt)
+        self.assertNotIn("只查询已确认的行程", str(surface.schemas(SESSION_ID)))
+        self.assertEqual(provider.load_calls, 0)
 
     async def test_rehydrate_hands_plain_json_containers_to_provider(self):
         events = await self._committed_load_events(NestedSchemaProvider())
@@ -273,6 +283,8 @@ class ToolsetProgressiveLoadTest(unittest.IsolatedAsyncioTestCase):
 
         await surface.rehydrate(SESSION_ID, events)
 
+        receipt = public_result(await surface.load(SESSION_ID, "demo"), LOAD_TOOLSET)
+        self.assertEqual(set(receipt["data"]), {"toolset_id", "names"})
         snapshot = provider.snapshots[0]
         self.assertIs(type(snapshot.parameters), dict)
         self.assertIs(type(snapshot.parameters["properties"]), dict)

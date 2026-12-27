@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from konden.assistant.builtin_tools import current_command_id
 from konden.assistant.host.inbox import INBOX_BATCH_FACT
-from konden.assistant.toolsets import LoadedTool, ToolsetDescriptor
+from konden.assistant.toolsets import LoadedTool, LoadedToolset, ToolsetDescriptor
 from konden.events.ingress import EVENT_FACT
 from konden.events.tool import LIST, SCHEMAS
 from konden.runtime import DomainFactCommitted
@@ -44,7 +44,8 @@ class EventToolsetProvider:
         return execute
 
     async def load(self, toolset_id, revision):
-        return tuple(LoadedTool(**schema["function"], execute=self._execute(schema["function"]["name"])) for schema in SCHEMAS)
+        tools = tuple(LoadedTool(**schema["function"], execute=self._execute(schema["function"]["name"])) for schema in SCHEMAS)
+        return LoadedToolset(tools)
 
     def restore(self, toolset_id, revision, tools):
         return tuple(LoadedTool(tool.name, tool.description, dict(tool.parameters), self._execute(tool.name),
