@@ -385,10 +385,7 @@ class ToolSurface:
                     "names": [schema["function"]["name"] for schema in group.schemas],
                 },
             }
-        existing = self._loaded.get(session_id, {}).get(toolset_id)
-        if existing is not None and existing.revision == current.revision:
-            existing.activation_command_ids.add(activation_command_id)
-            return _loaded_payload(toolset_id, current.revision, existing.contents)
+        # 配置版本不代表服务端内容版本。显式加载由提供方决定是否复用发现结果。
         provider = self._provider_for(toolset_id)
         try:
             contents = await provider.load(toolset_id, current.revision)
