@@ -50,8 +50,12 @@ def test_plans_and_memory_support_user_edits_and_keep_boundaries(tmp_path):
         })
         assert edited.status_code == 200
         assert edited.json()["routines"][0]["schedule"] == "0 17 * * 5"
-        assert client.post("/api/plans/routine", json={
+        minute = client.post("/api/plans/routine", json={
             "routine_id": identity, "name": "整理周报", "intent": "汇总本周进度", "schedule": "@every 1m",
+        })
+        assert minute.json()["routines"][0]["schedule"] == "@every 1m"
+        assert client.post("/api/plans/routine", json={
+            "routine_id": identity, "name": "整理周报", "intent": "汇总本周进度", "schedule": "@every 0m",
         }).status_code == 409
         assert change("routine", identity, "pause").json()["routines"][0]["state"] == PAUSED_BY_USER
         assert change("routine", identity, "resume").json()["routines"][0]["state"] == ACTIVE

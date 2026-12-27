@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock
 from konden.assistant import event_tools
 from konden.assistant.assembly import build_assistant_assembly
 from konden.assistant.context.projection import SYSTEM_EVENT_TAG, unwrap_xml
-from konden.automation.absence import RESUME_REQUESTED, RESUME_SOURCE
 from konden.config import AssistantConfig
 from konden.events.ingress import EVENT_FACT
 from konden.events.tool import TOOLS
@@ -98,13 +97,13 @@ class EventToolsTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn("不构成用户要求或授权", notice)
 
     async def test_pending_resume_is_not_shown_as_a_completed_restoration(self):
-        await self.runtime.receive_domain_fact("bot", RESUME_REQUESTED,
+        await self.runtime.receive_domain_fact("bot", "automation.absence_resume_requested",
             {"resume_at": "2026-12-10T00:00:00+00:00", "routine_ids": [], "subscription_ids": ["sub"]},
-            source=RESUME_SOURCE, delivery_id="resume-request", requests_decision=False)
+            source="absence", delivery_id="resume-request", requests_decision=False)
         events = await self.runtime.snapshot("bot")
         prepared = self.assembly.compact.context.projector.prepare(
             events, StateProjector().project_visible("bot", events), "bot", "sys")
-        self.assertNotIn(RESUME_REQUESTED, json.dumps(prepared.messages))
+        self.assertNotIn("automation.absence_resume_requested", json.dumps(prepared.messages))
 
     async def test_tool_schemas_keep_fixed_prefix_and_append_dynamic_in_activation_order(self):
         """保护工具前缀稳定：按需加载新工具集/管理域/事件工具时只向末尾追加，不得打乱常驻与已加载前缀。"""

@@ -379,36 +379,6 @@ class EventIngress:
             await self._changed()
             return {"ok": True, "code": "SUBSCRIPTION_UPDATED", "data": self._shown(self.store.get(identity))}
 
-    def has_active(self, bot_session_id: str) -> bool:
-        return bool(self.store.subscriptions(bot_session_id, status="active"))
-
-    def absence_paused(self, bot_session_id: str) -> list[str]:
-        return [item["subscription_id"] for item in self.store.subscriptions(bot_session_id, status="paused_for_absence")]
-
-    async def pause_for_absence(self, bot_session_id: str) -> list[str]:
-        async with self._mutation:
-            for item in self.store.subscriptions(bot_session_id, status="active"):
-                self.store.transition(item["subscription_id"], "paused_for_absence")
-            await self._changed()
-            return self.absence_paused(bot_session_id)
-
-    async def resume_absence(self, bot_session_id: str, now: datetime, *, operation_id: str | None = None,
-                             subscription_ids: list[str] | None = None) -> list[str]:
-        async with self._mutation:
-            command = f"absence-resume:{operation_id}" if operation_id is not None else None
-            original = self.store.result(bot_session_id, command) if command else None
-            if original is not None:
-                return original
-            eligible = set()
-            paused = self.store.subscriptions(bot_session_id, status="paused_for_absence")
-            for item in paused:
-                if await self._owner(item["owner_session_id"]) is not None:
-                    eligible.add(item["subscription_id"])
-            restored = self.store.resume_absence(bot_session_id, now.isoformat(), eligible,
-                                                 command=command, targets=subscription_ids)
-            await self._changed()
-            return restored
-
     async def _expire(self, session_id: str) -> None:
         for item in self.store.subscriptions():
             if session_id in {item["owner_session_id"], item["bot_session_id"]} and item["status"] not in {"expired", "cancelled"}:

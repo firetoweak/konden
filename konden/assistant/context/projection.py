@@ -50,7 +50,6 @@ from konden.assistant.model_trace import MODEL_RESPONSE_REJECTED
 from konden.assistant.session_tools import DELEGATION_FACT
 from konden.assistant.work_plan import WORK_PLAN_CONTEXT, render_work_plan
 from konden.assistant.workspaces import SESSION_DIRECTORY_FACT, SESSION_WORKSPACE_FACT
-from konden.automation.absence import RESUME_REQUESTED
 from konden.automation.once import TIME_REACHED
 from konden.automation.routines import ROUTINE_DUE
 from konden.events.ingress import EVENT_FACT
@@ -92,7 +91,7 @@ _INTERNAL_FACT_TYPES = frozenset({
     "compact.task", "compact.handoff_created", "compact.window_rolled_over",
     "bot.memory_review", USER_MESSAGE_SENT, QUESTION_SENT, AUTHORIZATION_REQUESTED,
     MODEL_RESPONSE_REJECTED,
-    RESUME_REQUESTED,
+    "automation.absence_resume_requested",
 })
 _USER_ATTACHMENT_HINT = "图片附件 id：{ids}；用 read_image 可以再次查看。"
 

@@ -31,7 +31,7 @@ class EventStore:
                     owner_session_id TEXT NOT NULL, created_by TEXT NOT NULL CHECK(created_by IN ('bot','user')),
                     source TEXT NOT NULL, source_key TEXT NOT NULL, filters_json TEXT NOT NULL,
                     note TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN
-                        ('active','paused_by_user','paused_for_absence','expired','cancelled')),
+                        ('active','paused_by_user','expired','cancelled')),
                     effective_after TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS source_cursors (
                     source_key TEXT PRIMARY KEY, cursor_json TEXT,
@@ -54,6 +54,7 @@ class EventStore:
                 CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             """)
             self._retire_routes(db)
+            db.execute("UPDATE subscriptions SET status='paused_by_user' WHERE status='paused_for_absence'")
             if "delivery" not in {row["name"] for row in db.execute("PRAGMA table_info(subscriptions)")}:
                 db.execute("ALTER TABLE subscriptions ADD COLUMN delivery TEXT NOT NULL DEFAULT 'normal'")
             db.execute("UPDATE subscriptions SET delivery='normal' WHERE delivery='urgent'")
@@ -180,29 +181,6 @@ class EventStore:
         with closing(self._connect()) as db:
             row = db.execute("SELECT * FROM source_cursors WHERE source_key=?", (key,)).fetchone()
         return {} if row is None else dict(row)
-
-    def resume_absence(self, bot: str, now: str, eligible: set[str], *, command: str | None = None,
-                       targets: list[str] | None = None) -> list[str]:
-        with closing(self._connect()) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            if command is not None:
-                original = db.execute("SELECT result_json FROM tool_results WHERE session_id=? AND command_id=?",
-                                      (bot, command)).fetchone()
-                if original is not None:
-                    return json.loads(original[0])
-            restored = []
-            for row in db.execute("SELECT subscription_id FROM subscriptions WHERE bot_session_id=? AND status='paused_for_absence'", (bot,)).fetchall():
-                identity = row["subscription_id"]
-                if targets is not None and identity not in targets:
-                    continue
-                status = "active" if identity in eligible else "expired"
-                db.execute("UPDATE subscriptions SET status=?,updated_at=?,effective_after=CASE WHEN ?='active' THEN ? ELSE effective_after END WHERE subscription_id=?",
-                           (status, now, status, now, identity))
-                if status == "active":
-                    restored.append(identity)
-            if command is not None:
-                db.execute("INSERT INTO tool_results VALUES (?,?,?)", (bot, command, encode(restored)))
-            return restored
 
     def set_delivery(self, identity: str, delivery: str, *, command: tuple[str, str], format_data=None) -> dict:
         with closing(self._connect()) as db, db:

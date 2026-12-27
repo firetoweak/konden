@@ -134,18 +134,6 @@ class RoutingTest(unittest.IsolatedAsyncioTestCase):
         await self.ingress.deliver_pending()
         self.assertCountEqual([sid for sid, _ in self.delivered], ["b", "a", "b"])
 
-    async def test_absence_restores_only_its_pause_and_skips_old_events(self):
-        active = await self.subscribe()
-        manual = await self.subscribe("a", "manual")
-        await self.ingress.set_state_by_user("a", manual, "pause")
-        self.assertEqual(await self.ingress.pause_for_absence("a"), [active])
-        old = self.event(at=datetime.now(UTC))
-        self.assertEqual(await self.ingress.resume_absence("a", datetime.now(UTC)), [active])
-        self.assertEqual(self.ingress.store.get(manual)["status"], "paused_by_user")
-        await self.ingress.accept(old)
-        await self.ingress.deliver_pending()
-        self.assertEqual(self.delivered, [])
-
     async def test_worker_failure_does_not_block_others_and_retries_pending_on_restart(self):
         await self.subscribe()
         await self.subscribe("b", "c2")
@@ -187,8 +175,6 @@ class RoutingTest(unittest.IsolatedAsyncioTestCase):
         await self.ingress.accept(event)
         await self.ingress.set_state_by_user("a", identity, "pause")
         await self.ingress.set_state_by_user("a", identity, "resume")
-        await self.ingress.pause_for_absence("a")
-        await self.ingress.resume_absence("a", datetime.now(UTC))
         await self.ingress.set_state_by_user("a", identity, "pause")
         await self.subscribe("b", "new")
         self.assertEqual(len(self.ingress.store.pending()), 1)
@@ -271,26 +257,6 @@ class RoutingTest(unittest.IsolatedAsyncioTestCase):
         shown = await self.ingress.list("a")
         self.assertIn("重新登录", shown["data"]["subscriptions"][0]["last_error"])
 
-    async def test_absence_resume_receipt_preserves_original_time_and_later_human_pause(self):
-        identity = await self.subscribe()
-        await self.ingress.pause_for_absence("a")
-        original = datetime.now(UTC)
-        self.assertEqual(
-            await self.ingress.resume_absence("a", original, operation_id="human-choice", subscription_ids=[identity]),
-            [identity],
-        )
-        await self.ingress.set_state_by_user("a", identity, "pause")
-        restarted = EventIngress(self.root, self.ingress.deliver, self.ingress.describe,
-                                 cli_adapters={"mail": FakeCliAdapter()})
-        self.assertEqual(
-            await restarted.resume_absence("a", original + timedelta(seconds=10),
-                                           operation_id="human-choice", subscription_ids=[identity]),
-            [identity],
-        )
-        item = restarted.store.get(identity)
-        self.assertEqual(item["status"], "paused_by_user")
-        self.assertEqual(item["effective_after"], original.isoformat())
-
     async def test_recheck_restarts_blocked_adapter_without_recreating_its_subscription(self):
         fail = True
         watch = self.mail.stream
@@ -364,6 +330,20 @@ class RoutingTest(unittest.IsolatedAsyncioTestCase):
         (corrupt / "event_ingress.json").write_text("not json", encoding="utf-8")
         with self.assertRaises(json.JSONDecodeError):
             EventIngress(corrupt, self.ingress.deliver, self.ingress.describe)
+
+    async def test_retired_automatic_pause_never_restarts_a_source_on_upgrade(self):
+        from contextlib import closing
+        import sqlite3
+
+        identity = await self.subscribe()
+        with closing(sqlite3.connect(self.ingress.store.path)) as db, db:
+            db.execute("PRAGMA ignore_check_constraints = ON")
+            db.execute("UPDATE subscriptions SET status='paused_for_absence'")
+        reopened = EventIngress(self.root, self.ingress.deliver, self.ingress.describe,
+                                cli_adapters={"mail": self.mail})
+        self.assertEqual(reopened.store.get(identity)["status"], "paused_by_user")
+        self.assertTrue((await reopened.set_state_by_user("a", identity, "resume"))["ok"])
+        self.assertEqual(reopened.store.get(identity)["status"], "active")
 
     async def test_legacy_urgent_subscription_normalizes_to_normal_on_open(self):
         """保护旧库升级：历史上存为 delivery='urgent' 的订阅打开时归并为 normal，命中事件不抛 ValueError。"""

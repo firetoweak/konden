@@ -19,7 +19,9 @@ import json
 import subprocess
 import sys
 
+from konden.assistant.host.inbox import PendingInboxStore
 from konden.automation.once import OneShotSchedules
+from konden.automation.routines import RoutineStore
 from konden.config import AssistantConfig
 from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
 from konden.paths import KondenHome
@@ -145,11 +147,26 @@ def test_synthetic_fixed_poll_baseline_and_snapshot_fork_hygiene(tmp_path):
         OneShotSchedules(KondenHome(src_home).state_root / "automation.sqlite").register(
             "stale-alarm", "main", 600, "unrelated stale reminder", started_at=t0
         )
+        state = KondenHome(src_home).state_root
+        RoutineStore(state / "routines.sqlite").save(
+            "job", "main", routine_id=None, name="旧例行任务", intent="检查", schedule="@every 1m"
+        )
+        inbox = PendingInboxStore(state / "inbox.sqlite")
+        for key in ("read", "pending"):
+            inbox.enqueue(delivery_id=key, target_session_id="main", source="events",
+                          fact_type="event.received", data={"source": "chat", "event_id": key})
+        batch = inbox.seal_batch("main", delivery_ids=("read",))
+        inbox.mark_delivered(batch.batch_id)
         snap_dir = create_snapshot(src_home, src_ws, tmp_path / "baseline_snap", clear_unrelated_automation=True)
 
         # Forked snapshot must have zero stale schedules.
         fork_home, fork_ws, _ = fork_snapshot(snap_dir, tmp_path / "fork_check")
         assert OneShotSchedules(KondenHome(fork_home).state_root / "automation.sqlite").next_pending() is None
+        fork_state = KondenHome(fork_home).state_root
+        assert RoutineStore(fork_state / "routines.sqlite").list() == ()
+        fork_inbox = PendingInboxStore(fork_state / "inbox.sqlite")
+        assert [item["event_id"] for item in fork_inbox.external_items("main", "")] == ["read"]
+        assert len(inbox.list_pending("main")) == 1
         assert fork_ws.is_dir()
 
         # 2. Verify synthetic fixed-poll trigger wakes a passive agent with explicit trigger tagging.

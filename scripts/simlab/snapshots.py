@@ -66,12 +66,10 @@ def clear_background_automation(home: KondenHome) -> None:
             db.execute("DELETE FROM routines")
             db.execute("DELETE FROM routine_requests")
             db.execute("DELETE FROM routine_fires")
-            db.execute("DELETE FROM absence_watch")
     inbox_db = home.state_root / "inbox.sqlite"
     if inbox_db.is_file():
         with closing(sqlite3.connect(inbox_db)) as db, db:
-            db.execute("DELETE FROM pending_inbox")
-            db.execute("DELETE FROM inbox_batches")
+            db.execute("DELETE FROM inbox_items WHERE status != 'delivered'")
 
 
 def create_snapshot(
