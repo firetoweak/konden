@@ -6,6 +6,8 @@ from fastapi.testclient import TestClient
 import pytest
 
 from konden.assistant.clarification import SCHEDULE_PREFIX
+from konden.assistant.memory import INITIAL_SOUL, UpdateMemory
+from konden.assistant.personal_memory import personal_memory_store
 from konden.automation.once import OneShotSchedules
 from konden.automation.routines import ACTIVE, PAUSED_BY_USER, RoutineStore
 from konden.channels.web import create_app
@@ -58,12 +60,20 @@ def test_plans_and_memory_support_user_edits_and_keep_boundaries(tmp_path):
         assert client.get("/api/context").json()["count"] == 0
 
         initial_mem = client.get("/api/memory").json()
+        assert initial_mem["soul"] == INITIAL_SOUL
         assert initial_mem["version"] == 0 and initial_mem["ref"] is None
         saved_mem = client.post("/api/memory", json={"version": 0, "content": "手动修订的长期记忆"})
         assert saved_mem.status_code == 200
+        assert saved_mem.json()["soul"] == INITIAL_SOUL
         assert saved_mem.json()["version"] == 1 and saved_mem.json()["ref"] == "D1"
         assert client.get("/api/memory/D1").json()["session"] == "user"
         assert client.post("/api/memory", json={"version": 0, "content": "过期版本"}).status_code == 409
+        store = personal_memory_store(home)
+        store.update(UpdateMemory(version=store.read("SOUL").version, content="先听完再判断。"),
+                     document="SOUL", author="self", source="self", operation_id="revise")
+        refreshed = client.get("/api/memory").json()
+        assert refreshed["soul"] == "先听完再判断。"
+        assert refreshed["content"] == "手动修订的长期记忆"
 
 
 def test_external_agents_settings_api_manages_default_toggle_and_check(tmp_path):
