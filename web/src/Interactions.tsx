@@ -19,7 +19,7 @@ const optionLabels: Record<string, string> = {
 type Control = {
   owner: string; request: string; summary: string; risk: string;
   credential_transport?: "stdio" | "streamable_http";
-  credential_requirement?: "bearer" | "credentials";
+  credential_requirement?: "oauth" | "bearer" | "credentials";
 };
 
 export type AuthorizationRequest = {
@@ -102,7 +102,8 @@ function ExtensionApproval({item}: {item: Control}) {
   const [invalid, setInvalid] = useState("");
   const http = item.credential_transport === "streamable_http";
   const required = item.credential_requirement;
-  const [ready, setReady] = useState(!required);
+  const oauth = required === "oauth";
+  const [ready, setReady] = useState(!required || oauth);
   function checkFields() {
     if (!form.current) return;
     const data = new FormData(form.current);
@@ -131,14 +132,15 @@ function ExtensionApproval({item}: {item: Control}) {
     const body = {owner, request, approved, ...(Object.keys(credentials).length ? {credentials} : {})};
     if (await post("control/decision", body)) {
       form.current?.reset();
-      setReady(!required);
+      setReady(!required || oauth);
     }
   }
   return <details open={required ? true : undefined}>
     <summary>{!required && "扩展操作 · "}{title.replaceAll("`", "")}</summary>
     {lines.length > 0 && <p>{lines.join("\n")}</p>}
     <p>{risk}</p>
-    {item.credential_transport && <form className="credentials" ref={form} onChange={checkFields}
+    {http && (oauth || !required) && <p>支持 OAuth 的服务可在运行 Konden 的电脑上打开浏览器授权，无需填写令牌。</p>}
+    {item.credential_transport && !oauth && <form className="credentials" ref={form} onChange={checkFields}
       onSubmit={e => e.preventDefault()} autoComplete="off">
       <CredentialFields http={http} requirement={required}/>
       {invalid && <div role="alert">{invalid}</div>}

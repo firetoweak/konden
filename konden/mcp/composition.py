@@ -87,6 +87,6 @@ def build_mcp(
     return McpAssembly(
         service=service,
         client_manager=manager,
-        management_specs=create_mcp_management_specs(service),
-        control_operations=control_operations,
+        management_specs=create_mcp_management_specs(service, main_session=main_session),
+        control_operations=control_operations if main_session else (),
     )

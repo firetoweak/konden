@@ -104,9 +104,14 @@ def _leaves(exc: BaseException) -> tuple[BaseException, ...]:
 
 def http_test_error(record: McpServerRecord, status: int | None, exc: BaseException) -> str:
     """测试结果会持久化并展示给模型，不回显远端正文、请求头或完整网址。"""
+    from konden.mcp.oauth import LoginError
+
+    for cause in _leaves(exc.__cause__ or exc):
+        if isinstance(cause, LoginError):
+            return str(cause)
     if status == 401:
         reason = "已配置的凭据未通过认证" if record.credential_refs else "未配置连接凭据"
-        return f"HTTP 401 · {reason}，请在审批卡中填写有效凭据。"
+        return f"HTTP 401 · {reason}，请使用 OAuth 重连或在审批卡中填写有效凭据。"
     if status == 403:
         return "HTTP 403 · 服务拒绝访问，请核对授权范围、应用状态和访问限制。"
     if status in (404, 405, 406, 415):
@@ -345,7 +350,9 @@ class _SdkConnectionOwner:
         secrets: Mapping[str, str],
         *,
         task_root: Path | None = None,
+        auth=None,
     ) -> None:
+        self._auth = auth
         self._record = record
         self._secrets = secrets
         self._task_root = task_root
@@ -548,6 +555,7 @@ class _SdkConnectionOwner:
             http_client = await stack.enter_async_context(
                 httpx2.AsyncClient(
                     headers=secrets,
+                    auth=self._auth,
                     event_hooks={"response": [self._observe_response]},
                     timeout=read_timeout,
                     follow_redirects=False,
@@ -596,11 +604,7 @@ class McpClientManager:
         self._secret_store = secret_store
         self._runtime_root = runtime_root.resolve()
         self._task_root = None if task_root is None else task_root.resolve()
-        self._session_factory = (
-            self._open_sdk_connection
-            if session_factory is None
-            else session_factory
-        )
+        self._session_factory = session_factory
         self._list_cache_ttl_seconds = list_cache_ttl_seconds
         self._connections: dict[str, _CacheEntry] = {}
         self._generations: dict[str, int] = {}
@@ -693,8 +697,9 @@ class McpClientManager:
     async def test_connection(
         self,
         record: McpServerRecord,
+        *, interactive: bool = False,
     ) -> McpServerRuntimeState:
-        connection = await self._ensure_connection(record, force_refresh=True)
+        connection = await self._ensure_connection(record, force_refresh=True, interactive=interactive)
         try:
             tools, _ = await self._paginate_tools(connection.session)
             # 清单只属于本次测试返回体，不成为连接状态的第二份工具缓存。
@@ -744,6 +749,7 @@ class McpClientManager:
         record: McpServerRecord,
         *,
         force_refresh: bool = False,
+        interactive: bool = False,
     ) -> ManagedMcpConnection:
         if self._closed:
             raise RuntimeError("McpClientManager 已关闭")
@@ -769,7 +775,10 @@ class McpClientManager:
         connection: ManagedMcpConnection | None = None
         try:
             secrets = self._secret_store.resolve_many(record.credential_refs)
-            connection = await self._session_factory(record, secrets)
+            if self._session_factory is None:
+                connection = await self._open_sdk_connection(record, secrets, interactive=interactive)
+            else:
+                connection = await self._session_factory(record, secrets)
             capabilities = connection.session.server_capabilities
             capability_payload = (
                 capabilities.model_dump(mode="json", exclude_none=True)
@@ -875,7 +884,9 @@ class McpClientManager:
         self,
         record: McpServerRecord,
         secrets: Mapping[str, str],
+        *, interactive: bool = False,
     ) -> ManagedMcpConnection:
+        auth = None
         if record.transport is TransportKind.STDIO:
             config = cast(StdioTransportConfig, record.transport_config)
             cwd = config.cwd
@@ -893,8 +904,12 @@ class McpClientManager:
                     timeout_seconds=config.timeout_seconds,
                 ),
             )
+        elif not secrets:
+            from konden.mcp.oauth import McpAuth
+
+            auth = McpAuth(self._secret_store.oauth_session(record), interactive)
         try:
-            return await _SdkConnectionOwner(record, secrets, task_root=self._task_root).start()
+            return await _SdkConnectionOwner(record, secrets, task_root=self._task_root, auth=auth).start()
         except BaseExceptionGroup as exc:
             if not _is_transport_failure(exc):
                 raise

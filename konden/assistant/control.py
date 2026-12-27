@@ -451,9 +451,10 @@ class AssistantControlPlane:
         # previous connection's credentials in place of what the user supplied.
         if missing_credentials:
             return ControlApprovalExecution(False, "审批后执行前发生中断，凭据未保留，操作未执行。请重新提交提案。")
-        return await self._approval_operations[request.action].approval_handler.execute(
-            request.payload
-        )
+        operation = self._approval_operations.get(request.action)
+        if operation is None:
+            return ControlApprovalExecution(False, "当前会话不支持这项审批，请向主线汇报。")
+        return await operation.approval_handler.execute(request.payload)
 
     @staticmethod
     def terminal_outcome(

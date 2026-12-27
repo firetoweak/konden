@@ -182,11 +182,6 @@ class McpServerRecord:
             return dict(config.env_refs)
         return {**dict(config.header_refs), **dict(config.query_refs)}
 
-    @property
-    def credential_state(self) -> str:
-        """只描述是否配置，不推断凭据是否有效。"""
-        return "present" if self.credential_refs else "none"
-
     def to_dict(self) -> dict[str, Any]:
         config = self.transport_config
         if isinstance(config, StdioTransportConfig):
