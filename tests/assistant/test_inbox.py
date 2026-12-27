@@ -338,9 +338,9 @@ def test_main_search_includes_pending_and_batched_events(tmp_path):
 
             # 主线忙碌期间到达的外部事件自动入箱折叠，忙完后立刻 flush。
             await deliver("mail", "early")
-            for i in range(12):
+            for i in range(25):
                 await deliver("github", f"ci-{i}")
-            assert len(host.inbox.list_pending("main")) == 13
+            assert len(host.inbox.list_pending("main")) == 26
             release.set()
             await batch_seen.wait()
             await main.wait_idle()
@@ -373,18 +373,18 @@ def test_main_search_includes_pending_and_batched_events(tmp_path):
             async def search(**args):
                 return await host.route("search_events", "main", args)
 
-            page = (await search(source="mail", limit=1))["data"]
-            assert [item["event_id"] for item in page["items"]] == ["early"]
-            assert page["next_offset"] == 1
-            final = (await search(source="mail", offset=page["next_offset"]))["data"]
-            assert [item["event_id"] for item in final["items"]] == ["pending", "direct"]
-            assert final["next_offset"] is None
+            matches = (await search(batch_id=batch, source="github", query="CONTRACT"))["data"]
+            assert [item["event_id"] for item in matches["items"]] == [f"ci-{i}" for i in range(25)]
+            assert "next_offset" not in matches
+            mail = (await search(source="mail"))["data"]["items"]
+            assert [item["event_id"] for item in mail] == ["early", "pending", "direct"]
             scoped = await search(batch_id=batch, source="mail")
-            assert scoped["data"]["items"] == page["items"]
+            assert scoped["data"]["items"] == mail[:1]
             recalled = await read_experience(host.store, None, ExperienceQuery(query="contract EARLY"), inbox=host.inbox)
             assert recalled["data"]["records"][0]["kind"] == INBOX_BATCH_FACT
             assert (await search(batch_id=batch, query="no-such-subject"))["data"]["items"] == []
-            assert (await search(limit=True))["code"] == "INVALID_ARGUMENT"
+            assert (await search(limit=1))["code"] == "INVALID_ARGUMENT"
+            assert (await search(offset=0))["code"] == "INVALID_ARGUMENT"
             assert (await host.route("search_events", "main/child", {}))["code"] == "UNKNOWN_SESSION"
             release.set()
             await main.wait_idle()
