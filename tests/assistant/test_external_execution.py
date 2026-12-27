@@ -383,6 +383,8 @@ def test_registry_discovery_default_mutations_and_no_phantom_catalog(tmp_path, m
         fake_agy = tmp_path / "home" / ".local" / "bin" / "agy"
     fake_agy.parent.mkdir(parents=True)
     fake_agy.write_text("stub", encoding="utf-8")
+    monkeypatch.setenv("PATH", str(fake_agy.parent))
+    assert reg.read(env=empty_env) == ExternalAgents(agents=[], default=None)
     agy_env = {"PATH": "", "LOCALAPPDATA": str(tmp_path / "local"), "HOME": str(tmp_path / "home")}
 
     discovered = reg.read(env=agy_env)
