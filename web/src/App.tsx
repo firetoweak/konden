@@ -131,8 +131,7 @@ function Conversation({data, load, reading, refreshTail, offline}: {
     screen.addEventListener("change", collapse);
     return () => screen.removeEventListener("change", collapse);
   },[]);
-  const configure = useCallback(() => setSection("models"), []);
-  const models = useModelSettingsState(!!data.modelSettings, configure);
+  const models = useModelSettingsState(!!data.modelSettings, setSection);
   const mobile = useMediaQuery("(max-width: 600px)");
   useEffect(() => {
     if (!side) return;
@@ -601,7 +600,7 @@ function Conversation({data, load, reading, refreshTail, offline}: {
           aria-label="便签" title="便签" aria-expanded={noteOpen} aria-controls="note"
           onClick={() => { setInboxOpen(false); setNoteOpen(!noteOpen); }}><IconNote/></button>}
         <button title="工作面板" aria-label="工作面板" aria-expanded={!!paneOpen} onClick={togglePane}><IconLayoutSidebarRight/></button>
-        <button aria-label="设置" title="设置" onClick={()=>{setNoteOpen(false);setInboxOpen(false);configure();}}><IconAdjustments/></button>
+        <button aria-label="设置" title="设置" onClick={()=>{setNoteOpen(false);setInboxOpen(false);setSection("models");}}><IconAdjustments/></button>
       </div>
     </header>
     {side && <>
