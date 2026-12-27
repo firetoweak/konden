@@ -1,13 +1,6 @@
 import { useEffect, useState } from "react";
 import { IconArrowUp, IconFolder } from "@tabler/icons-react";
-
-type Directory = {
-  root_name: string;
-  path: string;
-  parent: string | null;
-  entries: { name: string; path: string; is_dir: boolean }[];
-  truncated?: boolean;
-};
+import { DirectoryEntries, type WorkspaceListing } from "../features/document/DirectoryEntries";
 
 export function ProjectPicker({ origin, current, onSelect, onChooseLocal, onCancel }: {
   origin: string;
@@ -17,7 +10,7 @@ export function ProjectPicker({ origin, current, onSelect, onChooseLocal, onCanc
   onCancel: () => void;
 }) {
   const [path, setPath] = useState("");
-  const [listing, setListing] = useState<Directory>();
+  const [listing, setListing] = useState<WorkspaceListing>();
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -54,11 +47,12 @@ export function ProjectPicker({ origin, current, onSelect, onChooseLocal, onCanc
         <span>{listing.root_name}{listing.path && "/" + listing.path}</span>
       </div>
       <div className="nim-project-list">
-        {folders.map(folder => <button key={folder.path} type="button" onClick={() => setPath(folder.path)}>
-          <IconFolder size={16} /> {folder.name}
-        </button>)}
+        <DirectoryEntries key={path} entries={folders}>
+          {folder => <button key={folder.path} type="button" onClick={() => setPath(folder.path)}>
+            <IconFolder size={16} /> {folder.name}
+          </button>}
+        </DirectoryEntries>
         {!folders.length && <p>没有子目录</p>}
-        {listing.truncated && <p>当前目录仅显示部分条目。</p>}
       </div>
     </>}
     <footer>

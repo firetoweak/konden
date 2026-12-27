@@ -248,7 +248,7 @@ async function check() {
   assert.deepEqual(center(nativeImage.createFromBuffer(Buffer.from(observed.content[1].data,'base64'))),[0,255,0,255])
   const snapshot = JSON.parse(observed.content[0].text)
   assert.deepEqual(snapshot,JSON.parse(plain.content[0].text))
-  assert.deepEqual(Object.keys(snapshot).sort(),['kind','page','text','title'])
+  assert.deepEqual(Object.keys(snapshot).sort(),['kind','page','scope','text','title'])
   assert.equal(snapshot.kind,'web')
   assert.equal(snapshot.title,'Active page')
   assert.match(snapshot.text,/Current/)
@@ -256,6 +256,20 @@ async function check() {
   assert.equal(await guest.executeJavaScript("getComputedStyle(document.querySelector('input')).opacity"),'1')
   assert.equal(await guest.executeJavaScript('scrollY'),4)
   assert.equal(BrowserWindow.getFocusedWindow(),focus)
+  assert.match(snapshot.scope,/当前共享视口/)
+  await guest.executeJavaScript(`
+    const sample = document.createElement('div')
+    sample.id = 'sample'
+    sample.style.cssText = 'position:fixed;top:40px;left:0;width:430px;height:220px;overflow:hidden;white-space:pre-wrap;word-break:break-all;font:1px/2px monospace'
+    sample.textContent = 'x'.repeat(35000)+'可见末行'+'\\n'.repeat(130)+'裁剪外的隐私'
+    document.body.appendChild(sample)
+    void 0
+  `)
+  const longResult = await client.callTool({name:'workspace_inspect',arguments:{screenshot:false}})
+  const long = JSON.parse(longResult.content[0].text)
+  assert.ok(long.text.includes('x'.repeat(35000)+'可见末行'))
+  assert.doesNotMatch(long.text,/裁剪外的隐私|private test|hidden value|transparent/)
+  await guest.executeJavaScript("document.getElementById('sample').remove()")
   // A new grant for the very same URL must not release an in-flight frame.
   const capture = guest.capturePage
   try {

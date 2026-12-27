@@ -61,17 +61,46 @@ const request = z.discriminatedUnion('action', Object.entries(actions).map(([nam
 function readPage() {
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
   const range = new Range()
-  let text = ''
-  for (let node; text.length < 4000 && (node = walker.nextNode());) {
+  // A visible line does not grant the rest of the same text node. Split
+  // only ranges crossing the viewport or a scroll container's edge.
+  function fragment(node, start, end, clip) {
+    range.setStart(node, start)
+    range.setEnd(node, end)
+    const r = range.getBoundingClientRect()
+    if (!r.width || !r.height || r.bottom <= clip.top || r.top >= clip.bottom ||
+        r.right <= clip.left || r.left >= clip.right) return ''
+    if (end - start === 1 || (r.left >= clip.left && r.right <= clip.right &&
+        r.top >= clip.top && r.bottom <= clip.bottom)) return node.data.slice(start,end)
+    let mid = Math.floor((start + end) / 2)
+    if (/[\uDC00-\uDFFF]/.test(node.data[mid])) mid++
+    if (mid === end) return node.data.slice(start,end)
+    return fragment(node,start,mid,clip) + fragment(node,mid,end,clip)
+  }
+  const lines = []
+  for (let node; (node = walker.nextNode());) {
     const el = node.parentElement
     if (!node.data.trim() || el.closest('input,textarea,select,[contenteditable],[role=textbox],iframe,object,embed,script,style,noscript')) continue
     if (!el.checkVisibility({opacityProperty:true,visibilityProperty:true})) continue
-    range.selectNodeContents(node)
-    const visible = [...range.getClientRects()].some(r => r.height && r.width && r.bottom > 0 &&
-      r.top < innerHeight && r.left < innerWidth && r.right > 0)
-    if (visible) text += node.data.trim().slice(0,4000-text.length) + '\n'
+    const clip = {left:0, top:0, right:innerWidth, bottom:innerHeight}
+    for (let parent = el; parent; parent = parent.parentElement) {
+      const style = getComputedStyle(parent)
+      if (style.overflowX === 'visible' && style.overflowY === 'visible') continue
+      const box = parent.getBoundingClientRect()
+      if (style.overflowX !== 'visible') {
+        clip.left = Math.max(clip.left,box.left)
+        clip.right = Math.min(clip.right,box.right)
+      }
+      if (style.overflowY !== 'visible') {
+        clip.top = Math.max(clip.top,box.top)
+        clip.bottom = Math.min(clip.bottom,box.bottom)
+      }
+    }
+    if (clip.left >= clip.right || clip.top >= clip.bottom) continue
+    const visible = fragment(node,0,node.length,clip).trim()
+    if (visible) lines.push(visible)
   }
-  return {kind:'web',title:document.title.slice(0,180),page:(location.origin+location.pathname).slice(0,512),text}
+  const text = lines.join('\n')
+  return {kind:'web',scope:'仅当前共享视口，排除表单输入和嵌入页面。',title:document.title.slice(0,180),page:(location.origin+location.pathname).slice(0,512),text}
 }
 
 function listen(current, document, captureSelection) {

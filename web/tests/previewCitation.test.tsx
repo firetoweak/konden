@@ -77,13 +77,15 @@ it("引用未完成时阻止重复提交，出错后保留批注，重试成功�
     <input aria-label="消息" />
     <FramePreview title="预览" src="" reference="稿件.html" onCite={cite} onRegion={vi.fn()} />
   </>);
-  report({ type: "nim-selection", text: "初稿", rect: { x: 10, y: 10, width: 80, height: 20 } });
+  const selected = "初稿".repeat(18000) + "末尾";
+  report({ type: "nim-selection", text: selected, rect: { x: 10, y: 10, width: 80, height: 20 } });
   fireEvent.click(screen.getByRole("button", { name: "引用并批注" }));
   const input = screen.getByLabelText("原型批注内容");
   fireEvent.change(input, { target: { value: "改为终稿" } });
   fireEvent.keyDown(input, { key: "Enter" });
   fireEvent.keyDown(input, { key: "Enter" });
   expect(cite).toHaveBeenCalledTimes(1);
+  expect(cite.mock.calls[0][1]).toBe(selected);
   await act(async () => fail(new Error("文件导入失败")));
   expect(screen.getByRole("alert")).toHaveTextContent("文件导入失败");
   expect(input).toHaveValue("改为终稿");

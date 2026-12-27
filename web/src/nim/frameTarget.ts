@@ -90,7 +90,7 @@ export function connectPreview(describe:(target:Element)=>{node:Element; text:st
     if(!target) return;
     const {node,text}=describe(target);
     send(type==="nim-probe"?"nim-hover":"nim-mark", {
-      rect:bounds(node.getBoundingClientRect()), text:text.slice(0,1800),
+      rect:bounds(node.getBoundingClientRect()), text:text.length > 1800 ? text.slice(0,1800).replace(/[\uD800-\uDBFF]$/, "")+"…" : text,
       anchor:type==="nim-pick" ? anchorOf?.(node) : undefined,
     });
   });
@@ -98,11 +98,13 @@ export function connectPreview(describe:(target:Element)=>{node:Element; text:st
   document.addEventListener("scroll",()=>send("nim-clear"),true);
   document.addEventListener("mouseup",()=>{
     const selection=getSelection();
-    if(!selection?.rangeCount || selection.isCollapsed || !selection.toString().trim()) return;
+    if(!selection?.rangeCount || selection.isCollapsed) return;
+    const text=selection.toString();
+    if(!text.trim()) return;
     const range=selection.getRangeAt(0);
     const node=range.startContainer.parentElement;
     if(!node) return;
-    send("nim-selection",{rect:bounds(range.getBoundingClientRect()),text:selection.toString().trim().slice(0,1600)});
+    send("nim-selection",{rect:bounds(range.getBoundingClientRect()),text});
   });
   document.addEventListener("keydown",e=>{
     if (e.key==="Escape" && !e.isComposing) send("nim-clear");

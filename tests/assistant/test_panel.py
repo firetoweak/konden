@@ -46,7 +46,7 @@ def test_panel_card_and_annotation_replay(tmp_path, monkeypatch):
         runtime = assembly.runtime
         try:
             await assembly.catalog.sync(runtime, "main")
-            await runtime.receive_user_message("main", '> [工作区文件，批注 1] {"path":"demo.html"}\n> 周末\n> — 先聊聊\n\n', delivery_id="a")
+            await runtime.receive_user_message("main", '> [工作区文件，批注 1] {"path":"demo.html"}\n>— 周末\n> — 先聊聊\n\n', delivery_id="a")
             seq = (await journal.snapshot("main"))[-1].sequence
             for i, action in enumerate((
                 result("load_toolset", toolset_id=f"mcp:{WORKSPACE_SERVER_ID}"),
@@ -73,7 +73,9 @@ def test_panel_card_and_annotation_replay(tmp_path, monkeypatch):
             view = ConversationProjection()
             view.update(await journal.snapshot("main"))
             assert [row["text"] for row in view.history.messages.values() if not row["user"]] == [card]
-            assert "ANNOTATION_READ" in str(llm.chat.await_args)
+            annotation, = [msg for msg in llm.chat.await_args.args[0]
+                           if msg["role"] == "tool" and "ANNOTATION_READ" in str(msg)]
+            assert "— 周末" in str(annotation)
             assert "仅发送了对话卡片，尚未打开" in str(llm.chat.await_args)
             assert [call.args[-1] for call in invoke.await_args_list] == [
                 {"path": "demo.html", "replaces": "original.html"},

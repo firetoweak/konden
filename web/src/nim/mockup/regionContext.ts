@@ -13,7 +13,7 @@ export function visibleText() {
     if (!text) break;
     const el = text.parentElement;
     if (!el || el.closest("script,style,input,textarea,select,[contenteditable],[hidden]")) continue;
-    const line = text.textContent?.trim().replace(/\s+/g, " ").slice(0, 120);
+    const line = text.textContent?.trim().replace(/\s+/g, " ").slice(0, 120).replace(/[\uD800-\uDBFF]$/, "");
     if (!line || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
     range.selectNodeContents(text);
     const r = range.getBoundingClientRect();
@@ -39,5 +39,5 @@ export function contextLabel(items: unknown, rect: PreviewRect) {
         y < rect.y + rect.height && y + height > rect.y) lines.add(text.replace(/\s+/g, " ").trim());
     if (lines.size === 5) break;
   }
-  return lines.size ? "HTML · 区域相关文字「" + [...lines].join(" / ").slice(0,240) + "」" : "HTML";
+  return lines.size ? "HTML · 区域文字摘录「" + [...lines].join(" / ").slice(0,240).replace(/[\uD800-\uDBFF]$/, "") + "」" : "HTML";
 }

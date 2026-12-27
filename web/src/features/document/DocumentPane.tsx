@@ -6,27 +6,13 @@ import type { Attachment } from "../../Attachments";
 import {
   docFromAttachment, docFromLocalFile, docFromWebAddress, docFromWorkspaceFile, formatFileSize, type WorkbenchDoc,
 } from "./preview";
+import { DirectoryEntries, type WorkspaceListing } from "./DirectoryEntries";
 import { FileView, type CitationProps, type FilePin } from "./FileView";
 import type { FileHandle, FileLink } from "./useFileView";
 import { WorkTabs } from "../../nim/tabs";
 import { webAddress } from "../../nim/webQuote";
 import { Browser } from "../../nim/Browser";
 import "./documentPane.css";
-
-type WorkspaceEntry = {
-  name: string;
-  path: string;
-  is_dir: boolean;
-  size: number | null;
-};
-
-type WorkspaceListing = {
-  root_name: string;
-  path: string;
-  parent: string | null;
-  entries: WorkspaceEntry[];
-  truncated?: boolean;
-};
 
 export function DocumentPane({
   hidden = false,
@@ -83,6 +69,7 @@ export function DocumentPane({
   useEffect(() => {
     if (hidden || activeDoc !== null) return;
     const controller = new AbortController();
+    setWsListing(null);
     setWsError("");
     const suffix = wsPath ? "?" + new URLSearchParams({ path: wsPath }) : "";
     fetch("/api/workbench/files" + suffix, {
@@ -337,25 +324,27 @@ export function DocumentPane({
               {!wsError && wsListing && filteredWorkspaceEntries.length === 0 && (
                 <p className="doc-muted">{normalizedQuery ? "没有匹配的文件。" : "当前目录暂无文件。"}</p>
               )}
-              {filteredWorkspaceEntries.map((entry) => (
-                <button
-                  key={entry.path}
-                  type="button"
-                  className="doc-file-row"
-                  onClick={() => {
-                    if (entry.is_dir) {
-                      setQuery("");
-                      setWsPath(entry.path);
-                    } else {
-                      onOpenDoc(docFromWorkspaceFile(entry));
-                    }
-                  }}
-                >
-                  {entry.is_dir ? <IconFolder size={15} aria-hidden="true" /> : <IconFile size={15} aria-hidden="true" />}
-                  <span>{entry.name}</span>
-                  {!entry.is_dir && entry.size !== null && <small>{formatFileSize(entry.size)}</small>}
-                </button>
-              ))}
+              <DirectoryEntries key={JSON.stringify([wsPath, normalizedQuery])} entries={filteredWorkspaceEntries}>
+                {entry => (
+                  <button
+                    key={entry.path}
+                    type="button"
+                    className="doc-file-row"
+                    onClick={() => {
+                      if (entry.is_dir) {
+                        setQuery("");
+                        setWsPath(entry.path);
+                      } else {
+                        onOpenDoc(docFromWorkspaceFile(entry));
+                      }
+                    }}
+                  >
+                    {entry.is_dir ? <IconFolder size={15} aria-hidden="true" /> : <IconFile size={15} aria-hidden="true" />}
+                    <span>{entry.name}</span>
+                    {!entry.is_dir && entry.size !== null && <small>{formatFileSize(entry.size)}</small>}
+                  </button>
+                )}
+              </DirectoryEntries>
             </div>
           </div>
         </div>

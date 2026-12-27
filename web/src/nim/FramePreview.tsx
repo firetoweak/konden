@@ -234,7 +234,7 @@ export function FramePreview({src,title,reference,onCite,onRegion,open,toolbar,c
       if(!visible() || mark) return;
       if(type==="nim-clear"){setSelection(undefined);return;}
       if(type==="nim-toggle") {toggle();return;}
-      if(!validRect(rect) || typeof text!=="string" || !text.trim() || text.length>2048) return;
+      if(!validRect(rect) || typeof text!=="string" || !text.trim() || (type!=="nim-selection" && text.length>2048)) return;
       const location=view.current && locationFor(view.current,rect);
       if(type==="nim-selection" && !mode) setSelection({rect,text:page ? selectionLabel(rect)+" · "+text : text,location});
       if(!mode || start.current) return;

@@ -39,7 +39,7 @@ it("移动裁切框后只携带最终范围相交的可见文字，忽略重复�
   const fragment = { x: .2, y: .2, width: .2, height: .08, text: "标题" };
   const items = [fragment, fragment, { ...fragment, y: .6, text: "段落" },
     { ...fragment, x: NaN, text: "越界" }, { ...fragment, text: "x".repeat(121) }, null];
-  expect(contextLabel(items, fragment)).toBe("HTML · 区域相关文字「标题」");
-  expect(contextLabel(items, { ...fragment, y: .55 })).toBe("HTML · 区域相关文字「段落」");
+  expect(contextLabel(items, fragment)).toBe("HTML · 区域文字摘录「标题」");
+  expect(contextLabel(items, { ...fragment, y: .55 })).toBe("HTML · 区域文字摘录「段落」");
   expect(contextLabel(items, { ...fragment, x: .8 })).toBe("HTML");
 });
