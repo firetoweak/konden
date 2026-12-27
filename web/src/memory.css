@@ -25,4 +25,4 @@
 .dream-skips ol{list-style:none;padding:0}
 .dream-skips li{padding:6px 0;border-bottom:1px solid var(--line)}
 .memories button:disabled{cursor:default;opacity:.65}
-@media(max-width:440px){.shell header button{padding-inline:5px;gap:3px}.shell header .brand{font-size:20px;gap:3px}.shell:has(.note-tab) header .brand{font-size:0}}
+@media(max-width:440px){.shell header button{padding-inline:5px;gap:3px}}

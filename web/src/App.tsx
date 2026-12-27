@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import {MarkdownMessage} from "./features/conversation/MarkdownMessage";
 import { Material, restoreFiles, saveFiles, upload, type Attachment } from "./Attachments";
-import { IconMessageCircleUp, IconActivity, IconPlayerStopFilled, IconChevronUp, IconNote, IconInbox, IconPlus, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconSun, IconMoon, IconAdjustments, IconLayoutSidebarRight } from "@tabler/icons-react";
+import { IconMessageCircleUp, IconActivity, IconPlayerStopFilled, IconChevronUp, IconNote, IconInbox, IconPlus, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconBookmark, IconBookmarkFilled, IconAdjustments, IconLayoutSidebarRight } from "@tabler/icons-react";
 import { createClientId, formatMessageTime, restoreComposerText, saveComposerText } from "./index";
 import { ConversationRail, useUnreadMessages, type TimedReply } from "./ConversationRail";
 import {recentTranscript} from "./features/conversation/topics";
@@ -18,7 +18,7 @@ import { useDictation } from "./features/conversation/DictationControls";
 import { useModelSettingsState } from "./features/models/ModelSettingsState";
 import { Settings, type Section } from "./Settings";
 import { MessageIndex, QuickLinks } from "./MessageIndex";
-import { MantineProvider } from "@mantine/core";
+import { MantineProvider, localStorageColorSchemeManager } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 
 import { Approvals, InboxQuoteBlock, QuestionCard, Retry, ReviewInbox } from "./Interactions";
@@ -31,13 +31,7 @@ import { request } from "./request";
 
 const NEW_CONVERSATION = "new";
 
-function Logo() {
-  return <svg className="logo" viewBox="0 0 32 32" aria-hidden="true">
-    <path d="M5 3v26m1-12C19 17 15 5 27 5M7 17c10 0 9 10 20 10" stroke="currentColor" strokeWidth="4" strokeLinecap="round" fill="none"/>
-    <circle cx="25" cy="16" r="3.4" fill="#bf7638"/>
-  </svg>;
-}
-
+const themeStorage = localStorageColorSchemeManager({ key: "konden.theme" });
 const bottomThreshold = 24;
 
 function ThreadFooter() {
@@ -137,7 +131,6 @@ function Conversation({data, load, reading, refreshTail, offline}: {
     screen.addEventListener("change", collapse);
     return () => screen.removeEventListener("change", collapse);
   },[]);
-  const [dark, setDark] = useState(() => localStorage.getItem("konden.theme") === "dark");
   const configure = useCallback(() => setSection("models"), []);
   const models = useModelSettingsState(!!data.modelSettings, configure);
   const mobile = useMediaQuery("(max-width: 600px)");
@@ -411,17 +404,12 @@ function Conversation({data, load, reading, refreshTail, offline}: {
     if (id) localStorage.setItem(topicKey,id);
     else localStorage.removeItem(topicKey);
   }
+  const latest = data.latestUserTopic ?? data.active;
   function openLatest() {
-    const latest = data.latestUserTopic ?? data.active;
     if (sending || !latest) return;
-    if (!start && current === latest && view) {
-      setLanding(undefined);
-      scrollToBottom();
-    } else {
-      rememberReading();
-      choose(latest === data.active ? null : latest);
-      followTail.current = true;
-    }
+    if (!start) rememberReading();
+    choose(latest === data.active ? null : latest);
+    followTail.current = true;
     navigate(null);
   }
   function openBookmark(id:string) {
@@ -584,37 +572,36 @@ function Conversation({data, load, reading, refreshTail, offline}: {
     item => item.state === "starting" || item.state === "running" || item.state === "stopping"
   ));
   const failed = !offline && !!data.failure;
-  return <MantineProvider forceColorScheme={dark?"dark":"light"} theme={{primaryColor:"dark",defaultRadius:"md"}}>
+  return <MantineProvider colorSchemeManager={themeStorage} theme={{primaryColor:"dark",defaultRadius:"md"}}>
   <CommentMic.Provider value={{mic, scope: JSON.stringify([draft, activeDocKey, paneOpen, section])}}>
   <div className={"shell"+(start?" landing":"")+(paneOpen?" has-doc-pane":"")}>
     <div className="conversation-pane">
-    <header>{!start && <button type="button" className="brand" disabled={!head} aria-label="主页" onClick={()=>{
-      if (head) navigate(NEW_CONVERSATION, true);
-    }}><Logo/>{!mobile && "konden"}</button>}
-      {head && <button className="latest-chat" title="最新会话" aria-label="最新会话" disabled={sending}
-        onClick={openLatest}><IconMessageCircleUp/></button>}
-      {!!data.agents?.length && <AgentIndicators items={data.agents} offline={offline}/>}
-      {head && !start && <button type="button" className="new-chat" title="新对话" aria-label="新对话"
-        disabled={sending} onClick={()=>navigate(NEW_CONVERSATION,true)}><IconPlus/></button>}
+    <header>
       <div className="toolbar">
-      {reviewItems.length > 0 && <button className="inbox-tab has-update" aria-label={`待你过目（${reviewItems.length}）`}
-        title={`待你过目（${reviewItems.length}）`} aria-expanded={inboxOpen} aria-controls="inbox"
-        onClick={() => { setNoteOpen(false); setInboxOpen(!inboxOpen); }}>
-        <IconInbox/><span>{reviewItems.length}</span>
-      </button>}
-      {note && <button className={"note-tab" + (!noteOpen && seenNote !== note.id ? " has-update" : "")}
-        aria-label="便签" title="便签" aria-expanded={noteOpen} aria-controls="note"
-        onClick={() => { setInboxOpen(false); setNoteOpen(!noteOpen); }}><IconNote/></button>}
-      <button className={hasUpdates ? "has-update" : ""} title="书签" aria-label="打开书签" aria-expanded={side} onClick={()=>{
-        const next = !side;
-        if (next) setPaneOpen(false);
-        setSide(next);
-      }}><IconBookmark/></button>
-      <button title="工作面板" aria-label="工作面板" aria-expanded={!!paneOpen} onClick={togglePane}><IconLayoutSidebarRight/></button>
-      <button aria-label="切换主题" title="切换主题" onClick={()=>{
-        localStorage.setItem("konden.theme", dark?"light":"dark");setDark(!dark);
-      }}>{dark?<IconSun/>:<IconMoon/>}</button>
-      <button aria-label="设置" title="设置" onClick={()=>{setNoteOpen(false);setInboxOpen(false);configure();}}><IconAdjustments/></button>
+        {head && !start && <button type="button" title="新对话" aria-label="新对话"
+          disabled={sending} onClick={()=>navigate(NEW_CONVERSATION,true)}><IconPlus/></button>}
+        {start && latest && <button title="最新会话" aria-label="最新会话" disabled={sending}
+          onClick={openLatest}><IconArrowBackUp/></button>}
+        <button className={hasUpdates ? "has-update" : ""} title="书签" aria-label="打开书签" aria-expanded={side} onClick={()=>{
+          const next = !side;
+          if (next) setPaneOpen(false);
+          setSide(next);
+        }}><IconBookmark/></button>
+        {!start && latest && current !== latest && <button title="最新会话" aria-label="最新会话"
+          disabled={sending} onClick={openLatest}><IconMessageCircleUp/></button>}
+      </div>
+      {!!data.agents?.length && <AgentIndicators items={data.agents} offline={offline}/>}
+      <div className="toolbar">
+        {reviewItems.length > 0 && <button className="inbox-tab has-update" aria-label={`待你过目（${reviewItems.length}）`}
+          title={`待你过目（${reviewItems.length}）`} aria-expanded={inboxOpen} aria-controls="inbox"
+          onClick={() => { setNoteOpen(false); setInboxOpen(!inboxOpen); }}>
+          <IconInbox/><span>{reviewItems.length}</span>
+        </button>}
+        {note && <button className={"note-tab" + (!noteOpen && seenNote !== note.id ? " has-update" : "")}
+          aria-label="便签" title="便签" aria-expanded={noteOpen} aria-controls="note"
+          onClick={() => { setInboxOpen(false); setNoteOpen(!noteOpen); }}><IconNote/></button>}
+        <button title="工作面板" aria-label="工作面板" aria-expanded={!!paneOpen} onClick={togglePane}><IconLayoutSidebarRight/></button>
+        <button aria-label="设置" title="设置" onClick={()=>{setNoteOpen(false);setInboxOpen(false);configure();}}><IconAdjustments/></button>
       </div>
     </header>
     {side && <>
@@ -667,7 +654,6 @@ function Conversation({data, load, reading, refreshTail, offline}: {
         return <div className="thread" id={"msg-" + m.id} data-row={i}>
           {divider}
           <article className={m.user ? "user" : "agent"}>
-            {!m.user && <Logo/>}
             <div className="body">
               {!m.user && unread(m) && <i data-unread={m.id} aria-hidden="true"/>}
               {messageBody(m, m.user)}
@@ -684,7 +670,7 @@ function Conversation({data, load, reading, refreshTail, offline}: {
       <button type="button" className="bottom" title="回到底部" aria-label="回到底部" onClick={scrollToBottom}><IconArrowDown aria-hidden="true"/></button>
     </div>}
     <footer>
-      {start && <h1 className="greeting"><Logo/>konden</h1>}
+      {start && <h1 className="greeting"><span className="logo" aria-hidden="true"/>konden</h1>}
       <Approvals controls={data.controls} approvals={data.approvals} authorizations={data.authorizations}/>
       {models.error && <div role="alert">{models.error} <button onClick={models.refresh}>重试</button></div>}
       {data.failure && <Retry message={data.failure} busy={data.busy}/>}

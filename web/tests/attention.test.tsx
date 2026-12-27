@@ -380,6 +380,7 @@ test("定位旧书签时迟到的附件只属于原草稿，最新会话能直�
   fireEvent.change(input,{target:{value:"draft-a"}});
   fireEvent.click(screen.getByRole("button",{name:"最新会话"}));
   expect(input).toHaveValue("draft-b");
+  expect(screen.queryByRole("button",{name:"最新会话"})).toBeNull();
   expect(screen.getByLabelText("移除 topic-b.txt")).toBeVisible();
   expect(sent).toHaveLength(0);
   fireEvent.click(screen.getByRole("button",{name:"设置"}));
@@ -453,7 +454,8 @@ test("首次问候到达时保留正在输入的草稿，新话题不再请求�
   await screen.findByRole("button",{name:"新对话"});
   expect(screen.queryByRole("status",{name:"正在执行"})).toBeNull();
   expect(input).toHaveValue("我自己写的开场");
-  fireEvent.click(screen.getByRole("button",{name:"主页"}));
+  expect(screen.queryByRole("button",{name:"最新会话"})).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"新对话"}));
   expect(screen.getByRole("heading",{name:"konden"})).toBeVisible();
   fireEvent.click(screen.getByRole("button",{name:"最新会话"}));
   fireEvent.change(input,{target:{value:"原草稿"}});
@@ -706,4 +708,22 @@ test("主线空闲且对话版本未变时仍显示后台任务的变化，结�
   agents = [];
   await waitFor(()=>expect(failed).not.toBeInTheDocument());
   await waitFor(() => expect(screen.queryByText("分页加载")).toBeNull());
+});
+test("常用入口分列顶栏，主题只在设置里切换并随重开保留", async () => {
+  mockViewport();
+  const a = {topic:"a", sequence:1, id:"a", parent:null, text:"早上好", user:true,
+    at:"2026-12-17T08:00:00Z", keepTail:false, branch:false};
+  vi.stubGlobal("fetch", async (url:string) =>
+    conversationResponse({space:"theme", revision:1, messages:{a}, head:"a", marks:[]}, url));
+  render(<App/>);
+  const header = within(await screen.findByRole("banner"));
+  expect(header.getAllByRole("button").map(b => b.getAttribute("aria-label")))
+    .toEqual(["新对话", "打开书签", "工作面板", "设置"]);
+  fireEvent.click(header.getByLabelText("设置"));
+  fireEvent.click(await screen.findByLabelText("切换主题"));
+  expect(localStorage.getItem("konden.theme")).toBe("dark");
+  cleanup();
+  render(<App/>);
+  await screen.findByRole("banner");
+  expect(document.documentElement.dataset.mantineColorScheme).toBe("dark");
 });
