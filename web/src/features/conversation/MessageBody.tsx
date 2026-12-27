@@ -140,9 +140,7 @@ function selectionIn(body: HTMLElement, x: number, y: number, context: boolean):
   }
   const selected = selection.toString();
   if (!selected.trim()) return { x, y, selected: "" };
-  if (context) return { x, y, selected, actions: "menu" };
-  const rect = selection.getRangeAt(0).getBoundingClientRect();
-  return { x: rect.left + rect.width / 2, y: rect.top, selected, actions: "add" };
+  return { x, y, selected, actions: context ? "menu" : "add" };
 }
 
 export function MessageBody({
