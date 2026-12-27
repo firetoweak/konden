@@ -27,6 +27,8 @@ export function SelectionCommentPopover({
 }) {
   const [editing, setEditing] = useState(false);
   const actions = !editing && target.actions;
+  const [endpoint, setEndpoint] = useState<{x: number; y: number}>();
+  const {x, y} = target.actions === "add" && endpoint ? endpoint : target;
   const [comment, setComment] = useState("");
   const citation = usePreviewCitation();
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -44,13 +46,44 @@ export function SelectionCommentPopover({
       event.stopPropagation();
       onClose();
     };
-    window.addEventListener("resize", onClose);
+    if (actions !== "add") window.addEventListener("resize", onClose);
     window.addEventListener("keydown", escape, true);
     return () => {
       window.removeEventListener("resize", onClose);
       window.removeEventListener("keydown", escape, true);
     };
-  }, [onClose]);
+  }, [actions, onClose]);
+
+  useLayoutEffect(() => {
+    if (actions !== "add") return;
+    const selection = window.getSelection()!;
+    const range = selection.getRangeAt(0);
+    // The focus is the end the user dragged to, including backwards selections.
+    const backwards = selection.focusNode === range.startContainer && selection.focusOffset === range.startOffset;
+    const viewport = selection.focusNode?.parentElement?.closest(".viewport");
+    const position = () => {
+      const rects = range.getClientRects();
+      const line = rects[backwards ? 0 : rects.length - 1];
+      if (!line) return;
+      const bounds = viewport?.getBoundingClientRect();
+      const top = bounds?.top ?? 0;
+      const bottom = bounds?.bottom ?? window.innerHeight;
+      setEndpoint({
+        x: backwards ? line.left : line.right,
+        y: Math.max(top + 42, Math.min(bottom, line.top)),
+      });
+    };
+    position();
+    window.addEventListener("resize", position);
+    window.addEventListener("scroll", position, true);
+    const observer = new ResizeObserver(position);
+    if (viewport) observer.observe(viewport);
+    return () => {
+      window.removeEventListener("resize", position);
+      window.removeEventListener("scroll", position, true);
+      observer.disconnect();
+    };
+  }, [actions, target]);
 
   useEffect(() => {
     if (!actions) return;
@@ -58,7 +91,7 @@ export function SelectionCommentPopover({
       if (window.getSelection()?.toString() !== target.selected) onClose();
     };
     document.addEventListener("selectionchange", changed);
-    window.addEventListener("scroll", onClose, true);
+    if (actions === "menu") window.addEventListener("scroll", onClose, true);
     return () => {
       document.removeEventListener("selectionchange", changed);
       window.removeEventListener("scroll", onClose, true);
@@ -67,8 +100,8 @@ export function SelectionCommentPopover({
 
   if (actions) {
     const margin = actions === "menu" ? 88 : 56;
-    const left = Math.max(margin, Math.min(window.innerWidth - margin, target.x));
-    const top = target.y < 46 ? target.y + 26 : target.y - 42;
+    const left = Math.max(margin, Math.min(window.innerWidth - margin, x));
+    const top = y < 46 ? y + 26 : y - 42;
     return createPortal(
       <div ref={ref} className="comment-popover" style={{left, top}}>
         <div className="selection-actions" onMouseDown={event => event.preventDefault()}>
@@ -81,8 +114,8 @@ export function SelectionCommentPopover({
   }
 
   const confirmLabel = target.selected ? "引用选中文字" : "引用消息";
-  const clampedLeft = Math.max(152, Math.min(window.innerWidth - 152, target.x));
-  const top = target.y < 78 ? target.y + 24 : target.y - 66;
+  const clampedLeft = Math.max(152, Math.min(window.innerWidth - 152, x));
+  const top = y < 78 ? y + 24 : y - 66;
 
   return createPortal(
     <div
