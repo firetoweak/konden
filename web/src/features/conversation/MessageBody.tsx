@@ -3,6 +3,7 @@ import { useLongPress } from "@mantine/hooks";
 import { IconFile, IconMessage, IconX } from "@tabler/icons-react";
 import {
   AnnotationPins,
+  selectionIn,
   SelectionCommentPopover,
   type HighlightPin,
   type SelectionTarget,
@@ -126,21 +127,6 @@ export function QuoteBar({
   remove?: () => void;
 }) {
   return <QuoteCards quotes={[quote]} jump={jump} remove={remove ? () => remove() : undefined} />;
-}
-
-function selectionIn(body: HTMLElement, x: number, y: number, context: boolean): SelectionTarget {
-  const selection = window.getSelection();
-  if (
-    !selection ||
-    selection.isCollapsed ||
-    !body.contains(selection.anchorNode) ||
-    !body.contains(selection.focusNode)
-  ) {
-    return { x, y, selected: "" };
-  }
-  const selected = selection.toString();
-  if (!selected.trim()) return { x, y, selected: "" };
-  return { x, y, selected, actions: context ? "menu" : "add" };
 }
 
 export function MessageBody({

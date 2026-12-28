@@ -1,5 +1,6 @@
 // Adapted from Nimbalyst 2ce2db3 pdf-viewer/PDFPage.tsx and Toolbar.tsx.
 // Copyright (c) 2024-2026 Nimbalyst Inc. (MIT)
+import { selectionIn, type SelectionTarget } from "../features/conversation/AnnotationOverlay";
 import { useCommentVoice } from "../features/conversation/CommentVoice";
 import { visiblePages, rangeLabel } from "./pageFlow";
 import { createSheets, renderPages } from "./pdfPages";
@@ -38,6 +39,7 @@ function blockText(target: EventTarget) {
 }
 
 interface PagedProps {
+  onSelection(target: SelectionTarget & { label: string; location: PreviewLocation }): void;
   blob: Blob;
   reference: string;
   onCite(name: string, text: string, comment?: string, location?: PreviewLocation): void | Promise<void>;
@@ -45,7 +47,7 @@ interface PagedProps {
   controller?: PreviewController;
 }
 
-export function Paged({ blob, reference, onCite, onRegion, controller }: PagedProps) {
+export function Paged({ onSelection, blob, reference, onCite, onRegion, controller }: PagedProps) {
   const [pdf, setPdf] = useState<PDFDocumentProxy>();
   const [page, setPage] = useState(1);
   const [zoom, setZoom] = useState<number | null>(1);
@@ -249,25 +251,29 @@ export function Paged({ blob, reference, onCite, onRegion, controller }: PagedPr
   function labelFor(y:number, height=1) {
     return rangeLabel(visiblePages(sheets.current,surface.current!),y,height) ?? pageLabel;
   }
-  function openNote(text: string, point: Point, bounds: DOMRect) {
+  function notePosition(bounds: DOMRect) {
     const el = surface.current!, host = el.getBoundingClientRect();
     const rect = { x: bounds.x - host.x, y: bounds.y - host.y, width: bounds.width, height: bounds.height };
     const location = locationFor(snapshot(el, sheets.current, 16, zoom), rect);
-    setMark({ text, label: labelFor(rect.y, rect.height), location, ...point });
-    setComment("");
+    return { label: labelFor(rect.y, rect.height), location };
   }
   function pick(event: MouseEvent<HTMLDivElement>) {
-    if (annotating || event.button !== 0 || !ready || citation.busy || citation.error) return;
-    const selection = window.getSelection();
-    let text = blockText(event.target);
-    if (selection && !selection.isCollapsed && surface.current?.contains(selection.anchorNode) &&
-        surface.current.contains(selection.focusNode)) {
-      text = selection.toString().trim();
-      const rect = selection.getRangeAt(0).getBoundingClientRect();
-      if (text) return openNote(text, localPoint(surface.current!,event), rect);
+    const context = event.type === "contextmenu";
+    if (annotating || (!context && event.button !== 0) || !ready || citation.busy || citation.error) return;
+    const target = selectionIn(event.currentTarget, event.clientX, event.clientY, context);
+    if (target.selected) {
+      if (context) event.preventDefault();
+      setMark(null);
+      const bounds = window.getSelection()!.getRangeAt(0).getBoundingClientRect();
+      onSelection({ ...target, ...notePosition(bounds) });
+      return;
     }
-    if (text && event.target instanceof Element) openNote(text, localPoint(surface.current!, event), event.target.getBoundingClientRect());
-    else setMark(null);
+    if (context) return;
+    const text = blockText(event.target);
+    if (text && event.target instanceof Element) {
+      setMark({ text, ...localPoint(event.currentTarget, event), ...notePosition(event.target.getBoundingClientRect()) });
+      setComment("");
+    } else setMark(null);
   }
   function begin(event: PointerEvent<HTMLDivElement>) {
     if (!annotating || !ready || event.button !== 0 || !event.isPrimary || citation.busy || citation.error) return;
@@ -364,7 +370,7 @@ export function Paged({ blob, reference, onCite, onRegion, controller }: PagedPr
         <div className="nim-pdf-scroll" tabIndex={0} ref={surface} aria-label={pageLabel} aria-busy={!ready && !error}
           data-annotating={annotating}
           onScroll={e => e.currentTarget.parentElement?.querySelector(".nim-preview-highlight")?.remove()}
-          onMouseUp={pick} onPointerDown={begin} onPointerMove={e => update(e, false)} onPointerUp={e => update(e, true)}
+          onMouseUp={pick} onContextMenu={pick} onPointerDown={begin} onPointerMove={e => update(e, false)} onPointerUp={e => update(e, true)}
           onLostPointerCapture={() => { drag.current = null; setBox(null); }}>
           {error && <p role="alert">PDF 打开失败，{error}</p>}
           {!error && !ready && <span role="status">正在渲染…</span>}
