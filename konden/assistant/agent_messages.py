@@ -96,7 +96,6 @@ def file_binding(journal, sink, attachments, root):
 class MessageArguments(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     reply_to: int | None = Field(default=None, ge=1)
-    bookmark: bool = False
     recipient: Literal["user"]
     text: str = Field(min_length=1)
 
@@ -107,7 +106,6 @@ MESSAGE_SCHEMAS = [
         "description": "向用户发送消息。",
         "parameters": {"type": "object", "properties": {
             "reply_to": REPLY_TO,
-            "bookmark": {"type": "boolean", "description": "需要为用户保留这条回复的回看入口时设为 true。"},
             "recipient": {"type": "string", "enum": ["user"], "description": "用户的地址，固定填 user。"},
             "text": {"type": "string", "minLength": 1, "description": "要交给用户的消息正文。"},
         }, "required": ["recipient", "text"], "additionalProperties": False},

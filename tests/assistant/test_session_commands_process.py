@@ -123,12 +123,9 @@ def test_late_command_returns_to_original_message_once_across_restart(tmp_path):
             await main.wait_idle()
             assert "已切换对话" not in str(llm.chat.await_args.args[0][-3])
             assert llm.chat.await_args.args[0][-2]["content"] == "after completion"
-            # An explicit continuation and a bookmark must address the actual delivery.
-            await main.bookmark(update["id"], True, delivery_id="save-result")
-            await main.send("inspect file", delivery_id="inspect", reply_to=update["id"])
+            await main.send("inspect file", delivery_id="inspect", reply_to=update["id"], new_conversation=True)
             await main.wait_idle()
             view = await main.conversation()
-            assert view["marks"][0] == update["id"]
             assert view["messages"][view["head"]]["parent"] == update["id"]
             assert "已切换对话" in str(llm.chat.await_args.args[0][-3])
             assert llm.chat.await_args.args[0][-2]["content"] == "inspect file"

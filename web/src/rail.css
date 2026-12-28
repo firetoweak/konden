@@ -4,7 +4,6 @@
 .rail .tick{display:flex;justify-content:start;width:48px;height:var(--tick-height);padding:0 0 0 4px;gap:4px;background:transparent;outline-offset:-2px}
 .rail .tick:hover{background:transparent}
 .tick i{width:6px;height:2px;background:var(--konden-border-strong);transition:background-color .14s}
-.tick.marked i{background:var(--muted)}
 .tick:is([aria-current],[aria-expanded=true]) i{background:var(--accent)}
 .tick.dot:after,.has-update:after{content:"";width:6px;height:6px;border-radius:50%;background:#c76b28;flex:none}
 .jump.has-update{position:relative;padding-right:22px}

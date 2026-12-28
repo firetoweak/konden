@@ -22,8 +22,6 @@ from konden.runtime import (
     UserMessageReceived,
 )
 
-BOOKMARK = "attention.bookmark"
-BOOKMARK_TITLE = "attention.bookmark_title"
 NOTE = "attention.note"
 
 
@@ -103,11 +101,11 @@ class _History:
         self.by_topic = {}
         self.topic_tails = {}
         self.last_reply = {}
+        self.last_user = {}
+        self.uploads = {}
         self.latest_user_topic = None
 
         self.messages = {}
-        self.marks = {}
-        self.title_sources = {}
         self.users = set()
         self.owners = {}
         self.commands = {}
@@ -141,13 +139,12 @@ class _History:
         sequences = self.by_topic.pop(topic, [])
         sequences.append(sequence)
         self.by_topic[topic] = sequences
-        if not message["user"]:
-            self.last_reply[topic] = message["id"]
+        latest = self.last_user if message["user"] else self.last_reply
+        latest[topic] = message["id"]
 
     def apply(self, events):
         questions = self.questions
         messages = self.messages
-        marks = self.marks
         owners = self.owners
         commands = self.commands
         subscriptions = self.subscriptions
@@ -196,10 +193,9 @@ class _History:
                     anchor = event.causation_id
                     if payload.new_conversation or (self.latest_user_topic is None and not anchor):
                         topic = key
-                        parent = None if payload.new_conversation else head
-                        marks[key] = event.sequence
+                        parent = anchor if payload.new_conversation else head
                     else:
-                        topic = anchor or messages[head]["topic"]
+                        topic = messages[anchor or head]["topic"]
                         parent = self.topic_tails.get(topic, topic)
                     owners[key] = key
                     tails[key] = head = key
@@ -219,23 +215,6 @@ class _History:
                 if payload.fact_type == NOTE:
                     note = ({"id": key, "at": event.occurred_at.isoformat(), "text": data["text"]}
                             if data["text"] else None)
-                    continue
-                if payload.fact_type == BOOKMARK:
-                    target = data["message"]
-                    self.edits[messages[target]["sequence"]] = event.sequence
-                    if data["saved"]:
-                        marks.setdefault(target, event.sequence)
-                        self.title_sources.setdefault(target, event.sequence)
-                    else:
-                        marks.pop(target, None)
-                        self.title_sources.pop(target, None)
-                        messages[target].pop("bookmarkTitle", None)
-                    continue
-                if payload.fact_type == BOOKMARK_TITLE:
-                    target = data["message"]
-                    if self.title_sources.get(target) == data["created"]:
-                        self.edits[messages[target]["sequence"]] = event.sequence
-                        messages[target]["bookmarkTitle"] = data["title"]
                     continue
                 if payload.fact_type in ("session.message", "session.failure"):
                     cause = event.causation_id or data["sender"].split("/")[1]
@@ -274,9 +253,6 @@ class _History:
                 owners[key] = owner
                 topic = messages[parent]["topic"] if parent else key
                 user = False
-                if data.get("bookmark"):
-                    marks.setdefault(key, event.sequence)
-                    self.title_sources.setdefault(key, event.sequence)
             else:
                 continue
             messages[key] = {
@@ -285,6 +261,8 @@ class _History:
                 "at": event.occurred_at.isoformat(), "keepTail": keep_tail, "attachments": attachments,
                 **question, **inbox_quote,
             }
+            if user and event.artifact_refs:
+                self.uploads[key] = event.artifact_refs
             self._row(messages[key])
             if not keep_tail:
                 self.topic_tails[messages[key]["topic"]] = key

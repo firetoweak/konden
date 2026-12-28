@@ -1,6 +1,6 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Modal, useMantineColorScheme } from "@mantine/core";
-import { IconRefresh, IconActivity, IconAdjustments, IconBookmark, IconClock, IconCpu, IconPlug, IconMoon, IconSun, IconPuzzle, IconShieldCheck, IconX } from "@tabler/icons-react";
+import { IconRefresh, IconActivity, IconAdjustments, IconClock, IconCpu, IconPlug, IconMoon, IconSun, IconPuzzle, IconShieldCheck, IconX } from "@tabler/icons-react";
 import { AuthorizationsPanel } from "./AuthorizationsPanel";
 import { MemoryPanel } from "./MemoryPanel";
 import { Connections } from "./features/models/Connections";
@@ -17,7 +17,7 @@ const sections = {
   connections: ["供应商连接", IconPlug], models: ["模型配置", IconCpu], abilities: ["能力与扩展", IconPuzzle],
   authorizations: ["长期授权", IconShieldCheck],
   context: ["上下文", IconAdjustments], memory: ["长期记忆", IconMoon],
-  plans: ["节律与计划", IconClock], marks: ["书签", IconBookmark],
+  plans: ["节律与计划", IconClock],
   trace: ["主线执行轨迹", IconActivity], selfTrace: ["内我执行轨迹", IconActivity],
 } as const;
 export type Section = keyof typeof sections;
@@ -25,12 +25,12 @@ export type Section = keyof typeof sections;
 const sectionGroups: readonly { label: string; items: readonly Section[] }[] = [
   { label: "系统与边界", items: ["connections", "models", "abilities", "authorizations", "context"] },
   { label: "Konden 运行态", items: ["memory", "plans"] },
-  { label: "留痕与回查", items: ["marks", "trace", "selfTrace"] },
+  { label: "留痕与回查", items: ["trace", "selfTrace"] },
 ];
 
-export function Settings({speechContextKey, page, anchor, select, close, models, managed, children}: {
+export function Settings({speechContextKey, page, anchor, select, close, models, managed}: {
   speechContextKey:string; page:Section; anchor?:string; select(page:Section):void; close():void;
-  models:ReturnType<typeof useModelSettingsState>; managed:boolean; children:ReactNode;
+  models:ReturnType<typeof useModelSettingsState>; managed:boolean;
 }) {
   const { colorScheme, toggleColorScheme } = useMantineColorScheme();
   const [target, setTarget] = useState(page === "connections" ? models.missingProvider : undefined);
@@ -82,7 +82,6 @@ export function Settings({speechContextKey, page, anchor, select, close, models,
         {(page==="trace" || page==="selfTrace") && <Suspense fallback={<p>读取执行轨迹…</p>}>
           <Trace key={page} anchor={anchor} selfTrace={page==="selfTrace"}/>
         </Suspense>}
-        {page==="marks" && children}
       </div>
     </div>
   </Modal>;

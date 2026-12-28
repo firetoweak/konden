@@ -2,7 +2,8 @@
 from bisect import bisect_left, bisect_right
 from copy import deepcopy
 from dataclasses import dataclass
-from itertools import chain, islice, takewhile
+from datetime import datetime
+from itertools import islice, takewhile
 import re
 from typing import Literal
 
@@ -19,10 +20,14 @@ class Page:
     newer: int | None = None
     around: int | None = None
     target: str | None = None
-    index: Literal["history", "marks", "speech"] | None = None
+    index: Literal["history", "speech"] | None = None
     query: str = ""
     author: Literal["user", "agent", ""] = ""
-    oldest: bool = False
+    files: bool = False
+    since: int = 0
+    start_at: float | None = None
+    end_at: float | None = None
+    through: int | None = None
     offset: int = 0
 
 
@@ -40,30 +45,26 @@ def _preview(row):
 
 def _summary(h, key):
     m = h.messages[key]
-    parent = h.messages.get(m["parent"])
     return {**_preview(m), "id": key, "user": m["user"], "topic": m["topic"],
-            "bookmarkTitle": m.get("bookmarkTitle"), "saved": key in h.marks,
-            "parentText": _body(parent)[:160] if parent else ""}
+            "files": [a["name"] for a in m["attachments"]]}
 
 
 def _topic(h, root):
     m = h.messages[root]
-    rows = h.by_topic.get(root)
-    latest = h.rows[rows[-1]] if rows else m
-    title = m.get("bookmarkTitle") or (m.get("inboxQuote") or {}).get("title") or _preview(m)["text"]
-    return {"id": root, "title": title,
-            "user": m["user"], "tail": h.topic_tails.get(root, root), "latest": _preview(latest),
-            "source": _summary(h, h.last_reply.get(root, root))}
+    latest = h.rows[h.by_topic[root][-1]]
+    return {"id": root, "user": m["user"], "tail": h.topic_tails[root],
+            "latest": _preview(latest),
+            "prompt": _preview(h.messages[h.last_user[root]]) if root in h.last_user else None,
+            "reply": _summary(h, h.last_reply[root]) if root in h.last_reply else None}
 
 
 def _sequences(h, topic):
     if not topic:
         return []
-    if topic not in h.messages:
+    if topic not in h.by_topic:
         raise InputConflict("找不到这个对话位置。")
-    # A saved position inherits only its ancestors, then accumulates its own turns.
-    rows = h.by_topic.get(topic, [])
-    key = h.messages[topic]["parent"] if h.messages[topic]["topic"] == topic else topic
+    rows = h.by_topic[topic]
+    key = h.messages[topic]["parent"]
     if not key:
         return rows
     prefix = []
@@ -91,32 +92,37 @@ def _speech(h, q):
 def _index(h, q):
     if q.index == "speech":
         return _speech(h, q)
-    bookmarks = q.index == "marks"
-    replies = {}
-    if bookmarks:
-        for m in h.messages.values():
-            if not m["user"] and m["parent"] in h.marks:
-                replies.setdefault(m["parent"], []).append(m)
-    keys = h.marks if bookmarks else h.messages
+    keys = h.messages
     term = q.query.strip().casefold()
     entries = []
     skip = q.offset
-    for key in keys if q.oldest else reversed(keys):
+    for key in reversed(keys):
         m = h.messages[key]
+        if m["sequence"] <= q.since:
+            break
+        if q.through is not None and m["sequence"] > q.through:
+            continue
         if q.author and m["user"] != (q.author == "user"):
             continue
-        related = replies.get(key, [])
-        parent = h.messages.get(m["parent"]) if bookmarks and not m["user"] else None
-        if term and term not in m.get("bookmarkTitle", "").casefold() and not any(
-            term in _body(row).casefold() for row in chain([m], related, [parent] if parent else [])
-        ):
+        if q.files and not m["attachments"]:
+            continue
+        if q.start_at is not None or q.end_at is not None:
+            at = datetime.fromisoformat(m["at"]).timestamp()
+            if (q.start_at is not None and at < q.start_at) or (q.end_at is not None and at >= q.end_at):
+                continue
+        body = _body(m)
+        pos = body.casefold().find(term)
+        if pos < 0 and not any(term in a["name"].casefold() for a in m["attachments"]):
             continue
         if skip:
             skip -= 1
             continue
         if len(entries) == PAGE:
             return {"entries": entries, "more": True}
-        entries.append({**_summary(h, key), "replies": [_preview(r) for r in related[:3]]})
+        entry = _summary(h, key)
+        if pos > 36:
+            entry["text"] = "…" + body[pos-36:pos+124]
+        entries.append(entry)
     return {"entries": entries, "more": False}
 
 
@@ -148,7 +154,7 @@ def _messages(h, sequences):
     for seq in sequences:
         m = h.rows[seq]
         key = m["id"]
-        result[key] = {**m, "saved": key in h.marks}
+        result[key] = dict(m)
         if m["parent"] and not m["user"]:
             result[key]["parentText"] = _body(h.messages[m["parent"]])[:160]
     return result
@@ -168,18 +174,10 @@ def read_page(h, q, previous=None):
         if len(sequences) > PAGE:
             return read_page(h, q)
         view = {"delta": True, "since": sequence}
-    marks = list(islice(reversed(h.marks), 6))
     messages = _messages(h, sequences)
     if previous is None and any(v is not None for v in (q.before, q.newer, q.around, q.target)):
         return deepcopy({**view, "messages": messages})
-    # Directory membership is bounded. Polls only need previews for touched topics.
-    if previous is None:
-        directory = {"topics": [_topic(h, k) for k in islice(reversed(h.by_topic), PAGE)]}
-    else:
-        touched = dict.fromkeys(m["topic"] for m in messages.values())
-        directory = {"topics": [_topic(h, k) for k in touched]}
+    directory = {"topics": [_topic(h, k) for k in islice(reversed(h.by_topic), 6)]}
     return deepcopy({**view, **directory, "messages": messages, "sequence": next(reversed(h.rows), 0),
                      "latestUserTopic": h.latest_user_topic,
-                     "head": h.head, "active": h.head and h.messages[h.head]["topic"], "note": h.note,
-                     "marks": marks, "markCount": len(h.marks),
-                     "links": {k: _summary(h, k) for k in marks}})
+                     "head": h.head, "active": h.head and h.messages[h.head]["topic"], "note": h.note})

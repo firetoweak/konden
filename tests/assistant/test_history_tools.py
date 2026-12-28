@@ -7,6 +7,7 @@ import pytest
 
 from konden.assistant.builtin_tools import command_identity_scope
 from konden.assistant.compact.store import CompactStore
+from konden.assistant.conversation import Page
 from konden.assistant.history_tools import tools
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.main import open_main_session
@@ -64,7 +65,7 @@ def test_return_after_compaction_can_recover_source_and_execution_without_memory
     asyncio.run(asyncio.wait_for(run(), 40))
 
 
-def test_history_pages_distinguish_bookmark_from_source_and_search_removed_marks(tmp_path):
+def test_history_pages_distinguish_branch_from_source(tmp_path):
     async def run():
         home = KondenHome(tmp_path)
         llm = AsyncMock()
@@ -74,14 +75,14 @@ def test_history_pages_distinguish_bookmark_from_source_and_search_removed_marks
             await main.send("开始", delivery_id="a", artifact_refs=(file.attachment_id,))
             await main.wait_idle()
             anchor = (await main.conversation())["head"]
-            await main.bookmark(anchor, True, delivery_id="pin")
+            file_hit, = (await main.conversation(page=Page(index="history", files=True, query="PLAN")))["entries"]
+            assert file_hit["files"] == ["plan.txt"] and file_hit["text"] == "开始"
             await main.send("原问题", delivery_id="b")
             await main.wait_idle()
-            await main.send("新问题", reply_to=anchor, delivery_id="c")
+            await main.send("新问题", reply_to=anchor, new_conversation=True, delivery_id="c")
             await main.wait_idle()
             await main.send("继续", delivery_id="d")
             await main.wait_idle()
-            await main.bookmark(anchor, False, delivery_id="remove")
             store = SessionStore(home.runtime_sessions_root)
             read, search, trace = tools(store, main.attachments)
             # A newer user turn must not redirect a query issued before the switch.
@@ -90,7 +91,6 @@ def test_history_pages_distinguish_bookmark_from_source_and_search_removed_marks
                 earlier = (await read.execute({}))["data"]["items"]
             assert [m["text"] for m in earlier] == ["开始", "Alpha", "原问题"]
             hit, = (await search.execute({"query": "alpha"}))["data"]["items"]
-            assert "saved" not in hit and "bookmark" not in hit
             n = hit["message"]
             source = (await read.execute({"conversation_id": hit["conversation_id"]}))["data"]
             assert source["items"][-1]["text"] == "原后文"
@@ -110,7 +110,6 @@ def test_history_pages_distinguish_bookmark_from_source_and_search_removed_marks
             assert [m["text"] for m in first["items"]] == ["新问题", "新后文"]
             assert (await read.execute({"conversation_id": cid, "after": first["after"]}))["data"] == last
             assert (await trace.execute({"message": n}))["data"]["request"]["text"] == "开始"
-            assert not (await read.execute({"bookmark": n}))["ok"]
             assert not (await read.execute({"conversation_id": "C999999"}))["ok"]
             assert not (await search.execute({"query": " "}))["ok"]
             assert not (await trace.execute({"message": True}))["ok"]
