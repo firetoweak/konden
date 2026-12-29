@@ -1,8 +1,11 @@
 import asyncio
+from base64 import b64encode
+from hashlib import sha256
 import json
 import sys
 from unittest.mock import AsyncMock, Mock
 
+from PIL import Image
 import pytest
 
 from konden.assistant.commands import COMMAND_FINISHED, background_commands
@@ -33,10 +36,15 @@ def test_large_foreground_output_can_be_read_without_rerunning_command(tmp_path)
         home = KondenHome(tmp_path)
         llm = AsyncMock()
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        work = tmp_path / "workspace"
+        work.mkdir()
+        Image.new("RGB", (3, 3)).save(work / "plot.png")
         command = (
+            'echo ($env:KONDEN_IMAGE + "plot.png"); '
             '[Console]::Out.Write("a"*20000 + "OUT_MIDDLE" + "b"*20000); '
             '[Console]::Error.Write("c"*20000 + "ERR_MIDDLE" + "d"*20000); exit 7'
             if sys.platform == "win32" else
+            'echo "${KONDEN_IMAGE}plot.png"; '
             "printf '%020000dOUT_MIDDLE%020000d' 1 2; printf '%020000dERR_MIDDLE%020000d' 3 4 >&2; exit 7"
         )
         llm.chat.side_effect = [
@@ -51,6 +59,8 @@ def test_large_foreground_output_can_be_read_without_rerunning_command(tmp_path)
             outcome, = (e.payload.outcome.value for e in journal if isinstance(e.payload, CommandOutcomeReceived)
                         and e.payload.outcome.value.get("code") == "COMMAND_EXIT_NONZERO")
             assert outcome["data"]["externalized"]
+            assert any(b["type"] == "image_url" for m in llm.chat.await_args.args[0]
+                       if isinstance(m["content"], list) for b in m["content"])
             ref = outcome["data"]["reference"]
             assert ref in str(llm.chat.await_args.args[0])
         llm.chat.side_effect = [action("read_content", reference=ref, query="_MIDDLE"), action("rest")]
@@ -222,3 +232,61 @@ def test_worker_loss_recovers_inflight_command_without_starting_it_twice(tmp_pat
             assert not (await main.conversation())["failure"]
 
     asyncio.run(asyncio.wait_for(run(), 40))
+
+
+@pytest.mark.parametrize("background", [False, True])
+def test_shell_images_reach_model_in_stdout_order_and_survive_restart(tmp_path, background):
+    async def run():
+        home = KondenHome(tmp_path)
+        work = tmp_path / "workspace"
+        work.mkdir()
+        first, last = work / "图 1.png", work / "second.png"
+        Image.new("RGB", (7, 4), "red").save(first)
+        Image.new("RGB", (9, 4), "blue").save(last)
+        (work / "invalid.png").write_bytes(b"not a png")
+        command = (
+            '''$p=$env:KONDEN_IMAGE; echo start; echo "${p}图 1.png"; '''
+            + ('echo ("x"*5000); ' if background else '')
+            + '''echo middle; echo "${p}invalid.png"; echo "${p}$pwd/second.png"; echo end'''
+            if sys.platform == "win32" else
+            '''p=$KONDEN_IMAGE; echo start; echo "${p}图 1.png"; '''
+            + ("printf '%05000d\\n' 0; " if background else "")
+            + '''echo middle; echo "${p}invalid.png"; echo "${p}$PWD/second.png"; echo end'''
+        )
+        llm = AsyncMock()
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        llm.chat.side_effect = [
+            action("load_toolset", toolset_id="builtin:commands"),
+            action("execute_command", command=command, wait_seconds=0 if background else 30),
+            action("rest"), action("rest"),
+        ]
+        async with open_main_session(home, config, None) as main:
+            await main.send("run", delivery_id="run")
+            await main.wait_idle()
+            if background:
+                while llm.chat.await_count < 4:
+                    await asyncio.sleep(.05)
+                await main.wait_idle()
+            messages = llm.chat.await_args.args[0]
+            blocks, = [m["content"] for m in messages if isinstance(m["content"], list)
+                       and any(b["type"] == "image_url" for b in m["content"])]
+            images = [b for b in blocks if b["type"] == "image_url"]
+            assert [b["image_url"]["url"] for b in images] == [
+                "data:image/png;base64," + b64encode(path.read_bytes()).decode() for path in (first, last)
+            ]
+            before, after = (blocks.index(b) for b in images)
+            assert "middle" in str(blocks[before+1:after])
+            assert "invalid.png" in str(blocks[before+1:after])
+            assert "end" in str(blocks[after+1:])
+            if not background:
+                assert "start" in str(blocks[:before])
+            assert "image_offsets" not in str(messages)
+        image_id = "sha256:" + sha256(first.read_bytes()).hexdigest()
+        first.unlink()
+        llm.chat.side_effect = [action("read_image", id=image_id), action("rest")]
+        async with open_main_session(home, config, None) as main:
+            await main.send("review", delivery_id="review")
+            await main.wait_idle()
+            assert "IMAGE_READ" in str(llm.chat.await_args.args[0])
+
+    asyncio.run(asyncio.wait_for(run(), 45))

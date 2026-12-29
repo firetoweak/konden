@@ -18,6 +18,7 @@ def execution_result(data: dict, *, background: bool = True, interrupted: bool =
         exit_code=data["exit_code"], stdout=CapturedOutput(**data["stdout"]),
         stderr=CapturedOutput(**data["stderr"]), duration_ms=data["duration_ms"], timed_out=False,
         interrupted=interrupted and data["state"] == "stopped",
+        images=tuple(data.get("images", ())) if not data["backgrounded"] else (),
         background=reference if background and data["backgrounded"] else None,
     )
 

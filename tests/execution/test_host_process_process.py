@@ -130,3 +130,47 @@ def test_cancelled_worker_leaves_created_command_queryable(tmp_path):
             release.set()
             await manager.close()
     asyncio.run(scenario())
+
+
+def test_stopped_command_restores_image_without_reopening_source(tmp_path):
+    async def scenario():
+        source = tmp_path / "original"
+        source.write_bytes(b"first")
+        captured = []
+
+        def snapshot(session, path):
+            captured.append((session, path))
+            return {"id": path.read_text()}
+
+        root = tmp_path / "logs"
+        manager = CommandManager(root, os.environ, snapshot_image=snapshot)
+        command = shell(sys.executable, "-u", "-c", (
+            "import os,time; p=os.environ['KONDEN_IMAGE']; print('ordinary '+p+'original'); "
+            "print(p+'original'); print('ready'); time.sleep(60)"
+        ))
+        try:
+            await manager.execute("session", "job", command, tmp_path, 0)
+
+            async def ready():
+                log = await manager.read("session", "job", 0, 0)
+                return "ready" in log["stdout"]["content"]
+
+            await until(ready)
+            assert captured == []
+            reference = await manager.stop("session", "job")
+            assert reference["state"] == "stopped"
+        finally:
+            await manager.close()
+
+        source.write_bytes(b"second")
+        restored = CommandManager(root, os.environ, snapshot_image=snapshot)
+        try:
+            await restored.restore("session", reference)
+            result = await restored.wait("session", "job")
+            assert result["images"] == [{"id": "first"}]
+            assert captured == [("session", source)]
+            assert result["stdout"]["content"].startswith("ordinary ")
+        finally:
+            await restored.close()
+
+    asyncio.run(scenario())

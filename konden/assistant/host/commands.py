@@ -16,7 +16,10 @@ class CommandHost:
     def __init__(self, host):
         self.host = host
         self.started_at = utc_now()
-        self.manager = CommandManager(host.home.state_root / "commands", host.command_environment)
+        self.manager = CommandManager(
+            host.home.state_root / "commands", host.command_environment,
+            snapshot_image=lambda session, path: host.attachments.for_session(session).snapshot_image(path),
+        )
         self.deliveries: dict[str, asyncio.Task] = {}
 
     def watch(self, session_id, initiating_id, identity):

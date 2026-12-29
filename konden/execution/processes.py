@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import secrets
 from tempfile import NamedTemporaryFile
 
 from .command import (
@@ -16,6 +17,7 @@ from .command import (
     CommandStartError,
     strip_terminal_control,
 )
+from .image_output import capture_stdout, snapshot_images
 from .local.provider import create_host_command_runner
 from .owned_process import start_owned_process
 
@@ -66,6 +68,8 @@ class OwnedCommand:
     cwd: str
     started_at: str
     log_dir: Path
+    image_prefix: str = ""
+    image_lines: dict[str, dict] = field(default_factory=dict)
     running: object | None = None
     pid: int | None = None
     state: str = "running"
@@ -84,7 +88,8 @@ class OwnedCommand:
 
 
 class CommandManager:
-    def __init__(self, root: Path, environment):
+    def __init__(self, root: Path, environment, *, snapshot_image=None):
+        self.snapshot_image = snapshot_image
         self.root, self.environment = root, dict(environment)
         self._commands: dict[str, OwnedCommand] = {}
         self._lock = asyncio.Lock()
@@ -128,6 +133,9 @@ class CommandManager:
                     entry = OwnedCommand(session_id, command_id, command, str(cwd),
                                          datetime.now(UTC).isoformat(), directory,
                                          finished=asyncio.get_running_loop().create_future())
+                    if self.snapshot_image is not None:
+                        entry.image_prefix = f"KONDEN_IMAGE_{secrets.token_hex(16)}:"
+                        environment["KONDEN_IMAGE"] = entry.image_prefix
                     if command_id in self._interrupts:
                         for name in ("stdout", "stderr"):
                             (directory / f"{name}.bin").touch()
@@ -176,6 +184,11 @@ class CommandManager:
     async def _finish(self, entry: OwnedCommand, state: str, code: int | None) -> None:
         if entry.running is not None:
             await asyncio.to_thread(entry.running.close)
+        if entry.image_prefix:
+            entry.image_lines = await asyncio.to_thread(
+                snapshot_images, entry.log_dir / "stdout.bin", entry.image_prefix,
+                Path(entry.cwd), lambda path: self.snapshot_image(entry.session_id, path),
+            )
         entry.state, entry.exit_code = state, code
         entry.ended_at = datetime.now(UTC).isoformat()
         self._save_exit(entry)
@@ -187,7 +200,7 @@ class CommandManager:
             temporary = Path(stream.name)
             try:
                 json.dump({"version": 1, "session_id": entry.session_id, "ended_at": entry.ended_at,
-                           **entry.status()}, stream, ensure_ascii=False)
+                           "image_lines": entry.image_lines, **entry.status()}, stream, ensure_ascii=False)
                 stream.flush()
                 os.fsync(stream.fileno())
             except BaseException:
@@ -201,9 +214,18 @@ class CommandManager:
 
     async def result(self, entry: OwnedCommand, *, preview: bool = False) -> dict:
         status = {**entry.status(), "backgrounded": entry.backgrounded}
-        output = await asyncio.to_thread(lambda: {
-            name: _capture(entry.log_dir / f"{name}.bin", preview=preview or status["state"] == "running") for name in ("stdout", "stderr")})
-        return {**status, **output}
+        preview = preview or status["state"] == "running"
+
+        def capture():
+            stdout = entry.log_dir / "stdout.bin"
+            output = {"stderr": _capture(entry.log_dir / "stderr.bin", preview=preview)}
+            if entry.image_lines and status["state"] != "running":
+                output.update(capture_stdout(stdout, entry.image_lines, preview=preview))
+            else:
+                output["stdout"] = _capture(stdout, preview=preview)
+            return output
+
+        return {**status, **await asyncio.to_thread(capture)}
 
     async def lookup(self, session_id: str, command_id: str) -> dict | None:
         async with self._lock:
@@ -222,10 +244,12 @@ class CommandManager:
                 return await self.result(entry, preview=True)
             directory = self.root / identity
             exit_path = directory / "exit.json"
+            image_lines = {}
             if exit_path.exists():
                 data = json.loads(exit_path.read_text(encoding="utf-8"))
                 if data["version"] != 1 or data["session_id"] != session_id or data["command_id"] != identity:
                     raise ValueError("invalid command exit record")
+                image_lines = data.get("image_lines", {})
                 state, code, ended_at = data["state"], data["exit_code"], data["ended_at"]
                 if (state not in {"completed", "stopped", "unknown"}
                     or (state == "completed" and type(code) is not int)
@@ -237,7 +261,7 @@ class CommandManager:
             else:
                 state, code, ended_at = "unknown", None, datetime.now(UTC).isoformat()
             entry = OwnedCommand(session_id, identity, reference["command"], reference["cwd"],
-                                 reference["started_at"], directory, pid=reference["pid"], state=state,
+                                 reference["started_at"], directory, image_lines=image_lines, pid=reference["pid"], state=state,
                                  exit_code=code, ended_at=ended_at, backgrounded=True)
             self._commands[identity] = entry
             if not exit_path.exists():

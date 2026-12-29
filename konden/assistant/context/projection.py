@@ -516,6 +516,11 @@ def _translate_visible_events(
                 content = memory_message(shown_data)["content"]
             elif payload.fact_type == "bot.proactive_records":
                 continue
+            elif payload.fact_type == COMMAND_FINISHED and shown_data.get("images"):
+                images = shown_data.pop("images")
+                observation = _stdout_parts(shown_data, images)
+                content = [{"type": "text", "text": system_event_content(payload.fact_type, shown_data)},
+                           *observation]
             elif payload.fact_type == DELEGATION_FACT:
                 content = assignment_content(event, shown_data, attachments)
             elif payload.fact_type == EVENT_FACT or (
@@ -676,13 +681,26 @@ def _project_step(
     return items
 
 
-def _images_of(content: object) -> list[dict[str, object]]:
-    if not isinstance(content, str):
-        return []
-    payload = parse_tool_payload(content)
-    if payload is None:
-        raise TypeError("projected tool content must be a JSON object")
-    return payload.get("images") or []
+def _stdout_parts(data, images):
+    """Move stdout into the observation; keep exit status and stderr in the receipt."""
+    parts = []
+    output = data["stdout"]
+    stdout = output.pop("content")
+    omitted = output["omitted_chars"]
+    if omitted:
+        parts.append({"type": "text", "text": f"stdout 已省略开头 {omitted} 个字符，图片仍按顺序保留。"})
+    cursor = 0
+    for offset, image in zip(output.pop("image_offsets"), images, strict=True):
+        end = max(0, offset - omitted)
+        if not cursor <= end <= len(stdout):
+            raise ValueError("invalid image position in stdout")
+        if end > cursor:
+            parts.append({"type": "text", "text": stdout[cursor:end]})
+        parts.extend(({"type": "text", "text": f"图片 id：{image['id']}"}, image))
+        cursor = end
+    if cursor < len(stdout):
+        parts.append({"type": "text", "text": stdout[cursor:]})
+    return parts
 
 
 def _image_message(
@@ -717,14 +735,26 @@ def _hoist_tool_images(items: list[_Projected]) -> list[_Projected]:
         run = items[start:end]
         hoisted.extend(run)
         for item in run:
-            images = _images_of(item.message["content"])
+            payload = parse_tool_payload(item.message["content"])
+            if payload is None:
+                raise TypeError("projected tool content must be a JSON object")
+            images = payload.get("images")
             if not images:
                 continue
             if item.command_id is None:
                 raise ValueError("projected tool message lacks command id")
+            if payload["code"].startswith("COMMAND_") and not payload["data"].get("externalized"):
+                parts = _stdout_parts(payload["data"], payload.pop("images"))
+                receipt = _tool_result_json(payload)
+                item.message["content"] = (wrap_xml(LATE_TOOL_RESULT_TAG, receipt)
+                                           if item.kind == "late_result" else receipt)
+                header = wrap_xml(TOOL_IMAGES_TAG, f"以下是工具调用 {item.command_id} 的 stdout。")
+                observation = {"role": "user", "content": [{"type": "text", "text": header}, *parts]}
+            else:
+                observation = _image_message(item.command_id, images)
             hoisted.append(
                 _Projected(
-                    _image_message(item.command_id, images),
+                    observation,
                     "tool_image",
                     item.command_id,
                     item.sequence,
