@@ -6,7 +6,7 @@ from konden.tools.control import ControlApprovalProposal, ControlPreparationFail
 from konden.tools.registry import ToolRegistry
 from konden.tools.spec import ToolArgumentsError, ToolSpec
 
-RESERVED_KEYS = frozenset({"ok", "code", "data", "error", "hint"})
+RESERVED_KEYS = frozenset({"ok", "code", "data", "error", "hint", "images"})
 
 
 def _mutable_json(value: object) -> object:
@@ -33,6 +33,7 @@ def normalize_tool_result(result: dict[str, Any]) -> dict[str, Any]:
         "data": result.get("data", extra or None),
         "error": _as_str_error(result.get("error")),
         "hint": result.get("hint"),
+        **({"images": result["images"]} if result.get("images") else {}),
     }
 
 

@@ -90,7 +90,7 @@ class AttachmentRef:
         }
 
 
-def _admit(data: bytes, declared_mime: str) -> tuple[int, int]:
+def _admit(data: bytes, declared_mime: str | None) -> tuple[int, int, str]:
     if len(data) > MAX_SOURCE_BYTES:
         raise AttachmentRejected(
             f"图片字节数 {len(data)} 超过上限 {MAX_SOURCE_BYTES}"
@@ -98,12 +98,12 @@ def _admit(data: bytes, declared_mime: str) -> tuple[int, int]:
     try:
         image = Image.open(BytesIO(data))
     except (OSError, Image.DecompressionBombError) as exc:
-        raise AttachmentRejected(f"无法识别图片: {exc}") from exc
+        raise AttachmentRejected("无法识别图片") from exc
     with image:
         mime = _MIME_BY_FORMAT.get(image.format)
         if mime is None:
             raise AttachmentRejected(f"不支持的图片格式: {image.format}")
-        if mime != declared_mime:
+        if declared_mime is not None and mime != declared_mime:
             raise AttachmentRejected(
                 f"声明 MIME {declared_mime} 与实际格式 {mime} 不符"
             )
@@ -111,7 +111,7 @@ def _admit(data: bytes, declared_mime: str) -> tuple[int, int]:
             image.load()
         except (OSError, Image.DecompressionBombError) as exc:
             raise AttachmentRejected(f"图片数据损坏: {exc}") from exc
-        return image.size
+        return *image.size, mime
 
 
 def _pin_image(path: Path) -> Path:
@@ -200,8 +200,21 @@ class AttachmentStore:
                 else str(error)
             ) from error
 
-    def save_image(self, data: bytes, declared_mime: str, *, snapshot: AttachmentSnapshot | None = None) -> AttachmentRef:
-        width, height = _admit(data, declared_mime)
+    def snapshot_image(self, path: Path) -> dict:
+        try:
+            if not path.is_file():
+                return {"error": "文件不存在或不是普通文件"}
+            with path.open("rb") as stream:
+                data = stream.read(MAX_SOURCE_BYTES + 1)
+        except OSError as error:
+            return {"error": str(error)}
+        try:
+            return self.save_image(data, None).to_block()
+        except AttachmentRejected as error:
+            return {"error": str(error)}
+
+    def save_image(self, data: bytes, declared_mime: str | None, *, snapshot: AttachmentSnapshot | None = None) -> AttachmentRef:
+        width, height, mime = _admit(data, declared_mime)
         digest = sha256(data).hexdigest()
         path = self._root / digest
         # A share can discard only its private name. Another writer of the same
@@ -222,7 +235,7 @@ class AttachmentStore:
                 except OSError as cleanup_error:
                     raise BaseExceptionGroup("image write and cleanup failed", [error, cleanup_error]) from None
                 raise
-        return AttachmentRef(f"{_ATTACHMENT_ID_PREFIX}{digest}", declared_mime, width, height)
+        return AttachmentRef(f"{_ATTACHMENT_ID_PREFIX}{digest}", mime, width, height)
 
     def path(self, attachment_id: str) -> Path:
         if is_file_attachment_id(attachment_id):

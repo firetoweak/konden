@@ -27,18 +27,20 @@ class CapturedOutput:
     total_chars: int
     truncated: bool
     omitted_chars: int
+    image_offsets: tuple[int, ...] = ()
 
     @classmethod
     def complete(cls, text: str) -> CapturedOutput:
         content = strip_terminal_control(text)
         return cls(content, len(content), False, 0)
 
-    def to_dict(self) -> dict[str, str | int | bool]:
+    def to_dict(self) -> dict[str, object]:
         return {
             "content": self.content,
             "total_chars": self.total_chars,
             "truncated": self.truncated,
             "omitted_chars": self.omitted_chars,
+            **({"image_offsets": list(self.image_offsets)} if self.image_offsets else {}),
         }
 
 
@@ -52,6 +54,7 @@ class CommandResult:
     io_errors: tuple[str, ...] = ()
     interrupted: bool = False
     background: dict[str, object] | None = None
+    images: tuple[dict, ...] = ()
 
 
 class ShellNotFoundError(FileNotFoundError):

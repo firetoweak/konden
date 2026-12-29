@@ -553,6 +553,7 @@ class SessionHost:
             # 直接写入目标记录：目标空闲时立即唤醒，忙碌时不打断正在进行的判断。
             await self.fact(
                 identity, COMMAND_FINISHED, data, source=SOURCE, delivery_id=delivery_id,
+                artifact_refs=tuple(dict.fromkeys(image["id"] for image in data.get("images", ()))),
                 causation_id=initiating_id, requests_decision=not await self._stopped(identity, initiating_id),
             )
 

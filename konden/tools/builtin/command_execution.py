@@ -29,6 +29,7 @@ COMMAND_DESCRIPTION = """
 执行环境：每次调用独立，不继承上次的环境激活、变量或目录；需要特定环境就在 command 里显式调用解释器或环境管理器。陌生 CLI 或遇到 unknown option 时逐层查 `--help`，不要猜 flag。
 {runtime_paths}{background_behavior}
 {process_scope}
+看图：把环境变量 KONDEN_IMAGE 的值与图片路径直接拼接，独占一行输出到 stdout。支持绝对路径和相对于命令启动目录的路径。命令结束时按行序读取图片，保留文件到结束，不同画面请用不同文件名。
 结果：退出码 0 为 COMMAND_COMPLETED，非 0 为 COMMAND_EXIT_NONZERO（已运行但不算成功）。结果过长时用 read_content 读取 data.reference。io_errors 非空表示输出可能不完整。
 """.strip()
 
@@ -151,6 +152,13 @@ def create_command_execution_spec(
 
 
 def command_result(result: CommandResult, cwd: str) -> dict[str, Any]:
+    payload = _command_status(result, cwd)
+    if result.images:
+        payload["images"] = list(result.images)
+    return payload
+
+
+def _command_status(result: CommandResult, cwd: str) -> dict[str, Any]:
     data = {
         "cwd": cwd,
         **_result_data(result),
