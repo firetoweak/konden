@@ -722,6 +722,9 @@ test("引用只发送选中的原文，换话题和重试都不把引用变成�
   lines[1] = new DOMRect(80, 240, 110, 18);
   fireEvent.scroll(viewport);
   expect(popup).toHaveStyle({left:"190px", top:"198px"});
+  lines[1] = new DOMRect(80, 65, 40, 18);
+  fireEvent.scroll(viewport);
+  expect(parseFloat((popup as HTMLElement).style.top)).toBeGreaterThan(lines[1].bottom);
   fireEvent.resize(window);
   expect(add).toBeVisible();
   expect(screen.queryByLabelText("批注操作")).toBeNull();

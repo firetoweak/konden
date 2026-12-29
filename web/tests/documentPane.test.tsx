@@ -1,3 +1,4 @@
+import { selectText } from "./selectText";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { VirtuosoMockContext } from "react-virtuoso";
@@ -277,16 +278,11 @@ describe("DocumentPane", () => {
     renderSingleDoc(doc, onCite);
 
     const paragraph = await screen.findByText("关键设计约束在这里。");
-    const textNode = paragraph.firstChild!;
-    vi.spyOn(window, "getSelection").mockReturnValue({
-      isCollapsed: false,
-      anchorNode: textNode,
-      focusNode: textNode,
-      toString: () => "关键设计约束",
-      removeAllRanges: vi.fn(),
-    } as unknown as Selection);
-
-    fireEvent.mouseUp(paragraph, { button: 0, clientX: 200, clientY: 160 });
+    expect(fireEvent.contextMenu(paragraph)).toBe(true);
+    selectText(paragraph, "关键设计约束");
+    expect(fireEvent.contextMenu(paragraph)).toBe(false);
+    expect(screen.getByRole("button", {name: "复制"})).toBeVisible();
+    fireEvent.click(screen.getByRole("button", {name: "添加到对话"}));
     const commentField = await screen.findByPlaceholderText("添加可选评论...");
     fireEvent.change(commentField, { target: { value: "改成硬约束" } });
     fireEvent.click(screen.getByRole("button", { name: "引用选中文字" }));
@@ -412,14 +408,12 @@ describe("DocumentPane", () => {
     fireEvent.click(toggle);
     expect(screen.getByText("右侧工作区直开内容。")).toBe(docPara);
     expect(docPara).toBeVisible();
-    vi.spyOn(window, "getSelection").mockReturnValue({
-      isCollapsed: false,
-      anchorNode: docPara.firstChild!,
-      focusNode: docPara.firstChild!,
-      toString: () => "工作区直开",
-      removeAllRanges: vi.fn(),
-    } as unknown as Selection);
+    selectText(docPara, "工作区直开");
     fireEvent.mouseUp(docPara, { button: 0, clientX: 260, clientY: 160 });
+    expect(screen.queryByLabelText("添加可选评论")).toBeNull();
+    expect(window.getSelection()?.toString()).toBe("工作区直开");
+    fireEvent.click(screen.getByRole("button", {name: "添加到对话"}));
+    expect(screen.getByLabelText("添加可选评论")).toHaveFocus();
     fireEvent.change(await screen.findByPlaceholderText("添加可选评论..."), { target: { value: "这里改文案" } });
     fireEvent.click(screen.getByRole("button", { name: "引用选中文字" }));
     expect(await screen.findByRole("button", {name: /文档 交接信.md/})).toHaveTextContent("这里改文案");

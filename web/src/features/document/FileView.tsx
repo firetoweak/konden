@@ -1,7 +1,7 @@
 import { Component, lazy, type ReactNode, type Ref, Suspense, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { IconCode, IconDownload, IconEye, IconBlockquote, IconSelect, IconLoader2 } from "@tabler/icons-react";
 import {
-  AnnotationPins, SelectionCommentPopover, type HighlightPin, type SelectionTarget,
+  AnnotationPins, selectionIn, SelectionCommentPopover, type HighlightPin, type SelectionTarget,
 } from "../conversation/AnnotationOverlay";
 import { MarkdownMessage } from "../conversation/MarkdownMessage";
 import { usePreviewCitation } from "../conversation/usePreviewCitation";
@@ -31,19 +31,6 @@ class PreviewBoundary extends Component<{ children: ReactNode }> {
       <button type="button" onClick={() => window.location.reload()}>刷新窗口</button>
     </div>;
   }
-}
-
-function selectedTextIn(container: HTMLElement): string {
-  const selection = window.getSelection();
-  if (
-    !selection ||
-    selection.isCollapsed ||
-    !container.contains(selection.anchorNode) ||
-    !container.contains(selection.focusNode)
-  ) {
-    return "";
-  }
-  return selection.toString().trim();
 }
 
 function SourceLines({ text, language }: { text: string; language: string }) {
@@ -96,7 +83,7 @@ export function FileView({
   const reference = activeDoc.source === "workspace" ? activeDoc.path : activeDoc.name;
   const spec = classifyAttachment(activeDoc.name, activeDoc.mime, activeDoc.image);
   const [viewMode, setViewMode] = useState<"rendered" | "source">("rendered");
-  const [selectionTarget, setSelectionTarget] = useState<(SelectionTarget & { location?: PreviewLocation }) | null>(null);
+  const [selectionTarget, setSelectionTarget] = useState<(SelectionTarget & { location?: PreviewLocation; label?: string }) | null>(null);
   const wholeFile = usePreviewCitation();
   const framed = ["pdf", "pptx", "xlsx", "docx"].includes(spec.kind);
   const file = useFileView(activeDoc, spec.kind, framed || (spec.kind === "html" && viewMode === "rendered"),
@@ -139,21 +126,22 @@ export function FileView({
   }
 
   function handleSelection(event: React.MouseEvent<HTMLDivElement>) {
-    if (event.button !== 0 || !bodyRef.current) return;
+    const context = event.type === "contextmenu";
+    if (!context && event.button !== 0) return;
     if ((event.target as Element).closest("button,a,iframe")) return;
-    const text = selectedTextIn(bodyRef.current);
-    if (!text) {
+    const target = selectionIn(event.currentTarget, event.clientX, event.clientY, context);
+    if (!target.selected) {
       setSelectionTarget(null);
       return;
     }
-    const selection = window.getSelection();
-    const bounds = bodyRef.current.getBoundingClientRect();
-    const rect = selection?.rangeCount && selection.getRangeAt(0).getBoundingClientRect();
-    const location = rect && bounds.width && bounds.height ? file.locateRegion()({
+    if (context) event.preventDefault();
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const rect = window.getSelection()!.getRangeAt(0).getBoundingClientRect();
+    const location = bounds.width && bounds.height ? file.locateRegion()({
       x: (rect.x - bounds.x) / bounds.width, y: (rect.y - bounds.y) / bounds.height,
       width: rect.width / bounds.width, height: rect.height / bounds.height,
     }) : undefined;
-    setSelectionTarget({ x: event.clientX, y: event.clientY, selected: text, location });
+    setSelectionTarget({ ...target, location });
   }
 
   const canSwitchSource =
@@ -230,7 +218,9 @@ export function FileView({
         </div>
       </div>
 
-      <div className="doc-body" ref={bodyRef} onMouseUp={canCiteText ? handleSelection : undefined}>
+      <div className="doc-body" ref={bodyRef}
+        onMouseUp={canCiteText ? handleSelection : undefined}
+        onContextMenu={canCiteText ? handleSelection : undefined}>
         <PreviewBoundary key={spec.kind === "html" ? state.renderKey : activeKey}>
         {canCiteText && (
           <AnnotationPins containerRef={bodyRef} pins={pins ?? []} />
@@ -251,7 +241,7 @@ export function FileView({
           )}
           {state.status === "blob" && spec.kind === "pdf" && (
             <Suspense fallback={<p className="doc-empty">正在打开 PDF…</p>}>
-              <Paged controller={controller} key={state.renderKey} blob={state.blob} reference={reference} onCite={onCite} onRegion={clip.capture} />
+              <Paged onSelection={setSelectionTarget} controller={controller} key={state.renderKey} blob={state.blob} reference={reference} onCite={onCite} onRegion={clip.capture} />
             </Suspense>
           )}
           {state.status === "blob" && ["pptx","docx","xlsx"].includes(spec.kind) && (
@@ -287,7 +277,8 @@ export function FileView({
           badgeNumber={nextBadgeNumber}
           onClose={() => setSelectionTarget(null)}
           onSubmit={async (comment) => {
-            await onCite(reference, selectionTarget.selected, comment || undefined, selectionTarget.location);
+            const { label, selected, location } = selectionTarget;
+            await onCite(reference, label ? `${label} · ${selected.trim()}` : selected.trim(), comment || undefined, location);
             const selection = window.getSelection();
             if (selection && bodyRef.current?.contains(selection.anchorNode)) selection.removeAllRanges();
             setSelectionTarget(current => current === selectionTarget ? null : current);

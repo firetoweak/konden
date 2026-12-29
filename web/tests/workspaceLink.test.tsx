@@ -1,3 +1,4 @@
+import { selectText } from "./selectText";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { VirtuosoMockContext } from "react-virtuoso";
@@ -232,13 +233,10 @@ test("同一文档批注期间只保留最新交付，批注结束后在原阅�
   const host = paragraph.closest(".doc-body")!;
   Object.defineProperty(host, "scrollHeight", {value:1000});
   host.scrollTop = 400;
-  const selection = vi.spyOn(window,"getSelection").mockReturnValue({
-    isCollapsed:false, anchorNode:paragraph.firstChild, focusNode:paragraph.firstChild,
-    toString:()=>"正文",
-  } as Selection);
+  selectText(paragraph, "正文");
   fireEvent.mouseUp(paragraph, {button:0, clientX:90, clientY:150});
+  fireEvent.click(screen.getByRole("button", {name:"添加到对话"}));
   const comment = await screen.findByLabelText("添加可选评论");
-  selection.mockRestore();
   fireEvent.change(comment,{target:{value:"还在写"}});
   for (const version of ["2","3"]) {
     await act(async () => { expect(await show(version)).toMatchObject({delivery:"deferred"}); });

@@ -12,6 +12,21 @@ export type SelectionTarget = {
   actions?: "add" | "menu";
 };
 
+export function selectionIn(body: HTMLElement, x: number, y: number, context: boolean): SelectionTarget {
+  const selection = window.getSelection();
+  if (
+    !selection ||
+    selection.isCollapsed ||
+    !body.contains(selection.anchorNode) ||
+    !body.contains(selection.focusNode)
+  ) {
+    return { x, y, selected: "" };
+  }
+  const selected = selection.toString();
+  if (!selected.trim()) return { x, y, selected: "" };
+  return { x, y, selected, actions: context ? "menu" : "add" };
+}
+
 export function SelectionCommentPopover({
   target,
   badgeNumber,
@@ -27,7 +42,7 @@ export function SelectionCommentPopover({
 }) {
   const [editing, setEditing] = useState(false);
   const actions = !editing && target.actions;
-  const [endpoint, setEndpoint] = useState<{x: number; y: number}>();
+  const [endpoint, setEndpoint] = useState<{x: number; y: number; top: number}>();
   const {x, y} = target.actions === "add" && endpoint ? endpoint : target;
   const [comment, setComment] = useState("");
   const citation = usePreviewCitation();
@@ -60,7 +75,7 @@ export function SelectionCommentPopover({
     const range = selection.getRangeAt(0);
     // The focus is the end the user dragged to, including backwards selections.
     const backwards = selection.focusNode === range.startContainer && selection.focusOffset === range.startOffset;
-    const viewport = selection.focusNode?.parentElement?.closest(".viewport");
+    const viewport = selection.focusNode?.parentElement?.closest(".viewport, .doc-body, .nim-pdf-scroll");
     const position = () => {
       const rects = range.getClientRects();
       const line = rects[backwards ? 0 : rects.length - 1];
@@ -70,7 +85,8 @@ export function SelectionCommentPopover({
       const bottom = bounds?.bottom ?? window.innerHeight;
       setEndpoint({
         x: backwards ? line.left : line.right,
-        y: Math.max(top + 42, Math.min(bottom, line.top)),
+        y: Math.max(top, Math.min(bottom, line.top)),
+        top: line.top < top + 42 ? Math.max(top, line.bottom + 6) : Math.min(bottom, line.top) - 42,
       });
     };
     position();
@@ -101,7 +117,7 @@ export function SelectionCommentPopover({
   if (actions) {
     const margin = actions === "menu" ? 88 : 56;
     const left = Math.max(margin, Math.min(window.innerWidth - margin, x));
-    const top = y < 46 ? y + 26 : y - 42;
+    const top = actions === "add" && endpoint ? endpoint.top : y < 46 ? y + 26 : y - 42;
     return createPortal(
       <div ref={ref} className="comment-popover" style={{left, top}}>
         <div className="selection-actions" onMouseDown={event => event.preventDefault()}>
