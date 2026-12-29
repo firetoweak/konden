@@ -115,16 +115,40 @@ function Conversation({data, load, reading, refreshTail, offline}: {
   const openPreview = useCallback((file: Attachment) => {
     openDoc(docFromAttachment(file));
   }, [openDoc]);
-  const closeDocTab = useCallback((key: string) => {
-    if (key.startsWith("browser:")) void window.workBrowser?.close(key);
+  const removeDocTab = useCallback((key: string) => {
     setOpenDocs((prev) => {
+      const closed = prev.find(item => item.key === key);
       const next = prev.filter((item) => item.key !== key);
+      const opener = closed?.source === "browser" ? next.find(item => item.key === closed.opener) : undefined;
       setActiveDocKey((currentKey) =>
-        currentKey !== key ? currentKey : (next[Math.min(prev.findIndex(item=>item.key===key),next.length-1)]?.key ?? "launcher"),
+        currentKey !== key ? currentKey : (opener?.key ?? next[Math.min(prev.findIndex(item=>item.key===key),next.length-1)]?.key ?? "launcher"),
       );
       return next;
     });
   }, []);
+  const closeDocTab = useCallback((key: string) => {
+    if (key.startsWith("browser:")) void window.workBrowser?.close(key);
+    removeDocTab(key);
+  }, [removeDocTab]);
+  useEffect(() => {
+    const api = window.workBrowser;
+    if (!api) return;
+    const opened = api.onOpened(({ key, url, opener, background }) => {
+      const name = new URL(url).host || "新标签";
+      setOpenDocs(tabs => [...tabs, { source: "browser", key, name, url, opener }]);
+      if (!background) setActiveDocKey(current => current === opener ? key : current);
+    });
+    const closed = api.onClosed(removeDocTab);
+    const titles = api.onState(({ key, title }) => {
+      if (!title) return;
+      setOpenDocs(tabs => {
+        const tab = tabs.find(item => item.key === key && item.source === "browser");
+        if (!tab || tab.name === title) return tabs;
+        return tabs.map(item => item === tab ? { ...item, name: title } : item);
+      });
+    });
+    return () => { opened(); closed(); titles(); };
+  }, [removeDocTab]);
   const closePreview = useCallback(() => setPaneOpen(false), []);
   const [sideOpen, setSide] = useState<boolean>();
   const side = sideOpen ?? (!!data.topics.length && !start && !paneOpen && window.innerWidth > 1100);

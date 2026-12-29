@@ -53,6 +53,33 @@ export function DocumentPane({
     () => (activeKey === "launcher" ? null : tabs.find((item) => item.key === activeKey) ?? null),
     [tabs, activeKey],
   );
+  const [unsaved, setUnsaved] = useState<Record<string, "dirty" | "pending">>({});
+  const updateDraft = useCallback((key: string, status?: "dirty" | "pending") => {
+    setUnsaved(previous => {
+      if (previous[key] === status) return previous;
+      const next = { ...previous };
+      if (status) next[key] = status;
+      else delete next[key];
+      return next;
+    });
+  }, []);
+  const hasDrafts = Object.keys(unsaved).length > 0;
+  useEffect(() => {
+    if (!hasDrafts) return;
+    const prevent = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", prevent);
+    return () => window.removeEventListener("beforeunload", prevent);
+  }, [hasDrafts]);
+
+  function closeTab(key: string) {
+    if (unsaved[key] === "pending") return;
+    if (unsaved[key] && !window.confirm("放弃未保存的修改并关闭文件？")) return;
+    onCloseTab(key);
+  }
+
   const [dragging, setDragging] = useState(false);
   const [fileDragging, setFileDragging] = useState(false);
   const dragDepth = useRef(0);
@@ -250,7 +277,7 @@ export function DocumentPane({
       {/* Top Tab Bar: open file tabs + New Tab "+" + Close Pane */}
       <div className="doc-tabbar">
         <WorkTabs tabs={tabs} activeKey={activeKey} onSelect={onSelectTab}
-          onClose={onCloseTab} onReorder={keys=>onReorder?.(keys)} onNew={()=>onSelectTab("launcher")} />
+          unsaved={unsaved} onClose={closeTab} onReorder={keys=>onReorder?.(keys)} onNew={()=>onSelectTab("launcher")} />
         <button
           type="button"
           className="doc-pane-close"
@@ -356,7 +383,7 @@ export function DocumentPane({
           nextBadgeNumber={nextBadgeNumber} pinsByFile={pinsByFile} />
       )}
       {tabs.map(doc => doc.source !== "browser" && (
-        <FileView key={doc.key} doc={doc} visible={!hidden && doc.key === activeKey}
+        <FileView key={doc.key} onDraft={updateDraft} doc={doc} visible={!hidden && doc.key === activeKey}
           view={!hidden && doc.key === activeKey ? view : undefined} onLink={onLink} onOpenDoc={onOpenDoc}
           nextBadgeNumber={nextBadgeNumber} pinsByFile={pinsByFile} onCite={onCite} onClip={onClip}/>
       ))}

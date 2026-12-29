@@ -8,7 +8,7 @@ const path = require('node:path')
 
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js')
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js')
-const { mkdtempSync } = require('node:fs')
+const { mkdtempSync, readFileSync } = require('node:fs')
 process.env.LOCALAPPDATA = mkdtempSync(path.join(app.getPath('temp'), 'konden-workspace-test-'))
 app.setPath('userData', process.env.LOCALAPPDATA)
 process.env.KONDEN_DESKTOP_LINK = path.join(process.env.LOCALAPPDATA, 'share.json')
@@ -17,6 +17,10 @@ async function check() {
   const methods = []
   const server = createServer((req,res) => {
     res.setHeader('Content-Type','text/html; charset=utf-8')
+    if (req.url === '/download') {
+      res.setHeader('Content-Disposition', 'attachment; filename="demo.txt"')
+      return res.end('上传下载测试')
+    }
     if (req.url.startsWith('/submitted')) methods.push(req.method)
     if (req.url === '/?workspace-agent=1') {
       return res.end(`<body style="background:#00ff00"><script>
@@ -299,6 +303,67 @@ async function check() {
   assert.deepEqual(methods,['POST'])
   await guest.loadURL(url)
   await assertNoScreenshot()
+  assert.ok(guest.session.isPersistent())
+  await run('window.opened=[];window.closedKeys=[];api.onOpened(t=>opened.push(t));api.onClosed(k=>closedKeys.push(k));void 0')
+  await guest.executeJavaScript(`
+    window.addEventListener('message', e => window.received = e.data)
+    window.child = window.open('/popup')
+    void 0
+  `, true)
+  const child = await run('opened[0]')
+  assert.equal(child.opener, 'a')
+  const popup = await show(child.key)
+  assert.equal(popup.getURL(), url+'/popup')
+  assert.equal(popup.session, guest.session)
+  assert.equal(await popup.executeJavaScript('typeof window.workBrowser'), 'undefined')
+  await popup.executeJavaScript("opener.postMessage('logged-in', location.origin); window.close()")
+  for (let i=0; i<50 && !(await run('closedKeys.length')); i++) await wait(30)
+  assert.deepEqual(await run('closedKeys'), [child.key])
+  assert.equal(await guest.executeJavaScript('window.received'), 'logged-in')
+  await show('a')
+  const dest = path.join(process.env.LOCALAPPDATA, 'download.txt')
+  const download = new Promise(resolve => guest.session.once('will-download', (_, item) => {
+    item.setSavePath(dest)
+    item.once('done', (_, state) => resolve(state))
+  }))
+  await guest.executeJavaScript(`
+    document.body.insertAdjacentHTML('beforeend', '<a download id="download" href="/download"></a><input type="file">')
+    document.querySelector('#download').click()
+  `, true)
+  assert.equal(await download, 'completed')
+  assert.equal(readFileSync(dest, 'utf8'), '上传下载测试')
+  guest.debugger.attach('1.3')
+  const { root } = await guest.debugger.sendCommand('DOM.getDocument')
+  const { nodeId } = await guest.debugger.sendCommand('DOM.querySelector', { nodeId: root.nodeId, selector:'input[type=file]' })
+  await guest.debugger.sendCommand('DOM.setFileInputFiles', { nodeId, files:[dest] })
+  guest.debugger.detach()
+  assert.equal(await guest.executeJavaScript("document.querySelector('input[type=file]').files[0].text()"), '上传下载测试')
+  const view = win.contentView.children[0]
+  await run("api.hide('a')")
+  assert.deepEqual(await tool('inspect'), before)
+  await run("document.querySelector('input').focus()")
+  await guest.executeJavaScript(`
+    document.body.innerHTML = '<input style="position:absolute;top:0;left:0;height:40px">'
+    document.body.style.background = '#ffff00'
+    document.querySelector('input').oninput = () => document.body.style.background = '#0080ff'
+    void 0
+  `)
+  const originalFocus = BrowserWindow.getFocusedWindow()
+  const { withBackgroundPage } = require('./background.cjs')
+  await withBackgroundPage(view, async page => {
+    await page.click(20, 18)
+    for (const ch of '后台42') {
+      await page.type(ch)
+      await win.webContents.insertText('A')
+    }
+    assert.equal(await guest.executeJavaScript('document.activeElement.value'), '后台42')
+    assert.equal(await run('document.activeElement.value'), 'AAAA')
+    assert.equal(BrowserWindow.getFocusedWindow(), originalFocus)
+    assert.deepEqual(center(nativeImage.createFromBuffer(await page.capture())), [255,128,0,255])
+  })
+  assert.equal(guest.debugger.isAttached(), false)
+  assert.equal(await show('a'),guest)
+  assert.equal(await guest.executeJavaScript("document.querySelector('input').value"),'后台42')
   await client.close()
   await assert.rejects(run("api.navigate('a','file:///C:/')"))
   await run("api.close('a')")

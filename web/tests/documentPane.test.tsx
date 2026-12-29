@@ -257,12 +257,15 @@ describe("DocumentPane", () => {
 
     const frame = await screen.findByTitle("预览 draft.html");
     expect(frame.tagName).toBe("IFRAME");
-    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-forms");
     expect(frame.getAttribute("sandbox")).not.toContain("allow-same-origin");
     expect(frame.getAttribute("srcdoc")).toContain("Hello Draft");
 
     fireEvent.click(screen.getByRole("button", { name: "源码" }));
-    await waitFor(() => expect(screen.queryByTitle("预览 draft.html")).not.toBeInTheDocument());
+    expect(frame).not.toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "预览" }));
+    expect(screen.getByTitle("预览 draft.html")).toBe(frame);
+    fireEvent.click(screen.getByRole("button", { name: "源码" }));
     expect(await screen.findByText(/Hello Draft/)).toBeInTheDocument();
   });
 

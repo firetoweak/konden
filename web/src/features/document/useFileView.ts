@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { flushSync } from "react-dom";
+import { useTextDraft, type TextContent } from "./useTextDraft";
 import { createClientId } from "../conversation/clientId";
 import {
   checkLocation, highlight, regionLocator, reveal, waitPreview,
@@ -23,7 +24,7 @@ export type FileLink = (original: OpenFile, file: WorkspaceFile) => void;
 
 type Content =
   | { status: "loading" }
-  | { status: "text"; text: string }
+  | TextContent
   | { status: "blob"; blob: Blob }
   | { status: "binary"; reason?: string }
   | { status: "error"; message: string };
@@ -52,7 +53,18 @@ async function load(doc: OpenFile, kind: PreviewKind, signal: AbortSignal): Prom
     if (text && Number(response.headers.get("Content-Length")) > MAX_TEXT_PREVIEW_BYTES) return large;
     blob = await response.blob();
   }
-  if (text) return blob.size > MAX_TEXT_PREVIEW_BYTES ? large : { status: "text", text: await blob.text(), version, renderKey: version };
+  if (text) {
+    if (blob.size > MAX_TEXT_PREVIEW_BYTES) return large;
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    try {
+      if (!bytes.includes(0)) return { status: "text", text: decoder.decode(bytes), bom, version, renderKey: version };
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+    }
+    return { status: "binary", reason: "仅支持打开 UTF-8 文本，请下载原件查看。" };
+  }
   const type = kind === "pdf" ? "application/pdf" : doc.mime;
   return { status: "blob", blob: type ? blob.slice(0, blob.size, type) : blob, version, renderKey: version };
 }
@@ -112,6 +124,16 @@ export function useFileView(
     return () => request.abort();
   }, [doc.key]);
 
+  const editor = useTextDraft(doc, content.status === "text" ? content : undefined, (file, next) => {
+    link?.(doc, file);
+    if (kind === "html" && content.status === "text") {
+      const running = content.running ?? content.text;
+      next.running = next.text !== running ? running : undefined;
+    }
+    setContent(next);
+  }, setNotice);
+  const stale = () => current.current.status === "text" && current.current.running !== undefined;
+  const protectedView = () => editor.protectedView.current || stale();
   const usesFrame = useRef(framed);
   useLayoutEffect(() => { usesFrame.current = framed; }, [framed]);
   const preview = () => usesFrame.current ? frame.current : plainPreview(body.current!);
@@ -136,6 +158,7 @@ export function useFileView(
   }
 
   function busy() {
+    if (protectedView() || frame.current?.hasInput?.()) return false; // A draft needs a card, not a delayed replacement.
     const host = body.current?.closest(".nim-document");
     if (!host || host.closest("[hidden]")) return true;
     // Reading, scrolling and chat input do not block a revision.
@@ -147,11 +170,16 @@ export function useFileView(
   // A late result cannot displace a selection, a different tab or a newer result.
   async function show(target: WorkspaceTarget, { idle, locate }: Display = {}) {
     if (doc.source !== "workspace" || (!target.snapshot && !isHtml(target.path)) || !link) return false;
+    if (protectedView()) {
+      if (!idle) throw new Error("请先退出编辑并更新预览，再打开其他版本。");
+      return false;
+    }
     const replacing = doc.path !== target.path;
     if (replacing && !idle) return false;
     if (kind === "html" && current.current.status === "loading") await ready();
     const { version, snapshot, task } = target;
-    const allowed = () => !!body.current && !body.current.closest("[hidden]") && (!idle || (idle() && !busy()));
+    const allowed = () => !protectedView() && !!body.current && !body.current.closest("[hidden]") &&
+      (!idle || (idle() && !frame.current?.hasInput?.() && !busy()));
     if (!replacing && snapshot && doc.result?.snapshot === snapshot) {
       if (doc.result.version !== version || doc.result.task !== task) throw new Error("结果引用不匹配。");
       if (locate) {
@@ -203,9 +231,13 @@ export function useFileView(
 
   useImperativeHandle(ref, () => ({
     busy,
-    read: () => position(preview()?.read() ?? {}),
+    read: () => {
+      if (protectedView()) throw new Error("文档正在编辑或预览尚未更新，请按路径查看已保存的文件。");
+      return position(preview()?.read() ?? {});
+    },
     show,
     async seek(target) {
+      if (protectedView()) throw new Error("请先退出编辑并更新预览，再定位到引用。");
       const handle = await ready();
       if (kind === "html" && target.version && target.version !== current.current.version && target.rect && !target.anchor) {
         throw new Error("页面已更新，无法确认原选区。请在最新页面上重新框选。");
@@ -214,18 +246,26 @@ export function useFileView(
     },
   }));
 
-  async function reload(signal: AbortSignal) {
+  async function reload(signal: AbortSignal, discardConflict = false) {
     const before = current.current;
     const source = doc.source === "workspace" ? { ...doc, result: undefined } : doc;
     const updated = await load(source, kind, signal);
     if (signal.aborted || before !== current.current) return;
+    if (!discardConflict && editor.protectedView.current) throw new Error("请先退出编辑，再刷新文件。");
     if (frame.current?.busy?.()) throw new Error("请先完成或取消当前选区，再刷新预览。");
     if (updated.status === "binary") throw new Error(updated.reason ?? "无法预览这个文件。");
-    if (source.source === "workspace" && doc.source === "workspace" && doc.result && updated.version !== doc.result.version) {
+    if (discardConflict && !editor.finish()) return;
+    if (source.source === "workspace" && doc.source === "workspace" && doc.result && (doc.result.snapshot || updated.version !== doc.result.version)) {
       link?.(doc, source);
     }
     // Even unchanged HTML needs a fresh frame to restart scripts and form state.
     setContent({ ...updated, renderKey: createClientId() });
+    setNotice("");
+  }
+
+  function runSaved() {
+    if (content.status !== "text" || kind !== "html" || editor.dirty || editor.pending) return;
+    setContent({ ...content, running: undefined, renderKey: createClientId() });
     setNotice("");
   }
 
@@ -249,7 +289,7 @@ export function useFileView(
     };
   }
   return {
-    body, content, controller, citation, notice, setNotice, reload,
+    body, content, controller, citation, notice, setNotice, reload, runSaved, editor,
     locateRegion: () => regionLocator(surface(body.current!), body.current!),
   };
 }

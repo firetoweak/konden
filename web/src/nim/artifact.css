@@ -41,7 +41,9 @@
 .nim-document:has(.doc-html-frame) .nim-mark-tools {position:absolute;top:5px;right:45px;padding:0;min-height:28px;border:0}
 .nim-document:has(.doc-html-frame) .doc-subbar {padding:4px 6px 4px 10px}
 .nim-document:has(.doc-html-frame) .doc-subbar > :not(.doc-actions) {display:none}
-.nim-document:has(.doc-html-frame) .doc-actions {width:100%;justify-content:space-between}
+.nim-document:has(.doc-html-frame) .doc-actions {width:100%}
+.nim-document:has(.doc-html-frame) .doc-actions > :last-child {margin-left:auto}
+.nim-document:has(.doc-html-frame) .doc-subbar {order:-1}
 .doc-pane {container-type:inline-size}
 
 .nim-document .doc-body:has(> .nim-artifact, > .nim-pdf) {overflow:clip}

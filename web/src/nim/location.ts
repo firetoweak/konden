@@ -24,6 +24,7 @@ export type PreviewHandle = {
   read(): PreviewLocation;
   seek(location: PreviewLocation): Promise<PreviewLocation>;
   busy?(): boolean;
+  hasInput?(): boolean;
   htmlTitle?(): string | undefined;
 };
 export type PreviewController = (handle: PreviewHandle | null) => void;

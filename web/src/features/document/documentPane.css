@@ -70,6 +70,14 @@ body:has(.shell.has-doc-pane) { overflow: hidden; }
   box-shadow: var(--shadow);
   font-size: 13px;
 }
+.doc-receipt {
+  padding: 5px 12px;
+  border-radius: 14px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.doc-actions > button[aria-pressed="true"] { color: var(--accent); background: var(--pale); }
 .workspace-result {
   display: flex;
   align-items: center;
@@ -744,4 +752,29 @@ body:has(.shell.has-doc-pane) { overflow: hidden; }
 .nim-note-actions button[type="submit"]:disabled, .comment-confirm:disabled {
   opacity: .38;
   cursor: default;
+}
+
+.doc-editor-host, .doc-editor, .doc-running { height: 100%; min-width: 0; }
+.doc-editor-host { overflow: hidden; }
+.doc-edit-actions, .doc-edit-actions button, .doc-conflict {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.doc-edit-actions button, .doc-conflict button {
+  padding: 4px 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.doc-edit-actions button:not(:disabled):hover, .doc-conflict button:hover { background: var(--pale); }
+.doc-edit-actions button:disabled, .doc-actions > button:disabled { opacity: .5; }
+.doc-edit-actions .doc-run { color: var(--accent); background: var(--pale); }
+.doc-conflict { padding: 8px; background: var(--pale); font-size: 13px; flex-wrap: wrap; }
+.doc-conflict button { background: var(--surface); }
+.nim-dirty { color: var(--accent); font-size: 10px; }
+@container (max-width: 420px) {
+  .doc-subbar:has(.doc-edit-actions) > :not(.doc-actions) { display: none; }
+  .doc-edit-actions button { padding-inline: 4px; }
 }
