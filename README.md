@@ -4,7 +4,7 @@ konden 是一个在本机运行、长期陪你工作的个人 Agent。
 
 你可以在同一条对话里随时换话题，也可以从任意消息另开话题。konden 会保留后来发生的更正，能把工作交给分身并行处理，再把结果带回原来的交流。
 
-[![观看 32 秒操作实录：读书会改期后，从旧消息另开话题写邀请](assets/konden-intro.png)](assets/konden-intro.mp4?raw=1)
+https://github.com/user-attachments/assets/6d58827e-0640-4a0a-9d4d-19fa783ba68f
 
 当前版本在 `main` 上开发。旧版 Bot 的代码和使用说明保留在 [legacy 标签](https://github.com/firetoweak/konden/tree/legacy)。
 
