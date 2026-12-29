@@ -7,13 +7,14 @@ import "./tabs.css";
 interface WorkTabsProps {
   tabs: { key: string; name: string; path?: string }[];
   activeKey: string;
+  unsaved: Record<string, "dirty" | "pending">;
   onSelect(key: string): void;
   onClose(key: string): void;
   onReorder(keys: string[]): void;
   onNew(): void;
 }
 
-export function WorkTabs({ tabs, activeKey, onSelect, onClose, onReorder, onNew }: WorkTabsProps) {
+export function WorkTabs({ tabs, unsaved, activeKey, onSelect, onClose, onReorder, onNew }: WorkTabsProps) {
   const [draggedKey, setDraggedKey] = useState<string | null>(null);
   const [dragOverKey, setDragOverKey] = useState<string | null>(null);
   const tabRefs = useRef(new Map<string, HTMLButtonElement>());
@@ -106,6 +107,7 @@ export function WorkTabs({ tabs, activeKey, onSelect, onClose, onReorder, onNew 
                 onSelect(next.key);
               }}
             >
+              {unsaved[key] && <span className="nim-dirty" aria-label={unsaved[key] === "pending" ? "正在处理" : "未保存"}>● </span>}
               {name}
             </button>
             <button

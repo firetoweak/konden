@@ -38,6 +38,8 @@ declare global {
       action(key: string, action: "associate", project: {origin: string; path: string | null}): Promise<void>;
       action(key: string, action: "choose-project", origin: string): Promise<boolean>;
       action(key: string, action: "pins", pins: ReturnType<typeof webPins>): Promise<void>;
+      onOpened(listener: (tab: {key: string; url: string; opener: string; background: boolean}) => void): () => void;
+      onClosed(listener: (key: string) => void): () => void;
       onMark(listener: (mark: Mark) => void): () => void;
       onState(listener: (state: Navigation) => void): () => void;
     };

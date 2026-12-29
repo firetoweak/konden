@@ -1,6 +1,7 @@
 // Adapted from Nimbalyst 2ce2db3 BrowserSessionService.ts and BrowserSurface.tsx.
 // Copyright (c) 2024-2026 Nimbalyst Inc. See Nimbalyst.LICENSE.
 const { WebContentsView, session, ipcMain, dialog } = require('electron')
+const { randomUUID } = require('node:crypto')
 const { readFile, stat } = require('node:fs/promises')
 const { basename, isAbsolute } = require('node:path')
 const mime = require('mime-types')
@@ -93,10 +94,11 @@ function valid(url) {
 
 function mount(host, origin, listen) {
   const tabs = new Map()
-  const ses = session.fromPartition('konden-guests')
+  // Nimbalyst 534f67f BrowserSessionService uses a persistent partition.
+  // Konden already scopes Electron's profile to the personal data directory.
+  const ses = session.fromPartition('persist:konden-guests')
   ses.setPermissionRequestHandler((_wc,_permission,result) => result(false))
   ses.setPermissionCheckHandler(() => false)
-  ses.on('will-download', event => event.preventDefault())
   let active = null
   const documents = require('./documents.cjs').mountDocuments(host, origin)
   const dispose = listen(() => {
@@ -155,15 +157,32 @@ function mount(host, origin, listen) {
     active = null
   }
 
-  function create(key) {
+  function create(key, options = {}) {
     const view = new WebContentsView({
+      ...options,
       webPreferences: {
+        ...options.webPreferences,
         contextIsolation: true, sandbox: true, nodeIntegration: false,
         webSecurity: true, session: ses,
       },
     })
     const wc = view.webContents
-    wc.setWindowOpenHandler(() => ({ action:'deny' }))
+    // Adopt Chromium's child so form POSTs, window.opener and postMessage survive.
+    wc.setWindowOpenHandler(({ url, disposition }) => {
+      if (active !== tab || (!valid(url) && url !== 'about:blank')) return { action:'deny' }
+      return {
+        action: 'allow', outlivesOpener: true,
+        createWindow(options) {
+          const key = 'browser:' + randomUUID()
+          const child = create(key, options)
+          child.url = url
+          host.webContents.send('workspace:opened', {
+            key, url, opener: tab.key, background: disposition === 'background-tab',
+          })
+          return child.view.webContents
+        },
+      }
+    })
     const tab = { key, view, url:'', grant:null, emit() {
       if (host.isDestroyed() || tabs.get(key) !== tab) return
       host.webContents.send('workspace:state', {
@@ -173,6 +192,17 @@ function mount(host, origin, listen) {
       })
     }}
     tabs.set(key, tab)
+    wc.once('destroyed', () => {
+      if (tabs.get(key) !== tab) return
+      tabs.delete(key)
+      if (active === tab) active = null
+      if (!host.isDestroyed()) host.webContents.send('workspace:closed', key)
+    })
+    wc.on('close', () => {
+      if (tabs.get(key) !== tab) return
+      close(tab)
+      host.webContents.send('workspace:closed', key)
+    })
     wc.on('render-process-gone', () => revoke(tab))
     wc.on('before-input-event', (event, input) => {
       if (active !== tab || input.type !== 'keyDown' || input.isAutoRepeat || input.isComposing) return
@@ -250,8 +280,8 @@ function mount(host, origin, listen) {
   }
 
   function close(tab) {
-    hide(tab)
     tabs.delete(tab.key)
+    hide(tab)
     tab.view.webContents.close()
   }
   function reset() { for (const tab of tabs.values()) close(tab) }

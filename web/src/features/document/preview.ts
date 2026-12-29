@@ -12,7 +12,7 @@ export type AttachmentPreviewSpec = {
 export type WorkspaceResult = { version: string; snapshot?: string; task?: string };
 
 export type WorkbenchDoc =
-  | { key: string; source: "browser"; name: string; url: string; size?: never; mime?: never; image?: never }
+  | { key: string; source: "browser"; opener?: string; name: string; url: string; size?: never; mime?: never; image?: never }
   | {
       key: string;
       source: "attachment";
@@ -71,7 +71,7 @@ export function docFromWorkspaceFile(entry: { name: string; path: string; size: 
   };
 }
 
-export function docFromLocalFile(file: File): WorkbenchDoc {
+export function docFromLocalFile(file: File): Extract<WorkbenchDoc, { source: "local" }> {
   return {
     // Two files in different folders can have identical names, lengths and timestamps.
     key: "local:" + createClientId(),

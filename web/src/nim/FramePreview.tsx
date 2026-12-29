@@ -7,6 +7,7 @@ import type { OnRegion } from "./Clip";
 import { checkLocation, highlight, locationFor, parseAnchor, parseSnapshot, regionLocator, waitPreview,
   type PreviewAnchor, type PreviewController, type PreviewLocation, type Snapshot } from "./location";
 import { contextLabel } from "./mockup/regionContext";
+import { webAddress } from "./webQuote";
 import { cleanTitle } from "./mockup";
 import "./artifact.css";
 
@@ -21,6 +22,8 @@ export type PreviewProps = {
   controller?:PreviewController;
   pins?: {index:number; location:PreviewLocation}[];
   nextBadgeNumber?:number;
+  annotatingDisabled?:boolean;
+  onLink?:(url: URL)=>void;
 };
 
 function position(e:PointerEvent) {
@@ -82,7 +85,7 @@ function HtmlPins({frame,pins,added}:{
   })}</>;
 }
 const noPins:NonNullable<PreviewProps["pins"]>=[];
-export function FramePreview({src,title,reference,onCite,onRegion,open,toolbar,controller,pins=noPins,nextBadgeNumber}:PreviewProps & {
+export function FramePreview({src,title,reference,onCite,onRegion,open,toolbar,controller,pins=noPins,nextBadgeNumber,annotatingDisabled,onLink}:PreviewProps & {
   src:string; title:string; open?:{kind:string;blob:Blob};
   toolbar?:(page:Sheet, go:(index:number)=>void)=>ReactNode;
 }) {
@@ -96,6 +99,7 @@ export function FramePreview({src,title,reference,onCite,onRegion,open,toolbar,c
   const reading=useRef<PreviewAnchor | undefined>(undefined);
   const htmlTitle=useRef<string | undefined>(undefined);
   const editing=useRef(false);
+  const hasInput=useRef(false);
   const region=useRef<{id:number;items:unknown}>({id:0,items:[]});
   const failure=useRef("");
   const request=useRef(0);
@@ -123,6 +127,7 @@ export function FramePreview({src,title,reference,onCite,onRegion,open,toolbar,c
     reading.current=undefined;
     htmlTitle.current=undefined;
     editing.current=false;
+    hasInput.current=false;
     pendingUntil.current=0;
   },[src,open?.blob]);
   useImperativeHandle(controller,()=>{
@@ -131,6 +136,7 @@ export function FramePreview({src,title,reference,onCite,onRegion,open,toolbar,c
       element:el,
       htmlTitle:open ? undefined : ()=>htmlTitle.current || undefined,
       read:()=>reading.current ? {...view.current?.location,anchor:reading.current} : view.current?.location ?? {},
+      hasInput:()=>hasInput.current,
       busy:()=>!!start.current || performance.now()<pendingUntil.current ||
         el.parentElement?.hasAttribute("data-capturing")===true ||
         (editing.current && document.activeElement===el) ||
@@ -170,6 +176,9 @@ export function FramePreview({src,title,reference,onCite,onRegion,open,toolbar,c
     start.current=null;
     setHover(undefined);setDrag(undefined);setMark(undefined);setNote("");setSelection(undefined);
   }
+  useLayoutEffect(()=>{
+    if(annotatingDisabled) { clear(); setMode(false); }
+  },[annotatingDisabled]);
   function toggle(){
     if(citation.busy) return;
     clear();
@@ -187,6 +196,12 @@ export function FramePreview({src,title,reference,onCite,onRegion,open,toolbar,c
       if(e.source!==frame.current?.contentWindow) return;
       const {type,text,rect,message,current,count,label:pageLabel}=e.data??{};
       if(!open && type==="nim-title" && htmlTitle.current===undefined) htmlTitle.current=cleanTitle(e.data.title);
+      if(!open && type==="nim-edited") hasInput.current=true;
+      if(!open && type==="nim-link" && visible() && navigator.userActivation?.isActive && typeof e.data.href==="string"){
+        const url=webAddress(e.data.href);
+        if(url) onLink?.(url);
+        return;
+      }
       if(!open && type==="nim-interaction"){
         editing.current=e.data.active===true;
         return;
@@ -231,7 +246,7 @@ export function FramePreview({src,title,reference,onCite,onRegion,open,toolbar,c
       }
       if(open && type==="page" && Number.isInteger(current) && Number.isInteger(count) && typeof pageLabel==="string")
         setPage({current,count,label:pageLabel});
-      if(!visible() || mark) return;
+      if(annotatingDisabled || !visible() || mark) return;
       if(type==="nim-clear"){setSelection(undefined);return;}
       if(type==="nim-toggle") {toggle();return;}
       if(!validRect(rect) || typeof text!=="string" || !text.trim() || (type!=="nim-selection" && text.length>2048)) return;
@@ -250,7 +265,7 @@ export function FramePreview({src,title,reference,onCite,onRegion,open,toolbar,c
       }
     }
     function keys(e:KeyboardEvent){
-      if(!visible() || e.isComposing || document.querySelector('[role="dialog"]') ||
+      if(annotatingDisabled || !visible() || e.isComposing || document.querySelector('[role="dialog"]') ||
         (e.target instanceof Element && e.target.closest(".nim-address"))) return;
       if(e.repeat && e.code==="KeyM") return;
       if(e.ctrlKey && e.shiftKey && e.code==="KeyM"){
@@ -267,7 +282,7 @@ export function FramePreview({src,title,reference,onCite,onRegion,open,toolbar,c
     window.addEventListener("message",receive);
     window.addEventListener("keydown",keys,true);
     return ()=>{window.removeEventListener("message",receive);window.removeEventListener("keydown",keys,true)};
-  },[mode,mark,selection,page,open,label,citation.busy,citation.error]);
+  },[mode,mark,selection,page,open,label,citation.busy,citation.error,annotatingDisabled,onLink]);
 
   useLayoutEffect(()=>{
     const el=overlay.current;
@@ -348,12 +363,12 @@ export function FramePreview({src,title,reference,onCite,onRegion,open,toolbar,c
         <button type="button" title="适应宽度" aria-label="适宽" aria-pressed={word.fit} onClick={()=>send({type:"word-zoom",action:"fit"})}><IconArrowsHorizontal size={16}/></button>
       </div>}
       {open && !page && !error && "正在排版…"}
-      <button type="button" className="nim-pick" aria-label="批注" title={mode ? "退出批注（Esc）" : "批注（Ctrl+Shift+M）"} disabled={citation.busy || (!!open&&!page)}
+      <button type="button" className="nim-pick" aria-label="批注" title={mode ? "退出批注（Esc）" : "批注（Ctrl+Shift+M）"} disabled={annotatingDisabled || citation.busy || (!!open&&!page)}
         aria-keyshortcuts="Control+Shift+M" aria-pressed={mode} onClick={toggle}><IconMessagePlus size={16}/></button>
     </div>
     {error && <div role="alert">预览失败 · {error}</div>}
     <div className="nim-preview-stage" data-capturing={capturing || undefined}>
-      <iframe ref={frame} className={"doc-frame"+(!open?" doc-html-frame":"")} sandbox="allow-scripts"
+      <iframe ref={frame} className={"doc-frame"+(!open?" doc-html-frame":"")} sandbox={open ? "allow-scripts" : "allow-scripts allow-forms"}
         title={title} srcDoc={src} onLoad={()=>{if(open)send({type:"open",...open})}} />
       {mode && <div className="nim-target" tabIndex={-1} ref={overlay}
         onPointerDown={e=>{

@@ -12,10 +12,11 @@ from secrets import token_hex
 import shutil
 import stat
 import tempfile
+from threading import Lock
 from typing import BinaryIO
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.datastructures import UploadFile
 
 from konden.assistant.attachments import (
@@ -44,7 +45,7 @@ _IGNORED_NAMES = frozenset({
     "konden-env",
 })
 _COPIES = "工作副本"
-_MAX_HTML = 2 * 1024 * 1024
+_MAX_TEXT = 2 * 1024 * 1024
 _TASK_ID = r"^command_[0-9a-f]{32}$"
 
 
@@ -169,6 +170,48 @@ def _result_file(home: KondenHome, root: Path, path: str, version: str, task: st
     return target
 
 
+def _validate_text(data: bytes) -> None:
+    if len(data) > _MAX_TEXT:
+        raise HTTPException(413, "仅支持编辑不超过 2 MB 的文本。")
+    if b"\0" in data:
+        raise HTTPException(422, "不能将二进制文件作为文本保存。")
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise HTTPException(422, "仅支持编辑 UTF-8 文本。") from error
+
+
+def _write_file(root: Path, path: str, version: str, data: bytes, lock: Lock) -> Response:
+    target, rel = _resolve_workspace_path(root, path)
+    if target != root / rel or path != rel:
+        raise HTTPException(403, "请使用工作区内文件的原始相对路径。")
+    _validate_text(data)
+    info = _check_version(target, version)
+    if not info.st_mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH):
+        raise HTTPException(403, "文件为只读，无法保存。")
+    try:
+        with target.open("rb") as source:
+            _validate_text(source.read(_MAX_TEXT + 1))
+        with ExitStack() as cleanup:
+            with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as output:
+                staged = Path(output.name)
+                cleanup.callback(staged.unlink, missing_ok=True)
+                output.write(data)
+            staged.chmod(stat.S_IMODE(info.st_mode) & 0o777)
+            saved = file_version(staged.stat())
+            # Serialize the final comparison and replace across workbench requests.
+            # An external editor or shell does not participate in this lock.
+            with lock:
+                _check_version(target, version)
+                staged.replace(target)
+            cleanup.pop_all()
+    except PermissionError as error:
+        raise HTTPException(403, "文件被占用或没有写入权限。") from error
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError) as error:
+        raise HTTPException(412, "文件已移动或删除，未保存。") from error
+    return Response(status_code=204, headers={"ETag": saved})
+
+
 def _save_result(home: KondenHome, root: Path, path: str, match: str | None, task: str | None):
     if not match:
         raise HTTPException(428, "请先预览文件，再按预览版本交付。")
@@ -181,8 +224,8 @@ def _save_result(home: KondenHome, root: Path, path: str, match: str | None, tas
         result["task"] = task
     if target.suffix.lower() in {".html", ".htm"}:
         with target.open("rb") as source:
-            data = source.read(_MAX_HTML + 1)
-        if len(data) > _MAX_HTML:
+            data = source.read(_MAX_TEXT + 1)
+        if len(data) > _MAX_TEXT:
             raise HTTPException(413, "仅支持不超过 2 MB 的 HTML 文件。")
         try:
             data.decode("utf-8")
@@ -235,6 +278,20 @@ def mount_workbench(app: FastAPI, home: KondenHome) -> None:
     async def read_file(path: str = Query(min_length=1)):
         target, _ = _resolve_workspace_path(await workspace(), path)
         return await asyncio.to_thread(_download, target, target.name)
+
+    writes = Lock()
+
+    @app.put("/api/workbench/file")
+    async def write_file(request: Request, path: str = Query(min_length=1, max_length=2048)):
+        version = request.headers.get("if-match")
+        if not version:
+            raise HTTPException(428, "请先打开要编辑的文件。")
+        data = bytearray()
+        async for chunk in request.stream():
+            if len(data) + len(chunk) > _MAX_TEXT:
+                raise HTTPException(413, "仅支持编辑不超过 2 MB 的文本。")
+            data.extend(chunk)
+        return await asyncio.to_thread(_write_file, await workspace(), path, version, bytes(data), writes)
 
     @app.post("/api/workbench/result", status_code=201)
     async def save_result(request: Request, path: str = Query(min_length=1, max_length=2048),

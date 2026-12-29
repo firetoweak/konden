@@ -1,4 +1,4 @@
-const { app, BrowserWindow, nativeTheme } = require('electron')
+const { app, BrowserWindow, nativeTheme, dialog } = require('electron')
 const path = require('node:path')
 const { mount } = require('./browser.cjs')
 const target = new URL(process.argv.find(arg => arg.startsWith('http://')) ?? 'http://127.0.0.1:8765')
@@ -22,6 +22,13 @@ app.whenReady().then(async () => {
   win.webContents.ipc.on('window:theme', (event, scheme) => {
     if (event.senderFrame !== win.webContents.mainFrame) return
     if (scheme === 'dark' || scheme === 'light') nativeTheme.themeSource = scheme
+  })
+  win.webContents.on('will-prevent-unload', event => {
+    const discard = dialog.showMessageBoxSync(win, {
+      type: 'warning', message: '工作区有未保存的修改。放弃修改并离开？',
+      buttons: ['继续编辑', '放弃修改'], defaultId: 0, cancelId: 0,
+    })
+    if (discard === 1) event.preventDefault()
   })
   win.webContents.setWindowOpenHandler(() => ({action:'deny'}))
   for (const event of ['will-navigate','will-redirect']) {

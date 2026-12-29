@@ -22,6 +22,16 @@ afterEach(() => {
   localStorage.clear();
 });
 
+function mockDesktop(subscribe: (handler: (command: DocumentCommand) => Promise<DocumentResult>) => void) {
+  vi.stubGlobal("workBrowser", {
+    onOpened: () => vi.fn(), onClosed: () => vi.fn(), onState: () => vi.fn(),
+    onDocument(listener: (command: DocumentCommand) => Promise<DocumentResult>) {
+      subscribe(listener);
+      return () => {};
+    },
+  });
+}
+
 const target = {
   path: "工作副本/af3d/行程[2] #1.pdf", version: '"v1"', page: 2, zoom: null, offset: 0.15,
   rect: { x: 0.1, y: 0.15, width: 0.4, height: 0.05 },
@@ -167,7 +177,7 @@ test("生成 HTML 不打断草稿，空闲时直接展示，编辑地址时延�
   const first = {space:"cards",revision:1,head:"a",messages:{a}};
   let replied = false;
   let handle!: (command: DocumentCommand) => Promise<DocumentResult>;
-  vi.stubGlobal("workBrowser",{onDocument(listener:typeof handle) { handle = listener; return () => {}; }});
+  mockDesktop(listener => { handle = listener; });
   vi.stubGlobal("fetch", async (url:string) => {
     if (url.startsWith("/api/workbench/file?")) return new Response("<p>清单</p>", {headers:{ETag:"first"}});
     return conversationResponse(replied ? {...first, revision:2, head:"b", messages:{a,b}} : first, url);
@@ -214,7 +224,7 @@ test("同一文档批注期间只保留最新交付，批注结束后在原阅�
   const a = {topic:"a",sequence:1,id:"a",parent:null,text:"看文档",user:true,at:"2026-12-17T08:00:00Z",keepTail:false,branch:false};
   const first = {space:"review",revision:1,head:"a",messages:{a}};
   let handle!: (command: DocumentCommand) => Promise<DocumentResult>;
-  vi.stubGlobal("workBrowser",{onDocument(listener:typeof handle) { handle = listener; return () => {}; }});
+  mockDesktop(listener => { handle = listener; });
   Object.defineProperty(document,"fonts",{configurable:true,value:{ready:Promise.resolve()}});
   const reads: string[] = [];
   const pending = Promise.withResolvers<Response>();
@@ -296,7 +306,7 @@ test("本地文件只有确认引用才导入，导入中切话题不串稿，�
   const imports: FormData[] = [];
   const sent: {text:string}[] = [];
   let handle!: (command: DocumentCommand) => Promise<DocumentResult>;
-  vi.stubGlobal("workBrowser", { onDocument(listener: typeof handle) { handle = listener; return () => {}; } });
+  mockDesktop(listener => { handle = listener; });
   vi.stubGlobal("fetch", async (url:string, init:RequestInit) => {
     if (url === "/api/workbench/import") {
       imports.push(init.body as FormData);

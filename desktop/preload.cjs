@@ -46,6 +46,8 @@ contextBridge.exposeInMainWorld('workBrowser', agent ? { onDocument } : {
   close: key => ipcRenderer.invoke('workspace', 'close', key),
   navigate: (key, url) => ipcRenderer.invoke('workspace', 'navigate', key, url),
   action: (key, action, value) => ipcRenderer.invoke('workspace', 'action', key, action, value),
+  onOpened: subscribe('workspace:opened'),
+  onClosed: subscribe('workspace:closed'),
   onMark: subscribe('workspace:mark'),
   onState: subscribe('workspace:state'),
 })

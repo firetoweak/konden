@@ -1,11 +1,11 @@
 import { Component, lazy, type ReactNode, type Ref, Suspense, useEffect, useLayoutEffect, useMemo, useState } from "react";
-import { IconCode, IconDownload, IconEye, IconBlockquote, IconSelect, IconLoader2 } from "@tabler/icons-react";
+import { IconWorld, IconCheck, IconDeviceFloppy, IconPencil, IconPlayerPlay, IconCode, IconDownload, IconEye, IconBlockquote, IconSelect, IconLoader2 } from "@tabler/icons-react";
 import {
   AnnotationPins, selectionIn, SelectionCommentPopover, type HighlightPin, type SelectionTarget,
 } from "../conversation/AnnotationOverlay";
 import { MarkdownMessage } from "../conversation/MarkdownMessage";
 import { usePreviewCitation } from "../conversation/usePreviewCitation";
-import { classifyAttachment, formatFileSize, type WorkbenchDoc } from "./preview";
+import { docFromWebAddress, classifyAttachment, formatFileSize, type WorkbenchDoc } from "./preview";
 import { useClip } from "../../nim/Clip";
 import type { PreviewLocation } from "../../nim/location";
 import { Artifact } from "../../nim/Artifact";
@@ -15,6 +15,7 @@ import {
   useFileView, type OpenFile, type FileHandle, type FileLink, type CitationSource,
 } from "./useFileView";
 
+const TextEditor = lazy(() => import("../../nim/TextEditor"));
 const Paged = lazy(() => import("../../nim/Paged").then(m=>({default:m.Paged})));
 const Office = lazy(() => import("../../nim/Office"));
 const HighlightedCode = lazy(() => import("../conversation/HighlightedCode"));
@@ -68,13 +69,14 @@ export type CitationProps = {
 };
 
 export function FileView({
-  doc: activeDoc, visible, nextBadgeNumber = 1, pinsByFile = {}, onCite: cite, onClip, onLink, onOpenDoc, view, agent = false,
+  doc: activeDoc, visible, nextBadgeNumber = 1, pinsByFile = {}, onCite: cite, onClip, onLink, onOpenDoc, view, onDraft, agent = false,
 }: CitationProps & {
   doc: OpenFile;
   visible: boolean;
   nextBadgeNumber?: number;
   pinsByFile?: Record<string, FilePin[]>;
   onLink?: FileLink;
+  onDraft?: (key: string, status?: "pending" | "dirty") => void;
   onOpenDoc?: (doc: WorkbenchDoc) => void;
   view?: Ref<FileHandle>;
   agent?: boolean;
@@ -82,14 +84,33 @@ export function FileView({
   const activeKey = activeDoc.key;
   const reference = activeDoc.source === "workspace" ? activeDoc.path : activeDoc.name;
   const spec = classifyAttachment(activeDoc.name, activeDoc.mime, activeDoc.image);
+  const [onlineRun, setOnlineRun] = useState<{key?: string}>();
   const [viewMode, setViewMode] = useState<"rendered" | "source">("rendered");
   const [selectionTarget, setSelectionTarget] = useState<(SelectionTarget & { location?: PreviewLocation; label?: string }) | null>(null);
   const wholeFile = usePreviewCitation();
   const framed = ["pdf", "pptx", "xlsx", "docx"].includes(spec.kind);
   const file = useFileView(activeDoc, spec.kind, framed || (spec.kind === "html" && viewMode === "rendered"),
     view, onLink);
-  const { body: bodyRef, content: state, controller } = file;
-  const pins = pinsByFile[reference];
+  const { body: bodyRef, content: state, controller, editor } = file;
+  const { editing, dirty, pending } = editor;
+  const online = !!onlineRun && onlineRun.key === state.renderKey;
+  const staleHtml = state.status === "text" && state.running !== undefined;
+  const reviewing = viewMode === "rendered" && spec.kind !== "code";
+  const canReference = !editing && !pending && !staleHtml;
+  useLayoutEffect(() => {
+    onDraft?.(activeKey, pending ? "pending" : dirty ? "dirty" : undefined);
+  }, [activeKey, onDraft, pending, dirty]);
+  useLayoutEffect(() => () => onDraft?.(activeKey), [activeKey, onDraft]);
+  function startEditing() {
+    setSelectionTarget(null);
+    setViewMode("source");
+    void editor.begin();
+  }
+  function runSaved() {
+    file.runSaved();
+    setViewMode("rendered");
+  }
+  const pins = canReference ? pinsByFile[reference]?.filter(pin => !pin.target || pin.target.version === state.version) : undefined;
   const htmlPins = useMemo(() => pins?.flatMap(({ index, target }) =>
     target && target.version === state.version && (target.anchor || target.rect) ? [{ index, location: target }] : []
   ), [pins, state.version]);
@@ -146,7 +167,7 @@ export function FileView({
 
   const canSwitchSource =
     (spec.kind === "markdown" || spec.kind === "html") && state.status === "text";
-  const canCiteText =
+  const canCiteText = canReference &&
     state.status === "text" &&
     (spec.kind === "code" || spec.kind === "markdown" || (spec.kind === "html" && viewMode === "source"));
   const sizeLabel = formatFileSize(state.status === "blob" ? state.blob.size : activeDoc.size);
@@ -154,7 +175,7 @@ export function FileView({
   const addressBar = spec.kind === "html" && !!onOpenDoc;
   const origin = activeDoc.source !== "workspace" ? "仅预览，引用时创建工作副本，保留原件"
     : activeDoc.workingCopy ? "工作副本，原件保留" : reference;
-  const citation = visible && !agent && <button type="button" aria-label="引用文档"
+  const citation = visible && !agent && canReference && <button type="button" aria-label="引用文档"
     aria-busy={wholeFile.busy} title={wholeFile.busy ? "正在引用…" : "引用文档 · " + origin}
     disabled={wholeFile.busy || state.status === "loading"}
     onClick={() => void wholeFile.submit(() => onCite(reference, "当前文档"))}>
@@ -164,14 +185,22 @@ export function FileView({
     {visible && !agent && addressBar && <div className="doc-address-bar">
       <HtmlAddress address={reference} onOpenDoc={onOpenDoc} reload={file.reload} notify={file.setNotice}
         local={activeDoc.source === "local"}
-        disabled={wholeFile.busy || state.status === "loading" || !!selectionTarget || !!clip.layer}/>
+        disabled={editing || pending || wholeFile.busy || state.status === "loading" || !!selectionTarget || !!clip.layer}/>
       {citation}
     </div>}
     <div hidden={!visible} className="nim-document" data-commenting={selectionTarget ? "" : undefined}>
+      {editor.receipt && !dirty && <div className="file-update doc-receipt" role="status">{editor.receipt}</div>}
       {(file.notice || wholeFile.error) && <button type="button" className="file-update"
         onClick={() => { file.setNotice(""); wholeFile.reset(); }}>
         <span role="alert">{file.notice || wholeFile.error}</span>
       </button>}
+      {editor.conflict && <div className="doc-conflict" role="alert">
+        <span>磁盘文件已变更，草稿已保留。</span>
+        <button type="button" disabled={pending} onClick={() => void editor.save(true)}>另存为副本</button>
+        <button type="button" disabled={pending} onClick={() => {
+          void file.reload(new AbortController().signal, true).catch(error => file.setNotice(error.message));
+        }}>放弃并打开新版</button>
+      </div>}
       {clip.layer}
       <div className={framed ? "nim-file-actions" : "doc-subbar"}>
         {!framed && <>
@@ -179,7 +208,7 @@ export function FileView({
           {sizeLabel && <small>{sizeLabel}</small>}
         </>}
         <div className="doc-actions">
-          {window.workBrowser && (spec.kind==="image" || spec.kind==="markdown" || spec.kind==="code" || viewMode==="source") && (
+          {canReference && window.workBrowser && (spec.kind==="image" || spec.kind==="markdown" || spec.kind==="code" || viewMode==="source") && (
             <button type="button" aria-label="框选区域" title="框选区域" onClick={()=>clip.capture(bodyRef.current!, spec.label, undefined, file.locateRegion())}><IconSelect size={17}/></button>
           )}
           {canSwitchSource && (
@@ -206,12 +235,33 @@ export function FileView({
               </button>
             </div>
           )}
+          {state.status === "text" && !agent && onLink && <div className="doc-edit-actions">
+            {activeDoc.source === "workspace" && activeDoc.result?.snapshot ?
+              <button type="button" onClick={() => void file.reload(new AbortController().signal).catch(error => file.setNotice(error.message))}>打开当前文件</button>
+            : editing ? <>
+              <button type="button" disabled={!dirty || pending || editor.conflict} title="保存 (Ctrl+S)" onClick={() => void editor.save()}>
+                <IconDeviceFloppy size={16}/>{pending ? "保存中" : "保存"}
+              </button>
+              <button type="button" disabled={pending} title="退出编辑" aria-label="退出编辑" onClick={editor.finish}><IconCheck size={17}/></button>
+            </> :
+              <button type="button" disabled={pending || wholeFile.busy || !!selectionTarget || !!clip.layer} onClick={startEditing}>
+                <IconPencil size={15}/>{activeDoc.source === "workspace" ? "编辑" : "编辑副本"}
+              </button>}
+            {spec.kind === "html" && (editing || staleHtml) && <button type="button" title="重新运行已保存的 HTML"
+              disabled={dirty || pending} className={staleHtml ? "doc-run" : undefined} onClick={runSaved}>
+              <IconPlayerPlay size={15}/>{staleHtml ? "运行新版" : "运行"}
+            </button>}
+          </div>}
+          {addressBar && reviewing && !agent && state.status === "text" && <button type="button"
+            disabled={dirty || pending || staleHtml} aria-pressed={online} aria-label="联网运行"
+            title={online ? "切换到离线运行，页面将重置" : "联网运行，允许加载 HTTPS 资源，页面将重置"}
+            onClick={() => setOnlineRun(online ? undefined : {key: state.renderKey})}><IconWorld size={16}/></button>}
           {!addressBar && citation}
           <button
             type="button"
             title="下载文件"
             aria-label={`下载 ${activeDoc.name}`}
-            onClick={downloadActiveDoc}
+            disabled={dirty || pending} onClick={downloadActiveDoc}
           >
             <IconDownload size={16} />
           </button>
@@ -221,7 +271,15 @@ export function FileView({
       <div className="doc-body" ref={bodyRef}
         onMouseUp={canCiteText ? handleSelection : undefined}
         onContextMenu={canCiteText ? handleSelection : undefined}>
-        <PreviewBoundary key={spec.kind === "html" ? state.renderKey : activeKey}>
+        <PreviewBoundary key={activeKey}>
+          {editing && state.status === "text" && (
+            <div className="doc-editor-host" hidden={reviewing}>
+              <Suspense fallback={<p className="doc-empty">正在打开编辑器…</p>}>
+                <TextEditor initial={editor.draft!} language={spec.kind === "html" ? "html" : spec.language ?? "plaintext"}
+                  onChange={editor.setDraft} onSave={text => void editor.save(false, text)}/>
+              </Suspense>
+            </div>
+          )}
         {canCiteText && (
           <AnnotationPins containerRef={bodyRef} pins={pins ?? []} />
         )}
@@ -251,21 +309,28 @@ export function FileView({
           )}
           {state.status === "text" && spec.kind === "markdown" && viewMode === "rendered" && (
             <div className="doc-markdown">
-              <MarkdownMessage text={state.text} />
+              <MarkdownMessage text={editor.draft ?? state.text} />
             </div>
           )}
-          {state.status === "text" && spec.kind === "markdown" && viewMode === "source" && (
+          {state.status === "text" && spec.kind === "markdown" && !editing && viewMode === "source" && (
             <SourceLines text={state.text} language="markdown" />
           )}
-          {state.status === "text" && spec.kind === "html" && viewMode === "rendered" && (
-            <Artifact controller={controller} html={state.text} name={activeDoc.name}
-              pins={htmlPins} nextBadgeNumber={nextBadgeNumber}
-              reference={reference} onRegion={clip.capture} onCite={onCite} />
+          {/* Like Nimbalyst HtmlPageEditor 534f67f, keep both views mounted. */}
+          {state.status === "text" && spec.kind === "html" && (
+            <div className="doc-running" hidden={!reviewing}>
+              <Artifact key={state.renderKey} controller={controller} html={state.running ?? state.text} name={activeDoc.name}
+                pins={htmlPins} nextBadgeNumber={nextBadgeNumber} annotatingDisabled={!canReference} online={online}
+                onLink={url => {
+                  if (window.workBrowser) onOpenDoc?.(docFromWebAddress(url));
+                  else window.open(url.href, "_blank", "noopener,noreferrer");
+                }}
+                reference={reference} onRegion={clip.capture} onCite={onCite} />
+            </div>
           )}
-          {state.status === "text" && spec.kind === "html" && viewMode === "source" && (
+          {state.status === "text" && spec.kind === "html" && !editing && viewMode === "source" && (
             <SourceLines text={state.text} language="xml" />
           )}
-          {state.status === "text" && spec.kind === "code" && (
+          {state.status === "text" && spec.kind === "code" && !editing && (
             <SourceLines text={state.text} language={spec.language ?? "plaintext"} />
           )}
         </PreviewBoundary>

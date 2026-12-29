@@ -289,3 +289,45 @@ def test_html_delivery_validates_current_file_without_retaining_content(tmp_path
     assert present(_version(client, target.name)).status_code == 413
     assert not any(home.rglob("*"))
     assert list(root.iterdir()) == [target]
+
+
+def test_save_competing_drafts_preserves_winner_and_historical_result(tmp_path):
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    doc = workspace / "notes.md"
+    doc.write_bytes(b"v1")
+    client = _make_app(workspace)
+    url = "/api/workbench/file?path=notes.md"
+    match = {"If-Match": client.get(url).headers["etag"]}
+    receipt = client.post("/api/workbench/result?path=notes.md", headers=match).json()
+    assert client.put(url, content="stale").status_code == 428
+    drafts = [b"\xef\xbb\xbfa\r\n", b"changed"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(lambda text: client.put(url, headers=match, content=text), drafts))
+    assert sorted(r.status_code for r in responses) == [204, 412]
+    current = client.get(url)
+    winner = next(i for i, r in enumerate(responses) if r.status_code == 204)
+    assert current.content == drafts[winner]
+    assert current.headers["etag"] == responses[winner].headers["etag"]
+    assert client.get("/api/workbench/result", params=receipt).content == b"v1"
+    assert list(workspace.iterdir()) == [doc]
+
+
+def test_save_does_not_replace_external_edits_or_binary_files(tmp_path):
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    doc = workspace / "demo.html"
+    doc.write_bytes(b"original")
+    client = _make_app(workspace)
+    url = "/api/workbench/file?path=demo.html"
+    match = {"If-Match": client.head(url).headers["etag"]}
+    for content, status in [(b"\xff", 422), (b"a\0b", 422), (b"x" * (2 * 1024 * 1024 + 1), 413)]:
+        assert client.put(url, headers=match, content=content).status_code == status
+    doc.write_bytes(b"agent edit")
+    assert client.put(url, headers=match, content=b"old draft").status_code == 412
+    assert doc.read_bytes() == b"agent edit"
+    doc.write_bytes(b"\xff")
+    match = {"If-Match": client.head(url).headers["etag"]}
+    assert client.put(url, headers=match, content=b"text").status_code == 422
+    assert doc.read_bytes() == b"\xff"
+    assert client.put("/api/workbench/file?path=../demo.html", headers=match, content=b"x").status_code == 403

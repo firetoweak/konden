@@ -35,10 +35,15 @@ document.addEventListener("pointerup", () => { pressed = false; interaction(); }
 document.addEventListener("pointercancel", () => { pressed = false; interaction(); }, true);
 document.addEventListener("focusin", interaction);
 document.addEventListener("focusout", () => queueMicrotask(interaction));
-document.addEventListener("input", interaction);
+document.addEventListener("input", () => {
+  parent.postMessage({ type: "nim-edited" }, "*");
+  interaction();
+});
 document.addEventListener("click", event => {
   const href = event.target instanceof Element && event.target.closest("a[href],area[href]")?.getAttribute("href");
-  if (typeof href === "string" && !href.startsWith("#")) event.preventDefault();
+  if (typeof href !== "string" || href.startsWith("#")) return;
+  event.preventDefault();
+  if (event.isTrusted && /^https?:\/\//i.test(href)) parent.postMessage({ type: "nim-link", href }, "*");
 }, true);
 window.addEventListener("blur", () => { pressed = false; interaction(); });
 window.addEventListener("focus", interaction);
