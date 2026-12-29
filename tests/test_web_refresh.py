@@ -27,7 +27,6 @@ def test_writes_wake_the_reader_without_requesting_another_snapshot(tmp_path):
                                      headers={"X-Konden": "1"}) as client:
             for path, body in (
                 ("send", {"delivery_id": "d", "text": "继续"}),
-                ("bookmark", {"delivery_id": "b", "message": "m", "saved": True}),
                 ("answer", {"owner": "main", "question": "q", "text": "好"}),
                 ("control/decision", {"owner": "main", "request": "r", "approved": False}),
                 ("retry", {}),

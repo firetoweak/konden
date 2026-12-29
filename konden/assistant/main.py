@@ -6,8 +6,7 @@ from contextlib import AsyncExitStack, aclosing, asynccontextmanager
 from pathlib import Path
 
 from konden.assistant.attachments import is_valid_attachment_id
-from konden.assistant.attention import BOOKMARK, ConversationProjection
-from konden.assistant.bookmark_titles import generate_titles
+from konden.assistant.attention import ConversationProjection
 from konden.assistant.control import (
     pending_approval_views,
     project_control_message,
@@ -26,7 +25,6 @@ from konden.assistant.sessions import SessionView, session_view
 from konden.config import AssistantConfig
 from konden.paths import KondenHome
 from konden.runtime import (
-    DeliveryConflictError,
     DomainFactCommitted,
 )
 
@@ -77,7 +75,13 @@ class MainSession:
         self._cursors[status["revision"]] = len(events)
         if len(self._cursors) > 64:
             del self._cursors[next(iter(self._cursors))]
-        view = read_page(self._conversation.history, page, previous)
+        history = self._conversation.history
+        if page.index == "history" and page.author != "agent":
+            for key, refs in tuple(history.uploads.items()):
+                items = await self._attachments(refs)
+                history.messages[key]["attachments"] = items
+                history.uploads.pop(key, None)
+        view = read_page(history, page, previous)
         if "head" in view and not view["head"]:
             view["firstVisit"] = not any(
                 isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == FIRST_VISIT for e in events
@@ -86,21 +90,21 @@ class MainSession:
             if not message["user"]:
                 continue
             event = events[message["sequence"] - 1]
-            if event.artifact_refs:
-                items = []
-                for ref in event.artifact_refs:
-                    image = not is_file_attachment_id(ref)
-                    if not image and ref not in self._file_names:
-                        file = await asyncio.to_thread(self.attachments.files.describe, ref)
-                        self._file_names[ref] = file.name
-                    items.append({"id": ref, "name": "图片" if image else self._file_names[ref], "image": image})
-                message["attachments"] = items
+            if event.artifact_refs and not message["attachments"]:
+                message["attachments"] = await self._attachments(event.artifact_refs)
         if "head" not in view:
             return {**view, "space": status["space"], "revision": status["revision"]}
         return {**view, **status}
 
-    def bookmark_titles(self, changed, notify):
-        return generate_titles(self._host, self._conversation, changed, notify)
+    async def _attachments(self, refs):
+        items = []
+        for ref in refs:
+            image = not is_file_attachment_id(ref)
+            if not image and ref not in self._file_names:
+                file = await asyncio.to_thread(self.attachments.files.describe, ref)
+                self._file_names[ref] = file.name
+            items.append({"id": ref, "name": "图片" if image else self._file_names[ref], "image": image})
+        return items
 
     async def decide_external(self, owner: str, request: str, option: str):
         if (owner, request) not in {(a["owner"], a["request"]) for a in await self._external.approvals()}:
@@ -116,17 +120,6 @@ class MainSession:
         self._conversation.update(events)
         if key not in self._conversation.history.messages:
             raise InputConflict("找不到这个对话位置，请刷新后重试。")
-
-    async def bookmark(self, key: str, saved: bool, *, delivery_id: str):
-        self._host.workers.require_open(MAIN_SESSION_ID)
-        await self._require_message(key)
-        try:
-            await self._host.fact(
-                MAIN_SESSION_ID, BOOKMARK, {"message": key, "saved": saved},
-                source=BOOKMARK, delivery_id=delivery_id,
-            )
-        except DeliveryConflictError as error:
-            raise InputConflict("书签位置或请求已改变，请刷新。") from error
 
     async def greet(self, space: str):
         """A first visit and the first user message compete for the same opening."""
@@ -149,8 +142,6 @@ class MainSession:
         if not all(is_valid_attachment_id(ref) and self.attachments.owns(ref) for ref in artifact_refs):
             raise InputConflict("附件不属于当前主线，请重新添加。")
         if reply_to is not None:
-            if new_conversation:
-                raise InputConflict("新对话不能同时接续指定消息。")
             await self._require_message(reply_to)
         async with self._input_lock:
             self._host.failures.pop(MAIN_SESSION_ID, None)

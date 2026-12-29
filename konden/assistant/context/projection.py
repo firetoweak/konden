@@ -15,7 +15,7 @@ from konden.assistant.artifacts import (
     is_valid_artifact_id,
 )
 from konden.assistant.attachments import AttachmentGateway, AttachmentStore
-from konden.assistant.attention import BOOKMARK, BOOKMARK_TITLE, ConversationProjection
+from konden.assistant.attention import ConversationProjection
 from konden.assistant.authorizations import (
     AUTHORIZATION_DECIDED,
     AUTHORIZATION_REQUESTED,
@@ -86,7 +86,7 @@ QUESTION_CONTEXT_TAG = "question_context"
 HANDOFF_SUMMARY_TAG = "handoff_summary"
 
 _INTERNAL_FACT_TYPES = frozenset({
-    BOOKMARK, BOOKMARK_TITLE, EXTERNAL_CATALOG,
+    EXTERNAL_CATALOG,
     SESSION_WORKSPACE_FACT,
     SESSION_DIRECTORY_FACT,
     "compact.task", "compact.handoff_created", "compact.window_rolled_over",

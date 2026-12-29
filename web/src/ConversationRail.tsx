@@ -1,10 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import type { RefObject } from "react";
-import { IconBookmarkFilled } from "@tabler/icons-react";
 import { formatMessageTime } from "./index";
 import type { Attachment } from "./Attachments";
-import type {Summary} from "./features/conversation/topics";
 import {splitQuote} from "./features/conversation/quote";
 import {workspaceLabel} from "./features/document/workspace";
 import "./rail.css";
@@ -24,59 +22,17 @@ export function excerpt(reply: Reply) {
 export type TimedReply = Reply & {at: string; sequence: number};
 export type Message = TimedReply & {
   id: string; parent: string | null; user: boolean; topic: string;
-  keepTail: boolean; saved: boolean; parentText?: string;
-  bookmarkTitle?: string | null;
+  keepTail: boolean; parentText?: string;
 };
 
 type Props = {
   path: Message[];
-  marks: string[];
   viewport: RefObject<HTMLElement | null>;
   locateMessage(id: string): void;
   unread: (m: Message) => boolean;
 };
 
-export function useUnreadMessages(space: string, viewport: Props["viewport"], path: Message[], initialSequence:number) {
-  const key = (id: string) => "konden.read." + space + "." + id;
-  // Existing conversations predate read receipts. Only flag new standalone replies.
-  const baselineKey = "konden.firstVisit." + space;
-  const [baseline] = useState(()=>Number(localStorage.getItem(baselineKey) ?? initialSequence));
-  useEffect(()=>localStorage.setItem(baselineKey,String(baseline)),[baselineKey,baseline]);
-  const [version, refresh] = useState(0);
-  const unread = useMemo(()=>{
-    return (m: Summary) => !m.user && m.sequence > baseline && localStorage.getItem(key(m.id)) === null;
-  },[space,baseline,version]);
-  useEffect(() => {
-    const root = viewport.current;
-    if (!root || !path.some(unread)) return;
-    // A long reply may exceed the whole viewport. Observe its heading.
-    const observer = new IntersectionObserver(entries => {
-      for (const entry of entries) {
-        if (!entry.isIntersecting || entry.intersectionRatio < 0.9 || document.hidden) continue;
-        const {unread: id} = (entry.target as HTMLElement).dataset;
-        localStorage.setItem(key(id!), "1");
-        observer.unobserve(entry.target);
-        refresh(n => n + 1);
-      }
-    }, {root, threshold: 0.9});
-    function observe() {
-      observer.disconnect();
-      if (!document.hidden) root?.querySelectorAll("[data-unread]").forEach(el => observer.observe(el));
-    }
-    observe();
-    const changes = new MutationObserver(observe);
-    changes.observe(root, {childList:true, subtree:true});
-    document.addEventListener("visibilitychange", observe);
-    return () => {
-      changes.disconnect();
-      observer.disconnect();
-      document.removeEventListener("visibilitychange", observe);
-    };
-  }, [path, viewport, space, unread]);
-  return unread;
-}
-
-export function ConversationRail({path, marks, viewport, locateMessage, unread}: Props) {
+export function ConversationRail({path, viewport, locateMessage, unread}: Props) {
   const nav = useRef<VirtuosoHandle>(null);
   const timer = useRef<number | undefined>(undefined);
   const [preview, setPreview] = useState<{id: string; y: number}>();
@@ -91,11 +47,8 @@ export function ConversationRail({path, marks, viewport, locateMessage, unread}:
   }, [path]);
   const [railHeight, setRailHeight] = useState(0);
   const [active, setActive] = useState(turns.length - 1);
-  const saved = useMemo(() => new Set(marks), [marks]);
   const selected = turns.find(t => t[0].id === preview?.id);
-  const latest = selected?.slice().reverse();
-  const mark = latest?.find(m => saved.has(m.id));
-  const anchor = mark ?? selected?.at(-1);
+  const anchor = selected?.at(-1);
   const hide = () => { window.clearTimeout(timer.current); setPreview(undefined); };
   const leave = () => {
     if (window.matchMedia("(hover:none)").matches) return;
@@ -145,7 +98,7 @@ export function ConversationRail({path, marks, viewport, locateMessage, unread}:
 
   function locate(turn: Message[]) {
     hide();
-    const target = turn.find(unread) ?? turn.slice().reverse().find(m => saved.has(m.id)) ?? turn[0];
+    const target = turn.find(unread) ?? turn[0];
     locateMessage(target.id);
   }
   function show(id: string, el: HTMLElement) {
@@ -157,10 +110,10 @@ export function ConversationRail({path, marks, viewport, locateMessage, unread}:
     <nav aria-label="对话刻度" onScrollCapture={hide} style={{height: `calc(var(--tick-height) * ${turns.length})`}}>
       <Virtuoso ref={nav} data={turns} totalListHeightChanged={setRailHeight} initialItemCount={Math.min(32,turns.length)}
         computeItemKey={(_, turn) => turn[0].id} itemContent={(i, turn) => {
-        const first = turn[0], pinned = turn.some(m => saved.has(m.id)), fresh = turn.some(unread);
+        const first = turn[0], fresh = turn.some(unread);
         return <button type="button" key={first.id}
-          className={"tick" + (pinned ? " marked" : "") + (fresh ? " dot" : "")}
-          aria-label={`第 ${i+1} 轮${pinned ? "，书签" : ""}${fresh ? "，新回复" : ""}，${excerpt(first).slice(0,48)}`}
+          className={"tick" + (fresh ? " dot" : "")}
+          aria-label={`第 ${i+1} 轮${fresh ? "，新回复" : ""}，${excerpt(first).slice(0,48)}`}
           aria-current={active === i ? "location" : undefined} aria-expanded={selected === turn}
           onMouseEnter={e => show(first.id,e.currentTarget)} onFocus={e => show(first.id,e.currentTarget)}
           onClick={e => e.detail && window.matchMedia("(hover:none)").matches ? show(first.id,e.currentTarget) : locate(turn)}
@@ -173,9 +126,9 @@ export function ConversationRail({path, marks, viewport, locateMessage, unread}:
       }}/>
     </nav>
     {selected && anchor && preview && <div className="rail-card" style={{top:`clamp(min(145px, 50dvh), ${preview.y}px, max(50dvh, 100dvh - 145px))`}}>
-      <div className="rail-info">{mark && <><IconBookmarkFilled size={13}/>书签 · </>}
+      <div className="rail-info">
         {formatMessageTime(anchor.at).short}<small>第 {turns.indexOf(selected)+1} 轮</small></div>
-      <b>{mark?.bookmarkTitle || excerpt(selected[0]).slice(0,150)}</b>
+      <b>{excerpt(selected[0]).slice(0,150)}</b>
       {selected.length > 1 && <p>{excerpt(selected.at(-1)!).slice(0,180)}</p>}
       <div className="rail-actions"><button onClick={() => locate(selected)}>定位</button></div>
     </div>}

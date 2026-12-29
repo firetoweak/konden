@@ -1,10 +1,9 @@
 import type {Message} from "../../ConversationRail";
-import type {Summary, Topic} from "./topics";
+import type {Topic} from "./topics";
 
 type Messages = Record<string, Message>;
 export type Directory = {
   sequence:number; active: string | null; latestUserTopic: string | null; head: string | null; topics: Topic[];
-  links: Record<string,Summary>; marks: string[]; markCount:number;
 };
 type Bounds = {topic:string|null; start:number; newer:boolean; info:Topic|null};
 export type Page = {window: Bounds; messages: Messages; revision:number; space:string};

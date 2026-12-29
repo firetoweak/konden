@@ -109,21 +109,11 @@ class Answer(BaseModel):
     text: str = Field(pattern=r"\S")
 
 
-class Bookmark(Delivery):
-    message: str
-    saved: bool
-
-
 def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
                workspace: Path | None = None, lan_password: str | None = None):
     changed = asyncio.Event()
-    check_bookmarks = asyncio.Event()
 
     def notify(*_):
-        check_bookmarks.set()
-        wake_readers()
-
-    def wake_readers():
         # A wakeup only. Every reader reconstructs the conversation from the Journal.
         nonlocal changed
         changed.set()
@@ -133,13 +123,10 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
     async def lifespan(app):
         async with config.llm, open_main_session(home, config, notify, workspace=workspace) as main:
             app.state.main = main
-            async with asyncio.TaskGroup() as group:
-                titles = group.create_task(main.bookmark_titles(check_bookmarks, wake_readers))
-                try:
-                    yield
-                finally:
-                    titles.cancel()
-                    trace.shutdown(wait=False, cancel_futures=True)
+            try:
+                yield
+            finally:
+                trace.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -176,7 +163,7 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
     async def read(page: Annotated[Page, Depends()],
                    after: int | None = None, space: str | None = None):
         cursors = (page.before, page.newer, page.around)
-        if (page.offset < 0 or any(v is not None and v < 1 for v in cursors)
+        if (page.offset < 0 or page.since < 0 or any(v is not None and v < 1 for v in cursors)
                 or sum(v is not None for v in (*cursors, page.target)) > 1
                 or (after is not None and (after < 0 or page != Page()))
                 or (page.index and any((*cursors, page.target)))
@@ -204,7 +191,7 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
             raise HTTPException(422, str(error)) from error
         except RuntimeError as error:
             raise HTTPException(503, str(error)) from error
-        wake_readers()
+        notify()
         return result
 
     @app.get("/api/capabilities")
@@ -378,11 +365,6 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
     @app.post("/api/external/decision", status_code=204)
     async def decide_external(body: ExternalDecision):
         await app.state.main.decide_external(body.owner, body.request, body.option)
-        notify()
-
-    @app.post("/api/bookmark", status_code=204)
-    async def bookmark(body: Bookmark):
-        await app.state.main.bookmark(body.message, body.saved, delivery_id=body.delivery_id)
         notify()
 
     app.mount("/", StaticFiles(directory=assets, html=True))

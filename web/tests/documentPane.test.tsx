@@ -369,7 +369,7 @@ describe("DocumentPane", () => {
         });
       }
       return conversationResponse(
-        { space: "workbench", revision: 1, head: "m1", messages: { m1: msg }, marks: [] },
+        { space: "workbench", revision: 1, head: "m1", messages: { m1: msg } },
         url,
       );
     });

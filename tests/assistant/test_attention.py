@@ -14,7 +14,7 @@ from tests.assistant.test_main_session import reply
 pytestmark = pytest.mark.usefixtures("manual_self")
 
 
-def test_note_survives_restart_without_becoming_a_reply_or_bookmark(tmp_path):
+def test_note_survives_restart_without_becoming_a_reply(tmp_path):
     async def run():
         home = KondenHome(tmp_path)
         llm = AsyncMock()
@@ -30,7 +30,6 @@ def test_note_survives_restart_without_becoming_a_reply_or_bookmark(tmp_path):
                 view = await main.conversation()
                 assert view["note"]["text"] == expected
                 assert view["messages"][view["head"]]["text"] == key
-                assert view["marks"] == [next(iter(view["messages"]))]
                 # A caller editing a returned snapshot must not change subsequent views.
                 view["messages"][view["head"]]["attachments"].append({"name": "forged"})
                 view["note"]["text"] = "forged"
@@ -57,23 +56,20 @@ def test_note_survives_restart_without_becoming_a_reply_or_bookmark(tmp_path):
     asyncio.run(run())
 
 
-def test_nested_bookmark_isolates_later_turns_without_rewinding_history(tmp_path):
+def test_branch_isolates_later_turns_without_rewinding_history(tmp_path):
     async def run():
         home = KondenHome(tmp_path)
         llm = AsyncMock()
         llm.chat.side_effect = [reply(t) for t in ("周六去西湖", "改到周日", "我来复测", "周日出发", "带伞", "复测完成", "带水")]
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
         async with open_main_session(home, config, None) as main:
-            async def say(text, key, anchor=None):
-                await main.send(text, delivery_id=key, reply_to=anchor)
+            async def say(text, key, anchor=None, fork=False):
+                await main.send(text, delivery_id=key, reply_to=anchor, new_conversation=fork)
                 await main.wait_idle()
                 return (await main.conversation())["head"]
 
             c = await say("杭州半日游", "trip")
-            await main.bookmark(c, True, delivery_id="pin")
             changed = await say("改成周日吧", "change")
-            with pytest.raises(InputConflict):
-                await main.send("复测笔记同步", delivery_id="test", reply_to=c, new_conversation=True)
             await main.send("复测笔记同步", delivery_id="test", new_conversation=True)
             await main.wait_idle()
             fresh = await main.conversation()
@@ -83,8 +79,6 @@ def test_nested_bookmark_isolates_later_turns_without_rewinding_history(tmp_path
             assert first["text"] == "复测笔记同步"
             fresh = await main.conversation(page=Page(target=changed))
             trip = fresh["messages"][changed]["topic"]
-            assert (await main.conversation())["marks"] == [first["id"], c, trip]
-            assert list((await main.conversation(page=Page(topic=c)))["messages"]) == [trip, c]
             request = llm.chat.await_args.args[0]
             assert "改成周日吧" in str(request[:-2])
             assert request[-2]["content"] == "复测笔记同步"
@@ -92,8 +86,8 @@ def test_nested_bookmark_isolates_later_turns_without_rewinding_history(tmp_path
                 await main.send("复测笔记同步", delivery_id="test")
             with pytest.raises(InputConflict):
                 await say("继续", "bad", "missing")
-            g = await say("继续", "continue", c)
-            assert await say("继续", "continue", c) == g
+            g = await say("继续", "continue", c, fork=True)
+            assert await say("继续", "continue", c, fork=True) == g
             assert llm.chat.await_count == 4
             request = llm.chat.await_args.args[0]
             conversation = "已切换对话"
@@ -103,17 +97,15 @@ def test_nested_bookmark_isolates_later_turns_without_rewinding_history(tmp_path
             h = await say("还有什么？", "more")
             assert conversation not in str(llm.chat.await_args.args[0][-3])
             data = await main.conversation()
-            assert data["messages"][h]["topic"] == c
-            await main.bookmark(h, True, delivery_id="nested")
+            branch = data["messages"][h]["topic"]
+            assert data["messages"][branch]["parent"] == c
             retest = await say("结果呢", "again", first["id"])
-            latest = await say("还带什么", "back", c)
+            latest = await say("还带什么", "back", branch)
             assert conversation in str(llm.chat.await_args.args[0][-3])
             assert "带伞" in llm.chat.await_args.args[0][-2]["content"]
             data = await main.conversation()
-            assert data["marks"] == [h, first["id"], c, trip]
             assert list(data["messages"])[-1] == latest
             assert changed not in data["messages"] and retest not in data["messages"]
-            assert list((await main.conversation(page=Page(topic=h)))["messages"])[-1] == h
             assert list((await main.conversation(page=Page(topic=trip)))["messages"])[-1] == changed
             path = []
             while h:
@@ -123,14 +115,11 @@ def test_nested_bookmark_isolates_later_turns_without_rewinding_history(tmp_path
             assert path[::-1] == ["杭州半日游", "周六去西湖", "继续", "周日出发", "还有什么？", "带伞"]
         async with open_main_session(home, config, None) as main:
             assert (await main.conversation())["messages"] == data["messages"]
-            await main.bookmark(c, False, delivery_id="remove")
-            after = await main.conversation()
-            assert c not in after["marks"] and c in after["messages"]
             assert llm.chat.await_count == 7
 
     asyncio.run(asyncio.wait_for(run(), 35))
 
-def test_explicit_delivery_reaches_the_original_bookmark_without_stealing_focus(tmp_path):
+def test_explicit_delivery_reaches_the_original_topic_without_stealing_focus(tmp_path):
     async def run():
         llm = AsyncMock()
         config = AssistantConfig("openai/test", 200000, llm)
@@ -139,7 +128,7 @@ def test_explicit_delivery_reaches_the_original_bookmark_without_stealing_focus(
             await main.send("检查布局", delivery_id="layout")
             await main.wait_idle()
             view = await main.conversation()
-            root, = view["marks"]
+            root = view["active"]
             number = view["messages"][root]["sequence"]
             assert f"用户发言编号 {number}" in str(llm.chat.await_args.args[0])
             llm.chat.side_effect = [

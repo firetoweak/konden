@@ -74,9 +74,12 @@ def test_trace_reads_the_original_exchange_without_replaying_or_exposing_unrelat
         client.portal.call(main.wait_idle)
         state = client.get("/api/conversation").json()
         anchor = state["head"]
-        for i in range(100):
-            client.post("/api/bookmark", json={"message": anchor, "saved": i % 2 == 0,
-                                               "delivery_id": str(i)}).raise_for_status()
+
+        async def pad():
+            for i in range(100):
+                await main._host.fact("main", "test.padding", {}, source="padding", delivery_id=str(i))
+
+        client.portal.call(pad)
         recent = client.get("/api/trace").json()
         start = recent["first"]
         assert start > 1

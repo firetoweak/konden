@@ -159,9 +159,8 @@ def test_inbox_question_stays_out_of_chat_until_answered_then_starts_quoted_topi
                 "title": "发现一处重复超时模式",
                 "text": "最近两次 CI 都卡在同一个慢用例，要不要我先做诊断脚本？",
             }
-            # 话题标题优先采用待你过目条目的 title，而不是笼统的按钮文案。
             active_topic = next(t for t in after["topics"] if t["id"] == answered_msg["topic"])
-            assert active_topic["title"] == "发现一处重复超时模式"
+            assert active_topic["prompt"]["text"] == answered_msg["text"]
             # 主线显式 reply_to 后的回应落在同一新话题下，且不污染原话题。
             followup = next(m for m in msgs if not m["user"] and m["text"] == "已经展开说明细节")
             assert followup["topic"] == answered_msg["topic"]

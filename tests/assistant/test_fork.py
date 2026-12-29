@@ -121,7 +121,7 @@ def test_delegate_starts_without_main_history_while_main_remains_available(tmp_p
             original = next(iter(prior["messages"].values()))
             assert update["parent"] == original["id"] and prior["messages"][update["id"]] == update
             info = prior["window"]["info"]
-            assert info["tail"] != update["id"] and info["source"]["id"] == update["id"]
+            assert info["tail"] != update["id"] and info["reply"]["id"] == update["id"]
             assert update["text"] == "回收" and not update["attachments"]
             current = view["messages"][view["head"]]
             assert original["topic"] != current["topic"]

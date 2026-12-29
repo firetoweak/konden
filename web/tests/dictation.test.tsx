@@ -33,7 +33,7 @@ async function setup(mode?: "inline" | "inbox" | "history") {
       expect(new URL(url,location.href).searchParams.get("topic")).toBe("a");
       return Response.json({space:"main",turns:[{speaker:"bot",text:"话题最新进展"}]});
     }
-    const response = conversationResponse({space: "main", revision: 3, head: "c", marks: ["a", "b", "c"],
+    const response = conversationResponse({space: "main", revision: 3, head: "c",
       questions: withQuestion ? [{...question, in_inbox:inbox, question:"选哪个？", options:["第一个"], deadline:null}] : [],
       messages: {
       b: {...base, id: "b", topic: "b", sequence: 1, text: "其他话题"},
@@ -125,7 +125,7 @@ test("中间结果整段替换，停止后仅插入一次原文，光标跟随�
   expect(closeAudio).toHaveBeenCalledOnce();
   expect(socket.close).toHaveBeenCalledOnce();
   expect(writes).toEqual([]);
-  fireEvent.click(screen.getByLabelText("新对话"));
+  fireEvent.click(screen.getByLabelText("新建话题"));
   fireEvent.click(screen.getByRole("button",{name:"最新会话"}));
   expect(input).toHaveValue("前 Konden！ 后");
 });
@@ -212,7 +212,7 @@ test("切换对话时取消收尾，迟到结果不能写入任一草稿", async
   await waitFor(() => expect(socket.send).toHaveBeenCalled());
   emit("ready");
   fireEvent.click(screen.getByLabelText("停止听写"));
-  fireEvent.click(screen.getByLabelText("新对话"));
+  fireEvent.click(screen.getByLabelText("新建话题"));
   expect(closeAudio).toHaveBeenCalledOnce();
   expect(socket.close).toHaveBeenCalledOnce();
   emit("final", "迟到");
@@ -221,7 +221,7 @@ test("切换对话时取消收尾，迟到结果不能写入任一草稿", async
   expect(input).toHaveValue("前后");
 });
 
-test.each(["其他话题", "旧书签"])("当前书签只定位，转到%s才释放设备并隔离草稿和背景", async target => {
+test("当前话题只定位，转到其他话题才释放设备并隔离草稿和背景", async () => {
   const {input, start, socket, emit, track, closeAudio} = await setup();
   localStorage.setItem("konden.dictation.context.main", "1");
   start();
@@ -229,13 +229,13 @@ test.each(["其他话题", "旧书签"])("当前书签只定位，转到%s才释
   emit("ready");
   emit("partial", "预览");
   function sidebar() {
-    if (!screen.queryByLabelText("对话导航")) fireEvent.click(screen.getByLabelText("打开书签"));
+    if (!screen.queryByLabelText("对话导航")) fireEvent.click(screen.getByLabelText("最近话题"));
     return within(screen.getByLabelText("对话导航"));
   }
-  fireEvent.click(sidebar().getByRole("button", {name: /原话题/}));
+  fireEvent.click(sidebar().getByRole("button", {name: /最新消息/}));
   expect(input).toHaveValue("前预览后");
   expect(track.stop).not.toHaveBeenCalled();
-  fireEvent.click(sidebar().getByRole("button", {name: target === "旧书签" ? /^最新消息/ : /其他话题/}));
+  fireEvent.click(sidebar().getByRole("button", {name: /其他话题/}));
   expect(track.stop).toHaveBeenCalledOnce();
   expect(closeAudio).toHaveBeenCalledOnce();
   expect(socket.close).toHaveBeenCalledOnce();
@@ -244,10 +244,10 @@ test.each(["其他话题", "旧书签"])("当前书签只定位，转到%s才释
   socket.send.mockClear();
   await waitFor(()=>expect(screen.getByLabelText("开始听写")).toBeEnabled());
   start();
-  const expected = target === "旧书签" ? ["原话题","最新消息"] : ["其他话题"];
+  const expected = ["其他话题"];
   await waitFor(() => expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog:expected.map(text=>({speaker:"user",text}))})));
   fireEvent.click(screen.getByRole("button",{name:"取消听写"}));
-  fireEvent.click(sidebar().getByRole("button", {name: /原话题/}));
+  fireEvent.click(sidebar().getByRole("button", {name: /最新消息/}));
   expect(input).toHaveValue("前后");
 });
 

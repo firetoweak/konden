@@ -52,9 +52,6 @@ export function useConversation() {
             windows[pinned] = newer ? {...view,newer} : view;
         }
         if (pinned === windowKey(old.active)) snapshot.active = old.active;
-        const topics = new Map(old.topics.map(t=>[t.id,t]));
-        for (const topic of next.topics) topics.set(topic.id,topic);
-        snapshot.topics = Array.from(topics.values());
       }
       return {...snapshot,windows};
     });
@@ -75,7 +72,7 @@ export function useConversation() {
     let confirmed: (() => void) | undefined;
     let timer: number;
     const space = localStorage.getItem("konden.lastSpace");
-    const saved = space && localStorage.getItem("konden.topic."+space);
+    const saved = space && localStorage.getItem("konden.currentTopic."+space);
     let cursor = space && saved ? "?"+new URLSearchParams({space,topic:saved}) : "";
     async function refresh() {
       // Keep one read in flight. Changes during this window share the next snapshot.

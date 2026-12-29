@@ -10,6 +10,8 @@ header,.panelTitle,.shell form:not(.credentials):not(:where(.doc-pane *)){displa
 .viewport{flex:1;overflow:auto;scrollbar-gutter:stable both-edges}
 .thread,footer{width:min(calc(100% - 40px),var(--max));margin:0 auto}
 .thread{display:flow-root}
+.thread[data-located] .body>.message{animation:locate-message 2.4s ease-out}
+@keyframes locate-message{0%,45%{box-shadow:0 0 0 2px #cf8549}100%{box-shadow:0 0 0 2px transparent}}
 .thread-end{padding-bottom:32px}
 .loading{text-align:center;color:var(--muted);margin-top:25vh}
 h1{font-weight:500;font-size:25px;color:var(--ink);margin-top:12px}
@@ -28,10 +30,9 @@ article{display:flex;gap:14px;align-items:flex-start;margin:8px 0 14px}
 .meta{display:flex;align-items:center;min-height:28px;gap:6px;color:var(--muted)}
 .user .meta{justify-content:flex-end}
 .pin{padding:6px;color:var(--muted)}
-.pin.saved{color:var(--accent)}
 time{font-size:12px}
 @media(hover:hover) and (pointer:fine){
- article:not(:hover,:focus-within) .meta>:not(.saved){opacity:0}
+ article:not(:hover,:focus-within) .meta>*{opacity:0}
 }
 .message-actions{position:fixed;z-index:10;display:flex;transform:translateX(-50%);padding:3px;border-radius:13px;background:var(--surface);color:var(--accent);border:1px solid var(--line);box-shadow:var(--shadow)}
 .message-actions button{width:36px;height:36px;padding:0}

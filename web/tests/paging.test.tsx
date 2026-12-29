@@ -9,7 +9,7 @@ import {mockViewport} from "./mockViewport";
 function message(sequence:number) {
   return {sequence,id:"m"+sequence,topic:"m1",parent:sequence>1?"m"+(sequence-1):null,
     at:"2026-12-18T10:10:00Z",text:"消息 "+sequence,user:true,keepTail:false,
-    saved:false,branch:false};
+    branch:false};
 }
 function page(start:number,end:number):Page {
   const messages = Array.from({length:end-start},(_,i)=>message(start+i+1));
@@ -38,8 +38,8 @@ test("连续上翻，前插后同一行在视口内的偏移不变，到起点�
       const end=Number(params.get("before"))-1;
       return Response.json(page(end-20,end));
     }
-    return Response.json({...page(40,60),head:tail.id,active:"m1",marks:[],links:{},turns:[],
-      topics:[{id:"m1",user:true,title:"会话",tail:tail.id,source:tail,latest:tail}]});
+    return Response.json({...page(40,60),sequence:60,head:tail.id,active:"m1",
+      topics:[{id:"m1",user:true,tail:tail.id,prompt:tail,reply:null,latest:tail}]});
   });
   const {container}=render(<VirtuosoMockContext.Provider value={{viewportHeight:600,itemHeight:100}}>
     <App/>
@@ -101,10 +101,10 @@ test("迟到回复跨页，轮询与翻页重叠时只显示一次，旧卡片�
   const browsing=applyDelta(insertPage(insertPage({},history),path),change);
   expect(browsing["topic.m1"].messages).toEqual(history.messages);
   expect(browsing["topic.m2"].messages).toEqual(path.messages);
-  const edit={...message(2),saved:true};
+  const edit={...message(2),text:"编辑"};
   const updated=applyDelta(browsing,{delta:true,since:61,messages:{m2:edit}});
-  expect(updated["topic.m2"].messages.m2.saved).toBe(true);
-  expect(updated["topic.m1"].messages.m2.saved).toBe(true);
+  expect(updated["topic.m2"].messages.m2.text).toBe("编辑");
+  expect(updated["topic.m1"].messages.m2.text).toBe("编辑");
   let windows=applyDelta(insertPage({},page(20,60)),change);
   const rows=()=>Object.values(windows["topic.m1"].messages).sort((a,b)=>a.sequence-b.sequence);
   expect(rows()[0].sequence).toBe(21);
@@ -124,13 +124,16 @@ test("跨页补收保留历史窗口，从已读窗口末尾连续向后加载",
     const latest=message(end);
     const tail=page(end-48,end);
     for (const row of Object.values(tail.messages)) row.user=false;
-    return {...tail,revision:end,sequence:end,head:latest.id,active:"m1",
-      marks:[],links:{},turns:[],topics:[{id:"m1",user:true,title:"会话",tail:latest.id,source:latest,latest}]};
+    return {...tail,revision:end,sequence:end,head:latest.id,active:"m1",topics:[{id:"m1",user:true,tail:latest.id,prompt:latest,reply:null,latest}]};
   };
   let revision=60, caughtUp=false;
   const newer:string[]=[];
   vi.stubGlobal("fetch",async (url:string)=>{
     const params=new URL(url,location.href).searchParams;
+    if (params.get("index")==="history") {
+      const rows=Object.values(snapshot(revision).messages);
+      return Response.json({space:"paging",entries:rows,more:false});
+    }
     if (params.has("newer")) {
       newer.push(params.get("newer")!);
       const next=page(60,108);
@@ -172,8 +175,8 @@ test("底部行延迟增高时跟随，向上阅读后再增高不抢位置，�
   vi.stubGlobal("matchMedia",(media:string)=>Object.assign(new EventTarget(),{media,matches:false}));
   const latest=message(10);
   const snapshot={...page(0,10),window:{start:0,topic:"m1",newer:false,info:null},
-    head:latest.id,active:"m1",marks:[],links:{},turns:[],
-    topics:[{id:"m1",user:true,title:"会话",tail:latest.id,source:latest,latest}]};
+    sequence:10,head:latest.id,active:"m1",
+    topics:[{id:"m1",user:true,tail:latest.id,prompt:latest,reply:null,latest}]};
   vi.stubGlobal("fetch",async ()=>Response.json(snapshot));
   const observers=new Map<Element,ResizeObserverCallback>();
   vi.stubGlobal("ResizeObserver",class {

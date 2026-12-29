@@ -1,26 +1,15 @@
-import type {Message, TimedReply} from "../../ConversationRail";
-import {workspaceLabel} from "../document/workspace";
 import {splitQuote} from "./quote";
-
-export type Summary = Pick<Message, "id" | "topic" | "sequence" | "at" | "text" | "user" | "bookmarkTitle" | "saved" | "parentText">;
+import type {Message, TimedReply} from "../../ConversationRail";
+export type Summary = Pick<Message, "id" | "topic" | "sequence" | "at" | "text" | "user"> & {files:string[]};
 
 export type Topic = {
   id: string;
-  title: string;
   user: boolean;
   tail: string;
-  source: Summary;
   latest: TimedReply;
+  prompt: TimedReply | null;
+  reply: Summary | null;
 };
-
-export function title(m: Summary) {
-  if (m.bookmarkTitle) return m.bookmarkTitle;
-  const text = (!m.user && m.parentText) || splitQuote(m.text).body;
-  const original = workspaceLabel(text) || text;
-  if (!m.saved) return original.slice(0, 60);
-  const chars = Array.from(original.trim().slice(0, 22));
-  return chars.length > 10 ? chars.slice(0, 9).join("") + "…" : chars.join("");
-}
 
 export type SpeechTurn = {speaker: "user" | "bot"; text: string};
 

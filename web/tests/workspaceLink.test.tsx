@@ -103,7 +103,7 @@ test("结果链接只在点击后定位，文件路径与矩形超界时不能�
   }
 });
 
-test("书签摘要截断交付链接时只展示文件名，不泄露定位参数", () => {
+test("话题摘要截断交付链接时只展示文件名，不泄露定位参数", () => {
   const params = new URLSearchParams({path:"个人材料/旅行计划/行程手册.pdf",version:"v1",snapshot:"a".repeat(64),page:"2"});
   const link = "[行程手册.pdf](#workspace?" + params + ")";
   expect(excerpt({text:link.slice(0, 160)})).toBe("行程手册.pdf");
@@ -164,7 +164,7 @@ test("生成 HTML 不打断草稿，空闲时直接展示，编辑地址时延�
   mockViewport();
   const a = {topic:"a",sequence:1,id:"a",parent:null,text:"做张清单",user:true,at:"2026-12-17T08:00:00Z",keepTail:false,branch:false};
   const b = {...a,id:"b",parent:"a",sequence:2,user:false,text:"[阅读清单](#workspace?path=books.html&version=first)"};
-  const first = {space:"cards",revision:1,head:"a",messages:{a},marks:[]};
+  const first = {space:"cards",revision:1,head:"a",messages:{a}};
   let replied = false;
   let handle!: (command: DocumentCommand) => Promise<DocumentResult>;
   vi.stubGlobal("workBrowser",{onDocument(listener:typeof handle) { handle = listener; return () => {}; }});
@@ -212,7 +212,7 @@ test("生成 HTML 不打断草稿，空闲时直接展示，编辑地址时延�
 test("同一文档批注期间只保留最新交付，批注结束后在原阅读位置刷新", async () => {
   mockViewport();
   const a = {topic:"a",sequence:1,id:"a",parent:null,text:"看文档",user:true,at:"2026-12-17T08:00:00Z",keepTail:false,branch:false};
-  const first = {space:"review",revision:1,head:"a",messages:{a},marks:[]};
+  const first = {space:"review",revision:1,head:"a",messages:{a}};
   let handle!: (command: DocumentCommand) => Promise<DocumentResult>;
   vi.stubGlobal("workBrowser",{onDocument(listener:typeof handle) { handle = listener; return () => {}; }});
   Object.defineProperty(document,"fonts",{configurable:true,value:{ready:Promise.resolve()}});
@@ -287,7 +287,7 @@ test("本地文件只有确认引用才导入，导入中切话题不串稿，�
   mockViewport();
   const a = {topic:"a",sequence:1,id:"a",parent:null,text:"Earlier",user:true,at:"2026-12-17T08:00:00Z",keepTail:false,branch:false};
   const b = {...a,topic:"b",sequence:2,id:"b",text:"Current"};
-  const snapshot = {space:"main",revision:2,messages:{a,b},head:"b",marks:["a"]};
+  const snapshot = {space:"main",revision:2,messages:{a,b},head:"b"};
   let finish!: () => void;
   const upload = new Promise<void>(resolve => { finish = resolve; });
   const file = new File(["正文"], "笔记.md", { type:"text/markdown" });
@@ -320,9 +320,8 @@ test("本地文件只有确认引用才导入，导入中切话题不串稿，�
   expect(imports[0].get("file")).toBe(file);
   fireEvent.change(input, {target:{value:"B 的补充"}});
   expect(screen.getByRole("button", {name:"发送"})).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", {name:"设置"}));
-  fireEvent.click(await screen.findByRole("button", {name:"书签"}));
-  fireEvent.click(await screen.findByRole("button", {name:"定位原文"}));
+  fireEvent.keyDown(window,{ctrlKey:true,key:"k"});
+  fireEvent.click(await screen.findByRole("button", {name:/Earlier/}));
   await waitFor(() => expect(input).toHaveValue(""));
   fireEvent.change(input, {target:{value:"A 的草稿"}});
   await act(async () => { finish(); await upload; });
