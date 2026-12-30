@@ -24,12 +24,14 @@ from konden.assistant.external_execution import (
 )
 from konden.assistant.file_versions import verified_edits
 from konden.external_execution.connection import MAX_PACKET_BYTES, AcpConnection, parse
+from konden.external_execution.options import UnsupportedOption, choices, configure
 from konden.external_execution.protocol import (
     AcpDisconnected,
     AcpProtocolError,
     AcpRequestError,
     PromptStopped,
     SessionOpened,
+    SessionOptions,
 )
 from konden.external_execution.registry import (
     ExternalAgentNotFound,
@@ -111,7 +113,7 @@ class ExternalExecution:
     def fact_lock(self, owner):
         return self._fact_locks.setdefault(owner, asyncio.Lock())
 
-    async def check(self, agent):
+    async def check(self, agent, *, preview=False):
         if not is_installed(agent, self.host.command_environment.get("PATH")):
             return {"ok": False, "message": f"本机未安装或找不到可执行文件：{agent.command[0]}"}
 
@@ -126,14 +128,22 @@ class ExternalExecution:
             async with asyncio.timeout(SETUP_SECONDS):
                 log_dir = self.host.home.state_root / "external_check" / agent.id
                 initialized = await client.start(agent, self.host.home.root, self.host.command_environment, log_dir)
-                opened = parse(SessionOpened, await client.call("session/new", {"cwd": str(self.host.home.root), "mcpServers": []}))
-                if agent.mode is not None:
-                    await client.call("session/set_mode", {"sessionId": opened.sessionId, "modeId": agent.mode})
-                if initialized.closeable:
-                    await client.call("session/close", {"sessionId": opened.sessionId})
+                params = {"cwd": str(self.host.home.root), "mcpServers": []}
+                if preview and initialized.agentCapabilities.get("sessionCapabilities", {}).get("options") is not None:
+                    fields = choices(parse(SessionOptions, await client.call("session/options", params)))
+                    if not agent.options or fields.get("model", {}).get("current") == agent.options.get("model"):
+                        return {"ok": True, "fields": fields}
+                opened = parse(SessionOpened, await client.call("session/new", params))
+                try:
+                    fields = await configure(client, opened.sessionId, opened, agent.preferences)
+                finally:
+                    if initialized.closeable and not client.closed:
+                        await client.call("session/close", {"sessionId": opened.sessionId})
                 title = initialized.agentInfo.get("title") or initialized.agentInfo.get("name") or agent.name
                 detail = f"权限预设（{agent.mode}）可用" if agent.mode is not None else "使用默认权限配置"
-                return {"ok": True, "message": f"已连接 {title}，{detail}。"}
+                return {"ok": True, "message": f"已连接 {title}，{detail}。", "fields": fields}
+        except UnsupportedOption as error:
+            return {"ok": False, "message": str(error)}
         except AcpRequestError as error:
             if error.authentication_required:
                 return {"ok": False, "message": "尚未登录，请先完成外部 Agent 的本机登录。"}
@@ -284,6 +294,7 @@ class ExternalExecution:
             brief, refs = materials
             await self._fact(owner, identity[1], "delegated", {
                 "agent": agent.id, "agent_name": agent.name,
+                "preferences": agent.preferences,
                 "directory": str(directory), "brief": brief}, key="initial")
             task = (await self._tasks(owner))[identity[1]]
             return await self._launch(owner, task, brief, "bot", refs)
@@ -438,9 +449,11 @@ class ExternalExecution:
                         live.session_id = opened.sessionId
                     else:
                         live.session_id = task.session_id
-                        await client.call("session/resume", {"sessionId": task.session_id, "cwd": task.directory, "mcpServers": []})
-                    if agent.mode is not None:
-                        await client.call("session/set_mode", {"sessionId": live.session_id, "modeId": agent.mode})
+                        opened = parse(SessionOptions, await client.call("session/resume", {
+                            "sessionId": task.session_id, "cwd": task.directory, "mcpServers": []}))
+                    preferences = task.preferences if task.preferences is not None else (
+                        {"mode": agent.mode} if agent.mode else {})
+                    await configure(client, live.session_id, opened, preferences)
                     await self._fact(live.owner, live.task, "started", {"round": live.number,
                         "session_id": live.session_id, "resumable": capabilities.resumable}, key=str(live.number))
                 prompt = [{"type": "text", "text": text}]
@@ -454,6 +467,9 @@ class ExternalExecution:
                 stopped = parse(PromptStopped, await client.call("session/prompt", {"sessionId": live.session_id,
                     "prompt": prompt}))
                 action, reason, message = "finished", stopped.stopReason, None
+            except UnsupportedOption as error:
+                action, message = "unavailable", f"外部助手配置不可用，本轮未发送任务。{error}"
+                setup_result = failure("EXTERNAL_CONFIG_UNAVAILABLE", message, task=live.task)
             except AcpRequestError as error:
                 if error.session_in_use:
                     action, message = "unavailable", "会话已被其他客户端占用。请稍后再试，或先询问用户；不要重复派单。"

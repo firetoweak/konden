@@ -260,6 +260,38 @@ def test_parent_stop_expires_child_approval_without_restarting_it(tmp_path):
     asyncio.run(scenario())
 
 
+def test_acp_preferences_survive_resume_and_changed_defaults(tmp_path):
+    """A follow-up must not silently change model, effort or permissions after settings are edited."""
+    async def scenario():
+        host, execution = await start(tmp_path)
+        original = execution.registry.read().agents[0]
+        configured = original.model_copy(update={"mode": "readonly", "options": {"model": "plus", "thought_level": "deep"}})
+        execution.registry.save(ExternalAgents(agents=[configured]))
+        try:
+            for number in (1, 2):
+                if number == 1:
+                    result = await execution.operate(DELEGATE, "bot", {
+                        "agent": "fixture", "cwd": str(tmp_path), "brief": "ENV", "command_id": "prefs"})
+                else:
+                    execution.registry.save(ExternalAgents(agents=[original]))
+                    result = await execution.operate(INSTRUCT, "bot", {
+                        "task": "prefs", "text": "ENV", "command_id": "follow"}, actor="user")
+                assert result["ok"]
+
+                async def ended():
+                    return (await tasks(host))["prefs"].status == "ended"
+
+                await until(ended)
+                observed = json.loads((tmp_path / "env.json").read_text(encoding="utf-8"))
+                assert observed["selection"] == {"engine": "plus", "depth": "deep"}
+                assert observed["modes_set"] == ["readonly"]
+                (tmp_path / "env.json").unlink()
+        finally:
+            await execution.close()
+
+    asyncio.run(scenario())
+
+
 def test_optional_mode_skips_set_mode_and_strips_host_antigravity_env(tmp_path):
     """Protect generic ACP agents with mode=None and ensure host ANTIGRAVITY_* vars do not leak to child agents."""
     async def scenario():

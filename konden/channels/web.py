@@ -55,6 +55,14 @@ class ExternalAgentChange(BaseModel):
     action: Literal["enable", "disable", "default", "clear_default", "add"]
 
 
+class AgentPreferences(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    model: str | None = Field(default=None, min_length=1)
+    thought_level: str | None = Field(default=None, min_length=1)
+    speed: str | None = Field(default=None, min_length=1)
+    mode: str | None = Field(default=None, min_length=1, max_length=100, pattern=r"^[^\x00]*\S[^\x00]*$")
+
+
 class MemoryEdit(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     version: int = Field(ge=0)
@@ -213,6 +221,14 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
     @app.post("/api/external/agents/{identity}/check")
     async def check_external_agent(identity: str):
         return await app.state.main.settings.check_external_agent(identity)
+
+    @app.post("/api/external/agents/{identity}/options")
+    async def external_options(identity: str, model: str | None = Query(default=None, min_length=1)):
+        return await app.state.main.settings.configure_external_agent(identity, {"model": model} if model else {})
+
+    @app.post("/api/external/agents/{identity}/configure")
+    async def configure_external_agent(identity: str, body: AgentPreferences):
+        return await app.state.main.settings.configure_external_agent(identity, body.model_dump(exclude_none=True), save=True)
 
     @app.get("/api/context")
     async def context():

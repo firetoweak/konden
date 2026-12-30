@@ -169,6 +169,7 @@ class ExternalTask:
     agent_name: str
     directory: str
     brief: str
+    preferences: dict[str, str] | None = None
     round: int = 0
     status: str = "starting"
     session_id: str | None = None

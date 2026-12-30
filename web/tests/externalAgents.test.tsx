@@ -2,6 +2,7 @@ import { MantineProvider } from "@mantine/core";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { Settings } from "../src/Settings";
+import { ExternalAgentCard } from "../src/ExternalAgentCard";
 
 window.matchMedia = media => Object.assign(new EventTarget(), {
   media, matches: false, onchange: null, addListener() {}, removeListener() {},
@@ -18,6 +19,30 @@ const dummyModels = {
   update: vi.fn(),
 } as never;
 
+test("模型切换后按助手返回的可选项重建推理强度，保存实际选项值", async () => {
+  const writes:unknown[] = [];
+  const field = (values:string[]) => ({ current:values[0], values:values.map(value=>({value,name:value.toUpperCase()})) });
+  vi.stubGlobal("fetch", vi.fn(async (url:string, init:RequestInit)=>{
+    if (url.endsWith("/configure")) writes.push(JSON.parse(String(init.body)));
+    const changed = url.endsWith("?model=second");
+    return Response.json({ok:true, fields:{
+      model:field(["first","second"]), thought_level:field(changed ? ["new"] : ["old"]),
+    }});
+  }));
+  render(<ExternalAgentCard agent={{id:"custom",name:"Custom",command:[],mode:null,options:{thought_level:"old"},
+    enabled:true,installed:true,is_default:false,missing_reason:null}} pending={false} change={vi.fn()} saved={vi.fn()}/>);
+  await screen.findByRole("option",{name:"OLD"});
+  fireEvent.change(screen.getByLabelText("默认模型"),{target:{value:"second"}});
+  await screen.findByRole("option",{name:"NEW"});
+  expect(screen.queryByRole("option",{name:"OLD"})).toBeNull();
+  expect(screen.queryByLabelText("快速模式")).toBeNull();
+  expect(screen.getByLabelText("推理强度")).toHaveValue("");
+  fireEvent.change(screen.getByLabelText("推理强度"),{target:{value:"new"}});
+  fireEvent.click(screen.getByRole("button",{name:"保存"}));
+  await screen.findByText("已保存");
+  expect(writes).toEqual([{model:"second",thought_level:"new"}]);
+});
+
 test("外部助手页签支持切换默认助手、停用与连接测试", async () => {
   let state = {
     config_path: "E:/state/external_agents.json",
@@ -31,6 +56,7 @@ test("外部助手页签支持切换默认助手、停用与连接测试", async
     config_error: null,
   };
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/options")) return Response.json({ok:true, fields:{}});
     if (url === "/api/capabilities") {
       return Response.json({ toolsets: [], skills: [], clis: [] });
     }
@@ -66,9 +92,7 @@ test("外部助手页签支持切换默认助手、停用与连接测试", async
   );
 
   fireEvent.click(await screen.findByRole("button", { name: /外部助手/ }));
-  const agyTitle = await screen.findByText("Antigravity");
-  const agyRow = agyTitle.closest(".setting-row") as HTMLElement;
-  expect(agyRow).toBeTruthy();
+  const agyRow = await screen.findByRole("region", {name:"Antigravity"});
 
   fireEvent.click(within(agyRow).getByRole("button", { name: "设为默认" }));
   await waitFor(() => expect(within(agyRow).getByRole("button", { name: "取消默认" })).toBeVisible());
