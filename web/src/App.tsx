@@ -106,7 +106,6 @@ function Conversation({data, load, reading, refreshTail, offline}: {
     localStorage.setItem("konden.docPane.width", String(nextWidth));
   }, []);
   const openDoc = useCallback((doc: WorkbenchDoc) => {
-    setSide(false);
     if (section === "trace" || section === "selfTrace") {
       setTraceAnchor(undefined);
       setSection(null);
@@ -162,24 +161,28 @@ function Conversation({data, load, reading, refreshTail, offline}: {
     return () => { opened(); closed(); titles(); };
   }, [removeDocTab]);
   const closePreview = useCallback(() => setPaneOpen(false), []);
-  const [sideOpen, setSide] = useState<boolean>();
-  const side = sideOpen ?? (!!data.topics.length && !start && !paneOpen && window.innerWidth > 1100);
-  useEffect(()=>{
-    const screen = window.matchMedia("(max-width:1100px)");
-    const collapse = () => { if (screen.matches) setSide(false); };
-    screen.addEventListener("change", collapse);
-    return () => screen.removeEventListener("change", collapse);
-  },[]);
+  const [recentOpen, setRecentOpen] = useState(false);
+  const recentButton = useRef<HTMLButtonElement>(null);
   const models = useModelSettingsState(!!data.modelSettings, setSection);
   const mobile = useMediaQuery("(max-width: 600px)");
   useEffect(() => {
-    if (!side) return;
-    const dismiss = (event:KeyboardEvent) => {
-      if (event.key==="Escape" && !section && !noteOpen && !document.querySelector('[role="dialog"]')) setSide(false);
+    if (!recentOpen) return;
+    const outside = (event:PointerEvent) => {
+      if (event.target instanceof Element && !event.target.closest("[data-keep-recent]")) setRecentOpen(false);
     };
-    document.addEventListener("keydown", dismiss);
-    return () => document.removeEventListener("keydown", dismiss);
-  },[side, section, noteOpen]);
+    const dismiss = (event:KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing || document.querySelector('[role="dialog"],dialog[open]')) return;
+      event.preventDefault();
+      setRecentOpen(false);
+      recentButton.current?.focus();
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", dismiss, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", dismiss, true);
+    };
+  },[recentOpen]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const canGreet = data.firstVisit && (!data.modelSettings || models.ready);
@@ -352,14 +355,6 @@ function Conversation({data, load, reading, refreshTail, offline}: {
     }
     return result;
   }, [files, path]);
-  const togglePane = useCallback(() => {
-    if (paneOpen) {
-      setPaneOpen(false);
-      return;
-    }
-    setSide(false);
-    setPaneOpen(true);
-  }, [paneOpen]);
   const [generation,remount] = useState(0);
   const pending = useRef<AbortController|null>(null);
   const [pageError,setPageError] = useState("");
@@ -412,16 +407,15 @@ function Conversation({data, load, reading, refreshTail, offline}: {
   const visibleDoc = paneOpen ? openDocs.find(doc => doc.key === activeDocKey) : undefined;
   const workspace = useWorkspaceView(openDoc,
     !mobile && (visibleDoc?.source === "workspace" ||
-      (live && !section && !sideOpen && !noteOpen && !inboxOpen && paneOpen === undefined &&
+      (live && !section && !recentOpen && !noteOpen && !inboxOpen && paneOpen === undefined &&
         !voice.active && !uploading && !content && !files.length && !quotes.length)),
     visibleDoc, openDocs,
   );
   const [historyView,setHistoryView] = useState<{filter:string;open:boolean;key:number}>();
-  const floatingNav = useMediaQuery("(max-width: 1100px)");
-  const covered = !!(historyView?.open || section || (side && floatingNav));
+  const covered = !!(historyView?.open || section || recentOpen);
   const {unread,replies,readError,retryRead} = useUnreadMessages(space,viewport,path,data.sequence,covered);
   function history(filter="") {
-    if (window.innerWidth<=1100) setSide(false);
+    setRecentOpen(false);
     setHistoryView(previous=>({filter,open:true,key:(previous?.key??0)+1}));
   }
   useEffect(()=>{
@@ -488,18 +482,17 @@ function Conversation({data, load, reading, refreshTail, offline}: {
   }
   function navigate(next:TopicDraft|null) {
     if (sending) return;
+    setRecentOpen(false);
     setTopicDraft(next);
     setNoteOpen(false);
     setSection(null);
     if (next) {
       setHistoryView(undefined);
-      setSide(undefined);
       setLanding(undefined);
       rememberReading();
       localStorage.setItem(locationKey,JSON.stringify(next));
       requestAnimationFrame(()=>input.current?.focus({preventScroll:true}));
     } else {
-      if (window.innerWidth <= 1100) setSide(false);
       localStorage.removeItem(locationKey);
     }
     setPageError("");
@@ -507,7 +500,7 @@ function Conversation({data, load, reading, refreshTail, offline}: {
   }
   function locate(id:string, sequence=messages?.[id]?.sequence, original=false) {
     if (sending) return;
-    if (window.innerWidth <= 1100) setSide(false);
+    setRecentOpen(false);
     const index = original && messages?.[id]?.topic!==current ? -1 : path.findIndex(row=>row.sequence===sequence);
     if (index<0) {
       void fetchPage(sequence===undefined ? {target:id} : {around:String(sequence)}).then(page=>{
@@ -628,22 +621,13 @@ function Conversation({data, load, reading, refreshTail, offline}: {
     <div className="conversation-pane">
     <header>
       <div className="toolbar">
-        {head && !start && <button type="button" title="新建话题" aria-label="新建话题"
-          disabled={sending} onClick={()=>navigate("new")}><IconPlus/></button>}
-        {start && latest && <button title="最新会话" aria-label="最新会话" disabled={sending}
-          onClick={openLatest}><IconArrowBackUp/></button>}
-        <button className={hasUpdates ? "has-update" : ""} title="最近话题" aria-label="最近话题" aria-expanded={side} onClick={()=>{
-          const next = !side;
-          if (next) setPaneOpen(false);
-          setSide(next);
-        }}><IconHistory/></button>
         {historyView && !historyView.open && <button className="history-back"
           onClick={()=>setHistoryView({...historyView,open:true})}>返回历史</button>}
         {!start && latest && current !== latest && <button title="最新会话" aria-label="最新会话"
           disabled={sending} onClick={openLatest}><IconMessageCircleUp/></button>}
       </div>
       {!!data.agents?.length && <AgentIndicators items={data.agents} offline={offline}/>}
-      <div className="toolbar">
+      <div className="toolbar toolbar-actions">
         {reviewItems.length > 0 && <button className="inbox-tab has-update" aria-label={`待你过目（${reviewItems.length}）`}
           title={`待你过目（${reviewItems.length}）`} aria-expanded={inboxOpen} aria-controls="inbox"
           onClick={() => { setNoteOpen(false); setInboxOpen(!inboxOpen); }}>
@@ -652,15 +636,20 @@ function Conversation({data, load, reading, refreshTail, offline}: {
         {note && <button className={"note-tab" + (!noteOpen && seenNote !== note.id ? " has-update" : "")}
           aria-label="便签" title="便签" aria-expanded={noteOpen} aria-controls="note"
           onClick={() => { setInboxOpen(false); setNoteOpen(!noteOpen); }}><IconNote/></button>}
-        <button title="工作面板" aria-label="工作面板" aria-expanded={!!paneOpen} onClick={togglePane}><IconLayoutSidebarRight/></button>
+        {head && !start && <button type="button" title="新建话题" aria-label="新建话题"
+          disabled={sending} onClick={()=>navigate("new")}><IconPlus/></button>}
+        {start && latest && <button title="最新会话" aria-label="最新会话" disabled={sending}
+          onClick={openLatest}><IconArrowBackUp/></button>}
+        <button ref={recentButton} data-keep-recent className={hasUpdates ? "has-update" : ""}
+          title="最近话题" aria-label="最近话题" aria-expanded={recentOpen}
+          onClick={()=>setRecentOpen(open=>!open)}><IconHistory/></button>
+        <button data-keep-recent title="工作面板" aria-label="工作面板" aria-expanded={!!paneOpen}
+          onClick={()=>setPaneOpen(open=>!open)}><IconLayoutSidebarRight/></button>
         <button aria-label="设置" title="设置" onClick={()=>{setNoteOpen(false);setInboxOpen(false);setSection("models");}}><IconAdjustments/></button>
       </div>
+      {recentOpen && <QuickLinks topics={data.topics} replies={replies} openTopic={openTopic}
+        history={history} current={start ? null : current}/>}
     </header>
-    {side && <>
-      <button className="side-shade" aria-label="关闭导航" onClick={()=>setSide(false)}/>
-      <QuickLinks topics={data.topics} replies={replies} openTopic={openTopic} history={history}
-        current={start ? null : current} close={()=>setSide(false)}/>
-    </>}
     {reviewItems.length > 0 && inboxOpen && <ReviewInbox mic={mic} items={reviewItems} space={space}
       onClose={() => setInboxOpen(false)}
       onAnswered={() => { setInboxOpen(false); choose(null); navigate(null); }}/>}

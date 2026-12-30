@@ -1,29 +1,39 @@
-import {Modal} from "@mantine/core";
+import {Modal, Tooltip} from "@mantine/core";
 import {useEffect, useRef, useState} from "react";
 import {Virtuoso} from "react-virtuoso";
-import {IconX, IconSearch, IconPaperclip, IconArrowRight} from "@tabler/icons-react";
+import {IconSearch, IconPaperclip, IconArrowRight} from "@tabler/icons-react";
 import {historyPage, replyRange} from "./features/conversation/history";
 import type {Topic, Summary} from "./features/conversation/topics";
 import {excerpt} from "./ConversationRail";
 import {formatMessageTime} from "./index";
 
-export function QuickLinks({topics,openTopic,close,history,replies,current}:{
+function topicTime(at:string) {
+  const date = new Date(at), today = new Date();
+  if (date.toDateString() === today.toDateString()) return formatMessageTime(at).short;
+  today.setDate(today.getDate()-1);
+  return date.toDateString() === today.toDateString() ? "昨天" : `${date.getMonth()+1}/${date.getDate()}`;
+}
+
+export function QuickLinks({topics,openTopic,history,replies,current}:{
   topics:Topic[]; current:string|null; replies:Summary[];
-  openTopic(id:string):void; close():void; history(filter?:string):void;
+  openTopic(id:string):void; history(filter?:string):void;
 }) {
-  return <div className="quick-links" role="region" aria-label="对话导航">
-    <div className="quick-head">最近话题<button aria-label="收起话题" onClick={close}><IconX/></button></div>
-    <button className="topic-search" onClick={()=>history()}><IconSearch/>搜索所有话题的消息</button>
+  return <div className="quick-links" data-keep-recent role="region" aria-label="对话导航">
+    <button className="topic-search" onClick={()=>history()}><IconSearch/>搜索消息</button>
     {replies.length>0 && <button className="quick-all has-update" onClick={()=>history("未读")}>{replies.length} 条未读回复</button>}
     {!topics.length && <small>暂无话题</small>}
-    {topics.map(({id,prompt,reply,latest})=>
-      <div className="quick-row" key={id} aria-current={current===id}>
-        <button className={"quick-link"+(replies.some(m=>m.topic===id)?" has-update":"")} onClick={()=>openTopic(id)}>
-          <time>{formatMessageTime(latest.at).short}</time>
-          <strong>{excerpt(prompt ?? latest)}</strong>
-          {prompt && reply && <small>{excerpt(reply)}</small>}
+    {topics.slice(0,5).map(({id,prompt,reply,latest})=>{
+      const title = excerpt(prompt ?? latest);
+      return <Tooltip key={id} position="left" offset={16} openDelay={350} multiline w={242}
+        events={{hover:true,focus:true,touch:false}} className="topic-preview"
+        label={<><time>{formatMessageTime(latest.at).full}</time><b>{title}</b>
+          {prompt && reply && <span>{excerpt(reply)}</span>}</>}>
+        <button className={"quick-link"+(replies.some(m=>m.topic===id)?" has-update":"")}
+          aria-current={current===id} onClick={()=>openTopic(id)}>
+          <strong>{title}</strong><time dateTime={latest.at}>{topicTime(latest.at)}</time>
         </button>
-      </div>)}
+      </Tooltip>;
+    })}
     <button className="quick-all" onClick={()=>history()}>查看全部历史<IconArrowRight/></button>
   </div>;
 }

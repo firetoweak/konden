@@ -121,17 +121,18 @@ test("话题迟到回复不抢窗口，发言始终指向所选入口", async ()
   });
   render(<VirtuosoMockContext.Provider value={{viewportHeight:600,itemHeight:100}}><App/></VirtuosoMockContext.Provider>);
   fireEvent.click(await screen.findByLabelText("最近话题"));
-  const cards=()=>screen.getByRole("region",{name:"对话导航"}).querySelectorAll(".quick-row");
+  const cards=()=>screen.getByRole("region",{name:"对话导航"}).querySelectorAll(".quick-link");
   expect(cards()[0]).toHaveTextContent("飞书");
   const late = {...b,id:"late",parent:"b",keepTail:true,text:"验证已通过",sequence:6,at:"2026-12-17T15:17:00Z"};
   view = {...view,revision:6,messages:{...view.messages,late}};
-  await waitFor(()=>expect(cards()[0].firstElementChild).toHaveClass("has-update"));
+  await waitFor(()=>expect(cards()[0]).toHaveClass("has-update"));
   expect(cards()).toHaveLength(2);
   expect(cards()[1]).toHaveAttribute("aria-current","true");
   expect(cards()[0]).toHaveTextContent("再问进度");
-  expect(cards()[0]).toHaveTextContent("验证已通过");
+  fireEvent.focus(cards()[0]);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("验证已通过");
   expect(screen.getByLabelText("消息")).toHaveAccessibleDescription("飞书");
-  fireEvent.click(cards()[0].firstElementChild!);
+  fireEvent.click(cards()[0]);
   await waitFor(()=>expect(screen.getByText("怎么样了？",{selector:".message p"})).toBeVisible());
   expect(screen.getByLabelText("最近话题")).toHaveClass("has-update");
   expect(screen.queryByLabelText("查看新回复")).toBeNull();
@@ -147,7 +148,7 @@ test("话题迟到回复不抢窗口，发言始终指向所选入口", async ()
   await waitFor(()=>expect(posts[0]).toEqual({text:"继续",reply_to:"late",new_conversation:true,delivery_id:expect.any(String)}));
 });
 
-test("早于最近六个话题的未读回复可直接定位，已读后仍可从历史找回",async()=>{
+test("早于最近五个话题的未读回复可直接定位，已读后仍可从历史找回",async()=>{
   mockViewport();
   const rows=Array.from({length:9},(_,i)=>({
     id:String(i+1),topic:String(i+1),sequence:i+1,parent:null,user:true,
@@ -160,6 +161,7 @@ test("早于最近六个话题的未读回复可直接定位，已读后仍可�
   render(<VirtuosoMockContext.Provider value={{viewportHeight:600,itemHeight:100}}><App/></VirtuosoMockContext.Provider>);
   fireEvent.click(await screen.findByLabelText("最近话题"));
   const panel=within(screen.getByLabelText("对话导航"));
+  expect(panel.getAllByRole("button",{name:/交流/})).toHaveLength(5);
   expect(panel.queryByText("交流1")).toBeNull();
   fireEvent.click(await panel.findByText("1 条未读回复"));
   fireEvent.click(await screen.findByRole("button",{name:/图纸在这里/}));
@@ -808,7 +810,7 @@ test("主线空闲且对话版本未变时仍显示后台任务的变化，结�
   await waitFor(()=>expect(failed).not.toBeInTheDocument());
   await waitFor(() => expect(screen.queryByText("分页加载")).toBeNull());
 });
-test("常用入口分列顶栏，主题只在设置里切换并随重开保留", async () => {
+test("常用入口按顺序排列在顶栏，主题只在设置里切换并随重开保留", async () => {
   mockViewport();
   const a = {topic:"a", sequence:1, id:"a", parent:null, text:"早上好", user:true,
     at:"2026-12-17T08:00:00Z", keepTail:false, branch:false};

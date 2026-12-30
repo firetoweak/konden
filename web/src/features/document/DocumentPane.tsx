@@ -239,7 +239,7 @@ export function DocumentPane({
       }}
     >
       <div
-        className="doc-resizer"
+        className="doc-resizer" data-keep-recent
         role="separator"
         aria-orientation="vertical"
         aria-label="调整预览区宽度"
@@ -280,7 +280,7 @@ export function DocumentPane({
           unsaved={unsaved} onClose={closeTab} onReorder={keys=>onReorder?.(keys)} onNew={()=>onSelectTab("launcher")} />
         <button
           type="button"
-          className="doc-pane-close"
+          className="doc-pane-close" data-keep-recent
           title="收起工作面板"
           aria-label="关闭预览"
           onClick={onClose}
