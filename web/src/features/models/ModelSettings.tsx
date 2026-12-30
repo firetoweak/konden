@@ -1,4 +1,4 @@
-import {useMemo} from "react";
+import {useMemo, type ReactNode} from "react";
 import {ModelSettingsPanel} from "./ModelSettingsPanel";
 import {configuredModel, configFrom, preferencesFrom, type ModelSettingsApi} from "./modelUi";
 import type {SearchApi, SearchSettings, SearchConfig, SearchTestResult} from "./searchTypes";
@@ -26,7 +26,8 @@ const imageApi: ImageApi = {
   saveSettings: value => settingsRequest("/images", value),
 };
 
-export function ModelSettings({data, configure, update, close, context, active}: {
+export function ModelSettings({speech, data, configure, update, close, context, active}: {
+  speech:ReactNode;
   context:boolean; active:boolean; data:Settings; configure(provider:string):void; update(value: Settings):void; close():void;
 }) {
   const preferences = useMemo(() => preferencesFrom(data.config), [data.config]);
@@ -44,7 +45,7 @@ export function ModelSettings({data, configure, update, close, context, active}:
     },
   }), [update]);
   const fresh = !preferences.defaultModel;
-  return <ModelSettingsPanel active={active} context={context} connected preferences={preferences} configure={configure}
+  return <ModelSettingsPanel speech={speech} active={active} context={context} connected preferences={preferences} configure={configure}
       allModels={data.config.model.candidates.map(configuredModel)} onSaved={close}
       saveLabel={fresh ? "保存并开始" : "保存并返回"} api={api}
       searchApi={searchApi} imageApi={imageApi} connections={data.providers}/>;

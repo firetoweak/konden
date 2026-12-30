@@ -3,13 +3,14 @@ import {
   NumberInput, Select, Skeleton, Stack, Tabs, Text, TextInput, Tooltip,
 } from "@mantine/core";
 import { IconCheck, IconRefresh, IconSearch, IconX } from "@tabler/icons-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { catalogFailure, providerName, type CatalogModel, type ModelSettingsApi, type Preferences } from "./modelUi";
 import { SelectedModelsPanel } from "./SelectedModelsPanel";
 import { SearchSettingsPanel } from "./SearchSettingsPanel";
 import type { SearchApi } from "./searchTypes";
 import { ImageSettingsPanel, type ImageApi } from "./ImageSettingsPanel";
-export function ModelSettingsPanel({ context, configure, active, connected, preferences, allModels, onSaved, saveLabel = "保存配置", api, searchApi, imageApi, connections }: {
+export function ModelSettingsPanel({ speech, context, configure, active, connected, preferences, allModels, onSaved, saveLabel = "保存配置", api, searchApi, imageApi, connections }: {
+  speech: ReactNode;
   context: boolean;
   configure(provider:string):void;
   active: boolean;
@@ -132,6 +133,7 @@ export function ModelSettingsPanel({ context, configure, active, connected, pref
         <Tabs.Tab value="selected" rightSection={<Badge size="sm" variant="light" color="gray">{selectedCount}</Badge>}>已选模型</Tabs.Tab>
         <Tabs.Tab value="search">网络搜索</Tabs.Tab>
         <Tabs.Tab value="images">图片生成</Tabs.Tab>
+        <Tabs.Tab value="speech">语音识别</Tabs.Tab>
       </Tabs.List>
       <Tabs.Panel value="providers" className="model-settings-page">
         <div className="catalog-toolbar">
@@ -189,8 +191,9 @@ export function ModelSettingsPanel({ context, configure, active, connected, pref
       <Tabs.Panel value="search" className="model-settings-page"><SearchSettingsPanel configure={configure} api={searchApi} connections={connections} connected={connected} loadModels={api.loadModels} /></Tabs.Panel>
       <Tabs.Panel value="images" className="model-settings-page"><ImageSettingsPanel configure={configure} active={active && !context && page === "images"}
         api={imageApi} connected={connected} configured={connections.some((item) => item.provider === "openai" && item.configured)}/></Tabs.Panel>
+      <Tabs.Panel value="speech" className="model-settings-page">{speech}</Tabs.Panel>
     </Tabs>
-    {context || (page !== "search" && page !== "images") ? <div className="catalog-footer">
+    {context || page === "providers" || page === "selected" ? <div className="catalog-footer">
       {hasInvalidThreshold ? <Text c="red" size="xs" role="alert">上下文整理阈值需要是正整数。</Text> : null}
       {saveError ? <Text c="red" size="xs" role="alert">{saveError}</Text> : null}
       <div className="catalog-actions">

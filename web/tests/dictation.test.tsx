@@ -5,7 +5,7 @@ import {afterEach, expect, test, vi} from "vitest";
 import {recentTranscript} from "../src/features/conversation/topics";
 import {VirtuosoMockContext} from "react-virtuoso";
 import {MantineProvider} from "@mantine/core";
-import {Connections} from "../src/features/models/Connections";
+import {SpeechSettingsPanel} from "../src/features/models/SpeechSettingsPanel";
 import {App} from "../src/App";
 
 afterEach(() => {
@@ -19,7 +19,7 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
 });
 
-async function setup(mode?: "inline" | "inbox" | "history") {
+async function setup(mode?: "inline" | "inbox" | "history" | "models") {
   const inbox = mode === "inbox";
   const withQuestion = mode === "inline" || inbox;
   vi.stubGlobal("matchMedia", (media: string) => Object.assign(new EventTarget(), {
@@ -32,12 +32,20 @@ async function setup(mode?: "inline" | "inbox" | "history") {
   const base = {parent: null, user: true, keepTail:false, branch: false, at: "2026-12-16T06:00:00Z"};
   vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
     if (options.body) writes.push(options.body);
-    if (url === "/api/connections") return Response.json({readonly:true,providers:{"doubao-asr":{configured:true}}});
+    if (url === "/api/connections") return Response.json({readonly:false,providers:{"doubao-asr":{configured:true}}});
+    if (url === "/api/model-settings") return Response.json({
+      config:options.body ? JSON.parse(String(options.body)) : {model:{default:"openai/test", candidates:[{model:"openai/test",compact_threshold_tokens:50000}]}},
+      providers:[{provider:"openai",configured:true,missing:null}],
+    });
+    if (url === "/api/model-settings/catalog/openai") return Response.json([
+      {model:"openai/second",name:"Second",reasoning_levels:[],default_reasoning_effort:null,context_window:null},
+    ]);
+    if (url === "/api/model-settings/search") return Response.json({enabled:false, provider:"deepseek", openai_model:""});
     if (url.includes("index=speech")) {
       expect(new URL(url,location.href).searchParams.get("topic")).toBe("a");
       return Response.json({space:"main",turns:[{speaker:"bot",text:"话题最新进展"}]});
     }
-    const response = conversationResponse({space: "main", revision: 3, head: "c",
+    const response = conversationResponse({space: "main", revision: 3, head: "c", modelSettings:mode==="models",
       questions: withQuestion ? [{...question, in_inbox:inbox, question:"选哪个？", options:["第一个"], deadline:null}] : [],
       messages: {
       b: {...base, id: "b", topic: "b", sequence: 1, text: "其他话题"},
@@ -92,15 +100,77 @@ test("定位旧消息仍取话题末尾，即使旧开关打开也不发送草�
   ],hotwords:["Konden"]})));
 });
 
+test("语音识别与模型目录来回切换保留两边的编辑，跳转连接不重复展示，模型保存不写入热词", async () => {
+  localStorage.setItem("konden.dictation.context.main", "1");
+  localStorage.setItem("konden.dictation.context.main.hotwords", "保留词");
+  const {start, socket, writes} = await setup("models");
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  fireEvent.click(screen.getByRole("button", {name:"设置"}));
+  fireEvent.click(await screen.findByRole("button", {name:"模型配置"}));
+  const catalog = await screen.findByRole("tab", {name:"模型目录"});
+  const speech = screen.getByRole("tab", {name:"语音识别"});
+  expect(screen.getByRole("tab", {name:"图片生成"}).nextElementSibling).toBe(speech);
+  fireEvent.click(catalog);
+  fireEvent.click(await screen.findByLabelText("选择模型 OpenAI Second"));
+  fireEvent.click(speech);
+  expect(screen.queryByRole("button", {name:"保存并返回"})).toBeNull();
+  const recent = screen.getByLabelText(/使用近期对话辅助识别/);
+  expect(recent).toBeChecked();
+  fireEvent.click(recent);
+  fireEvent.click(screen.getByRole("button", {name:/固定热词/}));
+  const word = screen.getByLabelText("固定热词 1");
+  expect(word).toHaveValue("保留词");
+  fireEvent.change(word, {target:{value:"未保存词"}});
+  fireEvent.click(catalog);
+  expect(await screen.findByLabelText("选择模型 OpenAI Second")).toBeChecked();
+  fireEvent.click(speech);
+  expect(screen.getByText("未保存")).toBeVisible();
+  expect(screen.getByLabelText("固定热词 1")).toHaveValue("未保存词");
+  fireEvent.click(screen.getByRole("button", {name:"前往供应商连接"}));
+  const provider = within(await screen.findByRole("region", {name:"豆包语音识别"}));
+  expect(provider.getByLabelText("API Key")).toBeVisible();
+  expect(provider.getByRole("button", {name:"测试连接"})).toBeEnabled();
+  expect(provider.getByRole("button", {name:"移除连接"})).toBeEnabled();
+  expect(provider.queryByText("使用近期对话辅助识别")).toBeNull();
+  expect(provider.queryByText("固定热词")).toBeNull();
+  fireEvent.click(screen.getByRole("button", {name:"返回模型配置"}));
+  expect(speech).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByLabelText("固定热词 1")).toHaveValue("未保存词");
+  fireEvent.click(catalog);
+  fireEvent.click(screen.getByRole("button", {name:"保存并返回"}));
+  await waitFor(()=>expect(screen.queryByRole("tab", {name:"语音识别"})).toBeNull());
+  expect(writes).toHaveLength(1);
+  expect(JSON.parse(String(writes[0])).model.candidates.map((c:{model:string})=>c.model)).toEqual(["openai/test", "openai/second"]);
+  start();
+  await waitFor(()=>expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog:[],hotwords:["保留词"]})));
+});
+
+test("启动时指定模型只开放语音偏好，使用原空间的浏览器设置", async () => {
+  const {writes} = await setup();
+  fireEvent.click(screen.getByRole("button", {name:"设置"}));
+  fireEvent.click(await screen.findByRole("button", {name:"模型配置"}));
+  expect(screen.getByRole("tab", {name:"语音识别"})).toHaveAttribute("aria-selected", "true");
+  expect(screen.queryByRole("tab", {name:"模型目录"})).toBeNull();
+  fireEvent.click(screen.getByLabelText(/使用近期对话辅助识别/));
+  fireEvent.click(screen.getByRole("button", {name:/固定热词/}));
+  fireEvent.change(screen.getByLabelText("固定热词 1"), {target:{value:"启用词"}});
+  fireEvent.click(screen.getByRole("button", {name:"保存热词"}));
+  expect(localStorage.getItem("konden.dictation.context.main")).toBe("1");
+  expect(localStorage.getItem("konden.dictation.context.main.hotwords")).toBe("启用词");
+  expect(writes).toEqual([]);
+});
+
+function renderSpeech() {
+  return render(<MantineProvider>
+    <SpeechSettingsPanel contextKey="konden.dictation.context.main" configure={vi.fn()}/>
+  </MantineProvider>);
+}
+
 async function setupHotwords() {
   const session = await setup();
-  HTMLElement.prototype.scrollIntoView = vi.fn();
-  render(<MantineProvider>
-    <Connections speechContextKey="konden.dictation.context.main" target="doubao-asr" back={vi.fn()}
-      chatGPT={{local:true, waiting:false, opening:false, message:null, completed:null, start:vi.fn()}}/>
-  </MantineProvider>);
-  const toggle = await screen.findByRole("button", {name:/固定热词/});
-  return {...session, toggle};
+  const panel = renderSpeech();
+  const toggle = screen.getByRole("button", {name:/固定热词/});
+  return {...session, toggle, panel};
 }
 
 test("长热词列表默认折叠，新增聚焦，收起保留未保存编辑且不改变本次听写", async () => {
@@ -129,7 +199,7 @@ test("长热词列表默认折叠，新增聚焦，收起保留未保存编辑�
 });
 
 test("固定热词逐框增删，保留带空格的专名，去重后最多 60 字，清空后不恢复默认值", async () => {
-  const {start, socket, writes, toggle} = await setupHotwords();
+  const {start, socket, writes, toggle, panel} = await setupHotwords();
   fireEvent.click(toggle);
   const field = screen.getByLabelText("固定热词 1");
   expect(field.tagName).toBe("INPUT");
@@ -155,10 +225,10 @@ test("固定热词逐框增删，保留带空格的专名，去重后最多 60 �
   start();
   await waitFor(()=>expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog:[], hotwords:words})));
   fireEvent.click(screen.getByLabelText("取消听写"));
+  let current = panel;
   const reopen = () => {
-    const row = screen.getByRole("button", {name:/流式听写/});
-    fireEvent.click(row);
-    fireEvent.click(row);
+    current.unmount();
+    current = renderSpeech();
     fireEvent.click(screen.getByRole("button", {name:/固定热词/}));
     return within(screen.getByRole("group", {name:"固定热词"}));
   };
