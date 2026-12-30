@@ -57,6 +57,6 @@ konden 是服务于一个人的长期 Agent。当前可用范围见[仓库说明
 | 前端 | `python scripts/ci.py web` |
 | 已有模型覆盖的协议，或 `formal/` 模型 | `python scripts/ci.py formal`，按[形式化验证技能](.claude/skills/verify-konden-formal/SKILL.md)选择保证，本地可用 `--model` 选择受影响的模型；用 `$statechart` 解读结果，并核对源码对应与负对照 |
 
-真实应用按 [verify-konden](.claude/skills/verify-konden/SKILL.md) 及相关功能地图验证。交付说明包含 PR、验证结论和未验证范围。
+改动用户可见行为前，先按用户目标确定验收场景和成功条件。交付前按 [verify-konden](.claude/skills/verify-konden/SKILL.md) 和相关功能地图实测，统一检查通过不能替代用户验收。交付说明包含 PR、各场景的实际结果和关键证据，以及未验证范围、原因和影响。
 
 说"完成"之前按[交付前评审](review.md)从结构层往下自查一遍。有些错误该由接口拦下，有些该由规则拦下，都不该靠下一轮人审再纠正。
