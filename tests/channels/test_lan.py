@@ -27,7 +27,7 @@ def test_lan_browser_requires_login_and_keeps_local_boundaries(tmp_path):
     assert client.get("/api/connections").status_code == 403
     assert client.post("/api/internal/events").status_code == 403
     with pytest.raises(WebSocketDisconnect), client.websocket_connect(
-        "ws://192.168.1.20:8765/api/dictation", subprotocols=["konden.dictation.v2"],
+        "ws://192.168.1.20:8765/api/dictation", subprotocols=["konden.dictation.v3"],
     ):
         pytest.fail("remote browser reached dictation")
 
@@ -39,13 +39,14 @@ def test_lan_dictation_requires_authenticated_same_origin_wss(tmp_path, monkeypa
 
     monkeypatch.setattr(doubao, "api_key", lambda _: token_hex(8))
     password = token_hex(8)
-    app = create_app(Mock(), None, tmp_path, lan_password=password)
+    from konden.paths import KondenHome
+    app = create_app(KondenHome(tmp_path), None, tmp_path, lan_password=password)
     origin = "https://192.168.1.20"
     client = TestClient(app, base_url=origin, client=("192.168.1.21", 50000))
 
     def connect(source):
         return client.websocket_connect("wss://192.168.1.20/api/dictation", headers={"origin": source},
-                                        subprotocols=["konden.dictation.v2"])
+                                        subprotocols=["konden.dictation.v3"])
 
     with pytest.raises(WebSocketDisconnect), connect(origin):
         pytest.fail("anonymous dictation")
@@ -53,7 +54,7 @@ def test_lan_dictation_requires_authenticated_same_origin_wss(tmp_path, monkeypa
     with pytest.raises(WebSocketDisconnect), connect("https://other"):
         pytest.fail("cross-origin dictation")
     with connect(origin) as socket:
-        assert socket.receive_json() == {"type": "configured"}
+        assert socket.receive_json() == {"type": "configured", "recent": False}
 
 
 def test_specific_address_keeps_loopback_on_same_port_and_session(tmp_path):

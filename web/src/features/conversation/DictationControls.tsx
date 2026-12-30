@@ -6,7 +6,6 @@ import {startDictation, type Phase} from "./dictation";
 export type Dictation = {
   busy: boolean;
   setBusy(active: boolean): void;
-  hotwords(): string[];
   context(): SpeechTurn[] | Promise<SpeechTurn[]>;
 };
 
@@ -107,7 +106,7 @@ export function useDictation(draft: string, text: string, input: RefObject<HTMLT
     setError("");
     setPhase("connecting");
     mic.setBusy(true);
-    session.current = startDictation(mic.context(), mic.hotwords(), (phase, next) => {
+    session.current = startDictation(mic.context, (phase, next) => {
       setPhase(phase);
       display(next, false);
     }, (result, problem) => {

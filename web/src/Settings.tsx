@@ -30,8 +30,8 @@ const sectionGroups: readonly { label: string; items: readonly Section[] }[] = [
   { label: "留痕与回查", items: ["trace", "selfTrace"] },
 ];
 
-export function Settings({speechContextKey, page, anchor, select, close, models, managed}: {
-  speechContextKey:string; page:Section; anchor?:string; select(page:Section):void; close():void;
+export function Settings({page, anchor, select, close, models, managed}: {
+  page:Section; anchor?:string; select(page:Section):void; close():void;
   models:ReturnType<typeof useModelSettingsState>; managed:boolean;
 }) {
   const { colorScheme, toggleColorScheme } = useMantineColorScheme();
@@ -47,7 +47,7 @@ export function Settings({speechContextKey, page, anchor, select, close, models,
     setTarget(undefined);
     select(id);
   }
-  const speech = <SpeechSettingsPanel contextKey={speechContextKey} configure={configure}/>;
+  const speech = <SpeechSettingsPanel configure={configure}/>;
   const modelPage = page === "models" || page === "context";
   const title = page === "models" && models.data && !models.data.config.model.default
     ? "选择第一个对话模型" : sections[page][0];

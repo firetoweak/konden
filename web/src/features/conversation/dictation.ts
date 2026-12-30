@@ -27,14 +27,14 @@ function continuation(current: Hypothesis, accepted?: Hypothesis): string {
   return current.text.slice(offset);
 }
 
-export function startDictation(input: SpeechTurn[] | Promise<SpeechTurn[]>, hotwords: string[],
+export function startDictation(recentDialog: () => SpeechTurn[] | Promise<SpeechTurn[]>,
                                update: (phase: Phase, preview: string) => void,
                                finish: (text: string | undefined, error: string) => void) {
   const url = new URL("/api/dictation", location.href);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   let socket: WebSocket;
   try {
-    socket = new WebSocket(url, "konden.dictation.v2");
+    socket = new WebSocket(url, "konden.dictation.v3");
   } catch (error) {
     if (!(error instanceof DOMException)) throw error;
     finish(undefined, "浏览器阻止了听写连接，请检查本站权限。");
@@ -71,11 +71,11 @@ export function startDictation(input: SpeechTurn[] | Promise<SpeechTurn[]>, hotw
     clearTimeout(timer);
     timer = window.setTimeout(() => close("听写超时，请重试。"), ms);
   }
-  const background = Promise.resolve(input).catch(()=>{
-    close("读取近期对话失败，请重试。");
-    return [];
-  });
-  async function prepare() {
+  async function prepare(recent: boolean) {
+    const background = Promise.resolve(recent ? recentDialog() : []).catch(()=>{
+      close("读取近期对话失败，请重试。");
+      return [];
+    });
     try {
       const media = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1}});
       if (closed) {
@@ -87,7 +87,7 @@ export function startDictation(input: SpeechTurn[] | Promise<SpeechTurn[]>, hotw
       context = new AudioContext({sampleRate: 16000});
       await Promise.all([context.resume(), context.audioWorklet.addModule("/dictation-worklet.js")]);
       const dialog = await background;
-      if (!closed) socket.send(JSON.stringify({dialog, hotwords}));
+      if (!closed) socket.send(JSON.stringify({dialog}));
     } catch (error) {
       close(error instanceof DOMException && error.name === "NotAllowedError"
         ? "麦克风权限被拒绝，请在浏览器中允许本站使用麦克风。"
@@ -127,7 +127,7 @@ export function startDictation(input: SpeechTurn[] | Promise<SpeechTurn[]>, hotw
     try { message = JSON.parse(event.data); }
     catch { return close("听写响应异常，请重试。"); }
     if (message?.type === "error") return close(message.message);
-    if (message?.type === "configured") return void prepare();
+    if (message?.type === "configured") return void prepare(message.recent === true);
     if (message?.type === "ready") return record();
     if (typeof message?.text !== "string" || !Array.isArray(message.words)) return close("听写响应异常，请重试。");
     latest = message;

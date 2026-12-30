@@ -9,12 +9,3 @@ export function normalizeHotwords(lines: string[]) {
   }
   return [...words.values()];
 }
-
-export function saveHotwords(contextKey: string, words: string[]) {
-  localStorage.setItem(contextKey + ".hotwords", words.join("\n"));
-}
-
-export function readHotwords(contextKey: string) {
-  const text = localStorage.getItem(contextKey + ".hotwords") ?? "Konden";
-  return normalizeHotwords(text.split(/\r\n?|\n/));
-}

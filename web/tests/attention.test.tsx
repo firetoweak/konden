@@ -604,6 +604,7 @@ test("设置不预读轨迹，离开时取消尚未返回的查询", async () =>
   const calls:AbortSignal[]=[];
   const trails:string[]=[];
   vi.stubGlobal("fetch", async (url:string, init:RequestInit) => {
+    if (url==="/api/dictation/settings") return Response.json({recent:false,hotwords:["Konden"]});
     if(url.startsWith("/api/trace")){
       trails.push(new URL(url,location.href).searchParams.get("trail")!);
       calls.push(init.signal!);
@@ -815,6 +816,7 @@ test("常用入口按顺序排列在顶栏，主题只在设置里切换并随�
   const a = {topic:"a", sequence:1, id:"a", parent:null, text:"早上好", user:true,
     at:"2026-12-17T08:00:00Z", keepTail:false, branch:false};
   vi.stubGlobal("fetch", async (url:string) =>
+    url==="/api/dictation/settings" ? Response.json({recent:false,hotwords:["Konden"]}) :
     conversationResponse({space:"theme", revision:1, messages:{a}, head:"a"}, url));
   render(<App/>);
   const header = within(await screen.findByRole("banner"));

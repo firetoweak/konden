@@ -9,11 +9,12 @@ from starlette.websockets import WebSocketState
 from websockets.exceptions import InvalidStatus, WebSocketException
 
 from konden.channels.local_browser import require_local_browser
+from konden.config import write_json
 from konden.media import doubao
 from konden.media.doubao import RecognitionError
 from konden.paths import KondenHome
 
-PROTOCOL = "konden.dictation.v2"
+PROTOCOL = "konden.dictation.v3"
 
 
 class Turn(BaseModel):
@@ -22,9 +23,8 @@ class Turn(BaseModel):
     text: str = Field(min_length=1, max_length=500)
 
 
-class Start(BaseModel):
+class Hotwords(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    dialog: list[Turn] = Field(max_length=500)
     hotwords: list[str]
 
     @field_validator("hotwords")
@@ -39,6 +39,28 @@ class Start(BaseModel):
         if sum(map(len, unique.values())) > 60:
             raise ValueError("hotwords too long")
         return list(unique.values())
+
+
+class RecentContext(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    recent: bool
+
+
+class SpeechSettings(Hotwords, RecentContext):
+    pass
+
+
+def read_settings(home: KondenHome) -> SpeechSettings:
+    try:
+        data = (home.root / "dictation.json").read_bytes()
+    except FileNotFoundError:
+        return SpeechSettings(hotwords=["Konden"], recent=False)
+    return SpeechSettings.model_validate_json(data)
+
+
+class Start(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    dialog: list[Turn] = Field(max_length=500)
 
     @field_validator("dialog")
     @classmethod
@@ -55,12 +77,12 @@ async def _receive(browser: WebSocket):
     return message
 
 
-async def _relay(browser: WebSocket, key: str, start: Start):
+async def _relay(browser: WebSocket, key: str, start: Start, hotwords: list[str]):
     async with asyncio.TaskGroup() as group:
         # Keep listening for cancellation even during the upstream handshake and final drain.
         audio = group.create_task(_receive(browser))
         async with doubao.connection(key) as cloud:
-            await cloud.send(doubao.start_frame([turn.model_dump() for turn in start.dialog], start.hotwords))
+            await cloud.send(doubao.start_frame([turn.model_dump() for turn in start.dialog], hotwords))
             await browser.send_json({"type": "ready"})
             stopping = False
             reply = group.create_task(cloud.recv())
@@ -90,23 +112,30 @@ async def _relay(browser: WebSocket, key: str, start: Start):
                     reply = group.create_task(cloud.recv())
 
 
-async def _dictate(browser: WebSocket, home: KondenHome):
+async def _dictate(browser: WebSocket, home: KondenHome, settings: SpeechSettings):
     key = doubao.api_key(home.connections_path)
-    await browser.send_json({"type": "configured"})
+    await browser.send_json({"type": "configured", "recent": settings.recent})
     message = await _receive(browser)
     try:
         start = Start.model_validate_json(message.get("text") or "")
     except ValidationError as error:
-        for issue in error.errors():
-            if issue["loc"][:1] == ("hotwords",):
-                if issue["type"] == "missing":
-                    raise RecognitionError("听写设置已更新，请刷新页面后重试。") from error
-                raise RecognitionError("固定热词须为字符串列表，去重后总长不能超过 60 字。") from error
         raise RecognitionError("听写上下文格式错误或超过 500 字。") from error
-    await _relay(browser, key, start)
+    if start.dialog and not settings.recent:
+        raise RecognitionError("近期对话辅助识别已关闭。")
+    await _relay(browser, key, start, settings.hotwords)
 
 
 def mount_dictation(app: FastAPI, home: KondenHome):
+    @app.get("/api/dictation/settings")
+    async def settings():
+        return read_settings(home)
+
+    @app.post("/api/dictation/settings")
+    async def save_settings(change: Hotwords | RecentContext):
+        updated = read_settings(home).model_copy(update=change.model_dump())
+        write_json(home.root / "dictation.json", updated.model_dump())
+        return updated
+
     @app.post("/api/dictation/test")
     async def test_connection(request: Request):
         require_local_browser(request)
@@ -129,10 +158,11 @@ def mount_dictation(app: FastAPI, home: KondenHome):
                 or browser.scope["subprotocols"] != [PROTOCOL]):
             await browser.close(code=1008)
             return
+        preferences = read_settings(home)
         await browser.accept(subprotocol=PROTOCOL)
         try:
             async with asyncio.timeout(300):
-                await _dictate(browser, home)
+                await _dictate(browser, home, preferences)
         except* WebSocketDisconnect:
             pass
         except* RecognitionError as errors:
