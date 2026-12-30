@@ -5,7 +5,11 @@ description: 在独立数据目录启动并验证 konden 单主线 Web，核对�
 
 # 验证单主线 Web
 
-从[功能地图](features/README.md)选择本次入口，核对当前源码、相关测试和已确认需求。地图与实现不符时实测区分验证偏差和产品缺陷，不以历史结果代替本次证据。
+## 选择验收场景
+
+先按已确认的需求想清楚用户从哪里开始、要办成什么、到哪一步才能看出成功。再查[功能地图](features/README.md)、源码和相关测试，补上地图遗漏的关键步骤。地图与实现不符时实测区分验证偏差和产品缺陷，不以历史结果代替本次证据。
+
+从用户的实际入口走到结果，按改动影响复核失败后重试、中断恢复或下次使用。比如验证桌面偏好能否保留，要保存后退出应用，用同一数据目录重新启动再看偏好是否生效。只刷新原页面无法覆盖重启换端口的情况。
 
 ## 启动与检查
 
@@ -31,6 +35,6 @@ python .claude/skills/verify-konden/run.py evidence --run-dir <dir> --feature <i
 python .claude/skills/verify-konden/run.py stop --run-dir <dir>
 ```
 
-每条路径在 evidence_dir 下保存同一状态的 snapshot.txt、page.png、带 `X-Konden: 1` 的无参数 `GET /api/conversation` 返回的 state.json 和 note.txt。保留实际截图格式，记录版本、场景、判据、结论及未验证范围。一条路径通过不代表全部需求通过。停止后核对进程及子进程已退出，运行目录已清理，证据仍能打开。
+每条路径在 evidence_dir 下保存同一状态的 snapshot.txt、page.png、带 `X-Konden: 1` 的无参数 `GET /api/conversation` 返回的 state.json 和 note.txt。保留实际截图格式，在 note.txt 中对照记录版本、场景、预期、实际观察和结论。区分真实操作、受控替身和自动化测试各自证明的行为，未实测的部分说明原因和影响。一条路径通过不代表全部需求通过。停止后核对进程及子进程已退出，运行目录已清理，证据仍能打开。
 
 入口、文案或流程变化时按 maintain-verification-skill 从实际页面修正地图。
