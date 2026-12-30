@@ -1,6 +1,8 @@
 const { app, BrowserWindow, nativeTheme, dialog } = require('electron')
 const path = require('node:path')
 const { mount } = require('./browser.cjs')
+// The workspace still needs fresh frames for shared tabs behind other windows.
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
 const target = new URL(process.argv.find(arg => arg.startsWith('http://')) ?? 'http://127.0.0.1:8765')
 if (!['localhost', '127.0.0.1', '[::1]'].includes(target.hostname) || target.protocol !== 'http:') {
   throw Error('请使用 konden 本机 HTTP 地址')
@@ -14,7 +16,7 @@ app.whenReady().then(async () => {
     icon,
     width: 1500, height: 960, autoHideMenuBar: true,
     webPreferences: {
-      preload: path.join(__dirname, 'preload.cjs'),
+      preload: path.join(__dirname, 'preload.cjs'), backgroundThrottling: false,
       contextIsolation: true, nodeIntegration: false, sandbox: true,
     },
   })
@@ -36,7 +38,7 @@ app.whenReady().then(async () => {
       if (new URL(url).origin !== target.origin) e.preventDefault()
     })
   }
-  mount(win,target.origin,require('./share.cjs').listen)
+  mount(win,target.origin,require('./workspace.cjs').listen)
   await win.loadURL(target.href)
 }).catch(error => { console.error(error); app.exit(1) })
 app.on('window-all-closed', () => app.quit())

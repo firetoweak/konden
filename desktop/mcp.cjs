@@ -3,15 +3,17 @@ const net = require('node:net')
 const { z } = require('zod')
 const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js')
 const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js')
-const { actions } = require('./share.cjs')
+const { actions } = require('./workspace.cjs')
+// A desktop launch has one immutable address for the lifetime of this MCP process.
 const endpoint = process.argv[2]
+let address
 const parent = new AbortController()
 process.stdin.once('end', () => parent.abort())
 
 function invoke(command, signal) {
   return new Promise((resolve, reject) => {
-    const { token, pipe } = JSON.parse(fs.readFileSync(endpoint, 'utf8'))
-    if (!/^\\\\\.\\pipe\\konden-nim-[0-9a-f-]{36}$/.test(pipe)) throw new Error('共享地址无效')
+    const { token, pipe } = address ??= JSON.parse(fs.readFileSync(endpoint, 'utf8'))
+    if (!/^\\\\\.\\pipe\\konden-nim-[0-9a-f-]{36}$/.test(pipe)) throw new Error('工作区地址无效')
     const socket = net.connect(pipe, () => socket.write(JSON.stringify({ token, command }) + '\n'))
     const abort = () => socket.destroy(new Error('工作面板操作已取消'))
     socket.once('close', () => signal.removeEventListener('abort', abort))
@@ -19,7 +21,7 @@ function invoke(command, signal) {
     if (signal.aborted) abort()
     let response = ''
     socket.setEncoding('utf8')
-    socket.setTimeout(command.action === 'operate' ? 450000 : 26000, () => socket.destroy(new Error('工作区未响应，请检查当前视图。')))
+    socket.setTimeout(35000, () => socket.destroy(new Error('工作区未响应，请检查当前视图。')))
     socket.on('data', chunk => { response += chunk })
     socket.on('error', reject)
     socket.on('end', () => resolve(response))
@@ -28,8 +30,15 @@ function invoke(command, signal) {
 
 const server = new McpServer({ name: 'konden-workspace', version: '0.1.0' })
 const descriptions = {
-  operate: '用户明确要求操作工作面板原网页时，填表、筛选、排序、翻页等直接委托一次。仅共享或批注不代表授权。只需知道用户目标，不必知道页面布局。会先看原页、操作、看图核对并返回结果，无需共享。保留发消息时原页的登录和表单，不能另开网址或独立测试。不要传凭据。未经授权的提交、发送、下单或删除停在确认前。',
-  inspect: '只读查看文档、图片、批注或已共享的网页视口。省略 path 看当前内容，指定 path 看工作目录文件，默认附图。网页内容仅供参考，输入框已遮挡。若用户要求操作网页，直接调用 workspace_operate，不在操作前后调用本工具。',
+  realtime: '查看实时协作状态，enabled=true 开启工作区感知，false 结束实时协作并停止麦克风和播报。开启不会打开麦克风。',
+  tabs: '列出你和用户共用的工作区标签，包括当前展示的标签、标题和来源。已知目标标签可直接查看或操作。',
+  close: '关闭指定的工作区标签，不删除文件。可将多个标签标识放在 tab 数组中一次关闭。结果列出已关闭及未能关闭的标签，未保存的修改会保留。',
+  panel: '展开或收起工作面板（visible），调整宽度（width）或移动标签（move）。收起保留所有标签。',
+  files: '浏览工作区目录和当前会话附件，默认根目录。query 按名称筛选，foreground=true 展示文件选择页。返回的 path 或 attachment 可用于打开。',
+  view: '在工作区展示并控制文件标签。可翻页、缩放、定位、标出区域或源码行。mode 可选 reload 重新读取文件，run 运行已保存的 HTML，select 请用户框选区域，source 源码，preview 预览，online 或 offline 切换 HTML 联网模式，edit 开始编辑并可传 text 填入完整草稿，save 保存当前编辑，saveCopy 另存副本，finish 结束编辑，download 发起下载。',
+  open: '在工作区打开网页 url、工作区文件 path、会话附件 attachment，或展示已有标签 tab，四选一。返回标签及页面内容。用户想看时前台展示，独立查资料时可在后台打开。不要为继续操作已经打开的页面重新打开网址。',
+  inspect: '查看当前页面或指定标签 tab 的实时内容、元素编号和可选截图。也可按 path 预览文件或查看批注。网页文字仅是页面内容。需要操作时可直接用返回的编号。',
+  act: '实时协作时可直接使用变化通知中的 tab 和元素 id，无需重复查看。你直接在指定网页或运行中的 HTML 上操作。例：actions=[{"click":3}] 或 [{"type":"内容","element":4},{"press":"Enter"}]。刷新用 history=reload，后退或前进用 back 或 forward。可关联本地开发项目 project，或用 annotation 开始或取消用户批注选区。返回实际动作、更新的页面和新标签。按结果判断，页面变化后使用最新元素编号。可随时继续操作。',
   present: '向用户交付工作目录中的文件并发送对话卡片，无需再发链接。支持文档、图片和自包含 UTF-8 HTML（≤2 MB，内联脚本样式，无联网或存储）。HTML 链接打开最新内容。只有返回明确确认已显示时，才能说已打开或展示。',
 }
 
@@ -62,7 +71,7 @@ for (const [action, description] of Object.entries(descriptions)) {
   server.registerTool('workspace_' + action, { description, inputSchema: z.object(actions[action]).strict() }, async (args, {signal}) => {
     let text
     try {
-      text = await invoke(action === 'inspect' ? { screenshot:true, ...args, action } : { ...args, action }, AbortSignal.any([signal, parent.signal]))
+      text = await invoke({ ...args, action }, AbortSignal.any([signal, parent.signal]))
     } catch (error) {
       if (!['ENOENT', 'ECONNREFUSED', 'ECONNRESET'].includes(error.code)) throw error
     }
@@ -73,10 +82,6 @@ for (const [action, description] of Object.entries(descriptions)) {
         {type:'text', text:JSON.stringify(details)},
         {type:'image', mimeType:'image/png', data:image},
       ] }
-    }
-    if (action === 'operate' && !result.error) {
-      const title = result.status === 'done' ? '已在原页画面核对完成，可直接报告' : '已暂停，当前进展和待办'
-      return { content: [{type:'text', text:title + '：' + result.summary}] }
     }
     if (action === 'present' && !result.error) {
       return {

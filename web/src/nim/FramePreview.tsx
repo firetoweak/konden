@@ -16,6 +16,7 @@ type Rect = Point & {width:number;height:number};
 type Target = {text:string; rect:Rect; location?: PreviewLocation};
 type Sheet = {current:number;count:number;label:string};
 export type PreviewProps = {
+  frameName?: string;
   reference:string;
   onCite:(name:string,text:string,comment?:string,location?:PreviewLocation)=>void | Promise<void>;
   onRegion:OnRegion;
@@ -85,7 +86,7 @@ function HtmlPins({frame,pins,added}:{
   })}</>;
 }
 const noPins:NonNullable<PreviewProps["pins"]>=[];
-export function FramePreview({src,title,reference,onCite,onRegion,open,toolbar,controller,pins=noPins,nextBadgeNumber,annotatingDisabled,onLink}:PreviewProps & {
+export function FramePreview({src,title,frameName,reference,onCite,onRegion,open,toolbar,controller,pins=noPins,nextBadgeNumber,annotatingDisabled,onLink}:PreviewProps & {
   src:string; title:string; open?:{kind:string;blob:Blob};
   toolbar?:(page:Sheet, go:(index:number)=>void)=>ReactNode;
 }) {
@@ -368,7 +369,7 @@ export function FramePreview({src,title,reference,onCite,onRegion,open,toolbar,c
     </div>
     {error && <div role="alert">预览失败 · {error}</div>}
     <div className="nim-preview-stage" data-capturing={capturing || undefined}>
-      <iframe ref={frame} className={"doc-frame"+(!open?" doc-html-frame":"")} sandbox={open ? "allow-scripts" : "allow-scripts allow-forms"}
+      <iframe name={frameName} ref={frame} className={"doc-frame"+(!open?" doc-html-frame":"")} sandbox={open ? "allow-scripts" : "allow-scripts allow-forms"}
         title={title} srcDoc={src} onLoad={()=>{if(open)send({type:"open",...open})}} />
       {mode && <div className="nim-target" tabIndex={-1} ref={overlay}
         onPointerDown={e=>{

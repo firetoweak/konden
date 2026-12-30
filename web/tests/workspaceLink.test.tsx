@@ -6,7 +6,7 @@ import { App } from "../src/App";
 import { excerpt } from "../src/ConversationRail";
 import { MarkdownMessage } from "../src/features/conversation/MarkdownMessage";
 import { quoteImages, splitQuotes, withQuotes, type DocumentQuote } from "../src/features/conversation/quote";
-import { targetFromLink, type DocumentCommand, type DocumentResult } from "../src/features/document/workspace";
+import { targetFromLink, type DocumentCommand, type DocumentResult, type PanelCommand } from "../src/features/document/workspace";
 import { citationUrl, webAddress, webPins, webQuote, type Mark } from "../src/nim/webQuote";
 import { conversationResponse } from "./conversationFixture";
 import { mockViewport } from "./mockViewport";
@@ -262,7 +262,7 @@ test("HTML 卡片展示回复标题，带定位的链接仍保留定位动作，
   expect(openDocument).toHaveBeenLastCalledWith(expect.objectContaining({path,anchor}));
 });
 
-test("本地开发网址、裁切后的范围和项目线索在多条批注里对应，未共享时不承诺可查看页面", () => {
+test("本地开发网址、裁切后的范围和项目线索在多条批注里对应，不再包含共享状态", () => {
   expect(webAddress("localhost:5173/a")?.href).toBe("http://localhost:5173/a");
   expect(webAddress("127.0.0.1:3000")?.href).toBe("http://127.0.0.1:3000/");
   expect(webAddress("localhost:80@other.test")).toBeUndefined();
@@ -278,10 +278,10 @@ test("本地开发网址、裁切后的范围和项目线索在多条批注里�
   expect(first).toContain("src/Books.tsx:3");
   expect(first).toContain("books");
   expect(first).not.toMatch(/框外内容|private|workspace_inspect/);
-  const second = webQuote(mark,{...rect,y:.7},true);
+  const second = webQuote(mark,{...rect,y:.7});
   expect(second).toContain("框外内容");
   expect(second).not.toContain("海底两万里");
-  expect(second).toContain("批注时已只读共享此页");
+  expect(second).not.toContain("共享");
   expect(second).not.toContain("workspace_inspect");
   const quotes:DocumentQuote[] = [first,second].map((text,i) => ({kind:"document",fileName,text,screenshot:"img"+i}));
   const restored = splitQuotes(withQuotes("改这两处",quotes));
@@ -479,4 +479,51 @@ test("本地文件只有确认引用才导入，导入中切话题不串稿，�
   expect(splitQuotes(sent[0].text)).toMatchObject({body:"B 的补充", quotes:[
     {target:{path,version:'"rev1"',workingCopy:true}}, {target:{path,version:'"rev1"',workingCopy:true}},
   ]});
+});
+
+test("按标签关闭时保留同网址的其他标签，批量结果反映最终界面", async () => {
+  let command!: (value: DocumentCommand) => Promise<DocumentResult>;
+  mockDesktop(listener => {command=listener;});
+  const close = vi.fn();
+  Object.assign(window.workBrowser!, {onMark:()=>vi.fn(),hide:vi.fn(),close});
+  renderLinks("测试面板", async()=>Response.json({entries:[],parent:null,path:""}));
+  await waitFor(()=>expect(command).toBeDefined());
+  const send = async (args: Omit<Extract<PanelCommand,{operation:"close"}>,"action"> | Omit<Extract<PanelCommand,{operation?:undefined}>,"action">) => {
+    let response: unknown;
+    await act(async()=>{response=await command({action:"panel",...args});});
+    return response;
+  };
+  const url="https://example.org/page";
+  await send({tab:"browser:a",url});
+  await send({tab:"browser:b",url,foreground:false});
+  expect(await send({operation:"close",tab:["browser:b","browser:b","missing"]})).toMatchObject({
+    active:"browser:a",closed:["browser:b"],skipped:[{tab:"missing"}],tabs:[{tab:"browser:a"}],
+  });
+  expect(close.mock.calls).toEqual([["browser:b"]]);
+  expect(screen.getAllByRole("tab")).toHaveLength(1);
+  expect(await send({operation:"close",tab:"browser:a"})).toMatchObject({launcher:true,tabs:[]});
+  expect(screen.queryByRole("tab")).toBeNull();
+});
+
+test("打开不存在的文件不留空标签，批量关闭不能丢弃编辑中的草稿", async () => {
+  let command!: (value: DocumentCommand) => Promise<DocumentResult>;
+  mockDesktop(listener => {command=listener;});
+  renderLinks("查看文件", async url => url.includes("missing.md") ? new Response(null,{status:404})
+    : new Response("尚未修改", {headers:{ETag:'"1"'}}));
+  await waitFor(()=>expect(command).toBeDefined());
+  async function send(op:PanelCommand) {
+    let result:unknown;
+    await act(async()=>{result=await command(op);});
+    return result;
+  }
+  expect(await send({action:"panel",path:"missing.md"})).toMatchObject({error:expect.stringContaining("找不到")});
+  expect(screen.queryByRole("tab")).toBeNull();
+  const {target} = await send({action:"panel",path:"one.md"}) as {target:string};
+  expect(await screen.findByText("尚未修改")).toBeVisible();
+  await send({action:"panel",operation:"view",tab:target,mode:"edit",text:"留住草稿"});
+  const other = await send({action:"panel",path:"two.md",foreground:false}) as {target:string};
+  expect(await send({action:"panel",operation:"close",tab:[target,other.target]})).toMatchObject({
+    active:target,closed:[other.target],skipped:[{tab:target,reason:"有未保存的修改"}],
+    tabs:[{tab:target,draft:"dirty"}],
+  });
 });

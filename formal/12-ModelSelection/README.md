@@ -1,6 +1,6 @@
 # 判断和整理交接期间的模型选择
 
-源码同步提交：`6b29ce94cead4ca9f9ffb3561a580bbf957343d0`，`in sync`。从 `34646fa0` 核对到本次变更。主线仍在判断开始时取模型与推理档位，同轮纠偏沿用该选择。整理读取者仍从交接请求恢复配置。
+源码同步提交：`1827ca0db5946eb740d62a319c67efe863e80d3d`，`in sync`。从 `6b29ce94` 核对到本次桌面工作区变更。主线仍在判断开始时取模型与推理档位，同轮纠偏沿用该选择。整理读取者仍从交接请求恢复配置。
 
 ## 范围与对应
 
@@ -9,7 +9,7 @@
 - [CompactBoundary.snapshot](../../konden/assistant/compact/core.py) 读取配置并把值随交接请求保存。`Snapshot` 取读取时刻，之后写入请求沿用局部值。`ReadHandoff` 对应[组装读取者](../../konden/assistant/assembly.py)时从请求恢复配置。`SameHandoff` 要求读取者使用交接时的选择。
 - `atDecision`、`atSnapshot` 仅记录核对基准。最多两轮判断，每轮一次纠偏，一次保存、一次交接和一次读取。只检查选择一致性，不假定公平性，不检查连接可用性、配置写入失败、供应商结果或整理质量。
 
-网页操作开始时单独确定模型与推理档位。该选择不在本模型的有限范围内，由[工作面板回归](../../tests/assistant/test_panel.py)和[执行器回归](../../tests/mcp/test_workspace_actor.py)核对。
+桌面工作区操作由主线直接决定，沿用该次决策的模型。旧配置迁移与工具可用性分别由[初始化回归](../../tests/assistant/test_initialize.py)和[工作面板回归](../../tests/assistant/test_panel.py)核对，不在本模型的有限范围内。
 
 ## 复核
 

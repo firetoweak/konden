@@ -100,7 +100,7 @@ def main():
     if args.desktop:
         from konden.desktop import DesktopServer, prepare_desktop
         prepare_desktop(home.root)
-        server = partial(DesktopServer, connections_path=home.connections_path)
+        server = DesktopServer
     else:
         # A wildcard already covers loopback and cannot share its port with a second socket.
         server = LanServer if password and not args.host.is_unspecified else uvicorn.Server

@@ -4,7 +4,25 @@ import { docFromWorkspaceFile, type WorkbenchDoc, type WorkspaceResult } from ".
 export type WorkspaceTarget = PreviewLocation & { path: string; version: string; workingCopy?: true; snapshot?: string; task?: string };
 export type DocumentPosition = WorkspaceTarget & { name: string; title?: string };
 type Delivery = { delivery?: "opened" | "current" | "deferred" | "card" };
+export type FileAction = PreviewLocation & {
+  text?: string;
+  mode?: "reload" | "run" | "select" | "preview" | "source" | "online" | "offline" | "edit" | "save" | "saveCopy" | "finish" | "download";
+  lines?: { start: number; end: number };
+};
+export type PanelCommand = { action: "panel" } & (
+  | { operation?: undefined; tab?: string; url?: string; path?: string; attachment?: string; foreground?: boolean }
+  | { operation: "realtime"; enabled?: boolean }
+  | { operation: "close"; tab: string | string[] }
+  | { operation: "panel"; visible?: boolean; width?: number; move?: {tab: string; position: number} }
+  | { operation: "files"; chooseLocal?: boolean; directory?: string; query?: string; foreground?: boolean }
+  | ({ operation: "view"; tab: string } & FileAction)
+);
+export type PanelState = {
+  active?: string; target?: string; visible?: boolean; width?: number; launcher?: boolean;
+  tabs: {tab: string; kind: "html" | "web" | "document"; title: string; draft?: string; opener?: string; path?: string}[];
+};
 export type DocumentCommand =
+  | PanelCommand
   | { action: "inspect" }
   | ({ action: "open" | "prepare"; path: string; version?: string; task?: string; snapshot?: string } & PreviewLocation)
   | ({ action: "present"; replaces?: string; locate?: boolean } & DocumentPosition & WorkspaceResult);

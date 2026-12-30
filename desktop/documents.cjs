@@ -1,7 +1,7 @@
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { BrowserWindow } = require('electron')
-const { documentResult } = require('./share.cjs')
+const { documentResult } = require('./workspace.cjs')
 
 // Requests and replies are bound to one window's main frame. A cancelled
 // request cannot be resolved by a late response or by another tab.
@@ -55,7 +55,7 @@ function renderer(window, origin, agent) {
       }
       dispatch()
     })
-    return documentResult.parse(result)
+    return command.action === "panel" ? result : documentResult.parse(result)
   }
 }
 
@@ -145,7 +145,7 @@ function mountDocuments(host, origin) {
   return async command => {
     if (busy) return {error:'上一项文档操作尚未结束，请稍后重试。'}
     busy = true
-    try { return await run(command) }
+    try { return await (command.action === "panel" ? foreground(command) : run(command)) }
     finally { busy = false }
   }
 }

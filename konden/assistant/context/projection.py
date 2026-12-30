@@ -48,6 +48,7 @@ from konden.assistant.external_execution import fact_for_model
 from konden.assistant.file_attachments import is_file_attachment_id
 from konden.assistant.host.inbox import INBOX_BATCH_FACT
 from konden.assistant.model_trace import MODEL_RESPONSE_REJECTED
+from konden.assistant.realtime import OBSERVATION
 from konden.assistant.session_tools import DELEGATION_FACT
 from konden.assistant.work_plan import WORK_PLAN_CONTEXT, render_work_plan
 from konden.assistant.workspaces import SESSION_DIRECTORY_FACT, SESSION_WORKSPACE_FACT
@@ -516,6 +517,11 @@ def _translate_visible_events(
                 content = memory_message(shown_data)["content"]
             elif payload.fact_type == "bot.proactive_records":
                 continue
+            elif payload.fact_type == OBSERVATION and event.artifact_refs:
+                ref, = event.artifact_refs
+                shown_data["screenshot_id"] = ref
+                content = [{"type": "text", "text": system_event_content(payload.fact_type, shown_data)},
+                           attachments.inspect(ref).to_block()]
             elif payload.fact_type == COMMAND_FINISHED and shown_data.get("images"):
                 images = shown_data.pop("images")
                 observation = _stdout_parts(shown_data, images)
