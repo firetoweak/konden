@@ -17,6 +17,7 @@ from konden.mcp.client_manager import (
 )
 from konden.mcp.models import RuntimeAvailability
 from konden.mcp.toolset_provider import McpToolsetProvider
+from konden.mcp.toolsets import ToolsetLoadError
 from tests.mcp.test_mcp import _stdio_record
 
 
@@ -212,6 +213,33 @@ class McpLifecycleErrorsTest(unittest.IsolatedAsyncioTestCase):
             RuntimeAvailability.UNAVAILABLE,
         )
         await manager.aclose()
+
+    async def test_disconnect_cancelling_sdk_owner_does_not_cancel_tool_loading(self):
+        async def list_tools(*, cursor):
+            asyncio.current_task().cancel()
+            await asyncio.sleep(0)
+
+        async def open_facade(owner, stack):
+            async def close():
+                raise httpx2.RemoteProtocolError("Server disconnected")
+
+            stack.push_async_callback(close)
+            return SimpleNamespace(
+                protocol_version="test", server_capabilities=None, instructions=None,
+                list_tools=list_tools,
+            )
+
+        record = _stdio_record("sample")
+        async with McpClientManager(
+            Mock(resolve_many=Mock(return_value={})), runtime_root=Path.cwd(),
+        ) as manager:
+            provider = McpToolsetProvider(
+                SimpleNamespace(get=AsyncMock(return_value=record)), manager,
+            )
+            with patch.object(_SdkConnectionOwner, "_open_facade", open_facade):
+                with self.assertRaises(ToolsetLoadError) as caught:
+                    await provider.discover_tools("mcp:sample")
+            self.assertEqual(caught.exception.code, "MCP_TRANSPORT_ERROR")
 
     async def test_caller_cancellation_still_propagates(self):
         started = asyncio.Event()

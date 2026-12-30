@@ -271,13 +271,22 @@ class SessionHost:
             await self.recover_deliveries(identity)
         await self.commands.restore(identity, await self.store.journal(identity).snapshot(identity))
 
+    async def session_failed(self, identity, message):
+        self.failures[identity] = message
+        if identity != MAIN_SESSION_ID:
+            await self._report_failure(identity, message)
+
+    def resume(self, identity):
+        self.failures.pop(identity, None)
+        self.commands.retry(identity)
+
     async def wake(self, identity, *, cancel_before=0):
         if self.ready:
             # First setup can leave the startup fact waiting for a model.
             if is_dream(identity) and self.models is not None and self.models.config().default is None:
                 return
             self.interactions.track(identity)
-            self.failures.pop(identity, None)
+            self.resume(identity)
             await self.workers.wake(identity, cancel_before=cancel_before)
 
     async def fact(self, identity, fact_type, data, *, requests_decision=False, wake=True, **kwargs):
@@ -408,9 +417,7 @@ class SessionHost:
             if self.compact.store.reader_job(identity) is not None:
                 self.compact.store.fail(identity, arguments["text"])
                 return None
-            self.failures[identity] = arguments["text"]
-            if identity != MAIN_SESSION_ID:
-                await self._report_failure(identity, arguments["text"])
+            await self.session_failed(identity, arguments["text"])
             return None
         if operation == "deliver":
             return await self._deliver(identity, **arguments)

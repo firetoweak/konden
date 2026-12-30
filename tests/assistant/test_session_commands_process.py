@@ -3,7 +3,7 @@ from base64 import b64encode
 from hashlib import sha256
 import json
 import sys
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from PIL import Image
 import pytest
@@ -17,7 +17,12 @@ from konden.assistant.main import open_main_session
 from konden.config import AssistantConfig
 from konden.llm.api import LLMCallResult, LLMResponse, LLMUsage, ToolCall
 from konden.paths import KondenHome
-from konden.runtime import CommandOutcomeReceived, DomainFactCommitted
+from konden.runtime import (
+    AttemptOrphaned,
+    CommandOutcomeReceived,
+    DispatchAttemptStarted,
+    DomainFactCommitted,
+)
 from tests.assistant.test_fork import assignment
 
 pytestmark = [pytest.mark.process, pytest.mark.usefixtures("manual_self")]
@@ -29,6 +34,40 @@ WAIT = ("while (!(Test-Path release)) { Start-Sleep -Milliseconds 100 }; echo fi
 def action(name, /, **arguments):
     return LLMCallResult(LLMResponse(calls=(ToolCall("act", name, json.dumps(arguments)),)),
                          LLMUsage(input_tokens=100, output_tokens=20))
+
+
+def _worker_with_cancelled_tool(*args):
+    from konden.assistant.host.worker import worker_main
+
+    with patch("konden.assistant.toolsets.ToolSurface.load", side_effect=asyncio.CancelledError):
+        worker_main(*args)
+
+
+def test_cancelled_tool_allows_retry_without_repeating_the_attempt(tmp_path, monkeypatch):
+    monkeypatch.setattr("konden.assistant.host.supervisor.worker_main", _worker_with_cancelled_tool)
+
+    async def run():
+        llm = AsyncMock()
+        llm.chat.side_effect = [
+            action("load_toolset", toolset_id="builtin:commands"), action("rest"),
+        ]
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        async with open_main_session(KondenHome(tmp_path), config, None) as main:
+            await main.send("load", delivery_id="once")
+            with pytest.raises(WorkerExited):
+                await main.wait_idle()
+            assert (await main.conversation())["failure"]
+            await main.retry()
+            await main.wait_idle()
+            assert not (await main.conversation())["failure"]
+            events = await main._host.store.journal("main").snapshot("main")
+            lost, = (e.payload for e in events if isinstance(e.payload, AttemptOrphaned))
+            assert [
+                e.payload.attempt_id for e in events
+                if isinstance(e.payload, DispatchAttemptStarted) and e.payload.command_id == lost.command_id
+            ] == [lost.attempt_id]
+
+    asyncio.run(asyncio.wait_for(run(), 40))
 
 
 def test_large_foreground_output_can_be_read_without_rerunning_command(tmp_path):
@@ -139,6 +178,33 @@ def test_late_command_returns_to_original_message_once_across_restart(tmp_path):
             assert view["messages"][view["head"]]["parent"] == update["id"]
             assert "已切换对话" in str(llm.chat.await_args.args[0][-3])
             assert llm.chat.await_args.args[0][-2]["content"] == "inspect file"
+
+    asyncio.run(asyncio.wait_for(run(), 40))
+
+
+def test_retry_redelivers_background_result_without_rerunning_command(tmp_path):
+    async def run():
+        llm = AsyncMock()
+        command = "Add-Content marker once" if sys.platform == "win32" else "echo once >> marker"
+        llm.chat.side_effect = [
+            action("load_toolset", toolset_id="builtin:commands"),
+            action("execute_command", command=command, wait_seconds=0),
+            action("rest"), action("rest"),
+        ]
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        async with open_main_session(KondenHome(tmp_path), config, None) as main:
+            with patch.object(main._host, "command_finished", side_effect=OSError("write failed")):
+                await main.send("run once", delivery_id="once")
+                await main.wait_idle()
+                while not (await main.conversation())["failure"]:
+                    await asyncio.sleep(.02)
+            await main.retry()
+            while llm.chat.await_count < 4:
+                await asyncio.sleep(.02)
+            await main.wait_idle()
+            assert not (await main.conversation())["failure"]
+            assert COMMAND_FINISHED in str(llm.chat.await_args.args[0])
+            assert (tmp_path / "workspace" / "marker").read_text().splitlines() == ["once"]
 
     asyncio.run(asyncio.wait_for(run(), 40))
 

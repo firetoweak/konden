@@ -14,6 +14,7 @@ from konden.runtime import (
     ToolBinding,
     UserMessageReceived,
 )
+from konden.runtime.dispatcher import ExecutionInterrupted
 from konden.runtime.model import argument_rejection
 from konden.runtime.state import DecisionFrame, StateProjector
 from tests.fixtures.memory_journal import MemoryJournal
@@ -50,6 +51,29 @@ class ScriptedDecisionMaker:
 
 
 class SessionSchedulerTest(unittest.IsolatedAsyncioTestCase):
+    async def test_cancelled_advance_preserves_a_wake_or_reports_interruption(self):
+        for wake in (False, True):
+            with self.subTest(wake=wake):
+                async def interrupted(frame):
+                    if wake:
+                        await scheduler.wake("session")
+                    raise asyncio.CancelledError()
+
+                model = ScriptedDecisionMaker((interrupted, lambda _: ModelDecision(content="done")))
+                runtime = AgentRuntime(MemoryJournal(), model, {})
+                scheduler = SessionScheduler(runtime, "session")
+                self.addAsyncCleanup(scheduler.close)
+                await runtime.create_session("session")
+                await runtime.receive_user_message("session", "hello", delivery_id="1")
+                await scheduler.wake("session")
+                if wake:
+                    await asyncio.wait_for(scheduler.wait_idle(), 2)
+                    self.assertEqual(len(model.frames), 2)
+                    self.assertEqual((await runtime.state("session")).status, RuntimeStatus.WAITING)
+                else:
+                    error = await asyncio.wait_for(scheduler.wait_failure(), 2)
+                    self.assertIsInstance(error, ExecutionInterrupted)
+
     async def test_fact_arriving_after_boundary_check_requires_another_check(self):
         model = ScriptedDecisionMaker(())
         runtime = AgentRuntime(MemoryJournal(), model, {})

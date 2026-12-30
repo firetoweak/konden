@@ -416,7 +416,10 @@ class _SdkConnectionOwner:
         )
         try:
             return await asyncio.shield(result)
-        except asyncio.CancelledError:
+        except asyncio.CancelledError as exc:
+            # SDK 的任务组断线时会取消连接任务。只有调用方能判断自己是否也被取消。
+            if not _task_is_cancelling():
+                raise self._failure(exc) from exc
             result.cancel()
             self._closing = True
             self._task.cancel()

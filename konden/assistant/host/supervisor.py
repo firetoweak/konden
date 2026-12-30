@@ -18,7 +18,7 @@ from konden.execution.local.windows_job import WindowsJob
 
 
 class WorkerExited(WorkerFailed):
-    """Unexpected process loss, without a reported application exception."""
+    """Interrupted execution that can be recovered after the process exits."""
 
 
 class Worker:
@@ -115,6 +115,8 @@ class Worker:
             self.owner.host.inbox_changed()
             await self.owner.host.worker_idle(self.identity)
             await self.retire()
+        elif kind == "interrupted":
+            self.failure = WorkerExited(self.identity, values[0])
         elif kind == "failure":
             self.failure = WorkerFailed(self.identity, values[0])
         elif kind == "stopping":

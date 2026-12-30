@@ -15,6 +15,7 @@ from konden.runtime import (
     OutcomeStatus,
     RuntimeStatus,
 )
+from konden.runtime.dispatcher import ExecutionInterrupted
 from konden.runtime.model import CanonicalState
 from konden.tools.builtin import CommandInterrupts, LiveCommand
 
@@ -175,6 +176,11 @@ class SessionScheduler:
         pending_wake = self._pending_wake
         self._pending_wake = False
         if task.cancelled():
+            if not self._closed and self._failure is None:
+                if pending_wake:
+                    self._start()
+                else:
+                    self._record_failure(ExecutionInterrupted("Session advance unexpectedly cancelled"))
             return
         error = task.exception()
         if error is not None:

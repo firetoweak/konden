@@ -20,17 +20,35 @@ class CommandHost:
             host.home.state_root / "commands", host.command_environment,
             snapshot_image=lambda session, path: host.attachments.for_session(session).snapshot_image(path),
         )
-        self.deliveries: dict[str, asyncio.Task] = {}
+        self.deliveries: dict[tuple[str, str, str], asyncio.Task] = {}
+        self.closing = False
 
     def watch(self, session_id, initiating_id, identity):
-        if identity not in self.deliveries:
-            task = asyncio.create_task(self._deliver(session_id, initiating_id, identity))
-            self.deliveries[identity] = task
-            task.add_done_callback(lambda done: self._retire(identity, done))
+        key = session_id, initiating_id, identity
+        current = self.deliveries.get(key)
+        if self.closing or (current is not None and not current.done()):
+            return
+        if current is not None and not current.cancelled():
+            current.exception()
+        self.deliveries[key] = asyncio.create_task(self._watch(key))
 
-    def _retire(self, identity, task):
-        if not task.cancelled() and task.exception() is None:
-            self.deliveries.pop(identity)
+    async def _watch(self, key):
+        try:
+            await self._deliver(*key)
+        except BaseException as error:
+            if not self.closing:
+                asyncio.get_running_loop().call_exception_handler({
+                    "message": "Background command delivery interrupted", "exception": error,
+                })
+                await self.host.session_failed(key[0], "后台命令结果未能送达。可重试获取结果，不会重新执行命令。")
+            raise
+        else:
+            del self.deliveries[key]
+
+    def retry(self, session_id):
+        for key in tuple(self.deliveries):
+            if key[0] == session_id:
+                self.watch(*key)
 
     async def stop(self, session_id):
         for entry in await self.manager.list(session_id):
@@ -107,6 +125,7 @@ class CommandHost:
         await self.host.command_finished(session_id, initiating_id, identity, data)
 
     async def close(self):
+        self.closing = True
         for task in self.deliveries.values():
             task.cancel()
         results = await asyncio.gather(*self.deliveries.values(), return_exceptions=True)

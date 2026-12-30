@@ -39,6 +39,9 @@ def reply(identity, result):
 
 def prompt(identity, params):
     text = params["prompt"][0]["text"]
+    if text == "RPC_ERROR":
+        send({"id": identity, "error": {"code": -32603, "message": "Internal error"}})
+        return
     if "ENV" in text:
         Path("env.json").write_text(json.dumps({
             "antigravity_host": os.environ.get("ANTIGRAVITY_LS_ADDRESS"),
@@ -103,7 +106,10 @@ for line in sys.stdin:
         for event in choices.values():
             event.set()
     elif method == "session/close":
-        reply(identity, {})
+        if Path("close-error").exists():
+            send({"id": identity, "error": {"code": -32603, "message": "Close failed"}})
+        else:
+            reply(identity, {})
         break
     elif method is None:
         Path(f"decision-{type(identity).__name__}.json").write_text(json.dumps(message["result"]))

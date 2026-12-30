@@ -478,7 +478,7 @@ class ExternalExecution:
                     action, message = "unavailable", "外部 Agent 尚未登录，请先完成它的本机登录。"
                     setup_result = failure("EXTERNAL_AUTH_REQUIRED", message, task=live.task)
                 else:
-                    raise
+                    message = f"外部 Agent 返回错误（{error.code}）。{message}"
             except (FileNotFoundError, PermissionError) as error:
                 action, message = "unavailable", f"无法启动外部 Agent：{error}"
                 setup_result = failure("EXTERNAL_UNAVAILABLE", message, task=live.task)
@@ -497,7 +497,8 @@ class ExternalExecution:
                     try:
                         async with asyncio.timeout(CLOSE_SECONDS):
                             await client.call("session/close", {"sessionId": live.session_id})
-                    except (TimeoutError, AcpDisconnected):
+                    except (TimeoutError, AcpDisconnected, AcpProtocolError, AcpRequestError):
+                        # 会话清理失败不能覆盖已经取得的本轮结果。
                         pass
             finally:
                 await client.close()
