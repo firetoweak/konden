@@ -52,6 +52,10 @@ SessionChanged = Callable[[str], Awaitable[None]]
 TaskFailed = Callable[[BaseException], None]
 
 
+class ToolTaskCancelled(RuntimeError):
+    """工具任务意外消失，操作是否生效未知。"""
+
+
 @dataclass(frozen=True, slots=True)
 class ToolBinding:
     handler: ToolHandler
@@ -96,6 +100,7 @@ class Dispatcher:
         self._worker_id = worker_id
         self._attempt_lease_seconds = attempt_lease_seconds
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._closing = False
         self._session_changed: SessionChanged | None = None
         self._task_failed: TaskFailed | None = None
 
@@ -164,8 +169,12 @@ class Dispatcher:
         if self._tasks.get(command_id) is task:
             self._tasks.pop(command_id, None)
         if task.cancelled():
-            return
-        error = task.exception()
+            if self._closing:
+                return
+            # 未知副作用交给 Worker 接管流程处理，不能让会话继续等已消失的任务。
+            error = ToolTaskCancelled(f"Tool task unexpectedly cancelled: {command_id}")
+        else:
+            error = task.exception()
         if error is not None and self._task_failed is not None:
             self._task_failed(error)
 
@@ -255,6 +264,7 @@ class Dispatcher:
             raise
 
     async def close(self) -> None:
+        self._closing = True
         tasks = tuple(self._tasks.values())
         for task in tasks:
             task.cancel()
