@@ -75,6 +75,24 @@
 .nim-browser progress { width: 100%; height: 3px; }
 .nim-browser-review > div { justify-content: flex-end; margin-top: 4px; }
 .nim-browser-toolbar { border: 0; margin: 0; min-width: 0; }
+.nim-operating {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.nim-operating strong { color: var(--accent); white-space: nowrap; }
+.nim-operating span {
+  flex: 1;
+  color: var(--muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.nim-operating button { background: var(--accent); color: var(--surface); padding: 5px 12px; }
+.nim-operation-preview { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+
 .nim-browser-surface { flex: 1; min-height: 0; position: relative; }
 .nim-browser-toolbar button {
   display: inline-flex;

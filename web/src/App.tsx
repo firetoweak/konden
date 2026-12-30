@@ -573,6 +573,9 @@ function Conversation({data, load, reading, refreshTail, offline}: {
       ...(start ? {new_conversation: true} : {}),
       ...(refs.length ? {artifact_refs: refs} : {}),
     };
+    if (!sameInput && visibleDoc?.source === "browser") {
+      await window.workBrowser?.bindPage(visibleDoc.key, payload.delivery_id);
+    }
     retry.current = payload;
     await request("send", payload);
     retry.current = null;
