@@ -1,7 +1,6 @@
-import {ActionIcon, Button, Group, Stack, Switch, Text, TextInput} from "@mantine/core";
-import {IconChevronDown, IconPlus, IconRefresh, IconTrash} from "@tabler/icons-react";
+import {Button, Group, TextInput} from "@mantine/core";
+import {IconChevronDown, IconRefresh} from "@tabler/icons-react";
 import {useEffect, useRef, useState} from "react";
-import {hotwordLimit, normalizeHotwords, readHotwords, saveHotwords} from "../conversation/hotwords";
 import {request} from "../../request";
 import {catalogFailure, providerName} from "./modelUi";
 import type {ChatGPTAuthorization} from "./useChatGPTAuthorization";
@@ -10,8 +9,8 @@ type State = {configured:boolean; chatgpt?:boolean; base_url?:string; has_key?:b
 type Directory = {readonly:boolean; providers:Record<string,State>};
 const speech = "doubao-asr";
 
-export function Connections({speechContextKey, target, chatGPT, refresh, back}: {
-  speechContextKey:string; target?:string; chatGPT:ChatGPTAuthorization; refresh?:()=>void; back():void;
+export function Connections({target, chatGPT, refresh, back}: {
+  target?:string; chatGPT:ChatGPTAuthorization; refresh?:()=>void; back():void;
 }) {
   const [data, setData] = useState<Directory>();
   const [error, fail] = useState("");
@@ -52,7 +51,7 @@ export function Connections({speechContextKey, target, chatGPT, refresh, back}: 
             </span>
             <IconChevronDown size={16}/>
           </button>
-          {selected && <Editor speechContextKey={speechContextKey} key={version} name={value} state={state} readonly={data.readonly}
+          {selected && <Editor key={version} name={value} state={state} readonly={data.readonly}
             auth={login ? chatGPT : undefined} saved={next=>{setData(next); refresh?.();}}/>}
         </section>;
       })}
@@ -60,58 +59,8 @@ export function Connections({speechContextKey, target, chatGPT, refresh, back}: 
   </div>;
 }
 
-function Hotwords({contextKey}: {contextKey:string}) {
-  const [open, setOpen] = useState(false);
-  const [fields, setFields] = useState(()=>readHotwords(contextKey));
-  const [baseline, setBaseline] = useState(fields);
-  const dirty = fields.length!==baseline.length || fields.some((value,i)=>value!==baseline[i]);
-  const [saved, setSaved] = useState(false);
-  const words = normalizeHotwords(fields);
-  const count = Array.from(words.join("")).length;
-  const over = count > hotwordLimit;
-  function edit(next: string[]) {
-    setFields(next);
-    setSaved(false);
-  }
-  function save() {
-    saveHotwords(contextKey, words);
-    setFields(words);
-    setBaseline(words);
-    setSaved(true);
-  }
-  return <Stack gap={6} role="group" aria-label="固定热词">
-    <button type="button" className="hotword-toggle" aria-expanded={open} onClick={()=>setOpen(!open)}>
-      <IconChevronDown size={16} aria-hidden="true"/>
-      <b>固定热词</b>
-      <span>{words.length} 个词</span>
-      {dirty && <strong>未保存</strong>}
-      <span style={{marginLeft:"auto", color:over ? "var(--mantine-color-error)" : undefined}}>{count}/{hotwordLimit} 字</span>
-    </button>
-    <div hidden={!open}>
-      <Stack gap={6}>
-        <Text size="xs" c="dimmed">每框填一个正确写法。保存在当前浏览器，每次听写都会发给豆包。</Text>
-        {fields.length>0 && <div className="hotword-list">
-          {fields.map((word, index)=><Group key={index} gap={4} wrap="nowrap">
-            <TextInput flex={1} miw={0} aria-label={`固定热词 ${index+1}`} value={word}
-              autoFocus={!word && index===fields.length-1}
-              onChange={e=>edit(fields.map((value,i)=>i===index ? e.currentTarget.value : value))}/>
-            <ActionIcon size="lg" variant="subtle" color="red" aria-label={`删除热词 ${index+1}`} title="删除热词"
-              onClick={()=>edit(fields.filter((_,i)=>i!==index))}><IconTrash size={17}/></ActionIcon>
-          </Group>)}
-        </div>}
-        {over && <span role="alert">共 {count} 字，超过 {hotwordLimit} 字，无法保存。</span>}
-        <Group gap="xs">
-          <Button size="xs" variant="default" leftSection={<IconPlus size={14}/>} onClick={()=>edit([...fields, ""])}>添加热词</Button>
-          <Button size="xs" variant="light" disabled={over || !dirty} onClick={save}>保存热词</Button>
-          {saved && <span role="status">{words.length ? "热词已保存" : "热词已清除"}</span>}
-        </Group>
-      </Stack>
-    </div>
-  </Stack>;
-}
-
-function Editor({speechContextKey, name, state, readonly, auth, saved}: {
-  speechContextKey:string; name:string; state:State; readonly:boolean; auth?:ChatGPTAuthorization; saved(value:Directory):void;
+function Editor({name, state, readonly, auth, saved}: {
+  name:string; state:State; readonly:boolean; auth?:ChatGPTAuthorization; saved(value:Directory):void;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const local = state.base_url!==undefined;
@@ -146,13 +95,7 @@ function Editor({speechContextKey, name, state, readonly, auth, saved}: {
     finally {setBusy("");}
   }
   return <div className="connection-editor" ref={panel}>
-    {name===speech && <>
-      <p>音频发往豆包，按时长计费。测试连接不录音。</p>
-      <Switch label="使用近期对话辅助识别" description="从当前话题最近 500 字中提取双方对话片段和热词，发给豆包。"
-        defaultChecked={localStorage.getItem(speechContextKey)==="1"}
-        onChange={e=>localStorage.setItem(speechContextKey,e.currentTarget.checked ? "1" : "0")}/>
-      <Hotwords key={speechContextKey} contextKey={speechContextKey}/>
-    </>}
+    {name===speech && <p>音频发往豆包，按时长计费。测试连接不录音。听写偏好请在「模型配置 → 语音识别」中设置。</p>}
     {local && <TextInput label="服务地址" placeholder="http://127.0.0.1:8000/v1" value={address}
       disabled={!!busy || confirm} readOnly={readonly} onChange={e=>{setAddress(e.currentTarget.value); clear();}}/>}
     {editable && <TextInput label={local ? "API Key（可选）" : "API Key"} type="password" autoComplete="new-password"

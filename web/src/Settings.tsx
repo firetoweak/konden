@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { Modal, useMantineColorScheme } from "@mantine/core";
+import { Modal, Tabs, useMantineColorScheme } from "@mantine/core";
 import { IconRefresh, IconActivity, IconAdjustments, IconClock, IconCpu, IconPlug, IconMoon, IconSun, IconPuzzle, IconShieldCheck, IconX } from "@tabler/icons-react";
 import { AuthorizationsPanel } from "./AuthorizationsPanel";
 import { MemoryPanel } from "./MemoryPanel";
 import { Connections } from "./features/models/Connections";
 import { useChatGPTAuthorization } from "./features/models/useChatGPTAuthorization";
+import { SpeechSettingsPanel } from "./features/models/SpeechSettingsPanel";
 import { ModelSettings } from "./features/models/ModelSettings";
 import type { useModelSettingsState } from "./features/models/ModelSettingsState";
 import { formatSchedule } from "./index";
@@ -45,6 +46,7 @@ export function Settings({speechContextKey, page, anchor, select, close, models,
     setTarget(undefined);
     select(id);
   }
+  const speech = <SpeechSettingsPanel contextKey={speechContextKey} configure={configure}/>;
   const modelPage = page === "models" || page === "context";
   const title = page === "models" && models.data && !models.data.config.model.default
     ? "选择第一个对话模型" : sections[page][0];
@@ -67,13 +69,21 @@ export function Settings({speechContextKey, page, anchor, select, close, models,
       <div className="settings-page">
         <h1>{title}</h1>
         {page==="context" && <ContextInfo/>}
-        {modelPage && !managed && <p>启动时已指定模型，此处只读。</p>}
+        {modelPage && !managed && <p>启动时已指定模型，模型参数只读。</p>}
+        {visited && !managed && <div className="model-section" hidden={page!=="models"}>
+          <Tabs value="speech" className="model-settings-content">
+            <Tabs.List aria-label="模型配置分页" className="model-settings-nav">
+              <Tabs.Tab value="speech">语音识别</Tabs.Tab>
+            </Tabs.List>
+            <Tabs.Panel value="speech" className="model-settings-page">{speech}</Tabs.Panel>
+          </Tabs>
+        </div>}
         {modelPage && managed && !models.data && <button onClick={models.refresh}>重新读取模型配置</button>}
-        {visited && models.data && <div className="model-section" hidden={!modelPage}>
-          <ModelSettings data={models.data} active={modelPage} context={page==="context"}
+        {visited && managed && models.data && <div className="model-section" hidden={!modelPage}>
+          <ModelSettings speech={speech} data={models.data} active={modelPage} context={page==="context"}
             configure={configure} update={models.update} close={close}/>
         </div>}
-        {page==="connections" && <Connections speechContextKey={speechContextKey} target={target} chatGPT={chatGPT}
+        {page==="connections" && <Connections target={target} chatGPT={chatGPT}
           refresh={managed ? models.refresh : undefined} back={()=>navigate("models")}/>}
         {page==="abilities" && <Capabilities/>}
         {page==="authorizations" && <AuthorizationsPanel/>}
