@@ -16,6 +16,8 @@ def test_window_gets_live_listener_and_releases_server_on_exit(tmp_path, monkeyp
     probe.write_text(f"""
 import os, sys, urllib.request
 from pathlib import Path
+assert os.environ["KONDEN_DESKTOP_PYTHON"] == sys.executable
+assert Path(os.environ["KONDEN_DESKTOP_CONNECTIONS"]) == Path({str(tmp_path / "private" / "connections.json")!r})
 with urllib.request.urlopen(sys.argv[1], timeout=5) as response:
     Path(os.environ["KONDEN_DESKTOP_LINK"]).write_bytes(response.read())
 sys.exit({exit_code})
@@ -32,7 +34,8 @@ sys.exit({exit_code})
         visits.append(True)
         return "ready"
 
-    server = desktop.DesktopServer(uvicorn.Config(app, host="127.0.0.1", port=0, access_log=False))
+    server = desktop.DesktopServer(uvicorn.Config(app, host="127.0.0.1", port=0, access_log=False),
+                                   connections_path=tmp_path / "private" / "connections.json")
     if exit_code:
         with pytest.raises(SystemExit, match=str(exit_code)):
             asyncio.run(asyncio.wait_for(server.serve(), timeout=10))

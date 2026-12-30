@@ -100,7 +100,8 @@ def test_initialize_leaves_legacy_candidates_intact_if_connections_are_invalid(h
 def test_wizard_adds_default_without_replacing_other_models_or_credentials(home, monkeypatch, capsys):
     existing = {"model": "stepfun/step-5-preview", "compact_threshold_tokens": 64000,
                 "reasoning_effort": "high"}
-    write_json(config_path(), {"model": {"default": existing["model"], "candidates": [existing]}})
+    write_json(config_path(), {"model": {"default": existing["model"], "candidates": [existing],
+                                        "computer_use": existing["model"]}})
     connections = load_connections(home.connections_path)
     connections["stepfun"]["api_key"] = "keep-this-key"
     write_json(home.connections_path, connections)
@@ -110,6 +111,7 @@ def test_wizard_adds_default_without_replacing_other_models_or_credentials(home,
 
     assert profile.model == "deepseek/my-model"
     assert load_app_config().to_dict() == {"model": {"default": profile.model,
+                                                 "computer_use": existing["model"],
                                                  "candidates": [existing, profile.to_dict()]}}
     updated = load_connections(home.connections_path)
     assert updated["deepseek"]["api_key"] == "new-secret"

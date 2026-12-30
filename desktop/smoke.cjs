@@ -10,6 +10,8 @@ const { Client } = require('@modelcontextprotocol/sdk/client/index.js')
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js')
 const { mkdtempSync, readFileSync } = require('node:fs')
 process.env.LOCALAPPDATA = mkdtempSync(path.join(app.getPath('temp'), 'konden-workspace-test-'))
+// Keep frames flowing in this inactive smoke window behind other windows.
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
 app.setPath('userData', process.env.LOCALAPPDATA)
 process.env.KONDEN_DESKTOP_LINK = path.join(process.env.LOCALAPPDATA, 'share.json')
 const { listen } = require('./share.cjs')
@@ -38,7 +40,7 @@ async function check() {
   await once(server,'listening')
   const url = 'http://127.0.0.1:'+server.address().port
   const win = new BrowserWindow({show:false,skipTaskbar:true,opacity:0.01,webPreferences:{backgroundThrottling:false,preload:path.join(__dirname,'preload.cjs')}})
-  win.showInactive()
+  const painted = once(win,'ready-to-show')
   mount(win,url,listen)
   const client = new Client({name:'smoke',version:'1'})
   await client.connect(new StdioClientTransport({
@@ -47,6 +49,7 @@ async function check() {
   }))
   async function tool(action,args={}) {
     const reply = await client.callTool({name:'workspace_'+action,arguments:args})
+    if (action === 'operate' && !reply.isError) return reply.content[0].text
     if (action === 'present' && !reply.isError) {
       assert.match(reply.content[0].text, reply.structuredContent.delivery === 'card' ? /未在工作面板打开/ : /已在工作面板打开/)
       return {...reply.structuredContent, ...reply._meta}
@@ -60,6 +63,8 @@ async function check() {
     assert.deepEqual(result.content.map(part => part.type),['text'])
   }
   await win.loadURL(url)
+  await painted
+  win.showInactive()
   const run = code => win.webContents.executeJavaScript(code)
   await run('window.api=window.workBrowser; window.marks=[]; api.onMark(mark=>marks.push(mark)); void 0')
   await run(`window.presentations=[]
@@ -73,9 +78,11 @@ async function check() {
       throw Error('Unexpected foreground action')
     }); void 0`)
   const names = (await client.listTools()).tools.map(t=>t.name)
-  assert.deepEqual(names.sort(),['workspace_inspect','workspace_present'])
+  assert.deepEqual(names.sort(),['workspace_inspect','workspace_operate','workspace_present'])
   const before = await tool('inspect',{screenshot:false})
   assert.equal(before.page,2)
+  // Document clipping uses the host surface before any guest view covers it.
+  assert.match(await run("api.capture({x:0,y:0,width:90,height:40})"), /^data:image\/png;base64,/)
   async function invalid(action,args) {
     const result = await client.callTool({name:'workspace_'+action,arguments:args})
     assert.equal(result.isError,true)
@@ -126,20 +133,38 @@ async function check() {
   assert.deepEqual(await run('presentations.map(item=>item.locate)'),[true,false,false])
   assert.deepEqual(await tool('inspect'),before)
   assert.equal(secondary.isVisible(),false)
-  const {dialog} = require('electron')
+  const {dialog, shell} = require('electron')
   const originalPicker = dialog.showOpenDialog
+  const originalExternal = shell.openExternal
   try {
-    dialog.showOpenDialog = async parent => {
+    const suggested = JSON.stringify(__filename.replaceAll('\\','/'))
+    dialog.showOpenDialog = async (parent, options) => {
       assert.equal(parent, win)
+      if (options.defaultPath) {
+        assert.equal(options.defaultPath, __filename)
+        assert.deepEqual(options.properties, ['openFile'])
+      }
       return { canceled:false, filePaths:[__filename] }
     }
     const picked = await run('api.chooseFiles()')
     assert.equal(picked[0].name, path.basename(__filename))
     assert.deepEqual(Buffer.from(picked[0].bytes),require('node:fs').readFileSync(__filename))
+    assert.deepEqual(await run('api.chooseFiles('+suggested+')'), picked)
+    dialog.showOpenDialog = async () => ({canceled:false,filePaths:[path.join(__dirname,'main.cjs')]})
+    await assert.rejects(run('api.chooseFiles('+suggested+')'), /所选文件与引用不一致/)
     dialog.showOpenDialog = async () => ({canceled:true,filePaths:[]})
     assert.deepEqual(await run('api.chooseFiles()'),[])
+    assert.deepEqual(await run('api.chooseFiles('+suggested+')'),[])
+    await assert.rejects(run("api.chooseFiles('//remote/share/file')"))
+    await assert.rejects(run("api.chooseFiles('local.txt')"))
+    const opened = []
+    shell.openExternal = async address => { opened.push(address) }
+    await run("api.openExternal('https://example.org/source#L3')")
+    await assert.rejects(run("api.openExternal('file:///C:/notes.txt')"))
+    assert.deepEqual(opened, ['https://example.org/source#L3'])
   } finally {
     dialog.showOpenDialog = originalPicker
+    shell.openExternal = originalExternal
   }
   async function show(key) {
     await run("api.show('"+key+"','"+url+"',{x:120,y:50,width:450,height:350})")
@@ -224,7 +249,6 @@ async function check() {
   await run("api.action('a','unshare')")
   assert.ok((await tool('inspect')).error)
   await assertNoScreenshot()
-  assert.match(await run("api.capture({x:0,y:0,width:90,height:40})"), /^data:image\/png;base64,/)
   await guest.executeJavaScript("document.querySelector('input').value='private';scrollTo(0,4)")
   const focus = BrowserWindow.getFocusedWindow()
   await share()
@@ -359,14 +383,18 @@ async function check() {
     assert.equal(await guest.executeJavaScript('document.activeElement.value'), '后台42')
     assert.equal(await run('document.activeElement.value'), 'AAAA')
     assert.equal(BrowserWindow.getFocusedWindow(), originalFocus)
+    // Sensitive and embedded content is excluded even while normal form values remain visible.
+    await guest.executeJavaScript(`document.body.insertAdjacentHTML('beforeend',
+      '<input type="password" style="position:fixed;inset:25%;width:50%;height:50%;background:red">')`)
     assert.deepEqual(center(nativeImage.createFromBuffer(await page.capture())), [255,128,0,255])
-  })
+    await guest.executeJavaScript("document.querySelector('input[type=password]').remove()")
+  }, () => {}, assert.fail)
   assert.equal(guest.debugger.isAttached(), false)
   assert.equal(await show('a'),guest)
   assert.equal(await guest.executeJavaScript("document.querySelector('input').value"),'后台42')
-  await client.close()
   await assert.rejects(run("api.navigate('a','file:///C:/')"))
-  await run("api.close('a')")
+  await require('./test/operate.cjs').checkOperations({win, run, show, guest, client, tool})
+  await client.close()
   assert.equal(win.contentView.children.length,0)
   win.destroy()
   assert.equal(secondary.isDestroyed(),true)

@@ -1,11 +1,28 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { IconX } from "@tabler/icons-react";
-import { isHtml, workspaceFile, type DocumentCommand, type DocumentResult, type WorkspaceFile, type WorkspaceTarget } from "./workspace";
+import { isHtml, workspaceFile, type DocumentCommand, type DocumentResult } from "./workspace";
 import type { FileHandle } from "./useFileView";
+import { request } from "../../request";
+import { docFromLocalFile, docFromWebAddress, type WorkbenchDoc } from "./preview";
+import type { Reference } from "./ReferenceLink";
 
-export function useWorkspaceView(open: (doc: WorkspaceFile) => void, canShow: boolean, active?: WorkspaceFile) {
-  const activePath = active?.path;
+async function absoluteFile(path: string, tabs: WorkbenchDoc[], current: () => boolean) {
+  const existing = tabs.find(tab => tab.source === "local" && tab.originalPath === path);
+  if (existing) return existing;
+  const response = await request("workbench/relative?" + new URLSearchParams({ path }));
+  const relative: string | null = await response.json();
+  if (relative !== null) return workspaceFile(relative);
+  if (!current()) return;
+  if (!window.workBrowser) throw new Error("工作区外的文件请在桌面端确认打开。");
+  const [selected] = await window.workBrowser.chooseFiles(path);
+  if (!selected) return;
+  const { bytes, name, type, lastModified } = selected;
+  return docFromLocalFile(new File([bytes], name, { type, lastModified }), path);
+}
+
+export function useWorkspaceView(open: (doc: WorkbenchDoc) => void, canShow: boolean, active?: WorkbenchDoc, tabs: WorkbenchDoc[] = []) {
+  const activePath = active?.source === "workspace" ? active.path : undefined;
   const view = useRef<FileHandle>(null);
   const [notice, setNotice] = useState("");
   const revision = useRef(0);
@@ -52,23 +69,38 @@ export function useWorkspaceView(open: (doc: WorkspaceFile) => void, canShow: bo
   });
   useEffect(() => window.workBrowser?.onDocument?.(command => receive(command)), []);
 
-  const visit = useCallback(async (target: WorkspaceTarget) => {
+  const visit = useCallback(async (target: Reference, external = false) => {
     setNotice("");
     cancel();
-    flushSync(() => open({ ...workspaceFile(target.path, target.snapshot ? target : undefined), workingCopy: target.workingCopy }));
-    const current = view.current;
-    if (!current) return;
+    let id = revision.current;
+    const current = () => id === revision.current;
     try {
-      if (target.snapshot || isHtml(target.path)) {
-        await current.show(target, { locate: true });
+      if (target instanceof URL) {
+        if (external) await window.workBrowser!.openExternal(target.href);
+        else open(docFromWebAddress(target));
         return;
       }
-      const position = await current.seek(target);
-      if (position.version !== target.version) setNotice("文件已更新，正在查看最新版本。");
+      if ("absolute" in target) {
+        const file = target.absolute ? await absoluteFile(target.path, tabs, current) : workspaceFile(target.path);
+        if (!file || !current()) return;
+        flushSync(() => open(file));
+        view.current?.locateLines(target.lines);
+        return;
+      }
+      flushSync(() => open({ ...workspaceFile(target.path, target.snapshot ? target : undefined), workingCopy: target.workingCopy }));
+      id = revision.current;
+      const handle = view.current;
+      if (!handle) return;
+      if (target.snapshot || isHtml(target.path)) {
+        await handle.show(target, { locate: true });
+        return;
+      }
+      const position = await handle.seek(target);
+      if (current() && position.version !== target.version) setNotice("文件已更新，正在查看最新版本。");
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : String(error));
+      if (current()) setNotice(error instanceof Error ? error.message : String(error));
     }
-  }, [open, cancel]);
+  }, [open, cancel, tabs]);
 
   const result = notice && <div className="workspace-result" role="status">
     <span>{notice}</span>

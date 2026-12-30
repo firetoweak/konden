@@ -79,6 +79,23 @@ def test_workbench_lists_and_reads_workspace_files_while_blocking_escape(tmp_pat
         assert client.head("/api/workbench/file", params={"path": bad}).status_code == 403
 
 
+def test_absolute_links_only_translate_workspace_paths_without_probing_external_files(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    client = _make_app(root)
+
+    def relative(path):
+        return client.get("/api/workbench/relative", params={"path": str(path)}).json()
+
+    assert relative(root / "代码" / "hello world.py") == "代码/hello world.py"
+    outside = tmp_path / "project-other" / "original.py"
+    assert relative(outside) is None
+    outside.parent.mkdir()
+    outside.touch()
+    assert relative(outside) is None
+    assert relative(root / ".." / "original.py") is None
+
+
 def test_preview_detects_replacement_even_when_size_and_mtime_match(tmp_path):
     client = _make_app(tmp_path)
     path = tmp_path / "demo.html"

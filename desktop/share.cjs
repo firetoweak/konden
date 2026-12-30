@@ -46,6 +46,12 @@ const actions = {
     task: task.optional().describe('仅随关联了外部助手的 snapshot 一起传入。'),
     screenshot: z.boolean().optional().describe('默认附图，false 只取位置或网页文字。文档独立渲染，交互状态以批注截图为准。'),
   },
+  operate: {
+    goal: z.string().trim().min(1).max(4096).describe('用户交办的任务目标、必要数据和停止条件。'),
+    delivery: z.string().min(1),
+    model: z.string().min(1),
+    effort: z.string().nullable(),
+  },
   present: {
     path: workspacePath.describe('已完成的工作区文件，相对工作目录，用 / 分隔。后续修改沿用同一路径。'),
     replaces: workspacePath.optional().describe('另存新版时对应的原文件相对路径。单一批注文件默认沿用。仅在用户仍查看原文件时替换当前标签，不改磁盘原件。'),
@@ -100,15 +106,16 @@ function readPage() {
     if (visible) lines.push(visible)
   }
   const text = lines.join('\n')
-  return {kind:'web',scope:'仅当前共享视口，排除表单输入和嵌入页面。',title:document.title.slice(0,180),page:(location.origin+location.pathname).slice(0,512),text}
+  return {kind:'web',scope:'仅当前共享视口。文字和截图均已排除输入框和嵌入页面，不能据此判断是否已填写。',title:document.title.slice(0,180),page:(location.origin+location.pathname).slice(0,512),text}
 }
 
-function listen(current, document, captureSelection) {
+function listen(current, document, captureSelection, operate) {
   const token = randomUUID()
   const pipe = '\\\\.\\pipe\\konden-nim-' + randomUUID()
   let closed = false
 
-  async function run(command) {
+  async function run(command, controller) {
+    if (command.action === 'operate') return operate(command, controller)
     if (command.action !== 'inspect' || command.path !== undefined) return document(command)
     const grant = current()
     if (!grant) return document(command)
@@ -137,18 +144,20 @@ function listen(current, document, captureSelection) {
     socket.on('error', () => socket.destroy())
     socket.setEncoding('utf8')
     let input = ''
-    socket.on('data', chunk => {
+    socket.on('data', function receive(chunk) {
       input += chunk
-      if (input.length > 8192) return socket.destroy()
+      if (input.length > 32768) return socket.destroy()
       if (!input.includes('\n')) return
-      socket.pause()
+      socket.off('data', receive)
       let message
       try { message = JSON.parse(input) } catch { return socket.destroy() }
       if (closed || message?.token !== token) return socket.destroy()
       const parsed = request.safeParse(message.command)
       if (!parsed.success) return socket.destroy()
       socket.setTimeout(0)
-      run(parsed.data).then(
+      const controller = new AbortController()
+      socket.once('close', () => controller.abort('连接已断开'))
+      run(parsed.data, controller).then(
         result => socket.end(JSON.stringify(result)),
         error => {
           console.error(error)

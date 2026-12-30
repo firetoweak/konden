@@ -173,7 +173,7 @@ def configure(home: KondenHome) -> ModelConfig:
     candidates = tuple(profile if item.model == model else item for item in app.models)
     if previous is None:
         candidates += (profile,)
-    updated = AppConfig(model, candidates)
+    updated = AppConfig(model, candidates, app.computer_use_model)
     connections[provider] = connection
     parse_connections(connections)
     resolve_endpoint(model, connection)

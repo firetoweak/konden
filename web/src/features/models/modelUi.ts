@@ -1,12 +1,12 @@
 export type ModelProfile = {model:string; reasoning_effort?:string; compact_threshold_tokens:number};
-export type ModelConfig = {model:{default:string|null; candidates:ModelProfile[]}};
+export type ModelConfig = {model:{default:string|null; computer_use?:string; candidates:ModelProfile[]}};
 export type ModelCatalog = {model:string; name:string; reasoning_levels:string[];
   default_reasoning_effort:string|null; context_window:number|null; web_search?:boolean}[];
 export type Effort = { value: string; label: string };
 export type CatalogModel = { id: string; provider: string; name: string; description: string;
   efforts: Effort[]; defaultEffort: string | null; contextTokens: number | null; webSearch?: boolean };
 export type Favorite = { effort: string | null; compactTokens: number };
-export type Preferences = { favorites: Record<string, Favorite>; defaultModel: string | null };
+export type Preferences = { favorites: Record<string, Favorite>; defaultModel: string | null; computerUseModel: string | null };
 export type ModelTestResult = {ok: true; latencyMs: number} | {ok: false; message: string};
 export type ModelSettingsApi = {
   loadModels(provider: string): Promise<CatalogModel[]>;
@@ -33,11 +33,19 @@ export function configuredModel(profile: ModelProfile): CatalogModel {
     description:"", efforts:[], defaultEffort:null, contextTokens:null};
 }
 export function preferencesFrom(config: ModelConfig): Preferences {
-  return {defaultModel: config.model.default, favorites: Object.fromEntries(config.model.candidates.map((item) => [item.model,
+  return {defaultModel: config.model.default, computerUseModel: config.model.computer_use ?? null, favorites: Object.fromEntries(config.model.candidates.map((item) => [item.model,
     {effort:item.reasoning_effort ?? null, compactTokens:item.compact_threshold_tokens}]))};
 }
 export function configFrom(preferences: Preferences): ModelConfig {
-  return {model:{default:preferences.defaultModel, candidates:Object.entries(preferences.favorites).map(([model, item]) => ({
+  return {model:{default:preferences.defaultModel,
+    ...(preferences.computerUseModel ? {computer_use: preferences.computerUseModel} : {}),
+    candidates:Object.entries(preferences.favorites).map(([model, item]) => ({
     model, compact_threshold_tokens:item.compactTokens, ...(item.effort === null ? {} : {reasoning_effort:item.effort}),
   }))}};
+}
+
+export function removalBlock(id: string, draft: Preferences) {
+  if (draft.defaultModel === id) return "请先在“已选模型”页更换当前模型";
+  if (draft.computerUseModel === id) return "请先在“已选模型”页更换 Computer Use 模型";
+  return null;
 }
