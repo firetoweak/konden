@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import AsyncExitStack
+from dataclasses import replace
+from datetime import timedelta
 import json
 from pathlib import Path
 import socket
@@ -149,6 +151,22 @@ class McpSdkBoundaryTest(unittest.IsolatedAsyncioTestCase):
 
 
 class McpRegistrySecretTest(unittest.IsolatedAsyncioTestCase):
+    async def test_old_description_cannot_overwrite_a_newer_edit_or_a_reinstalled_service(self):
+        with TemporaryDirectory() as directory:
+            registry = McpRegistry(Path(directory))
+            record = _stdio_record("library")
+            await registry.replace_all({record.id: record})
+            observed = {"revision": record.revision, "loaded_at": record.created_at, "previous": record.catalog_description}
+            await registry.update_description(record.id, "查找书籍", **observed)
+            with self.assertRaises(McpRecoveryPreconditionError):
+                await registry.update_description(record.id, "旧说明", **observed)
+            await registry.remove(record.id)
+            replacement = replace(record, created_at=record.created_at + timedelta(seconds=1))
+            await registry.replace_all({record.id: replacement})
+            with self.assertRaises(McpRecoveryPreconditionError):
+                await registry.update_description(record.id, "旧说明", **observed)
+            self.assertEqual(await registry.get(record.id), replacement)
+
     async def test_registry_requires_current_version_and_complete_records(self):
         with TemporaryDirectory() as directory:
             workspace = KondenHome(Path(directory) / ".konden")

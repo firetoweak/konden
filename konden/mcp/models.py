@@ -176,6 +176,10 @@ class McpServerRecord:
         return f"mcp:{self.id}"
 
     @property
+    def catalog_description(self) -> str:
+        return f"{self.display_name}: {self.description}".rstrip(": ")
+
+    @property
     def credential_refs(self) -> dict[str, str]:
         config = self.transport_config
         if isinstance(config, StdioTransportConfig):

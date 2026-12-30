@@ -36,6 +36,7 @@ class McpInstallProposalTest(unittest.IsolatedAsyncioTestCase):
         input_data = spec.parameters.validate({
             "server_id": "filesystem",
             "display_name": "Filesystem MCP",
+            "description": "检索本地资料。",
             "transport": "stdio",
             "command": "npx",
             "args": ["-y", "@modelcontextprotocol/server-filesystem", "E:\\myCard"],
@@ -49,6 +50,8 @@ class McpInstallProposalTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(spec.control_boundary)
         self.assertNotIn("secrets", result.payload)
         self.assertIn("可执行文件：npx", result.summary)
+        self.assertIn(result.payload["description"], result.summary)
+        self.assertEqual(result.payload["description"], "检索本地资料。")
 
     async def test_model_cannot_propose_inline_credentials(self):
         spec = self._spec()
@@ -120,7 +123,8 @@ class McpInstallProposalTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["code"], "MCP_SERVER_ALREADY_REGISTERED")
 
     async def test_update_is_explicit_and_freezes_existing_revision(self):
-        existing = SimpleNamespace(id="demo", enabled=True, revision=7, created_at=datetime.now(UTC))
+        existing = SimpleNamespace(id="demo", enabled=True, revision=7, created_at=datetime.now(UTC),
+                                   description="可查阅文档目录")
         service = SimpleNamespace(
             registry=SimpleNamespace(get=AsyncMock(return_value=existing)),
         )
@@ -138,6 +142,8 @@ class McpInstallProposalTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsInstance(request, ControlApprovalProposal)
         self.assertEqual(request.payload["expected_revision"], 7)
+        self.assertEqual(request.payload["description"], existing.description)
+        self.assertIn(existing.description, request.summary)
         self.assertEqual(
             request.payload["transport_config"]["args"],
             ("server-v2.py",),

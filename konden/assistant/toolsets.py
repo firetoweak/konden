@@ -117,6 +117,7 @@ class LoadedTool:
 class LoadedToolset:
     tools: tuple[LoadedTool, ...]
     instructions: str | None = None
+    catalog_description: str | None = None
 
 
 class ToolsetProvider(Protocol):
@@ -565,6 +566,7 @@ def _loaded_payload(
             "toolset_id": toolset_id,
             "revision": revision,
             **({"instructions": contents.instructions} if contents.instructions else {}),
+            **({"catalog_description": contents.catalog_description} if contents.catalog_description else {}),
             "tools": [
                 {
                     "name": tool.name,

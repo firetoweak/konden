@@ -50,7 +50,7 @@ from konden.assistant.model_trace import (
 )
 from konden.assistant.personal_memory import SELF_MEMORY_SCHEMAS
 from konden.assistant.rest import REST, REVIEW_REST_SCHEMA
-from konden.assistant.session_tools import INTERNAL_SEND_SCHEMA, SEND
+from konden.assistant.session_tools import INTERNAL_SEND_SCHEMA, MAIN_SESSION_ID, SEND
 from konden.assistant.skills import SkillToolAdapter
 from konden.assistant.toolsets import ToolSurface
 from konden.assistant.work_plan import WORK_PLAN_CONTEXT
@@ -62,6 +62,7 @@ from konden.llm.api import (
     ToolCall,
     encode_images,
 )
+from konden.mcp.management_tools import DESCRIPTION_SCHEMA, external_mcp
 from konden.model_settings import MODEL_REQUIRED, ModelConfigurationError
 from konden.runtime import (
     CommandOutcomeReceived,
@@ -376,6 +377,8 @@ class JournalBackedLlmDecisionMaker:
             seq = toolset_seqs.get(toolset_id, sys.maxsize)
             if toolset_id == EVENT_TOOLSET and event_seq is not None:
                 seq = min(seq, event_seq)
+            if state.session_id == MAIN_SESSION_ID and external_mcp(toolset_id):
+                group_schemas = [*group_schemas, DESCRIPTION_SCHEMA]
             dynamic_groups.append((seq, f"toolset:{toolset_id}", group_schemas))
 
         if self._event_subscriptions and EVENT_TOOLSET not in loaded_toolset_ids and event_seq is not None:

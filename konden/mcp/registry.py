@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from dataclasses import replace
+from datetime import datetime
 import json
 from pathlib import Path
 
@@ -130,6 +131,23 @@ class McpRegistry:
             with credentials:
                 self._write_unlocked(tuple(sorted(index.values(), key=lambda item: item.id)))
             return stored
+
+    async def update_description(
+        self, server_id: str, description: str, *, revision: int, loaded_at: datetime, previous: str,
+    ) -> McpServerRecord:
+        """Only the catalog changes. Keep live connections and their tool contracts valid."""
+        with exclusive(self._lock_path):
+            index = self._index_unlocked()
+            record = index.get(server_id)
+            if (not record or not record.enabled or record.revision != revision
+                    or record.created_at > loaded_at
+                    or (record.catalog_description != previous and record.description != description)):
+                raise McpRecoveryPreconditionError("服务或目录说明已变化，请重新加载工具集后核对。")
+            if record.description == description:
+                return record
+            index[server_id] = replace(record, description=description, updated_at=utc_now())
+            self._write_unlocked(tuple(index.values()))
+            return index[server_id]
 
     async def set_enabled(
         self,

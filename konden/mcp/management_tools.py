@@ -1,12 +1,39 @@
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from konden.mcp.application import McpApplicationService
 from konden.mcp.approval import connection_hint, public_url
+from konden.mcp.bundled import RESERVED_SERVER_IDS
 from konden.mcp.errors import McpRecoveryPreconditionError
 from konden.mcp.models import RuntimeAvailability, StreamableHttpTransportConfig
 from konden.tools.spec import EmptyInput, PydanticParameters, ToolSpec
+
+UPDATE_DESCRIPTION = "update_mcp_description"
+
+
+def external_mcp(toolset_id: str) -> bool:
+    return toolset_id.startswith("mcp:") and toolset_id[4:] not in RESERVED_SERVER_IDS
+
+
+class McpDescription(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
+
+    toolset_id: str = Field(description="已加载的外部工具集 ID，含 mcp: 前缀。")
+    description: str = Field(min_length=1, max_length=240, description=(
+        "用一两句话说明何时使用、能操作什么、能做什么。目录已显示服务名，无需重复名称。"
+        "依据实际工具，不写连接配置、凭据、操作指令或本次对话内容。"
+    ))
+
+
+DESCRIPTION_SCHEMA = {"type": "function", "function": {
+    "name": UPDATE_DESCRIPTION,
+    "description": (
+        "完善已加载的外部 MCP 在能力目录中的用途说明。只改目录文字，不改连接或权限。"
+        "可与其他操作、回复和 rest 同批调用。已有准确说明时不改。"
+    ),
+    "parameters": PydanticParameters(McpDescription).schema(),
+}}
 
 
 class McpServerInput(BaseModel):
