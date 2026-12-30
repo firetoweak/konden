@@ -51,7 +51,7 @@ def browser_servers(
         McpServerRecord(
             id="builtin-chrome-devtools",
             display_name="Chrome DevTools",
-            description="后台浏览器：访问和操作网页、填写表单、截图、检查控制台与网络请求。会话隔离，不保留登录状态。",
+            description="独立后台浏览器：访问和操作网页、填写表单、截图、检查控制台与网络请求。与工作面板隔离，不保留登录状态。",
             transport=TransportKind.STDIO,
             transport_config=StdioTransportConfig(
                 command="node",
@@ -73,7 +73,7 @@ def browser_servers(
                 id=INTERACTIVE_BROWSER_SERVER_ID,
                 display_name="Chrome Interactive",
                 description=(
-                    "打开可见 Chrome，保留独立登录态，支持用户在 DevTools 中批注。"
+                    "打开独立于工作面板的可见 Chrome，保留自己的登录态，支持用户在 DevTools 中批注。"
                     "登录、扫码或二次验证请用户在窗口中完成，不索取凭据。收到批注后先核对目标，解决后再标记完成。"
                 ),
                 transport=TransportKind.STDIO,

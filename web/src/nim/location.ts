@@ -1,5 +1,6 @@
 import { rangeLabel, readingIndex, visiblePages, type VisiblePage } from "./pageFlow";
 
+export type SourceRange = { start: number; end: number };
 export type PreviewRect = { x: number; y: number; width: number; height: number };
 export type PreviewAnchor = { selector: string; text: string; inset?: number };
 export function parseAnchor(value: unknown): PreviewAnchor | undefined {

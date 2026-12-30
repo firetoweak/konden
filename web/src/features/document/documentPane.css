@@ -373,6 +373,7 @@ body:has(.shell.has-doc-pane) { overflow: hidden; }
 }
 
 .doc-code-wrap {
+  position: relative;
   display: flex;
   min-height: 100%;
   font-size: 13px;
@@ -392,7 +393,22 @@ body:has(.shell.has-doc-pane) { overflow: hidden; }
   flex-shrink: 0;
 }
 
+.doc-line-numbers span[data-highlight] { color: var(--ink); }
+.doc-line-numbers span[data-highlight]::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  height: 1lh;
+  pointer-events: none;
+}
+.doc-line-numbers span[data-highlight]::before,
+.doc-editor .doc-source-range {
+  background: color-mix(in srgb, #e89a26 18%, transparent);
+  box-shadow: inset 3px 0 #dc8f09;
+}
+
 .doc-code-content {
+  font: inherit;
   margin: 0;
   padding: 14px 18px 28px;
   flex: 1;
@@ -401,6 +417,7 @@ body:has(.shell.has-doc-pane) { overflow: hidden; }
   white-space: pre;
   user-select: text;
 }
+.doc-code-content code { font: inherit; }
 
 .doc-frame {
   width: 100%;

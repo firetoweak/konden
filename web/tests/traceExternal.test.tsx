@@ -2,6 +2,7 @@ import { MantineProvider } from "@mantine/core";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { AgentIndicators } from "../src/AgentActivity";
+import { ReferenceContext } from "../src/features/document/ReferenceLink";
 import { TraceChart } from "../src/features/trace/TraceChart";
 import { TraceDetail } from "../src/features/trace/TraceDetail";
 import type { TraceEntry } from "../src/features/trace/data";
@@ -66,6 +67,24 @@ test("顶部活动指示器为 Antigravity 渲染专属图标", () => {
     </MantineProvider>,
   );
   expect(container.querySelector("svg.antigravity-icon")).not.toBeNull();
+});
+
+test("轨迹保留原始记录和行号，点击引用才打开文件", async () => {
+  const raw = '核对 [路径](file:///E:/project/paths.py#L22-L54) 和 https://example.org/page#L2';
+  vi.stubGlobal("fetch", async () => Response.json({
+    archive:true, response:{content:raw,calls:[]}, triggers:[], decision:null,
+  }));
+  const entry: TraceEntry = { id:"model:7", kind:"model", sequence:7, at:100, start:100, end:101, title:"第 1 步" };
+  const visit = vi.fn();
+  render(<ReferenceContext.Provider value={{visit, result:null}}>
+    <TraceDetail entry={entry} scope={{trail:""}} jump={vi.fn()} close={vi.fn()} />
+  </ReferenceContext.Provider>);
+  const link = await screen.findByRole("button",{name:/paths\.py/});
+  expect(link.closest("pre")!.textContent).toContain(raw);
+  expect(screen.getByRole("link")).toHaveAttribute("href","https://example.org/page#L2");
+  expect(visit).not.toHaveBeenCalled();
+  fireEvent.click(link);
+  expect(visit).toHaveBeenCalledWith({path:"E:/project/paths.py",absolute:true,lines:{start:22,end:54}});
 });
 
 test("点击模型节点直接展示 detail 返回的 response，不再拉取整份请求 archive", async () => {

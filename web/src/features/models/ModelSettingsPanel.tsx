@@ -4,7 +4,7 @@ import {
 } from "@mantine/core";
 import { IconCheck, IconRefresh, IconSearch, IconX } from "@tabler/icons-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { catalogFailure, providerName, type CatalogModel, type ModelSettingsApi, type Preferences } from "./modelUi";
+import { catalogFailure, providerName, removalBlock, type CatalogModel, type ModelSettingsApi, type Preferences } from "./modelUi";
 import { SelectedModelsPanel } from "./SelectedModelsPanel";
 import { SearchSettingsPanel } from "./SearchSettingsPanel";
 import type { SearchApi } from "./searchTypes";
@@ -164,10 +164,11 @@ export function ModelSettingsPanel({ speech, context, configure, active, connect
               {visible.map((item) => {
                 const favorite = draft.favorites[item.id];
                 const isDefault = item.id === draft.defaultModel;
+                const blocked = removalBlock(item.id, draft);
                 return <div key={item.id} role="listitem" className={`catalog-row${favorite ? " is-favorite" : ""}`}>
-                  <div className="catalog-check"><Tooltip label={isDefault ? "请先在“已选模型”页更换当前模型" : "加入或移出已选模型"}>
+                  <div className="catalog-check"><Tooltip label={blocked ?? "加入或移出已选模型"}>
                     <Checkbox aria-label={`选择模型 ${providerName(item.provider)} ${item.name}`} checked={favorite !== undefined}
-                      disabled={isDefault || saving} onChange={(event) => toggle(item, event.currentTarget.checked)} />
+                      disabled={!!blocked || saving} onChange={(event) => toggle(item, event.currentTarget.checked)} />
                   </Tooltip></div>
                   <div className="catalog-model">
                     <Group gap={8} wrap="nowrap"><Text fw={550} size="sm">{item.name}</Text>{isDefault ? <span className="default-model-label">当前</span> : null}</Group>
@@ -185,7 +186,7 @@ export function ModelSettingsPanel({ speech, context, configure, active, connect
         {selectedError ? <Alert color="red" m="md" title="部分模型能力读取失败">{selectedError}</Alert> : null}
         <SelectedModelsPanel models={selectedModels} preferences={draft} saving={disabled} onChange={updateFavorite}
           onRemove={(model) => toggle(model, false)}
-          onDefaultChange={(value) => { setDraft((previous) => ({ ...previous, defaultModel: value })); setSavedNotice(false); }}
+          onSelectionChange={(selection) => { setDraft((previous) => ({ ...previous, ...selection })); setSavedNotice(false); }}
           testModel={api.testModel} />
       </Tabs.Panel>
       <Tabs.Panel value="search" className="model-settings-page"><SearchSettingsPanel configure={configure} api={searchApi} connections={connections} connected={connected} loadModels={api.loadModels} /></Tabs.Panel>

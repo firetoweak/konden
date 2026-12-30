@@ -37,6 +37,127 @@ const target = {
   rect: { x: 0.1, y: 0.15, width: 0.4, height: 0.05 },
 };
 
+function renderLinks(text: string, workbench: (url: string) => Promise<Response>) {
+  mockViewport();
+  const a = {topic:"a",sequence:1,id:"a",parent:null,text:"核对源码",user:true,at:"2026-12-17T08:00:00Z",keepTail:false,branch:false};
+  const b = {...a,id:"b",parent:"a",sequence:2,user:false,text};
+  vi.stubGlobal("fetch", async (url: string) => url.startsWith("/api/workbench/") ? workbench(url)
+    : conversationResponse({space:"links",revision:2,head:"b",messages:{a,b}}, url));
+  render(<VirtuosoMockContext.Provider value={{viewportHeight:600,itemHeight:80}}><App/></VirtuosoMockContext.Provider>);
+}
+
+test("代码链接只在点击后读取，同一工作区文件的绝对与相对链接复用标签，越界不误标", async () => {
+  const read = vi.fn(async (url: string) => url.startsWith("/api/workbench/relative?")
+    ? Response.json("src/示例 1.md") : new Response("第一行\r\n第二行\r\n第三行", {headers:{ETag:'"1"'}}));
+  const path = "src/示例%201.md";
+  renderLinks("[范围](file:///D:/project/" + path + "#L2-L3) [单行](./" + path + "#L1) [失效](" + path + "#L4)", read);
+  const range = await screen.findByRole("button", {name:"范围"}, {timeout:3000});
+  const highlighted = () => Array.from(document.querySelectorAll(".doc-line-numbers [data-highlight]"), el => el.textContent);
+  expect(read).not.toHaveBeenCalled();
+  fireEvent.click(range);
+  await waitFor(() => expect(highlighted()).toEqual(["2","3"]));
+  expect(screen.getByText("编辑")).toBeVisible();
+  expect(read.mock.calls.map(([url]) => new URL(url,location.href).searchParams.get("path")))
+    .toEqual(["D:/project/src/示例 1.md", "src/示例 1.md"]);
+  fireEvent.click(screen.getByLabelText("关闭预览"));
+  fireEvent.click(screen.getByRole("button",{name:"单行"}));
+  expect(highlighted()).toEqual(["1"]);
+  expect(screen.getAllByRole("tab")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button",{name:"失效"}));
+  expect(screen.getByText(/行号超出范围/)).toBeVisible();
+  expect(highlighted()).toEqual([]);
+  fireEvent.click(screen.getByRole("button",{name:"单行"}));
+  expect(screen.queryByText(/行号超出范围/)).toBeNull();
+  expect(highlighted()).toEqual(["1"]);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+test("从只读快照点击同路径的源码引用，原标签显示当前文件并允许编辑", async () => {
+  Object.defineProperty(document,"fonts",{configurable:true,value:{ready:Promise.resolve()}});
+  const snapshot = "a".repeat(64);
+  renderLinks("[旧版](#workspace?path=note.txt&version=v1&snapshot=" + snapshot + ") [源码](note.txt#L1)", async url =>
+    url.startsWith("/api/workbench/result?") ? new Response("旧内容", {headers:{ETag:"v1"}})
+      : new Response("新内容", {headers:{ETag:"v2"}}));
+  fireEvent.click(await screen.findByRole("button",{name:"旧版"}));
+  await screen.findByText("旧内容");
+  expect(screen.queryByText("编辑")).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"源码"}));
+  await screen.findByText("新内容");
+  expect(screen.getByText("编辑")).toBeVisible();
+  expect(screen.getAllByRole("tab")).toHaveLength(1);
+});
+
+test("旧的绝对路径解析迟到时，不弹出文件框打断后来打开的文档", async () => {
+  mockDesktop(() => {});
+  const chooseFiles = vi.fn();
+  Object.assign(window.workBrowser!, {chooseFiles});
+  const pending = Promise.withResolvers<Response>();
+  renderLinks("[旧链接](file:///D:/older.py) [当前](current.txt)", async url =>
+    url.includes("/relative?") ? pending.promise : new Response("正文"));
+  fireEvent.click(await screen.findByRole("button",{name:"旧链接"}));
+  fireEvent.click(screen.getByRole("button",{name:"当前"}));
+  await screen.findByText("正文");
+  await act(async () => { pending.resolve(Response.json(null)); });
+  expect(chooseFiles).not.toHaveBeenCalled();
+  expect(screen.getByRole("tab")).toHaveTextContent("current.txt");
+});
+
+test("外部源码先确认，取消不打开，重复点击已打开的原件不重复读取或导入", async () => {
+  mockDesktop(() => {});
+  const chooseFiles = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([{
+    name:"demo.py",type:"text/plain",lastModified:1,bytes:new TextEncoder().encode("one\ntwo"),
+  }]);
+  Object.assign(window.workBrowser!, {chooseFiles});
+  const read = vi.fn(async (_url: string) => Response.json(null));
+  renderLinks("[原件](file:///E:/demo.py#L2)",read);
+  const button = await screen.findByRole("button",{name:"原件"});
+  await act(async () => { fireEvent.click(button); });
+  expect(chooseFiles).toHaveBeenCalledWith("E:/demo.py");
+  expect(screen.queryByRole("tab")).toBeNull();
+  fireEvent.click(button);
+  await screen.findByText("编辑副本");
+  fireEvent.click(screen.getByLabelText("关闭预览"));
+  fireEvent.click(screen.getByRole("button",{name:"原件"}));
+  await screen.findByRole("button",{name:"编辑副本"});
+  expect(chooseFiles).toHaveBeenCalledTimes(2);
+  expect(screen.getAllByRole("tab")).toHaveLength(1);
+  expect(read.mock.calls.every(([url]) => url.startsWith("/api/workbench/relative?"))).toBe(true);
+});
+
+test("不安全的路径和协议只保留文字，网页版网页链接仍在新标签打开", () => {
+  const paths = ["../secret", "%2e%2e/secret", "file://host/share", "//host/share", "file:///C:/a%5Cb",
+    "javascript:alert(1)", "bad%FF", "a.py#L0", "a.py#L3-L1", "a.py#L2-extra"];
+  render(<MarkdownMessage openDocument={vi.fn()}
+    text={paths.map(path => "[无效](" + path + ")").join(" ") + " [网页](https://example.org/a#L1)"}/>);
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(screen.getByRole("link")).toHaveAttribute("target","_blank");
+  expect(screen.getByRole("link")).toHaveAttribute("href","https://example.org/a#L1");
+});
+
+test("桌面端用当前网址复用标签，保留源码锚点，修饰键交给系统浏览器", async () => {
+  mockDesktop(() => {});
+  const openExternal = vi.fn();
+  const states = new Set<(state: object) => void>();
+  Object.assign(window.workBrowser!, {openExternal, onMark: () => vi.fn(), hide:vi.fn(),
+    onState(listener: (state: object) => void) { states.add(listener); return () => states.delete(listener); }});
+  const url = "https://example.org/source#L3-L6";
+  renderLinks("[代码](" + url + ")",vi.fn());
+  fireEvent.click(await screen.findByRole("link",{name:"代码"}),{ctrlKey:true});
+  expect(openExternal).toHaveBeenCalledWith(url);
+  expect(screen.queryByRole("tab")).toBeNull();
+  const click = () => fireEvent.click(screen.getByRole("link",{name:"代码"}));
+  click();
+  click();
+  expect(screen.getByLabelText("网页地址")).toHaveValue(url);
+  expect(screen.getAllByRole("tab")).toHaveLength(1);
+  const key = screen.getByLabelText<HTMLSelectElement>("所有标签").value;
+  act(() => { for (const listener of states) listener({key, title:"已跳转", url:"https://example.org/next"}); });
+  expect(screen.getByLabelText("网页地址")).toHaveValue("https://example.org/next");
+  click();
+  expect(screen.getAllByRole("tab")).toHaveLength(2);
+  expect(screen.getByLabelText("网页地址")).toHaveValue(url);
+});
+
 test("历史框选按附件身份配对，同名图片、重复选区和已移除的截图都不会串图", () => {
   const quote: DocumentQuote = {
     kind: "document", fileName: "行程[2] #1.pdf", target, text: "第 2 页 · 框选",

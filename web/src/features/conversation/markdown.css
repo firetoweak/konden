@@ -1,5 +1,5 @@
-.markdown{white-space:normal;overflow-wrap:anywhere;--keyword:#834576;--symbol:#175b8c;--number:#994923}
-[data-mantine-color-scheme=dark] .markdown{--keyword:#edb7df;--symbol:#9fd0fa;--number:#ffbb96}
+.markdown{white-space:normal;overflow-wrap:anywhere}
+[data-mantine-color-scheme=dark] .highlighted-code{--keyword:#edb7df;--symbol:#9fd0fa;--number:#ffbb96}
 .markdown :is(p,ul,ol,blockquote,.code-block,.table-scroll){margin:0 0 .65em}
 .markdown :is(p,li){white-space:pre-wrap}
 .markdown :is(ul,ol){padding-left:1.6em}
@@ -27,8 +27,11 @@
 @media(hover:hover) and (pointer:fine){
  .code-block:not(:hover,:focus-within) button{opacity:0}
 }
-.markdown .hljs-comment{color:var(--muted);font-style:italic}
-.markdown :is(.hljs-keyword,.hljs-selector-tag,.hljs-literal){color:var(--keyword)}
-.markdown :is(.hljs-title,.hljs-built_in,.hljs-name,.hljs-attr){color:var(--symbol)}
-.markdown :is(.hljs-string,.hljs-regexp,.hljs-addition){color:var(--accent)}
-.markdown :is(.hljs-number,.hljs-type,.hljs-deletion){color:var(--number)}
+.highlighted-code {
+  --keyword:#834576;--symbol:#175b8c;--number:#994923;
+  .hljs-comment{color:var(--muted);font-style:italic}
+  :is(.hljs-keyword,.hljs-selector-tag,.hljs-literal){color:var(--keyword)}
+  :is(.hljs-title,.hljs-built_in,.hljs-name,.hljs-attr){color:var(--symbol)}
+  :is(.hljs-string,.hljs-regexp,.hljs-addition){color:var(--accent)}
+  :is(.hljs-number,.hljs-type,.hljs-deletion){color:var(--number)}
+}

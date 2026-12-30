@@ -5,7 +5,7 @@ from pydantic import ValidationError
 
 from konden.assistant.agent_messages import deliver_message
 from konden.assistant.annotations import AnnotationRef, resolve_annotation
-from konden.assistant.attention import ConversationProjection
+from konden.assistant.attention import ConversationProjection, user_delivery_for_command
 from konden.assistant.builtin_tools import current_command_id
 from konden.assistant.delivery import command_cutoff
 from konden.mcp.adapter import encode_tool_name
@@ -13,6 +13,7 @@ from konden.mcp.bundled import WORKSPACE_SERVER_ID
 
 INSPECT = encode_tool_name(WORKSPACE_SERVER_ID, "workspace_inspect")
 PRESENT = encode_tool_name(WORKSPACE_SERVER_ID, "workspace_present")
+OPERATE = encode_tool_name(WORKSPACE_SERVER_ID, "workspace_operate")
 
 
 def annotated_path(events, command_id):
@@ -39,8 +40,28 @@ def annotated_path(events, command_id):
     return next(iter(paths)) if len(paths) == 1 else None
 
 
-def bind_panel(journal, session_id, sink, attachments):
+def bind_panel(journal, session_id, sink, attachments, operation_model):
     def bind(tool):
+        if tool.name == OPERATE:
+            async def operate(args):
+                goal = args.get("goal")
+                if set(args) != {"goal"} or type(goal) is not str or not goal.strip() or len(goal) > 4096:
+                    return {"ok": False, "code": "INVALID_ARGUMENT", "error": "请提供 1 到 4096 字的网页操作目标。"}
+                events = await journal.snapshot(session_id)
+                delivery = user_delivery_for_command(events, current_command_id())
+                if delivery is None:
+                    return {"ok": False, "code": "NO_PAGE", "error": "请用户在工作面板目标网页上发出操作请求。"}
+                model, effort = operation_model()
+                if not model:
+                    return {"ok": False, "code": "NO_MODEL", "error": "请在模型配置中选择支持图片的 Computer Use 模型。"}
+                return await tool.execute({"goal": goal, "delivery": delivery,
+                                           "model": model, "effort": effort})
+
+            # The page and model belong to the initiating request, never to model-supplied arguments.
+            parameters = {"type": "object", "properties": {"goal": tool.parameters["properties"]["goal"]},
+                          "required": ["goal"], "additionalProperties": False}
+            return replace(tool, parameters=parameters, execute=operate)
+
         if tool.name == INSPECT:
             async def inspect(args):
                 if "annotation" not in args:

@@ -31,17 +31,18 @@ def workspace_servers(task_root: Path | None) -> tuple[McpServerRecord, ...]:
     if link:
         script = ROOT / "desktop/mcp.cjs"
         digest = hashlib.sha256(script.read_bytes())
-        for module in ("share.cjs", "documents.cjs"):
+        for module in ("share.cjs", "documents.cjs", "operate.cjs", "background.cjs"):
             digest.update(script.with_name(module).read_bytes())
         return (McpServerRecord(
             id=WORKSPACE_SERVER_ID,
             display_name="工作面板",
             description=(
-                "查看文档、图片、已共享网页或消息中的批注。展示工作目录内的成果并发送对话卡片，支持交互式 HTML。"
+                "用户要在工作面板这页翻页、筛选或填表时，直接用 workspace_operate，一次完成查看、操作和核对。"
+                "只操作原页，不能另开浏览器或搜索网络。也可查看文档、图片、已共享网页和批注，展示交互式 HTML 等文件并发送卡片。"
             ),
             transport=TransportKind.STDIO,
             transport_config=StdioTransportConfig(
-                command="node", args=(str(script), link),
+                command="node", args=(str(script), link), timeout_seconds=480,
                 cwd=None if task_root is None else str(task_root),
             ),
             enabled=True,

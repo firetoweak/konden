@@ -4,7 +4,7 @@ import { useTextDraft, type TextContent } from "./useTextDraft";
 import { createClientId } from "../conversation/clientId";
 import {
   checkLocation, highlight, regionLocator, reveal, waitPreview,
-  type PreviewHandle, type PreviewLocation,
+  type PreviewHandle, type PreviewLocation, type SourceRange,
 } from "../../nim/location";
 import { classifyAttachment, MAX_TEXT_PREVIEW_BYTES, type PreviewKind, type WorkbenchDoc } from "./preview";
 import {
@@ -14,6 +14,7 @@ import {
 export type OpenFile = Exclude<WorkbenchDoc, { source: "browser" }>;
 type Display = { idle?: () => boolean; locate?: boolean };
 export type FileHandle = {
+  locateLines(lines?: SourceRange): void;
   read(): DocumentPosition;
   busy(): boolean;
   seek(target: PreviewLocation & { version?: string }): Promise<DocumentPosition>;
@@ -104,7 +105,7 @@ function message(error: unknown) {
 
 export function useFileView(
   doc: OpenFile, kind: PreviewKind, framed: boolean,
-  ref?: Ref<FileHandle>, link?: FileLink,
+  locateLines: FileHandle["locateLines"], ref?: Ref<FileHandle>, link?: FileLink,
 ) {
   const body = useRef<HTMLDivElement>(null);
   const frame = useRef<PreviewHandle | null>(null);
@@ -211,6 +212,7 @@ export function useFileView(
     const reading = !locate && nextKind === kind && updated !== before ? preview()?.read() : undefined;
     flushSync(() => {
       link(doc, file);
+      locateLines();
       if (updated !== before) setContent(updated);
       setNotice("");
     });
@@ -230,6 +232,10 @@ export function useFileView(
   }
 
   useImperativeHandle(ref, () => ({
+    locateLines(lines) {
+      setNotice("");
+      locateLines(lines);
+    },
     busy,
     read: () => {
       if (protectedView()) throw new Error("文档正在编辑或预览尚未更新，请按路径查看已保存的文件。");
@@ -238,6 +244,7 @@ export function useFileView(
     show,
     async seek(target) {
       if (protectedView()) throw new Error("请先退出编辑并更新预览，再定位到引用。");
+      locateLines();
       const handle = await ready();
       if (kind === "html" && target.version && target.version !== current.current.version && target.rect && !target.anchor) {
         throw new Error("页面已更新，无法确认原选区。请在最新页面上重新框选。");
@@ -259,6 +266,7 @@ export function useFileView(
       link?.(doc, source);
     }
     // Even unchanged HTML needs a fresh frame to restart scripts and form state.
+    locateLines();
     setContent({ ...updated, renderKey: createClientId() });
     setNotice("");
   }
