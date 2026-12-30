@@ -27,7 +27,8 @@ function continuation(current: Hypothesis, accepted?: Hypothesis): string {
   return current.text.slice(offset);
 }
 
-export function startDictation(input: SpeechTurn[] | Promise<SpeechTurn[]>, update: (phase: Phase, preview: string) => void,
+export function startDictation(input: SpeechTurn[] | Promise<SpeechTurn[]>, hotwords: string[],
+                               update: (phase: Phase, preview: string) => void,
                                finish: (text: string | undefined, error: string) => void) {
   const url = new URL("/api/dictation", location.href);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
@@ -86,7 +87,7 @@ export function startDictation(input: SpeechTurn[] | Promise<SpeechTurn[]>, upda
       context = new AudioContext({sampleRate: 16000});
       await Promise.all([context.resume(), context.audioWorklet.addModule("/dictation-worklet.js")]);
       const dialog = await background;
-      if (!closed) socket.send(JSON.stringify({dialog}));
+      if (!closed) socket.send(JSON.stringify({dialog, hotwords}));
     } catch (error) {
       close(error instanceof DOMException && error.name === "NotAllowedError"
         ? "麦克风权限被拒绝，请在浏览器中允许本站使用麦克风。"
