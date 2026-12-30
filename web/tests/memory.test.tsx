@@ -1,6 +1,13 @@
+import { MantineProvider } from "@mantine/core";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { MemoryPanel } from "../src/MemoryPanel";
+
+beforeEach(() => {
+  vi.stubGlobal("matchMedia", (media: string) => Object.assign(new EventTarget(), {
+    media, matches: false, addListener() {}, removeListener() {},
+  }));
+});
 
 afterEach(() => {
   cleanup();
@@ -21,15 +28,21 @@ test("没有修订出处时仍可查看初始记忆，且支持直接编辑保�
     return Response.json(current);
   });
   vi.stubGlobal("fetch", fetchMock);
-  render(<MemoryPanel openTrace={vi.fn()} />);
+  render(<MantineProvider><MemoryPanel openTrace={vi.fn()} /></MantineProvider>);
   expect(await screen.findByText("我的初始记忆")).toBeVisible();
-  expect(screen.getByRole("region", { name: "人格（SOUL）" })).toHaveTextContent("我喜欢探索未知。");
+  expect(screen.getByRole("tab", { name: "长期记忆", selected: true })).toBeVisible();
+  expect(screen.getByText("我喜欢探索未知。")).not.toBeVisible();
   expect(screen.queryByTitle("查看本次修订出处")).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: "编辑" }));
   expect(screen.getByRole("textbox")).toHaveValue("我的初始记忆");
-  expect(screen.getByText("我喜欢探索未知。")).toBeVisible();
   fireEvent.change(screen.getByLabelText("长期记忆正文"), { target: { value: "用户修改后的记忆" } });
+  fireEvent.click(screen.getByRole("tab", { name: "SOUL" }));
+  expect(screen.getByText("我喜欢探索未知。")).toBeVisible();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.queryByRole("button", { name: "立即回顾" })).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: "长期记忆" }));
+  expect(screen.getByRole("textbox")).toHaveValue("用户修改后的记忆");
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
   const refButton = await screen.findByRole("button", { name: "D1" });
@@ -48,12 +61,13 @@ test("空档检查不显示为唤醒，能从休眠状态进入内我轨迹", as
     next_check: {at: next_due, purpose: "核实项目进度"},
     postponements: [{id: 1, checked_at, next_due, purpose: "核实项目进度"}],
   })));
-  render(<MemoryPanel openTrace={openTrace}/>);
+  render(<MantineProvider><MemoryPanel openTrace={openTrace}/></MantineProvider>);
   expect(await screen.findByText("内我 · 休眠中")).toBeVisible();
-  expect(screen.getByText("暂无人格内容")).toBeVisible();
   expect(screen.getByText(/启动回顾/)).toBeVisible();
   fireEvent.click(screen.getByText(/顺延记录/));
   expect(screen.getByText(/未唤醒内我/)).toBeVisible();
   fireEvent.click(screen.getByRole("button", {name: /查看内我轨迹/}));
   expect(openTrace).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("tab", { name: "SOUL" }));
+  expect(screen.getByText("暂无人格内容")).toBeVisible();
 });
