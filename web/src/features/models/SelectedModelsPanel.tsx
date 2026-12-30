@@ -1,19 +1,20 @@
 import { ActionIcon, Button, Group, Select, Text, Tooltip } from "@mantine/core";
 import { IconAlertCircle, IconCheck, IconPlayerPlay, IconTrash } from "@tabler/icons-react";
 import { useState } from "react";
-import { providerName, type CatalogModel, type Favorite, type ModelSettingsApi, type ModelTestResult, type Preferences } from "./modelUi";
+import { providerName, removalBlock, type CatalogModel, type Favorite, type ModelSettingsApi, type ModelTestResult, type Preferences } from "./modelUi";
 
 type ModelRowProps = {
   model: CatalogModel;
   favorite: Favorite;
   isDefault: boolean;
+  blocked: string | null;
   saving: boolean;
   onChange(values: Partial<Favorite>): void;
   onRemove(): void;
   testModel: ModelSettingsApi["testModel"];
 };
 
-function SelectedModelRow({ model, favorite, isDefault, saving, onChange, onRemove, testModel }: ModelRowProps) {
+function SelectedModelRow({ model, favorite, isDefault, blocked, saving, onChange, onRemove, testModel }: ModelRowProps) {
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<ModelTestResult | null>(null);
   const label = `${providerName(model.provider)} ${model.name}`;
@@ -46,8 +47,8 @@ function SelectedModelRow({ model, favorite, isDefault, saving, onChange, onRemo
       loading={testing} disabled={saving} leftSection={<IconPlayerPlay size={13} />}
       onClick={() => void test()}>{result?.ok === false ? "重试" : "测试"}</Button>
     <Group gap={4} wrap="nowrap" className="selected-model-actions">
-      <Tooltip label={isDefault ? "请先更换当前模型" : "删除模型"}><span>
-        <ActionIcon variant="subtle" color="gray" aria-label={`删除 ${label}`} disabled={isDefault || saving} onClick={onRemove}>
+      <Tooltip label={blocked ?? "删除模型"}><span>
+        <ActionIcon variant="subtle" color="gray" aria-label={`删除 ${label}`} disabled={!!blocked || saving} onClick={onRemove}>
           <IconTrash size={16} /></ActionIcon>
       </span></Tooltip>
     </Group>
@@ -59,15 +60,16 @@ function SelectedModelRow({ model, favorite, isDefault, saving, onChange, onRemo
   </div>;
 }
 
-export function SelectedModelsPanel({ models, preferences, saving, onChange, onRemove, onDefaultChange, testModel }: {
+export function SelectedModelsPanel({ models, preferences, saving, onChange, onRemove, onSelectionChange, testModel }: {
   models: CatalogModel[];
   preferences: Preferences;
   saving: boolean;
   onChange(id: string, values: Partial<Favorite>): void;
   onRemove(model: CatalogModel): void;
-  onDefaultChange(id: string): void;
+  onSelectionChange(selection: {defaultModel: string} | {computerUseModel: string | null}): void;
   testModel: ModelSettingsApi["testModel"];
 }) {
+  const options = models.map(item => ({value: item.id, label: `${providerName(item.provider)} · ${item.name}`}));
   return <>
     <div className="selected-models-intro"><Text size="sm" c="dimmed">测试不会切换当前模型，移除模型会保留历史。</Text></div>
     <div className="selected-models-scroll">
@@ -75,14 +77,20 @@ export function SelectedModelsPanel({ models, preferences, saving, onChange, onR
       <div role="list" aria-label="已选模型">
         {models.map((model) => <SelectedModelRow key={`${model.id}:${preferences.favorites[model.id].effort ?? "default"}`}
           model={model} favorite={preferences.favorites[model.id]} isDefault={model.id === preferences.defaultModel}
-          saving={saving} onChange={(values) => onChange(model.id, values)} onRemove={() => onRemove(model)} testModel={testModel} />)}
+          blocked={removalBlock(model.id, preferences)} saving={saving} onChange={(values) => onChange(model.id, values)} onRemove={() => onRemove(model)} testModel={testModel} />)}
       </div>
     </div>
     <div className="selected-models-default catalog-default">
       <div><Text size="sm" fw={550}>当前模型</Text><Text size="xs" c="dimmed" mt={4}>所有会话从下一次判断起使用此模型。进行中的判断和上下文整理沿用原选择。</Text></div>
       <Select aria-label="当前模型" searchable allowDeselect={false} disabled={saving}
-        value={preferences.defaultModel} data={models.map((item) => ({ value: item.id, label: `${providerName(item.provider)} · ${item.name}` }))}
-        onChange={(value) => onDefaultChange(value!)} />
+        value={preferences.defaultModel} data={options}
+        onChange={(value) => { if (value) onSelectionChange({defaultModel: value}); }} />
+    </div>
+    <div className="selected-models-default catalog-default">
+      <div><Text size="sm" fw={550}>Computer Use 模型</Text><Text size="xs" c="dimmed" mt={4}>操作工作面板网页时使用。需支持图片输入，新任务生效。</Text></div>
+      <Select aria-label="Computer Use 模型" searchable allowDeselect={false} disabled={saving}
+        value={preferences.computerUseModel ?? "follow"} data={[{value: "follow", label: "跟随主模型"}, ...options]}
+        onChange={(value) => { if (value) onSelectionChange({computerUseModel: value === "follow" ? null : value}); }} />
     </div>
   </>;
 }

@@ -5,6 +5,7 @@ const { randomUUID } = require('node:crypto')
 const { readFile, stat } = require('node:fs/promises')
 const { basename, isAbsolute } = require('node:path')
 const mime = require('mime-types')
+const { drive } = require('./operate.cjs')
 
 async function chooseFiles(host) {
   // Parent the Windows dialog to this window. Never activate it on a late cloud read.
@@ -110,7 +111,42 @@ function mount(host, origin, listen) {
     }
     if (!view.getVisible()) return {error:'当前正在编辑截图批注，请在网页恢复显示后重试。'}
     return grant
-  }, documents, captureSelection)
+  }, documents, captureSelection, operate)
+
+  async function operate(command, controller) {
+    // Resolve once, by the message that initiated this task. Never follow the foreground tab.
+    const tab = Array.from(tabs.values()).find(t => t.requests.delete(command.delivery))
+    if (!tab) return {error:'未找到发消息时的原网页，可能已跳转或操作过。请先核对现场，勿重复提交。'}
+    const wc = tab.view.webContents
+    if (tab.operation || tab.picking || !tab.view.getVisible() || wc.isLoadingMainFrame() ||
+        tab.error || !valid(wc.getURL()) || wc.getURL() !== tab.url) {
+      return {error:'原网页暂时不可操作，请用户在目标网页就绪后重新发出请求。'}
+    }
+    revoke(tab)
+    tab.choosing = null
+    if (active === tab) host.contentView.removeChildView(tab.view)
+    tab.operation = {controller, origin:new URL(tab.url).origin, model:command.model, preview:null}
+    tab.emit()
+    const timer = setTimeout(() => controller.abort('网页操作超时'), 420000)
+    try {
+      const result = await drive(tab, command, controller)
+      controller.signal.throwIfAborted()
+      return result
+    } catch (error) {
+      if (!controller.signal.aborted) throw error
+      return {error:controller.signal.reason + '。已停止操作，请先核对原页，勿重复提交。'}
+    } finally {
+      clearTimeout(timer)
+      tab.operation = null
+      if (tabs.get(tab.key) === tab && !host.isDestroyed()) {
+        if (active === tab) {
+          host.contentView.addChildView(tab.view)
+          tab.view.setBounds(tab.rect)
+        }
+        tab.emit()
+      }
+    }
+  }
 
   function revoke(tab) {
     if (!tab.grant) return
@@ -153,7 +189,7 @@ function mount(host, origin, listen) {
     tab.choosing = null
     revoke(tab)
     if (tab.picking) cancel(tab)
-    if (!host.isDestroyed()) host.contentView.removeChildView(tab.view)
+    if (!host.isDestroyed() && !tab.operation) host.contentView.removeChildView(tab.view)
     active = null
   }
 
@@ -169,6 +205,10 @@ function mount(host, origin, listen) {
     const wc = view.webContents
     // Adopt Chromium's child so form POSTs, window.opener and postMessage survive.
     wc.setWindowOpenHandler(({ url, disposition }) => {
+      if (tab.operation) {
+        tab.operation.controller.abort('网页请求打开新窗口')
+        return { action:'deny' }
+      }
       if (active !== tab || (!valid(url) && url !== 'about:blank')) return { action:'deny' }
       return {
         action: 'allow', outlivesOpener: true,
@@ -183,16 +223,18 @@ function mount(host, origin, listen) {
         },
       }
     })
-    const tab = { key, view, url:'', grant:null, emit() {
+    const tab = { key, view, url:'', grant:null, requests:new Set(), version:0, emit() {
       if (host.isDestroyed() || tabs.get(key) !== tab) return
       host.webContents.send('workspace:state', {
         key, url:tab.url, title:wc.getTitle(), project:tab.project,
+        operation:tab.operation && {model:tab.operation.model, preview:active === tab ? tab.operation.preview : null},
         loading:wc.isLoadingMainFrame() || (!tab.error && tab.url !== wc.getURL()),
         canGoBack:wc.navigationHistory.canGoBack(), canGoForward:wc.navigationHistory.canGoForward(), error:tab.error, shared:!!tab.grant, picking:!!tab.picking,
       })
     }}
     tabs.set(key, tab)
     wc.once('destroyed', () => {
+      tab.operation?.controller.abort('网页已关闭')
       if (tabs.get(key) !== tab) return
       tabs.delete(key)
       if (active === tab) active = null
@@ -203,9 +245,13 @@ function mount(host, origin, listen) {
       close(tab)
       host.webContents.send('workspace:closed', key)
     })
-    wc.on('render-process-gone', () => revoke(tab))
+    wc.on('render-process-gone', () => {
+      tab.requests.clear()
+      tab.operation?.controller.abort('网页已断开')
+      revoke(tab)
+    })
     wc.on('before-input-event', (event, input) => {
-      if (active !== tab || input.type !== 'keyDown' || input.isAutoRepeat || input.isComposing) return
+      if (active !== tab || tab.operation || input.type !== 'keyDown' || input.isAutoRepeat || input.isComposing) return
       const shortcut = input.control && input.shift && !input.alt && input.code === 'KeyM'
       if (shortcut || (tab.picking && input.key === 'Escape')) {
         event.preventDefault()
@@ -214,10 +260,20 @@ function mount(host, origin, listen) {
       }
     })
     for (const event of ['will-navigate','will-redirect']) {
-      wc.on(event, (e,url) => { if (!valid(url)) e.preventDefault() })
+      wc.on(event, e => {
+        if (e.isMainFrame && tab.operation && (!valid(e.url) || new URL(e.url).origin !== tab.operation.origin)) {
+          e.preventDefault()
+          tab.operation.controller.abort('网页请求跨站跳转')
+        } else if (!valid(e.url)) e.preventDefault()
+      })
     }
-    wc.on('did-start-navigation', (_,url,inPlace,main) => {
-      if (!main) return
+    wc.on('did-start-navigation', ({url, isMainFrame}) => {
+      if (!isMainFrame) return
+      tab.requests.clear()
+      tab.version++
+      if (tab.operation && (!valid(url) || new URL(url).origin !== tab.operation.origin)) {
+        tab.operation.controller.abort('网页请求跨站跳转')
+      }
       tab.choosing = null
       revoke(tab)
       if (tab.picking) cancel(tab)
@@ -225,7 +281,10 @@ function mount(host, origin, listen) {
       tab.emit()
     })
     for (const event of ['did-navigate','did-navigate-in-page']) {
-      wc.on(event, () => {
+      wc.on(event, (_event, _url, main) => {
+        if (event === 'did-navigate-in-page' && !main) return
+        tab.requests.clear()
+        tab.version++
         revoke(tab)
         tab.url = wc.getURL()
         if (tab.project && new URL(tab.url).origin !== tab.project.origin) tab.project = null
@@ -233,7 +292,11 @@ function mount(host, origin, listen) {
       })
     }
     wc.on('did-fail-load', (_,code,description,url,main) => {
-      if (main && code !== -3) { tab.error = description; tab.emit() }
+      if (main && code !== -3) {
+        tab.operation?.controller.abort('网页加载失败')
+        tab.error = description
+        tab.emit()
+      }
     })
     for (const event of ['page-title-updated','did-start-loading','did-stop-loading']) wc.on(event,tab.emit)
     return tab
@@ -280,6 +343,7 @@ function mount(host, origin, listen) {
   }
 
   function close(tab) {
+    tab.operation?.controller.abort('网页已关闭')
     tabs.delete(tab.key)
     hide(tab)
     tab.view.webContents.close()
@@ -309,12 +373,14 @@ function mount(host, origin, listen) {
         tab = create(key)
         navigate(tab,arg)
       }
+      tab.rect = rect
       if (active !== tab) {
         hide(active)
-        host.contentView.addChildView(tab.view)
+        if (!tab.operation) host.contentView.addChildView(tab.view)
         active = tab
         tab.emit()
       }
+      if (tab.operation) return
       tab.view.setBounds(rect)
       tab.view.setVisible(true)
       return
@@ -323,6 +389,19 @@ function mount(host, origin, listen) {
     if (operation === 'close') return close(tab)
     if (operation === 'hide') return hide(tab)
     if (active !== tab) return
+    if (operation === 'action' && arg === 'takeover') {
+      tab.operation?.controller.abort('用户已接管')
+      return
+    }
+    if (operation === 'bind') {
+      const wc = tab.view.webContents
+      if (!tab.operation && !tab.picking && tab.view.getVisible() && !wc.isLoadingMainFrame() &&
+          !tab.error && valid(tab.url) && wc.getURL() === tab.url && /^[a-f0-9]{32}$/.test(arg)) {
+        tab.requests.add(arg)
+      }
+      return
+    }
+    if (tab.operation) throw Error('请先接管网页。')
     if (operation === 'navigate') return navigate(tab,arg)
     if (operation !== 'action') throw Error('操作无效')
     const wc = tab.view.webContents

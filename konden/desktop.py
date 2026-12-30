@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import subprocess
+import sys
 from uuid import uuid4
 
 import uvicorn
@@ -19,13 +20,19 @@ def prepare_desktop(home: Path) -> None:
 
 
 class DesktopServer(uvicorn.Server):
+    def __init__(self, config, *, connections_path: Path):
+        super().__init__(config)
+        self._connections = connections_path.resolve()
+
     async def main_loop(self):
         # Uvicorn has already acquired the home and bound its own listener.
         port = self.servers[0].sockets[0].getsockname()[1]
         link = Path(os.environ["KONDEN_DESKTOP_LINK"])
         command = [ELECTRON, DESKTOP, f"http://127.0.0.1:{port}", f"--user-data-dir={link.parent / 'profile'}"]
         try:
-            with subprocess.Popen(command) as window:
+            environment = {**os.environ, "KONDEN_DESKTOP_PYTHON": sys.executable,
+                           "KONDEN_DESKTOP_CONNECTIONS": str(self._connections)}
+            with subprocess.Popen(command, env=environment) as window:
                 self.window = window
                 try:
                     await super().main_loop()

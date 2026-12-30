@@ -42,6 +42,7 @@ contextBridge.exposeInMainWorld('workBrowser', agent ? { onDocument } : {
   chooseFiles: () => ipcRenderer.invoke('workspace', 'choose-files', ''),
   capture: bounds => ipcRenderer.invoke('workspace', 'capture', '', null, bounds),
   show: (key, url, bounds) => ipcRenderer.invoke('workspace', 'show', key, url, bounds),
+  bindPage: (key, delivery) => ipcRenderer.invoke('workspace', 'bind', key, delivery),
   hide: key => ipcRenderer.invoke('workspace', 'hide', key),
   close: key => ipcRenderer.invoke('workspace', 'close', key),
   navigate: (key, url) => ipcRenderer.invoke('workspace', 'navigate', key, url),
