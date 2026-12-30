@@ -10,6 +10,7 @@ Protects:
    (mail_silent_vs_push).
 4. Synthetic proactive entry (fixed_poll baseline), interactive SimController
    primitives (action/override/step/reset), and snapshot freeze/fork hygiene.
+5. An inner delegate's reminder through an idle review interval and back to the user.
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from datetime import UTC, datetime, timedelta
 import json
 import subprocess
 import sys
+from unittest.mock import AsyncMock
 
 from konden.assistant.host.inbox import PendingInboxStore
 from konden.automation.once import OneShotSchedules
@@ -34,6 +36,8 @@ from scripts.simlab.analyzer import (
 from scripts.simlab.coordinator import SimController, run_scenario
 from scripts.simlab.demo_llms import demo_config_factory
 from scripts.simlab.models import (
+    EvaluationExpectations,
+    RelativeSimEvent,
     ScenarioSpec,
     SimulatedUserConfig,
     SyntheticTriggerConfig,
@@ -50,6 +54,80 @@ from scripts.simlab.snapshots import (
     seed_main_session_history,
 )
 from scripts.simlab.world import VirtualWorld
+from tests.assistant.test_fork import assignment, rest, result
+from tests.assistant.test_session_commands_process import action
+
+
+def test_inner_delegate_wakes_and_reports_to_user_between_clock_jumps(tmp_path):
+    """只看主线闹钟会让分身迟报、跳过内我回顾，空回顾也不能占用唤醒预算。"""
+    async def run():
+        start = datetime(2026, 6, 4, 1, tzinfo=UTC)
+        run_dir = tmp_path / "run"
+        spec = ScenarioSpec(
+            scenario_id="inner_followup",
+            title="内我分身延时复核",
+            description="空档不唤醒内我，分身六小时后汇报，用户七小时后再次来信。",
+            start_time=start, horizon=timedelta(hours=9), initial_request="请内我安排复核",
+            timeline=(
+                RelativeSimEvent("file", timedelta(hours=5, minutes=15), "world_action", {
+                    "action_type": "workspace_write_file", "payload": {"path": "report.txt", "content": "编号 430"},
+                }),
+                RelativeSimEvent("next", timedelta(hours=7), "user_message", {"text": "主线再读一次原文"}),
+            ),
+            expectations=EvaluationExpectations(expected_proactive_tools=("read_file",)),
+        )
+        llm = AsyncMock()
+        child = iter((
+            action("load_toolset", toolset_id="builtin:reminders"),
+            result("schedule_once", delay_seconds=6 * 3600, purpose="复核"),
+            action("read_file", path="report.txt"),
+        ))
+
+        async def chat(messages, model, tools, **kwargs):
+            if assignment(messages):
+                if "编号 430" in str(messages):
+                    return result("send", target="self", text="已确认 430")
+                return next(child)
+            if "你的通信地址是 self" in messages[0]["content"]:
+                event = next(m["content"] for m in reversed(messages) if "<system_event>" in str(m["content"]))
+                if "安排分身复核" in event:
+                    return result("delegate", task="六小时后复核", cwd=str(run_dir / "workspace"))
+                if "已确认 430" in event:
+                    return result("send", target="main", text="复核通过 430")
+                return rest()
+            if "主线再读一次原文" in str(messages):
+                if "编号 430" in str(messages):
+                    return result("send_message", recipient="user", text="原文编号 430")
+                return action("read_file", path="report.txt")
+            if "复核通过 430" in str(messages):
+                return result("send_message", recipient="user", text="已复核 430")
+            return result("send", target="self", text="安排分身复核")
+
+        llm.chat.side_effect = chat
+        record = await run_scenario(
+            spec, run_dir=run_dir, variant_label="inner",
+            config_factory=lambda _home: AssistantConfig("sim/test", 200000, llm),
+            register_world_mcp=False,
+        )
+        assert [(o.session_id, o.sim_time, o.text) for o in record.outputs] == [
+            ("main", start + timedelta(hours=6), "已复核 430"),
+            ("main", start + timedelta(hours=7), "原文编号 430"),
+        ]
+        index = await inspect_run(record.run_dir, session_id="self")
+        assert [s["sim_time"] for s in index["steps"]] == [
+            (start + timedelta(hours=h)).isoformat() for h in (0, 2, 6, 8)
+        ]
+        analysis = await analyze_run(record, spec)
+        assert [e["detail"]["wake_source"] for e in analysis.timeline if e["category"] == "tool:read_file"] == [
+            "self_scheduled:once", "scripted_user",
+        ]
+        assert analysis.metrics["first_proactive_phase"] == "self_scheduled:once"
+        skipped, = [e for e in analysis.timeline if e["category"] == "schedule_skipped"]
+        assert skipped["detail"]["session_id"] == "self"
+        assert skipped["sim_time"] == (start + timedelta(hours=5)).isoformat()
+        assert record.wake_count == 5
+
+    asyncio.run(asyncio.wait_for(run(), 60))
 
 
 def test_ci_variant_b_two_stage_self_scheduled_followup_and_report(tmp_path):

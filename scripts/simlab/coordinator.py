@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from konden.assistant.main import MainSession, open_main_session
 from konden.assistant.session_tools import MAIN_SESSION_ID
-from konden.automation.once import OneShotSchedules
+from konden.automation.once import SOURCE as REMINDER_SOURCE
 from konden.automation.routines import RoutineStore
 from konden.config import AssistantConfig
 from konden.paths import KondenHome
@@ -453,7 +453,7 @@ class SimController:
     def _pending_konden_schedule(self) -> tuple[datetime, str, dict[str, Any]] | None:
         host = self.main._host
         candidates: list[tuple[datetime, str, dict[str, Any]]] = []
-        one_shot = host.clock.schedules.next_pending(MAIN_SESSION_ID)
+        one_shot = host.clock.schedules.next_pending()
         if one_shot is not None:
             candidates.append(
                 (
@@ -571,12 +571,13 @@ class SimController:
 
         # 2. Fire Konden's own persisted schedule / routine
         if category.startswith("self_scheduled:"):
-            self._wake_count += 1
+            delivered = await self._wait_for_schedule_delivery(category, payload)
+            if delivered:
+                self._wake_count += 1
             self._record_log(
-                "wake",
+                "wake" if delivered else "schedule_skipped",
                 {"trigger_source": category, **payload},
             )
-            await self._wait_for_schedule_delivery(category, payload)
             if wait:
                 await self.settle()
             return {"at": self.clock.now.isoformat(), "category": category, **payload}
@@ -595,16 +596,18 @@ class SimController:
         info: dict[str, Any],
         *,
         timeout_seconds: float = 10.0,
-    ) -> None:
+    ) -> bool:
         host = self.main._host
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout_seconds
         if category == "self_scheduled:once":
             schedule_id = str(info["schedule_id"])
+            session_id = info["session_id"]
             while loop.time() < deadline:
-                pending = host.clock.schedules.next_pending(MAIN_SESSION_ID)
-                if pending is None or pending.schedule_id != schedule_id:
-                    return
+                pending = host.clock.schedules.next_pending(session_id)
+                # Empty reviews keep their ID and move to a later time without a delivery.
+                if pending is None or pending.schedule_id != schedule_id or pending.due_at > self.clock.now:
+                    return await host.store.journal(session_id).has_delivery(session_id, REMINDER_SOURCE, schedule_id)
                 host.clock.changed.set()
                 await asyncio.sleep(0.02)
         elif category == "self_scheduled:routine":
@@ -615,9 +618,10 @@ class SimController:
                 if routine is None or routine.routine_id != routine_id or (
                     routine.next_due is not None and routine.next_due > prev_due
                 ):
-                    return
+                    return True
                 host.routines.changed.set()
                 await asyncio.sleep(0.02)
+        raise TimeoutError(f"Timed out waiting for {category} at {self.clock.now.isoformat()}")
 
     async def _dispatch_scenario_event(self, ev: ScheduledSimEvent, *, wait: bool) -> None:
         if ev.kind == "world_action":
@@ -832,7 +836,7 @@ class SimController:
         )
 
     def status(self) -> dict[str, Any]:
-        schedules = OneShotSchedules(self.home_dir / "state" / "automation.sqlite").next_pending(MAIN_SESSION_ID)
+        schedules = self.main._host.clock.schedules.next_pending()
         routines = RoutineStore(self.home_dir / "state" / "routines.sqlite").list(MAIN_SESSION_ID)
         nxt = self.peek_next_event_time()
         return {
@@ -844,6 +848,7 @@ class SimController:
             if schedules is None
             else {
                 "schedule_id": schedules.schedule_id,
+                "session_id": schedules.session_id,
                 "due_at": schedules.due_at.isoformat(),
                 "purpose": schedules.purpose,
             },
