@@ -36,6 +36,7 @@ export type WorkbenchDoc =
   | {
       key: string;
       source: "local";
+      originalPath?: string;
       name: string;
       size?: number;
       mime?: string | null;
@@ -71,11 +72,12 @@ export function docFromWorkspaceFile(entry: { name: string; path: string; size: 
   };
 }
 
-export function docFromLocalFile(file: File): Extract<WorkbenchDoc, { source: "local" }> {
+export function docFromLocalFile(file: File, originalPath?: string): Extract<WorkbenchDoc, { source: "local" }> {
   return {
     // Two files in different folders can have identical names, lengths and timestamps.
     key: "local:" + createClientId(),
     source: "local",
+    originalPath,
     name: file.name,
     size: file.size,
     mime: file.type || null,

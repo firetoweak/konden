@@ -273,6 +273,16 @@ def mount_workbench(app: FastAPI, home: KondenHome) -> None:
         target, rel = _resolve_workspace_path(root, path)
         return await asyncio.to_thread(_list_directory, root, target, rel)
 
+    @app.get("/api/workbench/relative")
+    async def relative_path(path: str = Query(min_length=1, max_length=4096)) -> str | None:
+        # Classify the link without probing an external path. Reads and writes
+        # still go through the normal workspace boundary, including symlinks.
+        root = await workspace()
+        target = Path(path)
+        if not target.is_relative_to(root) or ".." in target.parts or target == root:
+            return None
+        return target.relative_to(root).as_posix()
+
     @app.get("/api/workbench/file")
     @app.head("/api/workbench/file")
     async def read_file(path: str = Query(min_length=1)):

@@ -133,20 +133,38 @@ async function check() {
   assert.deepEqual(await run('presentations.map(item=>item.locate)'),[true,false,false])
   assert.deepEqual(await tool('inspect'),before)
   assert.equal(secondary.isVisible(),false)
-  const {dialog} = require('electron')
+  const {dialog, shell} = require('electron')
   const originalPicker = dialog.showOpenDialog
+  const originalExternal = shell.openExternal
   try {
-    dialog.showOpenDialog = async parent => {
+    const suggested = JSON.stringify(__filename.replaceAll('\\','/'))
+    dialog.showOpenDialog = async (parent, options) => {
       assert.equal(parent, win)
+      if (options.defaultPath) {
+        assert.equal(options.defaultPath, __filename)
+        assert.deepEqual(options.properties, ['openFile'])
+      }
       return { canceled:false, filePaths:[__filename] }
     }
     const picked = await run('api.chooseFiles()')
     assert.equal(picked[0].name, path.basename(__filename))
     assert.deepEqual(Buffer.from(picked[0].bytes),require('node:fs').readFileSync(__filename))
+    assert.deepEqual(await run('api.chooseFiles('+suggested+')'), picked)
+    dialog.showOpenDialog = async () => ({canceled:false,filePaths:[path.join(__dirname,'main.cjs')]})
+    await assert.rejects(run('api.chooseFiles('+suggested+')'), /所选文件与引用不一致/)
     dialog.showOpenDialog = async () => ({canceled:true,filePaths:[]})
     assert.deepEqual(await run('api.chooseFiles()'),[])
+    assert.deepEqual(await run('api.chooseFiles('+suggested+')'),[])
+    await assert.rejects(run("api.chooseFiles('//remote/share/file')"))
+    await assert.rejects(run("api.chooseFiles('local.txt')"))
+    const opened = []
+    shell.openExternal = async address => { opened.push(address) }
+    await run("api.openExternal('https://example.org/source#L3')")
+    await assert.rejects(run("api.openExternal('file:///C:/notes.txt')"))
+    assert.deepEqual(opened, ['https://example.org/source#L3'])
   } finally {
     dialog.showOpenDialog = originalPicker
+    shell.openExternal = originalExternal
   }
   async function show(key) {
     await run("api.show('"+key+"','"+url+"',{x:120,y:50,width:450,height:350})")

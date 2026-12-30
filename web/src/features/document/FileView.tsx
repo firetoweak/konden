@@ -1,4 +1,4 @@
-import { Component, lazy, type ReactNode, type Ref, Suspense, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { Component, lazy, type ReactNode, type Ref, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { IconWorld, IconCheck, IconDeviceFloppy, IconPencil, IconPlayerPlay, IconCode, IconDownload, IconEye, IconBlockquote, IconSelect, IconLoader2 } from "@tabler/icons-react";
 import {
   AnnotationPins, selectionIn, SelectionCommentPopover, type HighlightPin, type SelectionTarget,
@@ -7,7 +7,7 @@ import { MarkdownMessage } from "../conversation/MarkdownMessage";
 import { usePreviewCitation } from "../conversation/usePreviewCitation";
 import { docFromWebAddress, classifyAttachment, formatFileSize, type WorkbenchDoc } from "./preview";
 import { useClip } from "../../nim/Clip";
-import type { PreviewLocation } from "../../nim/location";
+import type { PreviewLocation, SourceRange } from "../../nim/location";
 import { Artifact } from "../../nim/Artifact";
 import { docEndpoint, type WorkspaceTarget } from "./workspace";
 import { HtmlAddress } from "./HtmlAddress";
@@ -34,13 +34,23 @@ class PreviewBoundary extends Component<{ children: ReactNode }> {
   }
 }
 
-function SourceLines({ text, language }: { text: string; language: string }) {
+function SourceLines({ text, language, range, outOfBounds }: {
+  text: string; language: string; range?: SourceRange; outOfBounds(count: number): void;
+}) {
   const lines = useMemo(() => text.split(/\r?\n/), [text]);
+  const gutter = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!range) return;
+    if (range.end > lines.length) return outOfBounds(lines.length);
+    const first = gutter.current!.children[range.start - 1] as HTMLElement;
+    const body = first.closest(".doc-body")!;
+    body.scrollTop = first.offsetTop - body.clientHeight * .2;
+  }, [range, lines]);
   return (
     <div className="doc-code-wrap">
-      <div className="doc-line-numbers" aria-hidden="true">
+      <div className="doc-line-numbers" aria-hidden="true" ref={gutter}>
         {lines.map((_, index) => (
-          <span key={index}>{index + 1}</span>
+          <span key={index} data-highlight={range && index + 1 >= range.start && index < range.end ? "" : undefined}>{index + 1}</span>
         ))}
       </div>
       <pre className="doc-code-content">
@@ -86,13 +96,25 @@ export function FileView({
   const spec = classifyAttachment(activeDoc.name, activeDoc.mime, activeDoc.image);
   const [onlineRun, setOnlineRun] = useState<{key?: string}>();
   const [viewMode, setViewMode] = useState<"rendered" | "source">("rendered");
+  const [range, setRange] = useState<SourceRange>();
   const [selectionTarget, setSelectionTarget] = useState<(SelectionTarget & { location?: PreviewLocation; label?: string }) | null>(null);
   const wholeFile = usePreviewCitation();
   const framed = ["pdf", "pptx", "xlsx", "docx"].includes(spec.kind);
   const file = useFileView(activeDoc, spec.kind, framed || (spec.kind === "html" && viewMode === "rendered"),
-    view, onLink);
+    locateLines, view, onLink);
   const { body: bodyRef, content: state, controller, editor } = file;
   const { editing, dirty, pending } = editor;
+  function locateLines(lines?: SourceRange) {
+    // Repeated visits should reveal the range again after the reader scrolls away.
+    setRange(lines && { ...lines });
+    if (spec.kind !== "markdown" && spec.kind !== "html") return;
+    if (lines) setViewMode("source");
+    else if (range && !editing) setViewMode("rendered");
+  }
+  function outOfBounds(count: number) {
+    setRange(undefined);
+    file.setNotice(`引用的行号超出范围，当前文件共 ${count} 行。`);
+  }
   const online = !!onlineRun && onlineRun.key === state.renderKey;
   const staleHtml = state.status === "text" && state.running !== undefined;
   const reviewing = viewMode === "rendered" && spec.kind !== "code";
@@ -276,7 +298,8 @@ export function FileView({
             <div className="doc-editor-host" hidden={reviewing}>
               <Suspense fallback={<p className="doc-empty">正在打开编辑器…</p>}>
                 <TextEditor initial={editor.draft!} language={spec.kind === "html" ? "html" : spec.language ?? "plaintext"}
-                  onChange={editor.setDraft} onSave={text => void editor.save(false, text)}/>
+                  range={range} outOfBounds={outOfBounds}
+                  onChange={text => { setRange(undefined); editor.setDraft(text); }} onSave={text => void editor.save(false, text)}/>
               </Suspense>
             </div>
           )}
@@ -312,9 +335,6 @@ export function FileView({
               <MarkdownMessage text={editor.draft ?? state.text} />
             </div>
           )}
-          {state.status === "text" && spec.kind === "markdown" && !editing && viewMode === "source" && (
-            <SourceLines text={state.text} language="markdown" />
-          )}
           {/* Like Nimbalyst HtmlPageEditor 534f67f, keep both views mounted. */}
           {state.status === "text" && spec.kind === "html" && (
             <div className="doc-running" hidden={!reviewing}>
@@ -327,11 +347,8 @@ export function FileView({
                 reference={reference} onRegion={clip.capture} onCite={onCite} />
             </div>
           )}
-          {state.status === "text" && spec.kind === "html" && !editing && viewMode === "source" && (
-            <SourceLines text={state.text} language="xml" />
-          )}
-          {state.status === "text" && spec.kind === "code" && !editing && (
-            <SourceLines text={state.text} language={spec.language ?? "plaintext"} />
+          {state.status === "text" && !editing && !reviewing && (
+            <SourceLines text={state.text} language={spec.language ?? "plaintext"} range={range} outOfBounds={outOfBounds} />
           )}
         </PreviewBoundary>
       </div>

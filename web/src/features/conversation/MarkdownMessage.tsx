@@ -1,10 +1,11 @@
 import { lazy, memo, Suspense, useRef, type ReactNode } from "react";
-import Markdown, { type Components } from "react-markdown";
+import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useClipboard } from "@mantine/hooks";
 import { IconArrowUpRight, IconCheck, IconCopy, IconFileTypeHtml } from "@tabler/icons-react";
 import { AttachmentTile } from "./AttachmentTile";
-import { isHtmlCard, targetFromLink, type WorkspaceTarget } from "../document/workspace";
+import { isHtmlCard } from "../document/workspace";
+import { ReferenceLink, referenceFromLink, type OpenReference } from "../document/ReferenceLink";
 import "./markdown.css";
 
 const HighlightedCode = lazy(() => import("./HighlightedCode"));
@@ -42,13 +43,14 @@ const components: Components = {
 };
 
 export const MarkdownMessage = memo(function MarkdownMessage({text, openDocument, activePath}: {
-  text: string; openDocument?: (target: WorkspaceTarget) => void; activePath?: string;
+  text: string; openDocument?: OpenReference; activePath?: string;
 }) {
   const renderers: Components = {
     ...components,
     a({href, children}) {
-      const target = openDocument && href && targetFromLink(href);
-      if (openDocument && target && isHtmlCard(target)) {
+      const target = href && referenceFromLink(href);
+      if (!target) return <>{children}</>;
+      if (openDocument && "version" in target && isHtmlCard(target)) {
         const name = target.path.split("/").at(-1)!;
         const title = typeof children === "string" && children.trim() && children !== "打开 HTML"
           ? children : name.replace(/\.html?$/i, "");
@@ -60,13 +62,12 @@ export const MarkdownMessage = memo(function MarkdownMessage({text, openDocument
           {current ? <IconCheck size={17}/> : <IconArrowUpRight size={17}/>}
         </button>;
       }
-      if (openDocument && target) return <button type="button" className="workspace-link" title={target.path}
-        onClick={() => openDocument(target)}>{children}</button>;
-      return href && /^https?:\/\//i.test(href)
-        ? <a href={href} target="_blank" rel="noreferrer">{children}</a> : <>{children}</>;
+      return <ReferenceLink target={target} open={openDocument}>{children}</ReferenceLink>;
     },
   };
   return <div className="markdown">
-    <Markdown remarkPlugins={[remarkGfm]} components={renderers}>{text}</Markdown>
+    <Markdown remarkPlugins={[remarkGfm]} components={renderers}
+      urlTransform={(url, key) => key === "href" && /^(?:file:\/\/\/|[a-z]:\/)/i.test(url) ? url : defaultUrlTransform(url)}
+    >{text}</Markdown>
   </div>;
 });

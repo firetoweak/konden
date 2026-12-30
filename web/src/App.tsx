@@ -26,6 +26,7 @@ import { useMediaQuery } from "@mantine/hooks";
 import { Approvals, InboxQuoteBlock, QuestionCard, Retry, ReviewInbox } from "./Interactions";
 import { DocumentPane } from "./features/document/DocumentPane";
 import { useWorkspaceView } from "./features/document/useWorkspaceView";
+import { ReferenceContext } from "./features/document/ReferenceLink";
 import type { FilePin } from "./features/document/FileView";
 import type { CitationSource } from "./features/document/useFileView";
 import { docFromAttachment, type WorkbenchDoc } from "./features/document/preview";
@@ -106,13 +107,22 @@ function Conversation({data, load, reading, refreshTail, offline}: {
   }, []);
   const openDoc = useCallback((doc: WorkbenchDoc) => {
     setSide(false);
+    if (section === "trace" || section === "selfTrace") {
+      setTraceAnchor(undefined);
+      setSection(null);
+    }
     const existing = openDocs.find(item => item.key === doc.key ||
+      (item.source === "browser" && doc.source === "browser" && item.url === doc.url) ||
       (item.source === "attachment" && doc.source === "attachment" && item.attachmentId === doc.attachmentId) ||
       (item.source === "workspace" && doc.source === "workspace" && item.path === doc.path));
-    if (!existing) setOpenDocs(prev => [...prev, doc]);
-    setActiveDocKey(existing?.key ?? doc.key);
+    // A plain path points to the working file even if this tab last showed a read-only snapshot.
+    const leaveSnapshot = existing?.source === "workspace" && existing.result?.snapshot &&
+      doc.source === "workspace" && !doc.result?.snapshot;
+    if (leaveSnapshot) setOpenDocs(prev => prev.map(item => item === existing ? doc : item));
+    else if (!existing) setOpenDocs(prev => [...prev, doc]);
+    setActiveDocKey(existing && !leaveSnapshot ? existing.key : doc.key);
     setPaneOpen(true);
-  }, [openDocs]);
+  }, [openDocs, section]);
   const openPreview = useCallback((file: Attachment) => {
     openDoc(docFromAttachment(file));
   }, [openDoc]);
@@ -140,12 +150,13 @@ function Conversation({data, load, reading, refreshTail, offline}: {
       if (!background) setActiveDocKey(current => current === opener ? key : current);
     });
     const closed = api.onClosed(removeDocTab);
-    const titles = api.onState(({ key, title }) => {
-      if (!title) return;
+    const titles = api.onState(({ key, title, url }) => {
       setOpenDocs(tabs => {
-        const tab = tabs.find(item => item.key === key && item.source === "browser");
-        if (!tab || tab.name === title) return tabs;
-        return tabs.map(item => item === tab ? { ...item, name: title } : item);
+        const tab = tabs.find(item => item.key === key);
+        if (tab?.source !== "browser") return tabs;
+        const name = title || tab.name;
+        if (tab.name === name && tab.url === url) return tabs;
+        return tabs.map(item => item === tab ? { ...tab, name, url } : item);
       });
     });
     return () => { opened(); closed(); titles(); };
@@ -403,7 +414,7 @@ function Conversation({data, load, reading, refreshTail, offline}: {
     !mobile && (visibleDoc?.source === "workspace" ||
       (live && !section && !sideOpen && !noteOpen && !inboxOpen && paneOpen === undefined &&
         !voice.active && !uploading && !content && !files.length && !quotes.length)),
-    visibleDoc?.source === "workspace" ? visibleDoc : undefined,
+    visibleDoc, openDocs,
   );
   const [historyView,setHistoryView] = useState<{filter:string;open:boolean;key:number}>();
   const floatingNav = useMediaQuery("(max-width: 1100px)");
@@ -544,7 +555,7 @@ function Conversation({data, load, reading, refreshTail, offline}: {
         {replyQuotes.length > 0 && <QuoteCards quotes={replyQuotes} images={inline} openDocument={workspace.visit}
           jump={sequence => jumpToQuote(sequence, reply.sequence)}/>}
         <QuestionCard mic={mic} reply={reply} space={space} questions={data.questions}>
-          <MarkdownMessage text={body} openDocument={user ? undefined : workspace.visit}
+          <MarkdownMessage text={body} openDocument={workspace.visit}
             activePath={visibleDoc?.source === "workspace" ? visibleDoc.path : undefined}/>
         </QuestionCard>
       </MessageBody>}
@@ -795,7 +806,9 @@ function Conversation({data, load, reading, refreshTail, offline}: {
         onClip={(name, text, comment, image, source) => citeDocument(name, text, comment, source, image)}
       />
     )}
-    {section && <Settings speechContextKey={speechContextKey} page={section} anchor={traceAnchor} select={page=>{setTraceAnchor(undefined);setSection(page)}} close={()=>{setTraceAnchor(undefined);setSection(null)}} managed={!!data.modelSettings} models={models}/>}
+    {section && <ReferenceContext.Provider value={workspace}>
+      <Settings speechContextKey={speechContextKey} page={section} anchor={traceAnchor} select={page=>{setTraceAnchor(undefined);setSection(page)}} close={()=>{setTraceAnchor(undefined);setSection(null)}} managed={!!data.modelSettings} models={models}/>
+    </ReferenceContext.Provider>}
     {historyView && <MessageIndex key={historyView.key} data={data} replies={replies} initialFilter={historyView.filter}
       opened={historyView.open} close={()=>setHistoryView(undefined)}
       locate={m=>{

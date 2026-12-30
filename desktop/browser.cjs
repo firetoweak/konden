@@ -1,18 +1,27 @@
 // Adapted from Nimbalyst 2ce2db3 BrowserSessionService.ts and BrowserSurface.tsx.
 // Copyright (c) 2024-2026 Nimbalyst Inc. See Nimbalyst.LICENSE.
-const { WebContentsView, session, ipcMain, dialog } = require('electron')
+const { WebContentsView, session, ipcMain, dialog, shell } = require('electron')
 const { randomUUID } = require('node:crypto')
 const { readFile, stat } = require('node:fs/promises')
-const { basename, isAbsolute } = require('node:path')
+const { basename, isAbsolute, normalize, relative } = require('node:path')
 const mime = require('mime-types')
 const { drive } = require('./operate.cjs')
 
-async function chooseFiles(host) {
+async function chooseFiles(host, suggested) {
+  if (suggested !== undefined) {
+    const local = process.platform === 'win32' ? /^[a-z]:[\\/][^:]+$/i : /^\/[^/]/
+    if (typeof suggested !== 'string' || !local.test(suggested) || /[\x00-\x1f]/.test(suggested)) {
+      throw Error('请选择本机文件。')
+    }
+  }
   // Parent the Windows dialog to this window. Never activate it on a late cloud read.
-  const { canceled, filePaths } = await dialog.showOpenDialog(host, {
-    title: '打开工作区文档', properties: ['openFile', 'multiSelections'],
-  })
+  const { canceled, filePaths } = await dialog.showOpenDialog(host, suggested
+    ? { title: '确认打开工作区外的文件', defaultPath: normalize(suggested), properties: ['openFile'] }
+    : { title: '打开工作区文档', properties: ['openFile', 'multiSelections'] })
   if (canceled) return []
+  if (suggested && (filePaths.length !== 1 || relative(suggested, filePaths[0]) !== '')) {
+    throw Error('所选文件与引用不一致，请选择引用中的原文件。')
+  }
   const files = []
   for (const path of filePaths) {
     const name = basename(path)
@@ -358,7 +367,11 @@ function mount(host, origin, listen) {
   ipcMain.handle('workspace', async (event,operation,key,arg,bounds) => {
     if (event.sender !== host.webContents || event.senderFrame !== host.webContents.mainFrame ||
         new URL(event.senderFrame.url).origin !== origin || typeof key !== 'string') throw Error('来源无效')
-    if (operation === 'choose-files') return chooseFiles(host)
+    if (operation === 'choose-files') return chooseFiles(host, arg)
+    if (operation === 'open-external') {
+      if (!valid(arg)) throw Error('仅支持 HTTP 或 HTTPS 地址')
+      return shell.openExternal(new URL(arg).href)
+    }
     if (operation === 'capture') {
       const rect = visibleRect(host,bounds)
       if (!rect) throw Error('截图区域不可见')
