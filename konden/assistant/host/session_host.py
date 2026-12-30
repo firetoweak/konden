@@ -7,6 +7,7 @@ from functools import partial
 import os
 from uuid import uuid4
 
+from konden.assistant import realtime
 from konden.assistant.agent_messages import recover_message_attempts
 from konden.assistant.artifacts import FileArtifactGateway
 from konden.assistant.attachments import (
@@ -177,6 +178,10 @@ class SessionHost:
             raise UnboundSessionError(MAIN_SESSION_ID)
         if not directory.is_dir():
             raise NotADirectoryError(directory)
+        # A desktop observation cannot outlive its window. Close an interrupted
+        # collaboration before a recovered worker can act on the previous page.
+        if realtime.latest(main_events) != "stop":
+            await realtime.publish(self, MAIN_SESSION_ID, uuid4().hex, "stop", {})
         await self.workers.request(MAIN_SESSION_ID, "open")
         pending = []
         restored = []

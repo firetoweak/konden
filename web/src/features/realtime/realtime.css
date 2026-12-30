@@ -1,0 +1,70 @@
+.rt-start,
+.rt-controls button {
+  white-space: nowrap;
+}
+.rt-start[aria-pressed="true"],
+.rt-controls button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--pale);
+}
+.rt-bar {
+  margin: 3px 16px 9px;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  border-radius: 15px;
+  background: var(--paper);
+  flex: none;
+}
+.rt-controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.rt-controls strong {
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-right: auto;
+}
+.rt-controls i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #36af85;
+  box-shadow: 0 0 0 3px #36af8520;
+}
+.rt-controls button {
+  font-size: 13px;
+  padding: 5px 9px;
+  gap: 4px;
+  border-radius: 9px;
+}
+.rt-controls svg {
+  width: 16px;
+  height: 16px;
+}
+.rt-controls .rt-end,
+.rt-status span {
+  color: #bf5748;
+}
+.rt-status {
+  font-size: 12px;
+  opacity: 0.8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin: 5px 0 0 2px;
+}
+@media (max-width: 1000px) {
+  .rt-start span {
+    display: none;
+  }
+  .rt-bar {
+    margin-inline: 8px;
+  }
+  .rt-controls button {
+    padding: 5px;
+  }
+}

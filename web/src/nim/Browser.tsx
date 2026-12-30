@@ -1,12 +1,12 @@
 // Adapted from Nimbalyst 2ce2db3 BrowserToolbar.tsx and BrowserSurface.tsx.
 // Copyright (c) 2024-2026 Nimbalyst Inc. (MIT)
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { IconArrowLeft, IconArrowRight, IconMessagePlus, IconFolder, IconEye, IconEyeOff } from "@tabler/icons-react";
+import { IconArrowLeft, IconArrowRight, IconMessagePlus, IconFolder } from "@tabler/icons-react";
 import { AddressBar } from "./AddressBar";
 import { Region } from "./Region";
 import { ProjectPicker } from "./ProjectPicker";
 import { citationUrl, webAddress, webPins, webQuote, type Bounds, type Mark, type Project } from "./webQuote";
-import type { DocumentCommand, DocumentResult } from "../features/document/workspace";
+import type { DocumentCommand, DocumentResult, PanelState } from "../features/document/workspace";
 import "./browser.css";
 
 interface Navigation {
@@ -15,29 +15,31 @@ interface Navigation {
   title: string;
   loading: boolean;
   error?: string;
-  shared: boolean;
   picking: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
   project?: Project | null;
-  operation?: { model: string; preview: string | null } | null;
 }
-type Action = "takeover" | "back" | "forward" | "reload" | "pick" | "cancel" | "unshare" | "annotate";
+type Action = "back" | "forward" | "reload" | "pick" | "cancel" | "annotate";
 
 declare global {
   interface Window {
     workBrowser?: {
-      onDocument(handler: (command: DocumentCommand) => Promise<DocumentResult>): () => void;
+      onInput(callback:()=>void): ()=>void;
+      snapshot(key:string,kind:string,bounds?:Bounds): Promise<import("../features/realtime/observe").Snapshot>;
+      scene(key:string,kind:string): Promise<import("../features/realtime/observe").Sample>;
+      interrupt(): Promise<void>;
+      hold(value:boolean): Promise<void>;
+      speak(text:string): Promise<Uint8Array>;
+      onDocument(handler: (command: DocumentCommand) => Promise<DocumentResult | PanelState>): () => void;
       chooseFiles(path?: string): Promise<{name:string; type:string; lastModified:number; bytes:Uint8Array<ArrayBuffer>}[]>;
       openExternal(url: string): Promise<void>;
       capture(bounds: Bounds): Promise<string>;
       show(key: string, url: string, bounds: Bounds): Promise<void>;
-      bindPage(key: string, delivery: string): Promise<void>;
       hide(key: string): Promise<void>;
       close(key: string): Promise<void>;
       navigate(key: string, url: string): Promise<void>;
       action(key: string, action: Action): Promise<void>;
-      action(key: string, action: "share", confirmedUrl: string): Promise<void>;
       action(key: string, action: "associate", project: {origin: string; path: string | null}): Promise<void>;
       action(key: string, action: "choose-project", origin: string): Promise<boolean>;
       action(key: string, action: "pins", pins: ReturnType<typeof webPins>): Promise<void>;
@@ -73,7 +75,6 @@ export function Browser({ tabKey, url, onClip, nextBadgeNumber = 1, pinsByFile }
   const [state, setState] = useState<Navigation>();
   const [error, setError] = useState("");
   const [mark, setMark] = useState<Mark>();
-  const [confirmShare, setConfirmShare] = useState(false);
   const [choosingProject, setChoosingProject] = useState(false);
   const resume = useRef(false);
   const annotate = useRef<HTMLButtonElement>(null);
@@ -87,14 +88,13 @@ export function Browser({ tabKey, url, onClip, nextBadgeNumber = 1, pinsByFile }
 
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (state?.operation || event.isComposing || event.keyCode === 229 || event.repeat || event.defaultPrevented) return;
+      if (event.isComposing || event.keyCode === 229 || event.repeat || event.defaultPrevented) return;
       if (mark || (event.target instanceof Element && event.target.closest(".nim-address"))) return;
-      if (event.key === "Escape" && (confirmShare || choosingProject || state?.picking)) {
+      if (event.key === "Escape" && (choosingProject || state?.picking)) {
         event.preventDefault();
         event.stopPropagation();
         if (mark) finish();
         else if (choosingProject) setChoosingProject(false);
-        else if (confirmShare) setConfirmShare(false);
         else annotate.current?.click();
       } else if (!mark && event.ctrlKey && event.shiftKey && !event.altKey && event.code === "KeyM") {
         event.preventDefault();
@@ -103,11 +103,8 @@ export function Browser({ tabKey, url, onClip, nextBadgeNumber = 1, pinsByFile }
     };
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
-  }, [confirmShare, choosingProject, mark, state?.picking, state?.operation]);
+  }, [choosingProject, mark, state?.picking]);
 
-  useEffect(() => {
-    setConfirmShare(false);
-  }, [address, state?.loading]);
   useEffect(() => { setChoosingProject(false); }, [page?.origin]);
 
   useEffect(() => {
@@ -116,8 +113,6 @@ export function Browser({ tabKey, url, onClip, nextBadgeNumber = 1, pinsByFile }
     void api.action(tabKey, "pins", pins).catch(err => setError(err.message));
   }, [api, tabKey, address, pinsByFile, state?.picking]);
 
-  // A tab switch revokes sharing. While editing a snapshot, live inspection
-  // pauses until the original page becomes visible again.
   useEffect(() => {
     if (!api) return;
     const offState = api.onState(next => {
@@ -170,7 +165,7 @@ export function Browser({ tabKey, url, onClip, nextBadgeNumber = 1, pinsByFile }
     const overlays = new MutationObserver(schedule);
     overlays.observe(document.body, { childList: true, subtree: true, attributeFilter: ["open", "class", "hidden"] });
     window.addEventListener("resize", schedule);
-    schedule();
+    pushBounds();
     return () => {
       cancelAnimationFrame(frame);
       resize.disconnect();
@@ -188,44 +183,29 @@ export function Browser({ tabKey, url, onClip, nextBadgeNumber = 1, pinsByFile }
   };
   const act = (action: Action) => run(api.action(tabKey, action));
   const project = state?.project;
-  const operation = state?.operation;
   const folder = project?.local ? project.name : project?.path === "." ? "根目录" : project?.path.split("/").at(-1);
 
   return (
     <div className="nim-browser">
-      <fieldset className="nim-browser-toolbar" disabled={!!operation}>
+      <fieldset className="nim-browser-toolbar">
         <button type="button" title="后退" aria-label="后退" disabled={!!mark || !state?.canGoBack} onClick={() => act("back")}><IconArrowLeft /></button>
         <button type="button" title="前进" aria-label="前进" disabled={!!mark || !state?.canGoForward} onClick={() => act("forward")}><IconArrowRight /></button>
         <AddressBar address={address} label="网页地址" hint="输入网址或 localhost:端口" disabled={!!mark}
           reload={() => act("reload")}
           navigate={value => run(api.navigate(tabKey, webAddress(value)?.href ?? (/^[a-z]+:\/\//i.test(value) ? value : `https://${value}`)))}/>
         {local && <button type="button" aria-label="关联项目" title={folder ? "已关联 " + folder : "关联项目"}
-          aria-pressed={!!state?.project} disabled={!!mark || !state || state.loading || state.picking || confirmShare || !!state.error}
+          aria-pressed={!!state?.project} disabled={!!mark || !state || state.loading || state.picking || !!state.error}
           className="nim-associate" onClick={() => setChoosingProject(!choosingProject)}>
           <IconFolder size={17} />
         </button>}
         <button type="button" ref={annotate} className="nim-browser-annotate" aria-label="批注"
           aria-keyshortcuts="Control+Shift+M" aria-pressed={!!state?.picking || !!mark}
           title={state?.picking ? "退出批注（Esc）" : "单击元素或拖动框选（Ctrl+Shift+M）"}
-          disabled={!!mark || !state || state.loading || !!state.error || confirmShare || choosingProject}
+          disabled={!!mark || !state || state.loading || !!state.error || choosingProject}
           onClick={() => act(state?.picking ? "cancel" : "pick")}><IconMessagePlus size={17} /></button>
-        <button type="button" aria-label={state?.shared ? "撤销共享" : "共享"} aria-pressed={!!state?.shared} title={state?.shared ? "撤销当前网页的只读共享" : "只读共享当前网页"}
-          disabled={!state || (!state.shared && (!!mark || state.loading || choosingProject || !!state.error))}
-          onClick={() => {
-            if (state?.shared) return act("unshare");
-            if (state?.picking) act("cancel");
-            setConfirmShare(!confirmShare);
-          }}>
-          {state?.shared ? <IconEyeOff size={17}/> : <IconEye size={17}/>}
-        </button>
       </fieldset>
-      {operation && <div className="nim-operating" role="status">
-        <strong>正在操作网页</strong>
-        <span title={operation.model}>{operation.model}</span>
-        <button type="button" onClick={() => act("takeover")}>接管</button>
-      </div>}
       {state?.loading && !mark && <progress aria-label="正在加载网页" />}
-      {!operation && page && local && choosingProject && <ProjectPicker origin={page.origin} current={state?.project?.path}
+      {page && local && choosingProject && <ProjectPicker origin={page.origin} current={state?.project?.path}
         onCancel={() => setChoosingProject(false)}
         onChooseLocal={() => run(api.action(tabKey, "choose-project", page.origin).then(selected => {
           if (selected) setChoosingProject(false);
@@ -235,22 +215,11 @@ export function Browser({ tabKey, url, onClip, nextBadgeNumber = 1, pinsByFile }
           run(api.action(tabKey, "associate", {origin: page.origin, path}));
         }} />}
       {(error || state?.error) && <div role="alert">{error || state?.error}</div>}
-      {!operation && confirmShare && (
-        <div className="nim-browser-review">
-          只读共享期间，Konden 可以查看当前网页的网址、标题和当前视口内的文字与截图。视口外的文字不在共享范围内。截图会遮挡常见输入框和嵌入页面，其他可见内容可能包含敏感信息。可随时撤销，切换标签、刷新或跳转后共享自动结束。
-          <div>
-            <button type="button" onClick={() => setConfirmShare(false)}>取消</button>
-            <button type="button" disabled={!state || state.loading || state.picking}
-              onClick={() => { setConfirmShare(false); run(api.action(tabKey, "share", address)); }}>确认共享</button>
-          </div>
-        </div>
-      )}
       <div ref={surface} className="nim-browser-surface">
-        {operation?.preview && <img className="nim-operation-preview" alt="最近一次网页画面" src={operation.preview} />}
         {mark && <Region src={mark.src} initialRect={mark.rect} onCancel={finish}
           badge={nextBadgeNumber} elementField={mark.target ? "网页批注" : undefined}
           onConfirm={async (file, note, ratio) => {
-            const text = webQuote(mark, mark.target ? mark.rect : ratio, state?.shared && address === mark.url);
+            const text = webQuote(mark, mark.target ? mark.rect : ratio);
             await onClip(citationUrl(mark.url), text, note, file);
             finish();
           }} />}

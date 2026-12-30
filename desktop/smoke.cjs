@@ -13,8 +13,8 @@ process.env.LOCALAPPDATA = mkdtempSync(path.join(app.getPath('temp'), 'konden-wo
 // Keep frames flowing in this inactive smoke window behind other windows.
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
 app.setPath('userData', process.env.LOCALAPPDATA)
-process.env.KONDEN_DESKTOP_LINK = path.join(process.env.LOCALAPPDATA, 'share.json')
-const { listen } = require('./share.cjs')
+process.env.KONDEN_DESKTOP_LINK = path.join(process.env.LOCALAPPDATA, 'workspace.json')
+const { listen } = require('./workspace.cjs')
 async function check() {
   const methods = []
   const server = createServer((req,res) => {
@@ -49,7 +49,6 @@ async function check() {
   }))
   async function tool(action,args={}) {
     const reply = await client.callTool({name:'workspace_'+action,arguments:args})
-    if (action === 'operate' && !reply.isError) return reply.content[0].text
     if (action === 'present' && !reply.isError) {
       assert.match(reply.content[0].text, reply.structuredContent.delivery === 'card' ? /未在工作面板打开/ : /已在工作面板打开/)
       return {...reply.structuredContent, ...reply._meta}
@@ -69,7 +68,21 @@ async function check() {
   await run('window.api=window.workBrowser; window.marks=[]; api.onMark(mark=>marks.push(mark)); void 0')
   await run(`window.presentations=[]
     const file = {path:'notes/test.pdf', name:'test.pdf', version:'"test"', page:2, offset:0.3, zoom:null}
+    window.current='doc'
+    window.entries=new Map([['doc',{tab:'doc',kind:'document',title:file.name,path:file.path}]])
     api.onDocument(async command => {
+      if (command.action==='panel') {
+        const {operation,tab,url,foreground}=command
+        if (operation==='close') {
+          api.close(tab)
+          entries.delete(tab)
+          if (current===tab)current='doc'
+        } else if (tab && url) {
+          entries.set(tab,{tab,kind:'web',title:'Loading'})
+          if (foreground)current=tab
+        }
+        return {tabs:[...entries.values()],active:current,target:url?tab:undefined}
+      }
       if (command.action==='inspect') return file
       if (command.action==='present') {
         presentations.push(command)
@@ -78,7 +91,8 @@ async function check() {
       throw Error('Unexpected foreground action')
     }); void 0`)
   const names = (await client.listTools()).tools.map(t=>t.name)
-  assert.deepEqual(names.sort(),['workspace_inspect','workspace_operate','workspace_present'])
+  assert.deepEqual(names.sort(),['act','close','files','inspect','open','panel','present','realtime','tabs','view']
+    .map(name=>'workspace_'+name))
   const before = await tool('inspect',{screenshot:false})
   assert.equal(before.page,2)
   // Document clipping uses the host surface before any guest view covers it.
@@ -168,13 +182,13 @@ async function check() {
   }
   async function show(key) {
     await run("api.show('"+key+"','"+url+"',{x:120,y:50,width:450,height:350})")
+    await run("current='"+key+"';entries.set(current,{tab:current,kind:'web',title:current});void 0")
     const guest = win.contentView.children[0].webContents
     if (!guest.getURL() || guest.isLoadingMainFrame()) await once(guest,'did-finish-load')
     return guest
   }
   const guest = await show('a')
-  await assertNoScreenshot()
-  const share = () => run("api.action('a','share',"+JSON.stringify(guest.getURL())+")")
+  assert.match((await tool('inspect')).text,/Test/)
   await assert.rejects(run("api.action('a','associate',{origin:location.origin,path:'../private'})"))
   await assert.rejects(run(`api.action('a','associate',{origin:location.origin,local:true,path:${JSON.stringify(__dirname)}})`))
   const choose = () => run("api.action('a','choose-project',location.origin)")
@@ -197,7 +211,7 @@ async function check() {
     dialog.showOpenDialog = originalPicker
   }
   await run("api.action('a','associate',{origin:location.origin,path:'apps/demo'})")
-  assert.ok((await tool('inspect')).error)
+  assert.equal((await tool('inspect')).project,'apps/demo')
   assert.equal(await guest.executeJavaScript('typeof window.workBrowser'), 'undefined')
   await run("api.action('a','pick')")
   await guest.executeJavaScript('void 0')
@@ -225,7 +239,6 @@ async function check() {
     dialog.showOpenDialog = originalPicker
   }
   assert.ok(!(await guest.executeJavaScript('document.documentElement.outerHTML')).includes(__dirname))
-  await share()
   await run("api.action('a','pick')")
   await run("api.action('a','pins',[{x:8,y:8,index:1}])")
   await guest.executeJavaScript("document.querySelector('input').value='not-for-annotations'")
@@ -244,14 +257,9 @@ async function check() {
   guest.debugger.detach()
   await run("api.action('a','annotate')")
   assert.equal(win.contentView.children[0].getVisible(),false)
-  await assertNoScreenshot()
   assert.equal(await show('a'),guest)
-  await run("api.action('a','unshare')")
-  assert.ok((await tool('inspect')).error)
-  await assertNoScreenshot()
   await guest.executeJavaScript("document.querySelector('input').value='private';scrollTo(0,4)")
   const focus = BrowserWindow.getFocusedWindow()
-  await share()
   assert.ok((await tool('inspect',{page:1})).error)
   await guest.executeJavaScript(`
     document.title = 'Active page'
@@ -276,7 +284,7 @@ async function check() {
   assert.deepEqual(center(nativeImage.createFromBuffer(Buffer.from(observed.content[1].data,'base64'))),[0,255,0,255])
   const snapshot = JSON.parse(observed.content[0].text)
   assert.deepEqual(snapshot,JSON.parse(plain.content[0].text))
-  assert.deepEqual(Object.keys(snapshot).sort(),['kind','page','scope','text','title'])
+  assert.equal(snapshot.tab,'a')
   assert.equal(snapshot.kind,'web')
   assert.equal(snapshot.title,'Active page')
   assert.match(snapshot.text,/Current/)
@@ -284,7 +292,10 @@ async function check() {
   assert.equal(await guest.executeJavaScript("getComputedStyle(document.querySelector('input')).opacity"),'1')
   assert.equal(await guest.executeJavaScript('scrollY'),4)
   assert.equal(BrowserWindow.getFocusedWindow(),focus)
-  assert.match(snapshot.scope,/当前共享视口/)
+  const scene = await run("api.snapshot('a','web')")
+  assert.deepEqual(scene.elements,snapshot.elements)
+  assert.equal(scene.text,snapshot.text)
+  assert.equal(nativeImage.createFromBuffer(Buffer.from(scene.screenshot,'base64')).isEmpty(),false)
   await guest.executeJavaScript(`
     const sample = document.createElement('div')
     sample.id = 'sample'
@@ -298,35 +309,35 @@ async function check() {
   assert.ok(long.text.includes('x'.repeat(35000)+'可见末行'))
   assert.doesNotMatch(long.text,/裁剪外的隐私|private test|hidden value|transparent/)
   await guest.executeJavaScript("document.getElementById('sample').remove()")
-  // A new grant for the very same URL must not release an in-flight frame.
+  // No mixed old text and new screenshot if navigation wins the capture race.
   const capture = guest.capturePage
   try {
     guest.capturePage = async (...args) => {
-      const frame = await capture.apply(guest,args)
-      await run("api.action('a','unshare')")
-      await share()
-      return frame
+      const image = await capture.apply(guest,args)
+      await guest.loadURL(url+'/other')
+      return image
     }
     await assertNoScreenshot()
   } finally {
     guest.capturePage = capture
   }
-  assert.equal((await tool('inspect')).title,'Active page')
+  await invalid('act',{tab:'a',actions:[{click:scene.elements[0].id}]})
   await show('b')
-  await assertNoScreenshot()
+  assert.equal((await tool('inspect')).tab,'b')
+  const another = await tool('inspect',{tab:'a'})
+  assert.equal(another.url,url+'/other')
+  assert.equal(another.displayed,false)
+  const changed=await tool('act',{tab:'a',actions:[{click:another.elements[0].id}]})
+  assert.equal(changed.active,'b')
+  assert.equal(changed.sent[0].label,'Test')
   assert.equal(await show('a'),guest)
-  await assertNoScreenshot()
-  await share()
-  await guest.executeJavaScript("location.hash='changed'")
-  await assertNoScreenshot()
-  await assert.rejects(run("api.action('a','share',"+JSON.stringify(url+'/')+")"))
+  assert.match((await tool('inspect')).text,/Done/)
   const submitted = {postData:[{type:'rawData',bytes:Buffer.from('sample=1')}]}
   await guest.loadURL(url+'/submitted?token=private',submitted)
-  await share()
-  assert.equal((await tool('inspect')).page,url+'/submitted')
+  assert.equal(new URL((await tool('inspect')).url).pathname,'/submitted')
   assert.deepEqual(methods,['POST'])
   await guest.loadURL(url)
-  await assertNoScreenshot()
+  assert.match((await tool('inspect')).text,/Test/)
   assert.ok(guest.session.isPersistent())
   await run('window.opened=[];window.closedKeys=[];api.onOpened(t=>opened.push(t));api.onClosed(k=>closedKeys.push(k));void 0')
   await guest.executeJavaScript(`
@@ -356,14 +367,13 @@ async function check() {
   `, true)
   assert.equal(await download, 'completed')
   assert.equal(readFileSync(dest, 'utf8'), '上传下载测试')
-  guest.debugger.attach('1.3')
+  if (!guest.debugger.isAttached()) guest.debugger.attach('1.3')
   const { root } = await guest.debugger.sendCommand('DOM.getDocument')
   const { nodeId } = await guest.debugger.sendCommand('DOM.querySelector', { nodeId: root.nodeId, selector:'input[type=file]' })
   await guest.debugger.sendCommand('DOM.setFileInputFiles', { nodeId, files:[dest] })
   guest.debugger.detach()
   assert.equal(await guest.executeJavaScript("document.querySelector('input[type=file]').files[0].text()"), '上传下载测试')
-  const view = win.contentView.children[0]
-  await run("api.hide('a')")
+  await run("current='doc';api.hide('a')")
   assert.deepEqual(await tool('inspect'), before)
   await run("document.querySelector('input').focus()")
   await guest.executeJavaScript(`
@@ -373,27 +383,61 @@ async function check() {
     void 0
   `)
   const originalFocus = BrowserWindow.getFocusedWindow()
-  const { withBackgroundPage } = require('./background.cjs')
-  await withBackgroundPage(view, async page => {
-    await page.click(20, 18)
-    for (const ch of '后台42') {
-      await page.type(ch)
-      await win.webContents.insertText('A')
-    }
-    assert.equal(await guest.executeJavaScript('document.activeElement.value'), '后台42')
-    assert.equal(await run('document.activeElement.value'), 'AAAA')
-    assert.equal(BrowserWindow.getFocusedWindow(), originalFocus)
-    // Sensitive and embedded content is excluded even while normal form values remain visible.
-    await guest.executeJavaScript(`document.body.insertAdjacentHTML('beforeend',
-      '<input type="password" style="position:fixed;inset:25%;width:50%;height:50%;background:red">')`)
-    assert.deepEqual(center(nativeImage.createFromBuffer(await page.capture())), [255,128,0,255])
-    await guest.executeJavaScript("document.querySelector('input[type=password]').remove()")
-  }, () => {}, assert.fail)
-  assert.equal(guest.debugger.isAttached(), false)
+  const field = (await tool('inspect',{tab:'a'})).elements[0]
+  await invalid('act',{tab:'a',actions:[{drag:{x:1,y:1,toX:-20,toY:30}}]})
+  const edit = await tool('act',{tab:'a',actions:[{type:'后台42',element:field.id}]})
+  assert.equal(edit.remaining,0)
+  assert.equal(await guest.executeJavaScript('document.activeElement.value'), '后台42')
+  await win.webContents.insertText('A')
+  assert.equal(await run('document.activeElement.value'), 'A')
+  assert.equal(BrowserWindow.getFocusedWindow(), originalFocus)
   assert.equal(await show('a'),guest)
   assert.equal(await guest.executeJavaScript("document.querySelector('input').value"),'后台42')
   await assert.rejects(run("api.navigate('a','file:///C:/')"))
-  await require('./test/operate.cjs').checkOperations({win, run, show, guest, client, tool})
+  await invalid('open',{url:'file:///C:/'})
+  await invalid('act',{tab:'missing',actions:[{click:1}]})
+  const background=await tool('open',{url:url+'/background',foreground:false})
+  assert.equal(background.active,'a')
+  assert.equal(background.displayed,false)
+  await run('api.hold(true)')
+  await invalid('act',{tab:background.tab,actions:[{click:background.elements[0].id}]})
+  await run('api.hold(false)')
+  const clicked=await tool('act',{tab:background.tab,actions:[{click:background.elements[0].id}]})
+  assert.match(clicked.text,/Done/)
+  const reload=await tool('act',{tab:background.tab,actions:[{history:'reload'}]})
+  assert.match(reload.text,/Test/)
+  assert.notEqual(reload.elements[0].id,background.elements[0].id)
+  const link=reload.elements.find(el=>el.role==='link')
+  const moved=await tool('act',{tab:background.tab,actions:[{click:link.id},{click:{x:24,y:16}}]})
+  assert.equal(moved.remaining,1)
+  assert.equal(moved.url,url+'/next')
+  assert.doesNotMatch(moved.text,/Done/)
+  assert.equal((await tool('act',{tab:background.tab,actions:[{history:'back'}]})).url,url+'/background')
+  const closed=await tool('close',{tab:background.tab})
+  assert.equal(closed.active,'a')
+  await invalid('inspect',{tab:background.tab})
+  await tool('close',{tab:'a'})
+  // The first picture after switching from a web tab must match the live HTML,
+  // even if the click is observed before Chromium has presented a new frame.
+  await run(`new Promise(done=>{
+    const frame=document.createElement("iframe")
+    frame.name="preview"
+    frame.className="doc-html-frame"
+    frame.style.cssText="position:fixed;top:4px;left:4px;width:240px;height:160px;border:0"
+    frame.sandbox="allow-scripts"
+    frame.srcdoc='<body style="background:red"><button>红色</button></body>'
+    frame.onload=()=>done(true)
+    document.body.append(frame)
+  })`)
+  const liveFrame = win.webContents.mainFrame.frames.find(frame=>frame.name==='preview')
+  for (const [color,channel] of [['green',1], ['blue',0], ['red',2]]) {
+    await liveFrame.executeJavaScript("document.body.style.background=document.querySelector('button').innerText="+JSON.stringify(color))
+    const shot = await run("api.snapshot('preview','html')")
+    const pixel = center(nativeImage.createFromBuffer(Buffer.from(shot.screenshot,'base64')))
+    assert.equal(shot.elements[0].label,color)
+    assert.ok(pixel[channel]>100 && pixel[(channel+1)%3]<10 && pixel[(channel+2)%3]<10,
+      'HTML screenshot out of sync with '+color+': '+pixel)
+  }
   await client.close()
   assert.equal(win.contentView.children.length,0)
   win.destroy()

@@ -111,7 +111,6 @@ def test_wizard_adds_default_without_replacing_other_models_or_credentials(home,
 
     assert profile.model == "deepseek/my-model"
     assert load_app_config().to_dict() == {"model": {"default": profile.model,
-                                                 "computer_use": existing["model"],
                                                  "candidates": [existing, profile.to_dict()]}}
     updated = load_connections(home.connections_path)
     assert updated["deepseek"]["api_key"] == "new-secret"

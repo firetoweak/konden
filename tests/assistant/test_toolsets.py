@@ -188,6 +188,18 @@ class ToolsetProgressiveLoadTest(unittest.IsolatedAsyncioTestCase):
             else:
                 commands[identity].outcome = SimpleNamespace(status=OutcomeStatus.SUCCEEDED, value=result)
 
+    async def test_restore_then_activate_current_revision_only_once(self):
+        events = await self._committed_load_events()
+        provider = FakeEchoProvider(revision=2)
+        surface, _runtime = _attached(provider)
+        await surface.ensure_current(SESSION_ID, "demo", activate=False)
+        self.assertEqual(provider.load_calls, 0)
+        await surface.rehydrate(SESSION_ID, events)
+        for active in (False, True):
+            await surface.ensure_current(SESSION_ID, "demo", activate=active)
+        self.assertEqual(provider.load_calls, 1)
+        self.assertIn("demo_ping", _schema_names(surface.schemas(SESSION_ID, SimpleNamespace())))
+
     async def test_unknown_toolset_is_a_model_correctable_error(self):
         surface, _runtime = _attached()
         result = await surface.load(SESSION_ID, "missing")

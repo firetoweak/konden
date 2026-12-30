@@ -29,7 +29,8 @@ function continuation(current: Hypothesis, accepted?: Hypothesis): string {
 
 export function startDictation(recentDialog: () => SpeechTurn[] | Promise<SpeechTurn[]>,
                                update: (phase: Phase, preview: string) => void,
-                               finish: (text: string | undefined, error: string) => void) {
+                               finish: (text: string | undefined, error: string) => void,
+                               feed?: (write: (data: ArrayBuffer) => void) => void) {
   const url = new URL("/api/dictation", location.href);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   let socket: WebSocket;
@@ -77,6 +78,11 @@ export function startDictation(recentDialog: () => SpeechTurn[] | Promise<Speech
       return [];
     });
     try {
+      if (feed) {
+        const dialog = await background;
+        if (!closed) socket.send(JSON.stringify({dialog}));
+        return;
+      }
       const media = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1}});
       if (closed) {
         media.getTracks().forEach(track => track.stop());
@@ -95,6 +101,17 @@ export function startDictation(recentDialog: () => SpeechTurn[] | Promise<Speech
     }
   }
   function record() {
+    if (feed) {
+      phase = "recording";
+      timeout(20000);
+      feed(data => {
+        if (closed) return;
+        if (socket.readyState !== WebSocket.OPEN) return close("听写连接已断开。");
+        if (data.byteLength < 6400) { phase = "finishing"; timeout(10000); }
+        socket.send(data);
+      });
+      return;
+    }
     if (!context || !stream || context.sampleRate !== 16000) return close("无法使用 16 kHz 音频。");
     try {
       processor = new AudioWorkletNode(context, "dictation-pcm", {
@@ -145,6 +162,7 @@ export function startDictation(recentDialog: () => SpeechTurn[] | Promise<Speech
     phase = "finishing";
     update(phase, continuation(latest, accepted));
     timeout(10000);
+    if (feed) return close("单次讲话过长，请停顿后继续。");
     processor!.port.postMessage("flush");
     stream?.getTracks().forEach(track => track.stop());
     stream = undefined;

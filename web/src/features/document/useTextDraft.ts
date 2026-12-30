@@ -32,7 +32,7 @@ export function useTextDraft(doc: OpenFile, content: TextContent | undefined,
     return true;
   }
 
-  async function begin() {
+  async function begin(initial?: string) {
     if (!content || pending || editing || (doc.source === "workspace" && doc.result?.snapshot)) return;
     notify("");
     setPending(true);
@@ -41,7 +41,8 @@ export function useTextDraft(doc: OpenFile, content: TextContent | undefined,
         const { file, version } = await importCopy(doc);
         commit(file, { ...content, version });
       }
-      setDraft(content.text);
+      setDraft(initial ?? content.text);
+      return true;
     } catch (error) {
       notify(error instanceof Error ? error.message : String(error));
     } finally {
@@ -87,6 +88,7 @@ export function useTextDraft(doc: OpenFile, content: TextContent | undefined,
       commit(file, { ...content, text, version });
       setConflict(false);
       setReceipt(copy ? "已另存并切换到 " + file.path : "已保存");
+      return {path:file.path, version};
     } catch (error) {
       notify(error instanceof Error ? error.message : String(error));
     } finally {

@@ -255,14 +255,6 @@ async def build_assistant_assembly(
         # The reader may resume in another process. Only the connection stays live.
         config = AssistantConfig(llm=config.llm, **compact_context.request["model_settings"])
 
-    def operation_model() -> tuple[str, str | None]:
-        if config.use_model_settings:
-            profile = load_app_config(home.config_path).computer_use
-            if profile is None:
-                return "", None
-            return profile.model, profile.reasoning_effort
-        return config.model_name, config.reasoning_effort
-
     def current_config() -> AssistantConfig:
         if config.use_model_settings:
             return assistant_config_from_app(load_app_config(home.config_path), config.llm)
@@ -338,7 +330,7 @@ async def build_assistant_assembly(
     session_bindings = session_tools.bindings() if session_tools else rest_binding()
     surface = ToolSurface(
         bound_toolsets=groups,
-        providers=(McpToolsetAdapter(mcp, attachments, bind=bind_panel(journal, session_id, sink, attachments, operation_model)),
+        providers=(McpToolsetAdapter(mcp, attachments, bind=bind_panel(journal, session_id, sink, attachments)),
                    *((event_tools.EventToolsetProvider(event_transport, session_id),) if event_transport is not None else ())),
         toolset_owners={
             **(dict.fromkeys(EVENT_TOOLS, event_tools.TOOLSET) if event_transport is not None else {}),

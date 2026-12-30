@@ -10,6 +10,7 @@ import sys
 from time import perf_counter
 from typing import Protocol
 
+from konden.assistant import realtime
 from konden.assistant.agent_messages import SEND_FILE, SEND_MESSAGE
 from konden.assistant.artifacts import ArtifactGateway
 from konden.assistant.clarification import ASK_USER
@@ -50,7 +51,7 @@ from konden.assistant.model_trace import (
 )
 from konden.assistant.personal_memory import SELF_MEMORY_SCHEMAS
 from konden.assistant.rest import REST
-from konden.assistant.session_tools import SEND
+from konden.assistant.session_tools import MAIN_SESSION_ID, SEND
 from konden.assistant.skills import SkillToolAdapter
 from konden.assistant.toolsets import ToolSurface
 from konden.assistant.work_plan import WORK_PLAN_CONTEXT
@@ -207,6 +208,8 @@ def _activation_sequences(events) -> tuple[dict[str, int], dict[str, int]]:
     domains: dict[str, int] = {}
     for event in events:
         payload = event.payload
+        if realtime.kind_of(payload) == "start":
+            toolsets.setdefault(realtime.TOOLSET, event.sequence)
         if not isinstance(payload, CommandOutcomeReceived) or payload.outcome.status is not OutcomeStatus.SUCCEEDED:
             continue
         value = payload.outcome.value
@@ -430,6 +433,10 @@ class JournalBackedLlmDecisionMaker:
                 for event in journal_tail
                 if event.sequence <= frame.observed_journal_position
             )
+            if frame.state.session_id == MAIN_SESSION_ID:
+                await self._surface.ensure_current(
+                    MAIN_SESSION_ID, realtime.TOOLSET, activate=realtime.latest(events) != "stop",
+                )
             prompt = self._prompt_for(frame)
             schemas = self.schemas_for(frame.state, events)
             allowed_tool_names = _tool_names(schemas)

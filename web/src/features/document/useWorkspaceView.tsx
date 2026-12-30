@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { IconX } from "@tabler/icons-react";
-import { isHtml, workspaceFile, type DocumentCommand, type DocumentResult } from "./workspace";
+import { fileVersion, isHtml, workspaceFile, type DocumentCommand, type DocumentResult, type PanelCommand, type PanelState } from "./workspace";
 import type { FileHandle } from "./useFileView";
 import { request } from "../../request";
 import { docFromLocalFile, docFromWebAddress, type WorkbenchDoc } from "./preview";
@@ -21,7 +21,7 @@ async function absoluteFile(path: string, tabs: WorkbenchDoc[], current: () => b
   return docFromLocalFile(new File([bytes], name, { type, lastModified }), path);
 }
 
-export function useWorkspaceView(open: (doc: WorkbenchDoc) => void, canShow: boolean, active?: WorkbenchDoc, tabs: WorkbenchDoc[] = []) {
+export function useWorkspaceView(open: (doc: WorkbenchDoc) => void, canShow: boolean, active?: WorkbenchDoc, tabs: WorkbenchDoc[] = [], panel?: (command: PanelCommand)=>Promise<PanelState | Record<string,unknown>>) {
   const activePath = active?.source === "workspace" ? active.path : undefined;
   const view = useRef<FileHandle>(null);
   const [notice, setNotice] = useState("");
@@ -34,7 +34,21 @@ export function useWorkspaceView(open: (doc: WorkbenchDoc) => void, canShow: boo
   // Leaving a file cancels even a refresh already reading it, including switching away and back.
   useLayoutEffect(() => cancel, [cancel, active?.key, canShow]);
 
-  const receive = useEffectEvent(async (command: DocumentCommand): Promise<DocumentResult> => {
+  const dispatch = useEffectEvent((command: PanelCommand) => panel!(command));
+  const receive = useEffectEvent(async (command: DocumentCommand): Promise<DocumentResult | PanelState> => {
+    if (command.action === "panel") {
+      if (!panel) return {error:"工作区未连接"};
+      try {
+        if (!command.operation && command.path &&
+            !tabs.some(doc=>doc.source==="workspace" && doc.path===command.path)) {
+          await fileVersion(workspaceFile(command.path));
+        }
+        const result = await dispatch(command);
+        if ("tabs" in result) return result as PanelState;
+        return {...result,...await dispatch({action:"panel"}) as PanelState};
+      }
+      catch (error) { return {error:error instanceof Error ? error.message : String(error)}; }
+    }
     if (command.action === "present") {
       const { action, locate, replaces, ...position } = command;
       const card = { ...position, delivery: "card" } as const;

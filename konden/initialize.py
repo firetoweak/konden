@@ -13,6 +13,7 @@ from konden.config import (
     config_path,
     load_app_config,
     parse_app_config,
+    retire_workspace_model,
     write_json,
 )
 from konden.llm.config import (
@@ -61,9 +62,10 @@ def initialize():
     home = KondenHome.default()
     home.initialize()
     path = config_path()
-    upgrade_candidates = False
+    upgrade_candidates = retired_workspace_model = False
     if path.is_file():
         data = json.loads(path.read_text(encoding="utf-8"))
+        retired_workspace_model = retire_workspace_model(data)
         upgrade_candidates = _upgrade_codex_candidates(data, path)
         parse_app_config(data)
     else:
@@ -80,7 +82,7 @@ def initialize():
         connections.setdefault("openai-chatgpt", {"auth_file": ""})
     parse_connections(connections)
 
-    if upgrade_candidates:
+    if upgrade_candidates or retired_workspace_model:
         write_json(path, data)
     if create_connections or upgrade_connection:
         write_json(home.connections_path, connections)
@@ -173,7 +175,7 @@ def configure(home: KondenHome) -> ModelConfig:
     candidates = tuple(profile if item.model == model else item for item in app.models)
     if previous is None:
         candidates += (profile,)
-    updated = AppConfig(model, candidates, app.computer_use_model)
+    updated = AppConfig(model, candidates)
     connections[provider] = connection
     parse_connections(connections)
     resolve_endpoint(model, connection)

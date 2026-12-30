@@ -137,19 +137,17 @@ def test_shared_connection_keeps_capability_preferences_in_local_home(tmp_path):
     assert home.connections_path.read_bytes() == before
 
 
-def test_computer_use_selection_survives_restart_and_cannot_be_removed_in_use(tmp_path):
+def test_retire_workspace_model_keeps_profiles_and_does_not_block_removal(tmp_path):
     home = KondenHome(tmp_path)
     main = ModelConfig("vllm/main", 50000).to_dict()
     vision = ModelConfig("vllm/vision", 64000).to_dict()
     settings = {"default": main["model"], "candidates": [main, vision]}
-    write_json(home.config_path, {"model": settings})
+    pinned = {"model": {**settings, "computer_use": vision["model"]}}
+    write_json(home.config_path, pinned)
     with browser(home, AsyncMock()) as client:
         assert client.get(API).json()["config"] == {"model": settings}
-        pinned = {"model": {**settings, "computer_use": vision["model"]}}
-        assert client.post(API, json=pinned).json()["config"] == pinned
+        assert client.post(API, json=pinned).status_code == 400
+        updated = {"model": {"default": main["model"], "candidates": [main]}}
+        assert client.post(API, json=updated).json()["config"] == updated
     with browser(home, AsyncMock()) as client:
-        assert client.get(API).json()["config"] == pinned
-        invalid = {"model": {**pinned["model"], "candidates": [main]}}
-        assert client.post(API, json=invalid).status_code == 400
-        assert client.get(API).json()["config"] == pinned
-        assert client.post(API, json={"model": settings}).json()["config"] == {"model": settings}
+        assert client.get(API).json()["config"] == updated

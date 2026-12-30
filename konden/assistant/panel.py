@@ -3,9 +3,10 @@ from dataclasses import replace
 
 from pydantic import ValidationError
 
+from konden.assistant import realtime
 from konden.assistant.agent_messages import deliver_message
 from konden.assistant.annotations import AnnotationRef, resolve_annotation
-from konden.assistant.attention import ConversationProjection, user_delivery_for_command
+from konden.assistant.attention import ConversationProjection
 from konden.assistant.builtin_tools import current_command_id
 from konden.assistant.delivery import command_cutoff
 from konden.mcp.adapter import encode_tool_name
@@ -13,7 +14,8 @@ from konden.mcp.bundled import WORKSPACE_SERVER_ID
 
 INSPECT = encode_tool_name(WORKSPACE_SERVER_ID, "workspace_inspect")
 PRESENT = encode_tool_name(WORKSPACE_SERVER_ID, "workspace_present")
-OPERATE = encode_tool_name(WORKSPACE_SERVER_ID, "workspace_operate")
+_ACTIONS = {encode_tool_name(WORKSPACE_SERVER_ID, "workspace_" + action)
+            for action in ("act", "open", "close", "view", "panel", "files", "present", "realtime")}
 
 
 def annotated_path(events, command_id):
@@ -40,27 +42,22 @@ def annotated_path(events, command_id):
     return next(iter(paths)) if len(paths) == 1 else None
 
 
-def bind_panel(journal, session_id, sink, attachments, operation_model):
+def bind_panel(journal, session_id, sink, attachments):
     def bind(tool):
-        if tool.name == OPERATE:
-            async def operate(args):
-                goal = args.get("goal")
-                if set(args) != {"goal"} or type(goal) is not str or not goal.strip() or len(goal) > 4096:
-                    return {"ok": False, "code": "INVALID_ARGUMENT", "error": "请提供 1 到 4096 字的网页操作目标。"}
-                events = await journal.snapshot(session_id)
-                delivery = user_delivery_for_command(events, current_command_id())
-                if delivery is None:
-                    return {"ok": False, "code": "NO_PAGE", "error": "请用户在工作面板目标网页上发出操作请求。"}
-                model, effort = operation_model()
-                if not model:
-                    return {"ok": False, "code": "NO_MODEL", "error": "请在模型配置中选择支持图片的 Computer Use 模型。"}
-                return await tool.execute({"goal": goal, "delivery": delivery,
-                                           "model": model, "effort": effort})
+        if tool.name in _ACTIONS:
+            # An in-flight decision can finish after the user pauses the workspace.
+            # Fresh decisions may still operate normally outside collaboration.
+            execute = tool.execute
 
-            # The page and model belong to the initiating request, never to model-supplied arguments.
-            parameters = {"type": "object", "properties": {"goal": tool.parameters["properties"]["goal"]},
-                          "required": ["goal"], "additionalProperties": False}
-            return replace(tool, parameters=parameters, execute=operate)
+            async def current(args):
+                events = await journal.snapshot(session_id)
+                cutoff = command_cutoff(events, current_command_id())
+                if any(realtime.kind_of(e.payload) in {"pause", "stop"} for e in events[cutoff:]):
+                    return {"ok": False, "code": "WORKSPACE_STOPPED",
+                            "error": "工作区感知已暂停或协作已结束。本次操作未执行，请等待用户的新要求。"}
+                return await execute(args)
+
+            tool = replace(tool, execute=current)
 
         if tool.name == INSPECT:
             async def inspect(args):

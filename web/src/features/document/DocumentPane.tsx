@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
+import type { PaneHandle } from "./panel";
+import { useImperativeHandle, useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
 import {
   IconArrowLeft, IconFile, IconFolder, IconSearch, IconUpload, IconX,
 } from "@tabler/icons-react";
@@ -15,7 +16,7 @@ import { Browser } from "../../nim/Browser";
 import "./documentPane.css";
 
 export function DocumentPane({
-  hidden = false,
+  pane, hidden = false,
   tabs,
   activeKey,
   conversationFiles = [],
@@ -33,6 +34,7 @@ export function DocumentPane({
   view,
   onLink,
 }: CitationProps & {
+  pane?: Ref<PaneHandle>;
   hidden?: boolean;
   tabs: WorkbenchDoc[];
   activeKey: string;
@@ -91,6 +93,19 @@ export function DocumentPane({
   const [wsPath, setWsPath] = useState("");
   const [wsListing, setWsListing] = useState<WorkspaceListing | null>(null);
   const [wsError, setWsError] = useState("");
+
+  const fileControl = useRef<PaneHandle["file"]>(null);
+  useImperativeHandle(pane, () => ({
+    drafts:unsaved,
+    launcher(path, filter, chooseLocal) {
+      setWsPath(path); setQuery(filter);
+      if (chooseLocal && localPicker.current) void chooseFiles(localPicker.current);
+    },
+    file(key, options) {
+      if (!fileControl.current) throw Error("文件视图不可用。");
+      return fileControl.current(key, options);
+    },
+  }));
 
   // Load workspace directory when Launcher is visible
   useEffect(() => {
@@ -162,7 +177,7 @@ export function DocumentPane({
     }
   }
 
-  async function chooseFiles(button: HTMLButtonElement) {
+  async function chooseFiles(button: HTMLElement) {
     if (!window.workBrowser?.chooseFiles) return localPicker.current?.click();
     setOpening(true);
     setOpenError("");
@@ -384,6 +399,7 @@ export function DocumentPane({
       )}
       {tabs.map(doc => doc.source !== "browser" && (
         <FileView key={doc.key} onDraft={updateDraft} doc={doc} visible={!hidden && doc.key === activeKey}
+          control={!hidden && doc.key === activeKey ? fileControl : undefined}
           view={!hidden && doc.key === activeKey ? view : undefined} onLink={onLink} onOpenDoc={onOpenDoc}
           nextBadgeNumber={nextBadgeNumber} pinsByFile={pinsByFile} onCite={onCite} onClip={onClip}/>
       ))}

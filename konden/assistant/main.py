@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, aclosing, asynccontextmanager
 from pathlib import Path
 
+from konden.assistant import realtime
 from konden.assistant.attachments import is_valid_attachment_id
 from konden.assistant.attention import ConversationProjection
 from konden.assistant.control import (
@@ -120,6 +121,17 @@ class MainSession:
         self._conversation.update(events)
         if key not in self._conversation.history.messages:
             raise InputConflict("找不到这个对话位置，请刷新后重试。")
+
+    async def observe_workspace(self, delivery_id: str, kind: str, scene: dict, *, artifact_refs: tuple[str, ...] = ()):
+        """Desktop observations belong to the main session, never to the user's messages."""
+        self._host.workers.require_open(MAIN_SESSION_ID)
+        async with self._input_lock:
+            if kind != "start":
+                events = await self._host.store.journal(MAIN_SESSION_ID).snapshot(MAIN_SESSION_ID)
+                previous = realtime.latest(events)
+                if previous == "stop" or (previous == "pause" and kind != "stop"):
+                    return
+            await realtime.publish(self._host, MAIN_SESSION_ID, delivery_id, kind, scene, artifact_refs)
 
     async def greet(self, space: str):
         """A first visit and the first user message compete for the same opening."""
