@@ -1,3 +1,4 @@
+import { Tabs } from "@mantine/core";
 import { useEffect, useState } from "react";
 import { IconMoon } from "@tabler/icons-react";
 import { createClientId } from "./index";
@@ -131,61 +132,66 @@ export function MemoryPanel({openTrace}: {openTrace: () => void}) {
     return session.startsWith("dream/") ? "梦游" : "分身";
   }
 
-  return <div className="memories">
-    {data && <>
-      <div className="budget">
-        <meter aria-label="记忆用量" max={data.limit} value={data.tokens} />
-        <small>{data.tokens} / {data.limit} tokens</small>
-        {!editing && <button className="memory-edit" disabled={pending} onClick={() => { setError(""); setDraft(data.content); setEditing(true); }}>编辑</button>}
-      </div>
-      {editing ? <div className="memory-editor">
-        <textarea aria-label="长期记忆正文" rows={12} value={draft} disabled={pending} onChange={e => setDraft(e.target.value)} />
-        <div className="editor-actions">
-          <button disabled={pending} onClick={() => void saveMemory()}>保存</button>
-          <button disabled={pending} onClick={() => { setError(""); setEditing(false); }}>取消</button>
+  return <>
+    {data && <Tabs defaultValue="memory" className="memory-tabs" color="var(--accent)">
+      <Tabs.List aria-label="长期记忆分页">
+        <Tabs.Tab value="memory">长期记忆</Tabs.Tab>
+        <Tabs.Tab value="soul">SOUL</Tabs.Tab>
+      </Tabs.List>
+      <Tabs.Panel value="memory" className="memories">
+        <div className="budget">
+          <meter aria-label="记忆用量" max={data.limit} value={data.tokens} />
+          <small>{data.tokens} / {data.limit} tokens</small>
+          {!editing && <button className="memory-edit" disabled={pending} onClick={() => { setError(""); setDraft(data.content); setEditing(true); }}>编辑</button>}
         </div>
-      </div> : <>
-        {!data.content && <p>暂无长期记忆</p>}
-        {(data.content || ref) && <div className="memory-entry">
-          <div style={{ whiteSpace: "pre-wrap" }}>{data.content}</div>
-          {ref && <button title="查看本次修订出处" aria-expanded={!!info} onClick={() => trace(ref)}>{ref}</button>}
-          {info && <small>
-            {info.session === "user"
-              ? "你 · 在设置中直接编辑"
-              : `${author(info.session)} · ${info.at ? new Date(info.at).toLocaleString() : ""} · 第 ${info.sequence} 条`}
-            {info.request && <q>{info.request}</q>}
-            {info.excerpts.map((item, i) => <span key={i}>
-              回查 · {author(item.session)} · 第 {item.sequence} 条
-              <q>{item.text}</q></span>)}
-          </small>}
-        </div>}
-      </>}
-      <section aria-labelledby="soul-title" className="memory-entry">
-        <h2 id="soul-title">人格（SOUL）</h2>
+        {editing ? <div className="memory-editor">
+          <textarea aria-label="长期记忆正文" rows={12} value={draft} disabled={pending} onChange={e => setDraft(e.target.value)} />
+          <div className="editor-actions">
+            <button disabled={pending} onClick={() => void saveMemory()}>保存</button>
+            <button disabled={pending} onClick={() => { setError(""); setEditing(false); }}>取消</button>
+          </div>
+        </div> : <>
+          {!data.content && <p>暂无长期记忆</p>}
+          {(data.content || ref) && <div className="memory-entry">
+            <div style={{ whiteSpace: "pre-wrap" }}>{data.content}</div>
+            {ref && <button title="查看本次修订出处" aria-expanded={!!info} onClick={() => trace(ref)}>{ref}</button>}
+            {info && <small>
+              {info.session === "user"
+                ? "你 · 在设置中直接编辑"
+                : `${author(info.session)} · ${info.at ? new Date(info.at).toLocaleString() : ""} · 第 ${info.sequence} 条`}
+              {info.request && <q>{info.request}</q>}
+              {info.excerpts.map((item, i) => <span key={i}>
+                回查 · {author(item.session)} · 第 {item.sequence} 条
+                <q>{item.text}</q></span>)}
+            </small>}
+          </div>}
+        </>}
+        <div className="dream-title"><h2>经历回顾</h2>
+          <button className="dream-start" disabled={pending || data.running} onClick={() => void requestReview()}>
+            <IconMoon />{data.running ? "正在整理" : "立即回顾"}</button>
+        </div>
+        <div className="dream-status">
+          <div className="dream-heading">
+            <strong>内我 · {data.running ? "运行中" : data.failure ? "运行失败" : data.last_wake ? "休眠中" : "尚无运行记录"}</strong>
+            <button onClick={openTrace}>查看内我轨迹 →</button>
+          </div>
+          {data.failure && <p role="alert">{data.failure}</p>}
+          <dl>
+            <dt>上次唤醒</dt>
+            <dd>{data.last_wake ? `${when(data.last_wake.at)} · ${data.last_wake.reason}` : "暂无"}</dd>
+            <dt>下次检查</dt>
+            <dd>{data.next_check ? <>{when(data.next_check.at)}<small>{data.next_check.purpose}</small></> : "尚未安排"}</dd>
+          </dl>
+          {data.next_check && <small>到点有新经历才会唤醒，否则按原间隔顺延，最长顺延 3 小时。</small>}
+          {data.postponements.length > 0 && <Postponements key={data.postponements[0].id} recent={data.postponements}/>}
+        </div>
+        {requested && <small role="status">已向内我提出回顾请求。</small>}
+      </Tabs.Panel>
+      <Tabs.Panel value="soul" className="settings-scroll memory-entry">
         <p>主线、内我和分身共享这份人格，只有内我可以修改。</p>
         <div style={{ whiteSpace: "pre-wrap" }}>{data.soul || "暂无人格内容"}</div>
-      </section>
-      <div className="dream-title"><h2>经历回顾</h2>
-        <button className="dream-start" disabled={pending || data.running} onClick={() => void requestReview()}>
-          <IconMoon />{data.running ? "正在整理" : "立即回顾"}</button>
-      </div>
-      <div className="dream-status">
-        <div className="dream-heading">
-          <strong>内我 · {data.running ? "运行中" : data.failure ? "运行失败" : data.last_wake ? "休眠中" : "尚无运行记录"}</strong>
-          <button onClick={openTrace}>查看内我轨迹 →</button>
-        </div>
-        {data.failure && <p role="alert">{data.failure}</p>}
-        <dl>
-          <dt>上次唤醒</dt>
-          <dd>{data.last_wake ? `${when(data.last_wake.at)} · ${data.last_wake.reason}` : "暂无"}</dd>
-          <dt>下次检查</dt>
-          <dd>{data.next_check ? <>{when(data.next_check.at)}<small>{data.next_check.purpose}</small></> : "尚未安排"}</dd>
-        </dl>
-        {data.next_check && <small>到点有新经历才会唤醒，否则按原间隔顺延，最长顺延 3 小时。</small>}
-        {data.postponements.length > 0 && <Postponements key={data.postponements[0].id} recent={data.postponements}/>}
-      </div>
-      {requested && <small role="status">已向内我提出回顾请求。</small>}
-    </>}
+      </Tabs.Panel>
+    </Tabs>}
     {error && <p role="alert">{error}</p>}
-  </div>;
+  </>;
 }

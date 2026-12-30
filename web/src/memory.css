@@ -1,3 +1,4 @@
+.memory-tabs{display:flex;flex-direction:column;min-height:0}
 .dream-start{background:var(--pale);color:var(--accent)}
 .memory-entry small span{display:block;margin-top:6px}
 .memories h2{font-size:18px;margin:0}
@@ -8,7 +9,7 @@
 .budget{margin:8px 0 16px}
 .budget meter{flex:1;min-width:0;height:12px;accent-color:var(--accent)}
 .budget meter::-webkit-meter-optimum-value{background:var(--accent)}
-.memories .memory-entry{margin:12px 0;font-size:15px;overflow-wrap:anywhere}
+.memory-tabs .memory-entry{margin:12px 0;font-size:15px;overflow-wrap:anywhere}
 .memory-entry button{padding:1px 6px;background:var(--pale);color:var(--accent);font:12px/1.6 monospace}
 .memory-entry small{border-left:2px solid var(--line);padding-left:10px;margin-top:8px}
 .memory-entry q,.memory-entry code{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
