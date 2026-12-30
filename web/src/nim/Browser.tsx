@@ -27,7 +27,8 @@ declare global {
   interface Window {
     workBrowser?: {
       onDocument(handler: (command: DocumentCommand) => Promise<DocumentResult>): () => void;
-      chooseFiles(): Promise<{name:string; type:string; lastModified:number; bytes:Uint8Array<ArrayBuffer>}[]>;
+      chooseFiles(path?: string): Promise<{name:string; type:string; lastModified:number; bytes:Uint8Array<ArrayBuffer>}[]>;
+      openExternal(url: string): Promise<void>;
       capture(bounds: Bounds): Promise<string>;
       show(key: string, url: string, bounds: Bounds): Promise<void>;
       hide(key: string): Promise<void>;

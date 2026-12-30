@@ -1,6 +1,7 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { IconX } from "@tabler/icons-react";
 import { request } from "../../request";
+import { ReferenceContext, ReferenceLink, referenceFromLink } from "../document/ReferenceLink";
 import { useDetail, type TraceDetail as Detail, type TraceEntry, type TraceMessage, type TraceScope } from "./data";
 import { statusLabel } from "./TraceChart";
 import { cacheLabel, dated, elapsed, interval } from "./traceAxis";
@@ -10,7 +11,20 @@ const headings: Record<TraceEntry["kind"], string> = {
 };
 
 function Code({ value }: { value: unknown }) {
-  return <pre>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</pre>;
+  const open = useContext(ReferenceContext)?.visit;
+  const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+  if (!open || !text) return <pre>{text}</pre>;
+  // Preserve the raw record, including Markdown punctuation and JSON escapes.
+  const parts: ReactNode[] = [];
+  let offset = 0;
+  for (const match of text.matchAll(/\[[^\[\]\r\n]*\]\(([^()\s]+)\)|(?:https?:\/\/|file:\/\/\/)[^\s"'<>)\\]+/gi)) {
+    const target = referenceFromLink(match[1] ?? match[0]);
+    if (!target) continue;
+    parts.push(text.slice(offset, match.index),
+      <ReferenceLink key={match.index} target={target} open={open}>{match[0]}</ReferenceLink>);
+    offset = match.index + match[0].length;
+  }
+  return <pre>{parts}{text.slice(offset)}</pre>;
 }
 
 function Disclosure({ title, count, initiallyOpen = false, children }: {
@@ -160,9 +174,11 @@ export function TraceDetail({ entry, scope, jump, close }: {
   entry: TraceEntry; scope: TraceScope; jump:(id:string)=>void; close: () => void;
 }) {
   const { currentData, error, refetch } = useDetail(scope, entry);
+  const references = useContext(ReferenceContext);
   return <section className="trace-detail-pane" aria-label={headings[entry.kind]}>
     <header className="trace-pane-heading"><strong>{headings[entry.kind]}</strong>
       <button type="button" className="trace-close" aria-label="关闭详情" onClick={close}><IconX size={15} /></button></header>
+    {references?.result}
     <div className="trace-detail-content" tabIndex={0} role="region" aria-label="详情内容">
       <h3>{entry.kind === "tool" ? <code>{entry.title}</code> : entry.title}</h3>
       <p className="trace-detail-meta">{entry.kind === "tool" && `第 ${entry.step} 步 · `}
