@@ -386,8 +386,17 @@ describe("DocumentPane", () => {
     const toggle = await screen.findByRole("button", { name: "工作面板" });
     expect(screen.queryByRole("button", { name: "历史" })).not.toBeInTheDocument();
 
+    // 开关和调整工作面板不能误关最近话题，Esc 只收起最上层。
+    const recent = screen.getByLabelText("最近话题");
+    fireEvent.click(recent);
+    fireEvent.pointerDown(toggle);
     fireEvent.click(toggle);
     const pane = await screen.findByRole("region", { name: "工作面板" });
+    fireEvent.pointerDown(screen.getByRole("separator", { name: "调整预览区宽度" }));
+    expect(recent).toHaveAttribute("aria-expanded", "true");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(recent).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
     const leftPane = container.querySelector(".conversation-pane");
     const header = container.querySelector("header");
     expect(leftPane!.contains(header)).toBe(true);
