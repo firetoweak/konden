@@ -31,14 +31,14 @@ test("没有修订出处时仍可查看初始记忆，且支持直接编辑保�
   render(<MantineProvider><MemoryPanel openTrace={vi.fn()} /></MantineProvider>);
   expect(await screen.findByText("我的初始记忆")).toBeVisible();
   expect(screen.getByRole("tab", { name: "长期记忆", selected: true })).toBeVisible();
-  expect(screen.getByText("我喜欢探索未知。")).not.toBeVisible();
+  expect(screen.getByRole("tabpanel")).not.toHaveTextContent("我喜欢探索未知。");
   expect(screen.queryByTitle("查看本次修订出处")).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: "编辑" }));
   expect(screen.getByRole("textbox")).toHaveValue("我的初始记忆");
   fireEvent.change(screen.getByLabelText("长期记忆正文"), { target: { value: "用户修改后的记忆" } });
   fireEvent.click(screen.getByRole("tab", { name: "SOUL" }));
-  expect(screen.getByText("我喜欢探索未知。")).toBeVisible();
+  expect(screen.getByRole("tabpanel", { name: "SOUL" })).toHaveTextContent("我喜欢探索未知。");
   expect(screen.queryByRole("textbox")).toBeNull();
   expect(screen.queryByRole("button", { name: "立即回顾" })).toBeNull();
   fireEvent.click(screen.getByRole("tab", { name: "长期记忆" }));

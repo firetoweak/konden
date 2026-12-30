@@ -19,6 +19,7 @@ WAKE_LABELS = {
     REVIEW: "手动回顾",
     TIME_REACHED: "定时提醒",
     "session.message": "会话来信",
+    "session.failure": "分身执行失败",
 }
 
 

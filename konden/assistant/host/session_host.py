@@ -411,7 +411,7 @@ class SessionHost:
             SCHEDULE_ONCE, CANCEL_SCHEDULE, "model_failure", "deliver",
             "compact_boundary", "compact_complete",
         ):
-            raise ValueError("内我仅能处理内部经历和通信。")
+            raise ValueError("内我仅能回顾经历、安排回顾、内部通信和委派。")
         if operation == "output":
             if identity != MAIN_SESSION_ID:
                 raise ValueError("只有主线能直接回复用户。")
@@ -572,7 +572,9 @@ class SessionHost:
     async def _deliver(self, sender, command_id, name, arguments, *, recovering=False):
         attachment = None
         target = arguments.get("target")
-        if (is_dream(sender) and name != SEND) or ((is_dream(sender) or target == "self") and "path" in arguments):
+        if is_dream(sender) and (name not in (SEND, DELEGATE, REST) or "attachments" in arguments):
+            return {"ok": False, "code": "INTERNAL_ONLY", "error": "内我只能发文字、委派和叫停，不能转交附件。"}
+        if (is_dream(sender) or target == "self") and "path" in arguments:
             return {"ok": False, "code": "INTERNAL_ONLY", "error": "向 self 发信或从 self 回信时只能发送文字。"}
         if name == SEND and recovering and self.store.path(target).parent.is_dir():
             # Archiving prevents new sends, but cannot revoke a receipt.
@@ -687,7 +689,7 @@ class SessionHost:
 
     async def _delegate(self, parent, command_id, task, cwd, refs, role: str | None = None):
         if not can_delegate(parent):
-            return {"ok": False, "code": "DELEGATE_DEPTH_LIMIT", "error": "不能继续委派，请自行处理或用 send 向 main 说明阻碍。"}
+            return {"ok": False, "code": "DELEGATE_DEPTH_LIMIT", "error": "不能继续委派，请自行处理或用 send 汇报阻碍。"}
         normalized_role = role.strip() if isinstance(role, str) and role.strip() else None
         identity = f"{parent}/{command_id}"
         if not self.address(identity):
