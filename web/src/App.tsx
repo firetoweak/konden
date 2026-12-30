@@ -6,7 +6,6 @@ import { Material, restoreFiles, saveFiles, upload, type Attachment } from "./At
 import { IconMessageCircleUp, IconActivity, IconChevronUp, IconNote, IconInbox, IconPlus, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconHistory, IconGitBranch, IconAdjustments, IconLayoutSidebarRight } from "@tabler/icons-react";
 import { createClientId, formatMessageTime, restoreComposerText, saveComposerText } from "./index";
 import { ConversationRail, excerpt, type TimedReply } from "./ConversationRail";
-import {readHotwords} from "./features/conversation/hotwords";
 import {recentTranscript} from "./features/conversation/topics";
 import {windowKey} from "./features/conversation/pages";
 import {useConversation, type Snapshot, type Load} from "./features/conversation/useConversation";
@@ -380,13 +379,11 @@ function Conversation({data, load, reading, refreshTail, offline}: {
     const edge = direction==="before" ? path[0] : path.at(-1)!;
     void fetchPage({topic:view.topic,[direction]:String(edge.sequence)},direction);
   }
-  const speechContextKey = "konden.dictation.context." + space;
   const [micBusy, setMicBusy] = useState(false);
   const mic = {
     busy: micBusy || offline || (!start && !view), setBusy: setMicBusy,
-    hotwords: () => readHotwords(speechContextKey),
     context: () => {
-      if (start || localStorage.getItem(speechContextKey) !== "1") return [];
+      if (start) return [];
       if (view?.topic && (view.start || view.newer)) {
         const params = new URLSearchParams({index:"speech", topic:view.topic});
         return request("conversation?"+params).then(r=>r.json()).then(page=>{
@@ -792,7 +789,7 @@ function Conversation({data, load, reading, refreshTail, offline}: {
         onClip={(name, text, comment, image, source) => citeDocument(name, text, comment, source, image)}
       />
     )}
-    {section && <Settings speechContextKey={speechContextKey} page={section} anchor={traceAnchor} select={page=>{setTraceAnchor(undefined);setSection(page)}} close={()=>{setTraceAnchor(undefined);setSection(null)}} managed={!!data.modelSettings} models={models}/>}
+    {section && <Settings page={section} anchor={traceAnchor} select={page=>{setTraceAnchor(undefined);setSection(page)}} close={()=>{setTraceAnchor(undefined);setSection(null)}} managed={!!data.modelSettings} models={models}/>}
     {historyView && <MessageIndex key={historyView.key} data={data} replies={replies} initialFilter={historyView.filter}
       opened={historyView.open} close={()=>setHistoryView(undefined)}
       locate={m=>{

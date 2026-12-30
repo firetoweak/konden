@@ -81,7 +81,6 @@ test("外部助手页签支持切换默认助手、停用与连接测试", async
   render(
     <MantineProvider>
       <Settings
-        speechContextKey="k"
         page="abilities"
         select={vi.fn()}
         close={vi.fn()}
@@ -118,7 +117,6 @@ test("本机未安装任何外部助手时清晰提示未检测到", async () =>
   render(
     <MantineProvider>
       <Settings
-        speechContextKey="k"
         page="abilities"
         select={vi.fn()}
         close={vi.fn()}

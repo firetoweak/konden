@@ -65,11 +65,13 @@ def service(tmp_path, monkeypatch):
     write_json(home.connections_path, settings)
     cloud = Cloud()
     monkeypatch.setattr(doubao, "_DirectConnection", cloud.connect)
-    return TestClient(create_app(home, None, tmp_path), base_url=ORIGIN, client=("127.0.0.1", 4567)), cloud
+    client = TestClient(create_app(home, None, tmp_path), base_url=ORIGIN, client=("127.0.0.1", 4567))
+    client.headers.update({"X-Konden": "1"})
+    return client, cloud
 
 
 def open_socket(client):
-    return client.websocket_connect(URL, headers={"origin": ORIGIN}, subprotocols=["konden.dictation.v2"])
+    return client.websocket_connect(URL, headers={"origin": ORIGIN}, subprotocols=["konden.dictation.v3"])
 
 
 @pytest.mark.parametrize(("origin", "protocols"), [
@@ -96,16 +98,16 @@ def test_old_connections_require_explicit_key_and_reject_history(service, tmp_pa
         assert "语音识别" in browser.receive_json()["message"]
     write_json(path, {**settings, "doubao-asr": {"api_key": "mock-key"}})
     with open_socket(client) as browser:
-        assert browser.receive_json() == {"type": "configured"}
-        browser.send_json({"hotwords": [], "dialog": [], "history": ["private"]})
+        assert browser.receive_json() == {"type": "configured", "recent": False}
+        browser.send_json({"dialog": [], "history": ["private"]})
         assert browser.receive_json()["type"] == "error"
     with open_socket(client) as browser:
-        assert browser.receive_json() == {"type": "configured"}
-        browser.send_json({"hotwords": [], "dialog": [{"speaker": "user", "text": "鸟" * 500}, {"speaker": "bot", "text": "多"}]})
+        assert browser.receive_json() == {"type": "configured", "recent": False}
+        browser.send_json({"dialog": [{"speaker": "user", "text": "鸟" * 500}, {"speaker": "bot", "text": "多"}]})
         assert browser.receive_json()["type"] == "error"
     with open_socket(client) as browser:
         browser.receive_json()
-        browser.send_json({"hotwords": [], "dialog": [{"speaker": "system", "text": "private"}]})
+        browser.send_json({"dialog": [{"speaker": "system", "text": "private"}]})
         assert browser.receive_json()["type"] == "error"
     assert not cloud.frames
 
@@ -147,10 +149,11 @@ def test_local_settings_preserve_other_providers_and_apply_without_restart(servi
 
 def test_full_revisions_and_tail_preserve_provider_text(service):
     client, cloud = service
+    assert client.post("/api/dictation/settings", json={"recent": True}).is_success
     with open_socket(client) as browser:
-        assert browser.receive_json() == {"type": "configured"}
+        assert browser.receive_json() == {"type": "configured", "recent": True}
         dialog = [{"speaker": "bot", "text": "项目 Konden"}, {"speaker": "user", "text": "thinllm ASR"}]
-        browser.send_json({"dialog": dialog, "hotwords": ["Konden"]})
+        browser.send_json({"dialog": dialog})
         assert browser.receive_json() == {"type": "ready"}
         browser.send_bytes(bytes(6400))
         assert browser.receive_json() == {"type": "partial", "text": "康",
@@ -183,7 +186,7 @@ def test_cancel_or_bad_pcm_closes_cloud_without_sending_tail(service, bad):
     client, cloud = service
     with open_socket(client) as browser:
         browser.receive_json()
-        browser.send_json({"dialog": [], "hotwords": ["Konden"]})
+        browser.send_json({"dialog": []})
         assert browser.receive_json() == {"type": "ready"}
         if bad is not None:
             browser.send_bytes(bad)
@@ -203,32 +206,37 @@ def test_malformed_and_error_responses_never_expose_provider_payload():
         assert "mock-key" not in str(error.value)
 
 
-def test_old_page_mixing_draft_into_dialog_must_refresh_before_connecting(service):
+def test_disabled_context_rejects_dialog_and_old_protocol(service):
     client, cloud = service
+    with pytest.raises(WebSocketDisconnect), client.websocket_connect(
+        URL, headers={"origin": ORIGIN}, subprotocols=["konden.dictation.v2"],
+    ):
+        pytest.fail("旧页面不能发送草稿")
     with open_socket(client) as browser:
         browser.receive_json()
         browser.send_json({"dialog": [{"speaker": "user", "text": "未发送草稿"}]})
-        error = browser.receive_json()
-        assert error["type"] == "error" and "刷新页面" in error["message"]
-    assert not cloud.closed.is_set() and not cloud.frames
+        assert browser.receive_json()["type"] == "error"
+    assert not cloud.frames
 
 
 @pytest.mark.parametrize("hotwords", [["字" * 59, "ab"], [1], "Konden", None])
-def test_invalid_hotwords_rejected_before_upstream_connection(service, hotwords):
-    client, cloud = service
-    with open_socket(client) as browser:
-        browser.receive_json()
-        browser.send_json({"dialog": [], "hotwords": hotwords})
-        error = browser.receive_json()
-        assert error["type"] == "error" and "固定热词" in error["message"] and "60" in error["message"]
-    assert not cloud.closed.is_set() and not cloud.frames
+def test_invalid_hotwords_preserve_saved_preferences(service, hotwords):
+    client, _ = service
+    url = "/api/dictation/settings"
+    assert client.post(url, json={"hotwords": ["原词"]}).is_success
+    assert client.post(url, json={"hotwords": hotwords}).status_code == 422
+    assert client.get(url).json() == {"recent": False, "hotwords": ["原词"]}
 
 
-def test_cleared_hotwords_without_dialog_omit_hints(service):
+def test_cleared_hotwords_survive_new_app_and_omit_hints(service, tmp_path):
     client, cloud = service
+    url = "/api/dictation/settings"
+    assert client.post(url, json={"hotwords": []}).is_success
+    client = TestClient(create_app(KondenHome(tmp_path), None, tmp_path), base_url=ORIGIN)
+    assert client.get(url, headers={"X-Konden": "1"}).json() == {"recent": False, "hotwords": []}
     with open_socket(client) as browser:
         browser.receive_json()
-        browser.send_json({"dialog": [], "hotwords": []})
+        browser.send_json({"dialog": []})
         assert browser.receive_json() == {"type": "ready"}
         browser.send_bytes(b"")
         assert browser.receive_json()["type"] == "final"
@@ -239,10 +247,13 @@ def test_cleared_hotwords_without_dialog_omit_hints(service):
 def test_full_fixed_budget_still_leaves_room_for_recent_dialog(service):
     client, cloud = service
     word = "🌱" * 57
+    url = "/api/dictation/settings"
+    assert client.post(url, json={"hotwords": [" ASR ", "asr", "  ", word]}).is_success
+    assert client.post(url, json={"recent": True}).json() == {"recent": True, "hotwords": ["ASR", word]}
     dialog = [{"speaker": "bot", "text": "字" * 497 + "ABC"}]
     with open_socket(client) as browser:
         browser.receive_json()
-        browser.send_json({"dialog": dialog, "hotwords": [" ASR ", "asr", "  ", word]})
+        browser.send_json({"dialog": dialog})
         assert browser.receive_json() == {"type": "ready"}
         browser.send_bytes(b"")
         assert browser.receive_json()["type"] == "final"

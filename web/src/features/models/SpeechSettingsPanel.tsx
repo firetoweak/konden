@@ -1,28 +1,61 @@
 import {ActionIcon, Button, Group, Stack, Switch, Text, TextInput} from "@mantine/core";
 import {IconChevronDown, IconPlus, IconTrash} from "@tabler/icons-react";
-import {useState} from "react";
-import {hotwordLimit, normalizeHotwords, readHotwords, saveHotwords} from "../conversation/hotwords";
+import {useEffect, useState} from "react";
+import {hotwordLimit, normalizeHotwords} from "../conversation/hotwords";
+import {request} from "../../request";
 
-export function SpeechSettingsPanel({contextKey, configure}: {contextKey:string; configure(provider:string):void}) {
+type Preferences = {recent:boolean; hotwords:string[]};
+const endpoint = "dictation/settings";
+
+export function SpeechSettingsPanel({configure}: {configure(provider:string):void}) {
+  const [settings, setSettings] = useState<Preferences>();
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  useEffect(()=>{
+    const controller = new AbortController();
+    const {signal} = controller;
+    request(endpoint, undefined, signal).then(r=>r.json()).then(setSettings)
+      .catch(e=>{if (!signal.aborted) setError(String(e))});
+    return ()=>controller.abort();
+  }, []);
+
+  async function save(change: {recent:boolean} | {hotwords:string[]}) {
+    setSaving(true);
+    setError("");
+    try {
+      const updated: Preferences = await (await request(endpoint, change)).json();
+      setSettings(updated);
+      return updated;
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setSaving(false);
+    }
+  }
   return <div className="speech-settings-scroll">
-    <Stack key={contextKey} gap="md" maw={620}>
+    <Stack gap="md" maw={620}>
       <Group justify="space-between" gap="xs">
         <b>豆包语音识别</b>
         <Button size="xs" variant="light" onClick={()=>configure("doubao-asr")}>前往供应商连接</Button>
       </Group>
-      <Text component="div" size="sm" c="dimmed">听写音频发往豆包，按时长计费。以下偏好仅保存在当前浏览器。</Text>
-      <Switch label="使用近期对话辅助识别" description="从当前话题最近 500 字中提取双方对话片段和热词，发给豆包。"
-        defaultChecked={localStorage.getItem(contextKey)==="1"}
-        onChange={e=>localStorage.setItem(contextKey,e.currentTarget.checked ? "1" : "0")}/>
-      <Hotwords contextKey={contextKey}/>
+      <Text component="div" size="sm" c="dimmed">听写音频发往豆包，按时长计费。使用同一数据目录的桌面端和网页端共享以下设置。</Text>
+      {error && <Text role="alert" c="red">{error}</Text>}
+      {settings && <>
+        <Switch label="使用近期对话辅助识别" description="从当前话题最近 500 字中提取双方对话片段和热词，发给豆包。"
+          checked={settings.recent} disabled={saving}
+          onChange={e=>void save({recent:e.currentTarget.checked})}/>
+        <Hotwords words={settings.hotwords} saving={saving} save={save}/>
+      </>}
     </Stack>
   </div>;
 }
 
-function Hotwords({contextKey}: {contextKey:string}) {
+function Hotwords({words:baseline, saving, save}: {
+  words:string[]; saving:boolean; save(change:{hotwords:string[]}):Promise<Preferences|undefined>;
+}) {
   const [open, setOpen] = useState(false);
-  const [fields, setFields] = useState(()=>readHotwords(contextKey));
-  const [baseline, setBaseline] = useState(fields);
+  const [draft, setFields] = useState<string[]>();
+  const fields = draft ?? baseline;
   const dirty = fields.length!==baseline.length || fields.some((value,i)=>value!==baseline[i]);
   const [saved, setSaved] = useState(false);
   const words = normalizeHotwords(fields);
@@ -32,11 +65,11 @@ function Hotwords({contextKey}: {contextKey:string}) {
     setFields(next);
     setSaved(false);
   }
-  function save() {
-    saveHotwords(contextKey, words);
-    setFields(words);
-    setBaseline(words);
-    setSaved(true);
+  async function submit() {
+    if (await save({hotwords:words})) {
+      setFields(undefined);
+      setSaved(true);
+    }
   }
   return <Stack gap={6} role="group" aria-label="固定热词">
     <button type="button" className="hotword-toggle" aria-expanded={open} onClick={()=>setOpen(!open)}>
@@ -46,7 +79,7 @@ function Hotwords({contextKey}: {contextKey:string}) {
       {dirty && <strong>未保存</strong>}
       <span style={{marginLeft:"auto", color:over ? "var(--mantine-color-error)" : undefined}}>{count}/{hotwordLimit} 字</span>
     </button>
-    <div hidden={!open}>
+    <fieldset hidden={!open} disabled={saving} style={{border:0,padding:0,margin:0,minWidth:0}}>
       <Stack gap={6}>
         <Text component="div" size="xs" c="dimmed">每框填一个正确写法。每次听写都会把已保存的热词发给豆包。</Text>
         {fields.length>0 && <div className="hotword-list">
@@ -61,10 +94,10 @@ function Hotwords({contextKey}: {contextKey:string}) {
         {over && <span role="alert">共 {count} 字，超过 {hotwordLimit} 字，无法保存。</span>}
         <Group gap="xs">
           <Button size="xs" variant="default" leftSection={<IconPlus size={14}/>} onClick={()=>edit([...fields, ""])}>添加热词</Button>
-          <Button size="xs" variant="light" disabled={over || !dirty} onClick={save}>保存热词</Button>
+          <Button size="xs" variant="light" disabled={over || !dirty} onClick={submit}>保存热词</Button>
           {saved && <span role="status">{words.length ? "热词已保存" : "热词已清除"}</span>}
         </Group>
       </Stack>
-    </div>
+    </fieldset>
   </Stack>;
 }

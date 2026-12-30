@@ -19,7 +19,7 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
 });
 
-async function setup(mode?: "inline" | "inbox" | "history" | "models") {
+async function setup(mode?: "inline" | "inbox" | "history" | "models", preferences = {recent:false, hotwords:["Konden"]}) {
   const inbox = mode === "inbox";
   const withQuestion = mode === "inline" || inbox;
   vi.stubGlobal("matchMedia", (media: string) => Object.assign(new EventTarget(), {
@@ -31,6 +31,10 @@ async function setup(mode?: "inline" | "inbox" | "history" | "models") {
   const question = {owner:"main", id:"q"};
   const base = {parent: null, user: true, keepTail:false, branch: false, at: "2026-12-16T06:00:00Z"};
   vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (url === "/api/dictation/settings") {
+      if (options.body) Object.assign(preferences, JSON.parse(String(options.body)));
+      return Response.json(preferences);
+    }
     if (options.body) writes.push(options.body);
     if (url === "/api/connections") return Response.json({readonly:false,providers:{"doubao-asr":{configured:true}}});
     if (url === "/api/model-settings") return Response.json({
@@ -76,7 +80,7 @@ async function setup(mode?: "inline" | "inbox" | "history" | "models") {
   const socket = {close: vi.fn(), send: vi.fn(), onmessage: (_: unknown) => {}};
   vi.stubGlobal("WebSocket", class {constructor() {return socket;}});
   const emit = (type: string, text = "", words:object[] = []) => act(() => {
-    socket.onmessage({data: JSON.stringify({type, text, words})});
+    socket.onmessage({data: JSON.stringify({type, text, words, recent:preferences.recent})});
   });
   if (withQuestion) mockViewport();
   const {unmount} = render(withQuestion ? <VirtuosoMockContext.Provider value={{viewportHeight:600,itemHeight:100}}><App/></VirtuosoMockContext.Provider> : <App/>);
@@ -87,23 +91,20 @@ async function setup(mode?: "inline" | "inbox" | "history" | "models") {
     fireEvent.click(screen.getByLabelText("开始听写"));
     emit("configured");
   };
-  return {input, start, socket, emit, track, stream, getUserMedia, closeAudio, writes, unmount};
+  return {preferences, input, start, socket, emit, track, stream, getUserMedia, closeAudio, writes, unmount};
 }
 
 test("定位旧消息仍取话题末尾，即使旧开关打开也不发送草稿",async()=>{
-  const {start,socket} = await setup("history");
-  localStorage.setItem("konden.dictation.context.main","1");
+  const {start,socket} = await setup("history", {recent:true, hotwords:["Konden"]});
   localStorage.setItem("konden.dictation.context.main.draft","1");
   start();
   await waitFor(()=>expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog:[
     {speaker:"bot",text:"话题最新进展"},
-  ],hotwords:["Konden"]})));
+  ]})));
 });
 
 test("语音识别与模型目录来回切换保留两边的编辑，跳转连接不重复展示，模型保存不写入热词", async () => {
-  localStorage.setItem("konden.dictation.context.main", "1");
-  localStorage.setItem("konden.dictation.context.main.hotwords", "保留词");
-  const {start, socket, writes} = await setup("models");
+  const {start, socket, writes, preferences} = await setup("models", {recent:true, hotwords:["保留词"]});
   HTMLElement.prototype.scrollIntoView = vi.fn();
   fireEvent.click(screen.getByRole("button", {name:"设置"}));
   fireEvent.click(await screen.findByRole("button", {name:"模型配置"}));
@@ -114,9 +115,11 @@ test("语音识别与模型目录来回切换保留两边的编辑，跳转连�
   fireEvent.click(await screen.findByLabelText("选择模型 OpenAI Second"));
   fireEvent.click(speech);
   expect(screen.queryByRole("button", {name:"保存并返回"})).toBeNull();
-  const recent = screen.getByLabelText(/使用近期对话辅助识别/);
+  const recent = await screen.findByLabelText(/使用近期对话辅助识别/);
   expect(recent).toBeChecked();
   fireEvent.click(recent);
+  await waitFor(()=>expect(recent).not.toBeChecked());
+  expect(preferences).toEqual({recent:false,hotwords:["保留词"]});
   fireEvent.click(screen.getByRole("button", {name:/固定热词/}));
   const word = screen.getByLabelText("固定热词 1");
   expect(word).toHaveValue("保留词");
@@ -142,41 +145,59 @@ test("语音识别与模型目录来回切换保留两边的编辑，跳转连�
   expect(writes).toHaveLength(1);
   expect(JSON.parse(String(writes[0])).model.candidates.map((c:{model:string})=>c.model)).toEqual(["openai/test", "openai/second"]);
   start();
-  await waitFor(()=>expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog:[],hotwords:["保留词"]})));
+  await waitFor(()=>expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog:[]})));
 });
 
-test("启动时指定模型只开放语音偏好，使用原空间的浏览器设置", async () => {
-  const {writes} = await setup();
+test("启动时指定模型只开放语音偏好，独立保存到后端", async () => {
+  const {writes, preferences} = await setup();
   fireEvent.click(screen.getByRole("button", {name:"设置"}));
   fireEvent.click(await screen.findByRole("button", {name:"模型配置"}));
   expect(screen.getByRole("tab", {name:"语音识别"})).toHaveAttribute("aria-selected", "true");
   expect(screen.queryByRole("tab", {name:"模型目录"})).toBeNull();
-  fireEvent.click(screen.getByLabelText(/使用近期对话辅助识别/));
+  const recent = await screen.findByLabelText(/使用近期对话辅助识别/);
+  fireEvent.click(recent);
+  await waitFor(()=>expect(recent).toBeChecked());
   fireEvent.click(screen.getByRole("button", {name:/固定热词/}));
   fireEvent.change(screen.getByLabelText("固定热词 1"), {target:{value:"启用词"}});
   fireEvent.click(screen.getByRole("button", {name:"保存热词"}));
-  expect(localStorage.getItem("konden.dictation.context.main")).toBe("1");
-  expect(localStorage.getItem("konden.dictation.context.main.hotwords")).toBe("启用词");
+  await screen.findByText("热词已保存");
+  expect(preferences).toEqual({recent:true, hotwords:["启用词"]});
   expect(writes).toEqual([]);
 });
 
 function renderSpeech() {
   return render(<MantineProvider>
-    <SpeechSettingsPanel contextKey="konden.dictation.context.main" configure={vi.fn()}/>
+    <SpeechSettingsPanel configure={vi.fn()}/>
   </MantineProvider>);
 }
 
-async function setupHotwords() {
-  const session = await setup();
+async function setupHotwords(hotwords = ["Konden"]) {
+  const session = await setup(undefined, {recent:false, hotwords});
   const panel = renderSpeech();
-  const toggle = screen.getByRole("button", {name:/固定热词/});
+  const toggle = await screen.findByRole("button", {name:/固定热词/});
   return {...session, toggle, panel};
 }
 
+test("保存被拒绝时保留热词编辑，不把未提交的修改显示为已保存", async () => {
+  const {toggle, preferences} = await setupHotwords();
+  fireEvent.click(toggle);
+  const field = screen.getByLabelText("固定热词 1");
+  fireEvent.change(field, {target:{value:"修改词"}});
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({detail:"写入失败"}, {status:500}));
+  const save = screen.getByRole("button", {name:"保存热词"});
+  fireEvent.click(save);
+  expect(await screen.findByText(/写入失败/)).toBeVisible();
+  expect(field).toHaveValue("修改词");
+  expect(toggle).toHaveTextContent("未保存");
+  expect(preferences.hotwords).toEqual(["Konden"]);
+  fireEvent.click(save);
+  await screen.findByText("热词已保存");
+  expect(preferences.hotwords).toEqual(["修改词"]);
+});
+
 test("长热词列表默认折叠，新增聚焦，收起保留未保存编辑且不改变本次听写", async () => {
   const words = Array.from("甲乙丙丁戊己庚辛壬癸");
-  localStorage.setItem("konden.dictation.context.main.hotwords", words.join("\n"));
-  const {toggle, start, socket} = await setupHotwords();
+  const {toggle, start, socket, preferences} = await setupHotwords(words);
   expect(toggle).toHaveAttribute("aria-expanded", "false");
   expect(toggle).toHaveTextContent("10 个词");
   expect(toggle).toHaveTextContent("10/60 字");
@@ -191,10 +212,12 @@ test("长热词列表默认折叠，新增聚焦，收起保留未保存编辑�
   expect(toggle).toHaveTextContent("12/60 字");
   expect(last).not.toBeVisible();
   start();
-  await waitFor(()=>expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog:[], hotwords:words})));
+  await waitFor(()=>expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog:[]})));
   fireEvent.click(toggle);
   expect(screen.getByRole("textbox", {name:"固定热词 11"})).toHaveValue("新词");
   fireEvent.click(screen.getByRole("button", {name:"保存热词"}));
+  await screen.findByText("热词已保存");
+  expect(preferences.hotwords).toEqual([...words,"新词"]);
   expect(toggle).not.toHaveTextContent("未保存");
 });
 
@@ -217,31 +240,33 @@ test("固定热词逐框增删，保留带空格的专名，去重后最多 60 �
     fireEvent.change(next, {target:{value}});
   }
   fireEvent.click(save);
+  await screen.findByText("热词已保存");
   expect(screen.getAllByLabelText(/^固定热词 \d+$/)).toHaveLength(2);
   expect(field).toHaveValue(words[0]);
   fireEvent.change(field, {target:{value:words[0]+"字"}});
   expect(screen.getByText(/共 61 字/)).toBeVisible();
   expect(save).toBeDisabled();
   start();
-  await waitFor(()=>expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog:[], hotwords:words})));
+  await waitFor(()=>expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog:[]})));
   fireEvent.click(screen.getByLabelText("取消听写"));
   let current = panel;
-  const reopen = () => {
+  const reopen = async () => {
     current.unmount();
     current = renderSpeech();
-    fireEvent.click(screen.getByRole("button", {name:/固定热词/}));
+    fireEvent.click(await screen.findByRole("button", {name:/固定热词/}));
     return within(screen.getByRole("group", {name:"固定热词"}));
   };
-  const restored = reopen();
+  const restored = await reopen();
   expect(restored.getByLabelText("固定热词 1")).toHaveValue(words[0]);
   expect(restored.getByLabelText("固定热词 2")).toHaveValue(words[1]);
   fireEvent.click(restored.getByLabelText("删除热词 1"));
   expect(restored.getByLabelText("固定热词 1")).toHaveValue(words[1]);
   fireEvent.click(restored.getByLabelText("删除热词 1"));
   fireEvent.click(restored.getByRole("button", {name:"保存热词"}));
-  expect(reopen().queryByRole("textbox")).toBeNull();
+  await screen.findByText("热词已清除");
+  expect((await reopen()).queryByRole("textbox")).toBeNull();
   start();
-  await waitFor(()=>expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog:[], hotwords:[]})));
+  await waitFor(()=>expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog:[]})));
   expect(writes).toEqual([]);
 });
 
@@ -257,7 +282,7 @@ test("中间结果整段替换，停止后仅插入一次原文，光标跟随�
   const {input, start, socket, emit, track, writes, closeAudio} = await setup();
   expect(screen.queryByRole("button", {name: "听写设置"})).toBeNull();
   start();
-  await waitFor(() => expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog: [], hotwords: ["Konden"]})));
+  await waitFor(() => expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog: []})));
   emit("ready");
   const cancel = screen.getByRole("button",{name:"取消听写"});
   expect(cancel).toHaveAttribute("title","取消听写");
@@ -379,10 +404,9 @@ test("切换对话时取消收尾，迟到结果不能写入任一草稿", async
 });
 
 test("当前话题只定位，转到其他话题才释放设备并隔离草稿和背景", async () => {
-  const {input, start, socket, emit, track, closeAudio} = await setup();
-  localStorage.setItem("konden.dictation.context.main", "1");
+  const {input, start, socket, emit, track, closeAudio} = await setup(undefined, {recent:true,hotwords:["Konden"]});
   start();
-  await waitFor(() => expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog:[{speaker:"user",text:"原话题"},{speaker:"user",text:"最新消息"}],hotwords:["Konden"]})));
+  await waitFor(() => expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog:[{speaker:"user",text:"原话题"},{speaker:"user",text:"最新消息"}]})));
   emit("ready");
   emit("partial", "预览");
   function sidebar() {
@@ -402,7 +426,7 @@ test("当前话题只定位，转到其他话题才释放设备并隔离草稿�
   await waitFor(()=>expect(screen.getByLabelText("开始听写")).toBeEnabled());
   start();
   const expected = ["其他话题"];
-  await waitFor(() => expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog:expected.map(text=>({speaker:"user",text})),hotwords:["Konden"]})));
+  await waitFor(() => expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog:expected.map(text=>({speaker:"user",text}))})));
   fireEvent.click(screen.getByRole("button",{name:"取消听写"}));
   fireEvent.click(sidebar().getByRole("button", {name: /最新消息/}));
   expect(input).toHaveValue("前后");
@@ -535,7 +559,7 @@ test("终稿后可改字并继续听写，更新后的草稿也只用于插入",
   const {input, start, socket, emit} = await setup();
   localStorage.setItem("konden.dictation.context.main.draft", "1");
   start();
-  await waitFor(() => expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog:[],hotwords:["Konden"]})));
+  await waitFor(() => expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog:[]})));
   emit("ready");
   emit("partial", "口误");
   fireEvent.click(screen.getByLabelText("停止听写"));
@@ -544,7 +568,7 @@ test("终稿后可改字并继续听写，更新后的草稿也只用于插入",
   fireEvent.change(input, {target:{value:"明天"}});
   socket.send.mockClear();
   start();
-  await waitFor(() => expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog:[],hotwords:["Konden"]})));
+  await waitFor(() => expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog:[]})));
   emit("ready");
   fireEvent.click(screen.getByLabelText("停止听写"));
   emit("final", "去散步。");
@@ -579,7 +603,7 @@ test.each([
   fireEvent.click(card.getByLabelText("开始听写"));
   expect(screen.getByLabelText("开始听写")).toBeDisabled();
   emit("configured");
-  await waitFor(() => expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog:[],hotwords:["Konden"]})));
+  await waitFor(() => expect(socket.send).toHaveBeenCalledWith(JSON.stringify({dialog:[]})));
   emit("ready");
   emit("partial","选");
   expect(answer).toHaveValue("我想选。");
