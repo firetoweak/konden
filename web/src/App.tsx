@@ -6,6 +6,7 @@ import { Material, restoreFiles, saveFiles, upload, type Attachment } from "./At
 import { IconMessageCircleUp, IconActivity, IconChevronUp, IconNote, IconInbox, IconPlus, IconPaperclip, IconArrowDown, IconArrowUp, IconArrowBackUp, IconHistory, IconGitBranch, IconAdjustments, IconLayoutSidebarRight } from "@tabler/icons-react";
 import { createClientId, formatMessageTime, restoreComposerText, saveComposerText } from "./index";
 import { ConversationRail, excerpt, type TimedReply } from "./ConversationRail";
+import {readHotwords} from "./features/conversation/hotwords";
 import {recentTranscript} from "./features/conversation/topics";
 import {windowKey} from "./features/conversation/pages";
 import {useConversation, type Snapshot, type Load} from "./features/conversation/useConversation";
@@ -383,17 +384,17 @@ function Conversation({data, load, reading, refreshTail, offline}: {
   const [micBusy, setMicBusy] = useState(false);
   const mic = {
     busy: micBusy || offline || (!start && !view), setBusy: setMicBusy,
-    context: (prefix: string) => {
-      const draft = localStorage.getItem(speechContextKey + ".draft") === "1" ? prefix : "";
-      if (start || localStorage.getItem(speechContextKey) !== "1") return recentTranscript([],undefined,draft);
+    hotwords: () => readHotwords(speechContextKey),
+    context: () => {
+      if (start || localStorage.getItem(speechContextKey) !== "1") return [];
       if (view?.topic && (view.start || view.newer)) {
         const params = new URLSearchParams({index:"speech", topic:view.topic});
         return request("conversation?"+params).then(r=>r.json()).then(page=>{
           if (page.space!==space) throw new Error("对话已切换");
-          return recentTranscript(page.turns,undefined,draft);
+          return recentTranscript(page.turns);
         });
       }
-      return recentTranscript(path,undefined,draft);
+      return recentTranscript(path);
     },
   };
   const voice = useDictation(draft, text, input, changeText, sending, mic);

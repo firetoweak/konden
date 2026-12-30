@@ -25,6 +25,20 @@ class Turn(BaseModel):
 class Start(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     dialog: list[Turn] = Field(max_length=500)
+    hotwords: list[str]
+
+    @field_validator("hotwords")
+    @classmethod
+    def normalize_hotwords(cls, words: list[str]) -> list[str]:
+        unique = {}
+        for item in words:
+            for line in item.splitlines():
+                word = line.strip()
+                if word:
+                    unique.setdefault(word.lower(), word)
+        if sum(map(len, unique.values())) > 60:
+            raise ValueError("hotwords too long")
+        return list(unique.values())
 
     @field_validator("dialog")
     @classmethod
@@ -41,12 +55,12 @@ async def _receive(browser: WebSocket):
     return message
 
 
-async def _relay(browser: WebSocket, key: str, dialog: list[Turn]):
+async def _relay(browser: WebSocket, key: str, start: Start):
     async with asyncio.TaskGroup() as group:
         # Keep listening for cancellation even during the upstream handshake and final drain.
         audio = group.create_task(_receive(browser))
         async with doubao.connection(key) as cloud:
-            await cloud.send(doubao.start_frame([turn.model_dump() for turn in dialog]))
+            await cloud.send(doubao.start_frame([turn.model_dump() for turn in start.dialog], start.hotwords))
             await browser.send_json({"type": "ready"})
             stopping = False
             reply = group.create_task(cloud.recv())
@@ -83,8 +97,13 @@ async def _dictate(browser: WebSocket, home: KondenHome):
     try:
         start = Start.model_validate_json(message.get("text") or "")
     except ValidationError as error:
+        for issue in error.errors():
+            if issue["loc"][:1] == ("hotwords",):
+                if issue["type"] == "missing":
+                    raise RecognitionError("听写设置已更新，请刷新页面后重试。") from error
+                raise RecognitionError("固定热词须为字符串列表，去重后总长不能超过 60 字。") from error
         raise RecognitionError("听写上下文格式错误或超过 500 字。") from error
-    await _relay(browser, key, start.dialog)
+    await _relay(browser, key, start)
 
 
 def mount_dictation(app: FastAPI, home: KondenHome):

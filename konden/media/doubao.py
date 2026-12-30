@@ -58,17 +58,19 @@ def _frame(kind: int, encoding: int, data: bytes) -> bytes:
 _TERM = re.compile(r"(?<![a-zA-Z0-9_-])[a-zA-Z][a-zA-Z0-9_-]{1,19}(?![a-zA-Z0-9_-])|《[一-龥]{2,8}》|「[一-龥]{2,8}」")
 
 
-def _context(dialog: list[dict[str, str]]) -> dict:
-    # Bound the hints locally without relying on the provider's tokenizer.
-    terms = {"konden": "konden"}
-    term_size = len("konden")
+def _context(dialog: list[dict[str, str]], hotwords: list[str]) -> dict:
+    # Fixed words may exceed the usual 28-character term budget, but leave at least 20 for dialog.
+    terms = {word.lower(): word for word in hotwords}
+    term_size = sum(map(len, hotwords))
     for turn in reversed(dialog):
         for match in reversed(_TERM.findall(turn["text"])):
             word = match.strip("《》「」")
-            if len(terms) < 6 and term_size + len(word) <= 28 and word.lower() not in terms:
+            if len(terms) - len(hotwords) < 5 and term_size + len(word) <= 28 and word.lower() not in terms:
                 terms[word.lower()] = word
                 term_size += len(word)
-    context: dict = {"hotwords": [{"word": word} for word in terms.values()]}
+    context: dict = {}
+    if terms:
+        context["hotwords"] = [{"word": word} for word in terms.values()]
     recent = []
     remaining = 80 - term_size
     for turn in reversed(dialog):
@@ -82,11 +84,10 @@ def _context(dialog: list[dict[str, str]]) -> dict:
     return context
 
 
-def start_frame(dialog: list[dict[str, str]]) -> bytes:
-    request = {
-        "model_name": "bigmodel", "result_type": "full", "show_utterances": True,
-        "corpus": {"context": json.dumps(_context(dialog), ensure_ascii=False)},
-    }
+def start_frame(dialog: list[dict[str, str]], hotwords: list[str]) -> bytes:
+    request = {"model_name": "bigmodel", "result_type": "full", "show_utterances": True}
+    if context := _context(dialog, hotwords):
+        request["corpus"] = {"context": json.dumps(context, ensure_ascii=False)}
     body = {
         "user": {"uid": "konden"},
         "audio": {"format": "pcm", "codec": "raw", "rate": 16000, "bits": 16, "channel": 1},
