@@ -182,6 +182,33 @@ def test_late_command_returns_to_original_message_once_across_restart(tmp_path):
     asyncio.run(asyncio.wait_for(run(), 40))
 
 
+def test_retry_redelivers_background_result_without_rerunning_command(tmp_path):
+    async def run():
+        llm = AsyncMock()
+        command = "Add-Content marker once" if sys.platform == "win32" else "echo once >> marker"
+        llm.chat.side_effect = [
+            action("load_toolset", toolset_id="builtin:commands"),
+            action("execute_command", command=command, wait_seconds=0),
+            action("rest"), action("rest"),
+        ]
+        config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
+        async with open_main_session(KondenHome(tmp_path), config, None) as main:
+            with patch.object(main._host, "command_finished", side_effect=OSError("write failed")):
+                await main.send("run once", delivery_id="once")
+                await main.wait_idle()
+                while not (await main.conversation())["failure"]:
+                    await asyncio.sleep(.02)
+            await main.retry()
+            while llm.chat.await_count < 4:
+                await asyncio.sleep(.02)
+            await main.wait_idle()
+            assert not (await main.conversation())["failure"]
+            assert COMMAND_FINISHED in str(llm.chat.await_args.args[0])
+            assert (tmp_path / "workspace" / "marker").read_text().splitlines() == ["once"]
+
+    asyncio.run(asyncio.wait_for(run(), 40))
+
+
 def test_parent_stop_terminates_background_without_reviving_child(tmp_path):
     async def run():
         home = KondenHome(tmp_path)

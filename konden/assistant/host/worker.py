@@ -21,7 +21,7 @@ from konden.assistant.host.spawn import (
 from konden.assistant.session_tools import MAIN_SESSION_ID, SessionTools
 from konden.assistant.workspaces import UnboundSessionError
 from konden.filesystem.workspace import FileWorkspace
-from konden.runtime.dispatcher import ToolTaskCancelled
+from konden.runtime.dispatcher import ExecutionInterrupted
 from konden.runtime.state import TURN_STOPPED
 
 
@@ -174,7 +174,7 @@ def worker_main(connection, admitted, identity, home, config, command_environmen
             admitted.recv()
         asyncio.run(run_worker(connection, identity, home, config, command_environment, enable_external_events))
     except BaseException as error:
-        kind = "interrupted" if isinstance(error, ToolTaskCancelled) else "failure"
+        kind = "interrupted" if isinstance(error, ExecutionInterrupted) else "failure"
         connection.send((kind, ProcessFailure.capture(error)))
         raise
     finally:

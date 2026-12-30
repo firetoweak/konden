@@ -64,6 +64,35 @@ async def tasks(host):
     return project_tasks(await host.store.journal("bot").snapshot("bot"))
 
 
+@pytest.mark.parametrize(("stage", "status", "event"), [
+    ("prompt", "unknown", "unknown"),
+    ("close", "ended", "finished"),
+])
+def test_rpc_error_after_acceptance_preserves_result_and_wakes_owner(tmp_path, stage, status, event):
+    async def scenario():
+        host, execution = await start(tmp_path)
+        if stage == "close":
+            (tmp_path / "close-error").touch()
+        try:
+            result = await execution.operate(DELEGATE, "bot", {
+                "agent": None, "cwd": str(tmp_path), "command_id": "delegation",
+                "brief": "RPC_ERROR" if stage == "prompt" else "finish",
+            })
+            assert result["code"] == "EXTERNAL_ACCEPTED"
+            async with asyncio.timeout(10):
+                while not host.notifications:
+                    await asyncio.sleep(.02)
+            task = (await tasks(host))["delegation"]
+            assert task.status == status
+            if stage == "close":
+                assert task.reply == "finished"
+            assert host.notifications == [("bot", f"external.execution.{event}")]
+        finally:
+            await execution.close()
+
+    asyncio.run(scenario())
+
+
 def test_stop_reaps_command_before_return_and_instruction_resumes(tmp_path):
     async def scenario():
         host, execution = await start(tmp_path)

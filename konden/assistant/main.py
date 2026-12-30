@@ -144,7 +144,7 @@ class MainSession:
         if reply_to is not None:
             await self._require_message(reply_to)
         async with self._input_lock:
-            self._host.failures.pop(MAIN_SESSION_ID, None)
+            self._host.resume(MAIN_SESSION_ID)
             return await self._host.workers.request(
                 MAIN_SESSION_ID, "accept_input", content=text, delivery_id=delivery_id,
                 reply_to=reply_to, new_conversation=new_conversation, artifact_refs=artifact_refs,
@@ -161,7 +161,7 @@ class MainSession:
         return await self._host.subscriptions.ingress.push(payload)
 
     async def retry(self):
-        if self._host.failures.pop(MAIN_SESSION_ID, None) is not None:
+        if MAIN_SESSION_ID in self._host.failures:
             await self._host.wake(MAIN_SESSION_ID)
 
     async def workspace_directory(self) -> Path:

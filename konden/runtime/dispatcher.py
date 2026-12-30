@@ -52,8 +52,8 @@ SessionChanged = Callable[[str], Awaitable[None]]
 TaskFailed = Callable[[BaseException], None]
 
 
-class ToolTaskCancelled(RuntimeError):
-    """工具任务意外消失，操作是否生效未知。"""
+class ExecutionInterrupted(RuntimeError):
+    """执行意外中断，已发出的操作是否生效未知。"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,7 +172,7 @@ class Dispatcher:
             if self._closing:
                 return
             # 未知副作用交给 Worker 接管流程处理，不能让会话继续等已消失的任务。
-            error = ToolTaskCancelled(f"Tool task unexpectedly cancelled: {command_id}")
+            error = ExecutionInterrupted(f"Tool task unexpectedly cancelled: {command_id}")
         else:
             error = task.exception()
         if error is not None and self._task_failed is not None:

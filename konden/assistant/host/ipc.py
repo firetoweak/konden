@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from konden.assistant.control import ControlDecisionConflict
 from konden.assistant.inputs import InputConflict
+from konden.runtime.dispatcher import ExecutionInterrupted
 
 
 async def finish_on_cancel(awaitable):
@@ -31,6 +32,7 @@ async def finish_on_cancel(awaitable):
 
 
 _REQUEST_ERRORS = {
+    "interrupted": ExecutionInterrupted,
     "input_conflict": InputConflict,
     "control_conflict": ControlDecisionConflict,
 }
@@ -131,7 +133,9 @@ class PipePeer:
             code = _REQUEST_ERROR_CODES[type(error)]
             await self.send(("request_error", request_id, code, str(error)))
         except asyncio.CancelledError:
-            return
+            # Only abort and close release the caller from waiting for a reply.
+            if not self.stopped and request_id in self.inflight:
+                await self.send(("request_error", request_id, "interrupted", f"{operation} interrupted"))
         finally:
             if self.active_request_id == request_id:
                 self.active_request_id = None
@@ -171,7 +175,7 @@ class PipePeer:
                 )
             elif kind == "abort":
                 (request_id,) = payload
-                task = self.inflight.get(request_id)
+                task = self.inflight.pop(request_id, None)
                 if task is not None:
                     task.cancel()
             elif kind == "delta":

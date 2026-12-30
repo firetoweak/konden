@@ -7,6 +7,7 @@ import unittest
 from konden.assistant.host.ipc import PipePeer
 from konden.assistant.host.llm_port import WorkerLlmPort, complete_llm_chat
 from konden.llm.api import LLMCallResult, LLMResponse, LLMTransientError, LLMUsage
+from konden.runtime.dispatcher import ExecutionInterrupted
 
 
 class _FakeLlm:
@@ -32,6 +33,8 @@ class _FakeLlm:
         self.session_ids.append(session_id)
         if model == "fail":
             raise LLMTransientError("provider timeout")
+        if model == "interrupted":
+            raise asyncio.CancelledError()
         if on_reasoning_delta is not None:
             emitted = on_reasoning_delta("想")
             if asyncio.iscoroutine(emitted):
@@ -102,6 +105,9 @@ class LlmPortTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(llm.efforts, ["high", None])
             self.assertEqual(llm.tool_choices, ["required", "auto"])
             self.assertEqual(llm.session_ids, ["session-a", "session-b"])
+            with self.assertRaises(ExecutionInterrupted):
+                await asyncio.wait_for(port.chat([], "interrupted"), 2)
+            self.assertEqual((await port.chat([], "assistant")).response.content, "hello")
         finally:
             await host.close(RuntimeError("done"))
             await worker.close(RuntimeError("done"))
