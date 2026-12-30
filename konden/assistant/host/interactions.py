@@ -70,7 +70,7 @@ class Interactions:
         self._answers = WeakValueDictionary()
 
     def track(self, owner):
-        if owner.startswith(MAIN_SESSION_ID + "/"):
+        if owner.startswith(("main/", "self/")):
             self._watch.add(owner)
 
     def answer_lock(self, owner, question):

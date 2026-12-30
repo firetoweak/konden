@@ -2,7 +2,7 @@
 
 在「设置」→「节律与计划」→「事件订阅」核对来源提示和现有订阅。对照 `GET /api/plans` 的 `sources` 和 `subscriptions`，分别记录来源就绪与订阅是否存在。未配置外部适配器且无订阅时，`sources` 为空；来源不可用时记录具体提示，不能把「暂无安排」当成投递成功。
 
-请主线用 `builtin:events` 订阅隔离的本机 Push 来源（如 `verifycrm`），备注唯一标记。按 `subscription_id` 核对 `owner_session_id` 是发起订阅的会话，依次点「暂停」「恢复」「取消订阅」并确认，检查状态和列表。分身需要自行订阅。见 `konden/events/tool.py` 和 `konden/assistant/host/subscriptions.py`。
+请主线用 `builtin:events` 订阅隔离的本机 Push 来源（如 `verifycrm`），备注唯一标记。按 `subscription_id` 核对 `owner_session_id` 是发起订阅的会话，依次点「暂停」「恢复」「取消订阅」并确认，检查状态和列表。主线的分身需要自行订阅。内我及其各级分身没有订阅工具，不能成为投递目标。见 `konden/events/tool.py` 和 `konden/assistant/host/subscriptions.py`。
 
 送达方式由订阅决定，可在对话中随时改。按不同账号分别设 `normal`、`user`，核对普通消息在空闲时立即送达、忙碌时于收件箱折叠并在空闲后送达，用户本人的消息立即送达并在原应用得到回复。未经用户在 `ask_user` 中答复，不能设为 `user`。同名的其他账号不能指挥 Konden。
 

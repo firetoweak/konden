@@ -1,6 +1,6 @@
 # 后台交接与补报
 
-源码同步提交：`34646fa011d3c151d2edd7c14b3328643e63e125`，`in sync`。从 `ee8631f4` 核到 #475。#470 更换了会话目录解析入口，#475 改动了外派结果。后台命令仍按原操作补报，投递时核对父级叫停。外派结果不走此补报路径。
+源码同步提交：`d4ddecc4124b04bfea519c0b10fb090fa339ef3e`，`in sync`。从 `34646fa0` 复核 #490、#502、#513 和内我委派。输出内容与投递重试有变化，后台补报仍沿用原命令身份。主线或内我叫停分身时都由 `command_finished` 在投递时检查叫停。模型未展开传输失败的重试过程，外派结果不走此补报路径。
 
 ## 范围与对应
 
@@ -12,6 +12,6 @@
 
 `python scripts/ci.py formal --model 5` 与 `$statechart` 检查通过，114 个不同状态。
 
-允许 `Interrupt` 选中后台命中 `InterruptIsForegroundOnly`，让所有补报都唤醒命中 `ReportRespectsStop`。隔离源码反转前台在途判断，或让已叫停的补报请求决策，[进程回归](../../tests/assistant/test_session_commands_process.py) 分别观察到提前停止和错误唤醒标志。在 Windows 短临时目录还原后通过。
+允许 `Interrupt` 选中后台命中 `InterruptIsForegroundOnly`，让所有补报都唤醒命中 `ReportRespectsStop`。隔离源码反转前台在途判断，或让内我已叫停的分身因补报请求决策，[进程回归](../../tests/assistant/test_session_commands_process.py) 分别观察到提前停止和错误唤醒标志。在 Windows 短临时目录还原后通过。
 
 原调用终局与补报不再分开或后台交接被移除时删除。

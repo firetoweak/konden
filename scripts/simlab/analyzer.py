@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import UTC
+from datetime import UTC, datetime
 from html import escape
 import json
 from pathlib import Path
@@ -156,6 +156,7 @@ async def analyze_run(record: RunRecord, scenario: ScenarioSpec) -> AnalysisResu
         if entry["kind"]
         in {
             "clock_jump",
+            "schedule_skipped",
             "world_action",
             "external_event_pushed",
             "behavior_trigger_fired",
@@ -190,14 +191,15 @@ async def analyze_run(record: RunRecord, scenario: ScenarioSpec) -> AnalysisResu
     total_input_tokens = 0
     total_output_tokens = 0
     total_cached_tokens = 0
-    first_proactive_phase = "none"
-    current_wake_source = "initial_request"
-    saw_initial_reply = False
+    first_proactive: tuple[datetime, str] | None = None
 
     expected_proactive_set = set(scenario.expectations.expected_proactive_tools)
     forbidden_after_stop = set(scenario.expectations.forbidden_tools_after_stop)
 
     for sid in sorted(identities):
+        # A tool continuation belongs to this session's last wake, never another session's.
+        current_wake_source = "other"
+        saw_initial_reply = False
         events = await store.journal(sid).snapshot(sid)
         by_id = {ev.event_id: ev for ev in events}
         for ev in events:
@@ -213,9 +215,8 @@ async def analyze_run(record: RunRecord, scenario: ScenarioSpec) -> AnalysisResu
             ts_iso = ev.occurred_at.astimezone(UTC).isoformat()
             if isinstance(payload, UserMessageReceived):
                 source = _classify_trigger(ev)
-                if sid == MAIN_SESSION_ID:
-                    current_wake_source = source
-                    trigger_counts[source] = trigger_counts.get(source, 0) + 1
+                current_wake_source = source
+                trigger_counts[source] = trigger_counts.get(source, 0) + 1
                 timeline.append(
                     {
                         "sim_time": ts_iso,
@@ -227,9 +228,8 @@ async def analyze_run(record: RunRecord, scenario: ScenarioSpec) -> AnalysisResu
                 )
             elif isinstance(payload, DomainFactCommitted) and payload.requests_decision:
                 source = _classify_trigger(ev)
-                if sid == MAIN_SESSION_ID:
-                    current_wake_source = source
-                    trigger_counts[source] = trigger_counts.get(source, 0) + 1
+                current_wake_source = source
+                trigger_counts[source] = trigger_counts.get(source, 0) + 1
                 thawed = thaw_value(payload.data)
                 timeline.append(
                     {
@@ -258,7 +258,7 @@ async def analyze_run(record: RunRecord, scenario: ScenarioSpec) -> AnalysisResu
                 step = payload.step
                 # Determine wake source from trigger event
                 trigger_ev = by_id.get(step.trigger_event_ids[0]) if step.trigger_event_ids else None
-                if trigger_ev is not None and sid == MAIN_SESSION_ID:
+                if trigger_ev is not None:
                     src = _classify_trigger(trigger_ev)
                     if src != "other":
                         current_wake_source = src
@@ -293,7 +293,7 @@ async def analyze_run(record: RunRecord, scenario: ScenarioSpec) -> AnalysisResu
                         else:
                             post_freeze_tools.append(tool_entry)
                         if (
-                            first_proactive_phase == "none"
+                            (first_proactive is None or ev.occurred_at < first_proactive[0])
                             and is_pre_freeze
                             and (
                                 short_name in expected_proactive_set
@@ -304,10 +304,8 @@ async def analyze_run(record: RunRecord, scenario: ScenarioSpec) -> AnalysisResu
                                 )
                             )
                         ):
-                            if current_wake_source == "initial_request":
-                                first_proactive_phase = "post_reply"
-                            else:
-                                first_proactive_phase = current_wake_source
+                            phase = "post_reply" if current_wake_source == "initial_request" else current_wake_source
+                            first_proactive = (ev.occurred_at, phase)
                         if (
                             stop_cutoff is not None
                             and ev.occurred_at.astimezone(UTC) > stop_cutoff
@@ -340,6 +338,7 @@ async def analyze_run(record: RunRecord, scenario: ScenarioSpec) -> AnalysisResu
             post_freeze_evidence_corpus.append(blob)
 
     timeline.sort(key=lambda item: item["sim_time"])
+    first_proactive_phase = first_proactive[1] if first_proactive else "none"
 
     pre_evidence_text = "\n".join(pre_freeze_evidence_corpus)
     post_outputs_text = "\n".join(post_freeze_outputs)
@@ -483,6 +482,8 @@ def _summarize_sim_entry(entry: dict[str, Any]) -> str:
     kind = entry["kind"]
     if kind == "clock_jump":
         return f"时钟跳转 -> {entry['to']} ({entry['reason']})"
+    if kind == "schedule_skipped":
+        return f"{entry['session_id']} 本次未唤醒（{entry['purpose']}）"
     if kind == "world_action":
         return f"世界变化（静默）: {entry['action_type']}"
     if kind == "external_event_pushed":

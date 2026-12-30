@@ -122,27 +122,29 @@ def test_stop_reaps_command_before_return_and_instruction_resumes(tmp_path):
 def test_request_identity_and_only_user_remembers_permission(tmp_path):
     async def scenario():
         host, execution = await start(tmp_path)
+        await host.store.create("main", directory=tmp_path)
+        journal = host.store.journal("main")
         try:
-            await execution.operate(DELEGATE, "bot", {"agent": None, "cwd": str(tmp_path), "brief": "PERMISSION", "command_id": "delegation"})
+            await execution.operate(DELEGATE, "main", {"agent": None, "cwd": str(tmp_path), "brief": "PERMISSION", "command_id": "delegation"})
             async def pending():
-                return len((await tasks(host))["delegation"].requests) == 2
+                return len(project_tasks(await journal.snapshot("main"))["delegation"].requests) == 2
             await until(pending)
-            first, second = (await tasks(host))["delegation"].requests
+            first, second = project_tasks(await journal.snapshot("main"))["delegation"].requests
             assert first != second
-            invalid = await execution.operate(DECIDE, "bot", {"request": first, "decision": "allow_always", "reason": "cannot", "command_id": "bad"})
+            invalid = await execution.operate(DECIDE, "main", {"request": first, "decision": "allow_always", "reason": "cannot", "command_id": "bad"})
             assert invalid["code"] == "EXTERNAL_ONCE_ONLY"
             assert not (tmp_path / "decision-int.json").exists()
-            await execution.operate(DECIDE, "bot", {"request": first, "decision": "user", "reason": "请确认", "command_id": "escalate"})
-            invalid = await execution.operate(DECIDE, "bot", {"request": first, "decision": "allow_once", "reason": "cannot", "command_id": "proxy"})
+            await execution.operate(DECIDE, "main", {"request": first, "decision": "user", "reason": "请确认", "command_id": "escalate"})
+            invalid = await execution.operate(DECIDE, "main", {"request": first, "decision": "allow_once", "reason": "cannot", "command_id": "proxy"})
             assert invalid["code"] == "EXTERNAL_USER_DECISION_REQUIRED"
-            await execution.operate(DECIDE, "bot", {"request": first, "decision": "allow_always", "reason": "user", "command_id": "click"}, actor="user")
-            await execution.operate(DECIDE, "bot", {"request": second, "decision": "reject_once", "reason": "no", "command_id": "deny"})
+            await execution.operate(DECIDE, "main", {"request": first, "decision": "allow_always", "reason": "user", "command_id": "click"}, actor="user")
+            await execution.operate(DECIDE, "main", {"request": second, "decision": "reject_once", "reason": "no", "command_id": "deny"})
             async def ended():
-                return (await tasks(host))["delegation"].status == "ended"
+                return project_tasks(await journal.snapshot("main"))["delegation"].status == "ended"
             await until(ended)
             assert json.loads((tmp_path / "decision-int.json").read_text())["outcome"]["optionId"] == "allow_always"
             assert json.loads((tmp_path / "decision-str.json").read_text())["outcome"]["optionId"] == "reject_once"
-            events = await host.store.journal("bot").snapshot("bot")
+            events = await journal.snapshot("main")
             assert all(event.causation_id == "delegation" for event in events if isinstance(event.payload, DomainFactCommitted)
                        and event.payload.fact_type.startswith(SOURCE))
         finally:
@@ -240,12 +242,15 @@ def test_main_routes_only_escalated_requests_and_wakes_for_reply(tmp_path):
     asyncio.run(scenario())
 
 
-def test_parent_stop_expires_child_approval_without_restarting_it(tmp_path):
+@pytest.mark.parametrize("root", ["main", "self"])
+def test_parent_stop_expires_child_permissions_without_user_cards_or_restart(tmp_path, root):
+    """A delegate must not bypass main by forwarding an ACP request to the user."""
     async def scenario():
         host, execution = await start(tmp_path)
         llm = AsyncMock()
         address = None
         stop = False
+        choices = []
 
         async def chat(messages, model, tools, **kwargs):
             nonlocal address, stop
@@ -260,27 +265,41 @@ def test_parent_stop_expires_child_approval_without_restarting_it(tmp_path):
             if address is None:
                 address = origin["address"]
                 return action(DELEGATE, brief="PERMISSION")
-            for task in project_tasks(await host.store.journal(address).snapshot(address)).values():
-                for request in task.requests.values():
-                    if request.status == "bot":
-                        return action(DECIDE, request=request.id, decision="user", reason="confirm")
+            choices.extend(tool["function"]["parameters"]["properties"]["decision"]["enum"]
+                           for tool in tools if tool["function"]["name"] == DECIDE)
             return action("rest")
 
         llm.chat.side_effect = chat
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
         async with open_main_session(host.home, config, None) as main:
-            await main.send("start", delivery_id="start")
-            await main.wait_idle()
+            async def trigger(key):
+                if root == "self":
+                    await main.dreams.request(key)
+                else:
+                    await main.send(key, delivery_id=key)
+                await main._host.workers.wait_idle(root)
+
+            await trigger("start")
 
             async def pending():
-                return len((await main.conversation())["approvals"]) == 2
+                if address is None or not choices:
+                    return False
+                task, = project_tasks(await host.store.journal(address).snapshot(address)).values()
+                return len(task.requests) == 2
 
             await until(pending)
+            assert all(set(options) == {"allow_once", "reject_once"} for options in choices)
+            task, = project_tasks(await host.store.journal(address).snapshot(address)).values()
+            denied = await main._host.route(DECIDE, address, {
+                "request": next(iter(task.requests)), "decision": "user", "reason": "confirm", "command_id": "invalid",
+            })
+            assert denied["code"] == "MAIN_ONLY"
+            assert not (await main.conversation())["approvals"]
             stop = True
-            await main.send("cancel", delivery_id="cancel")
-            await main.wait_idle()
+            await trigger("cancel")
             assert not (await main.conversation())["approvals"]
             events = await host.store.journal(address).snapshot(address)
+            assert {r.status for r in project_tasks(events)[task.task].requests.values()} == {"expired"}
             terminal, = [e.payload for e in events if isinstance(e.payload, DomainFactCommitted)
                          and e.payload.fact_type == f"{SOURCE}.finished"]
             assert not terminal.requests_decision

@@ -3,7 +3,7 @@
 from datetime import UTC, datetime, timedelta
 
 from konden.assistant.external_execution import SOURCE, project_tasks
-from konden.assistant.session_tools import DELEGATION_FACT
+from konden.assistant.session_tools import DELEGATION_FACT, in_self_tree
 from konden.runtime import DomainFactCommitted
 
 
@@ -36,7 +36,7 @@ def activity(host, owner, facts, waiting):
         yield {
             "id": owner,
             "agent": None,
-            "name": "分身",
+            "name": "内我分身" if in_self_tree(owner) else "分身",
             "task": assignment.payload.data["task"][:160],
             "state": "failed" if failure else "waiting" if waiting else "running",
             "started": start.isoformat(),

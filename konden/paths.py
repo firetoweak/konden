@@ -49,6 +49,10 @@ class KondenHome:
         return self.root / "clis"
 
     @property
+    def personal_tools(self) -> Path:
+        return self.root / "tools"
+
+    @property
     def state_root(self) -> Path:
         return self.root / "state"
 
@@ -65,6 +69,7 @@ class KondenHome:
         self.mcp_root.mkdir(parents=True, exist_ok=True)
         self.skills_root.mkdir(parents=True, exist_ok=True)
         self.clis_root.mkdir(parents=True, exist_ok=True)
+        self.personal_tools.mkdir(parents=True, exist_ok=True)
         self.state_root.mkdir(parents=True, exist_ok=True)
 
 

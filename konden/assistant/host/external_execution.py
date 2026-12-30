@@ -23,6 +23,7 @@ from konden.assistant.external_execution import (
     project_tasks,
 )
 from konden.assistant.file_versions import verified_edits
+from konden.assistant.session_tools import MAIN_SESSION_ID
 from konden.external_execution.connection import MAX_PACKET_BYTES, AcpConnection, parse
 from konden.external_execution.options import UnsupportedOption, choices, configure
 from konden.external_execution.protocol import (
@@ -179,16 +180,15 @@ class ExternalExecution:
             await self.host.external_changed(owner, fact_type)
 
     async def approvals(self):
-        pending = []
-        for owner in sorted({owner for owner, _ in self.live}):
-            for task in (await self._tasks(owner)).values():
-                pending.extend(
-                    {"owner": owner, "request": request.id, "agent": task.agent_name,
-                     "directory": task.directory, "operation": request.operation,
-                     "reason": request.reason, "options": request.options}
-                    for request in task.requests.values() if request.status == "user"
-                )
-        return pending
+        if not any(owner == MAIN_SESSION_ID for owner, _ in self.live):
+            return []
+        return [
+            {"owner": MAIN_SESSION_ID, "request": request.id, "agent": task.agent_name,
+             "directory": task.directory, "operation": request.operation,
+             "reason": request.reason, "options": request.options}
+            for task in (await self._tasks(MAIN_SESSION_ID)).values()
+            for request in task.requests.values() if request.status == "user"
+        ]
 
     async def operate(self, operation, owner, arguments, *, actor="bot"):
         if operation == DELEGATE:
@@ -397,10 +397,12 @@ class ExternalExecution:
                 return failure("EXTERNAL_USER_DECISION_REQUIRED", "该请求已交给用户，请等待用户在卡片上决定。")
             decision = arguments["decision"]
             if actor == "bot" and decision not in {"allow_once", "reject_once", "user"}:
-                return failure("EXTERNAL_ONCE_ONLY", "只能允许一次、拒绝一次，或交给用户。")
+                return failure("EXTERNAL_ONCE_ONLY", "请使用当前可选的决定。只有用户能授予长期权限。")
             if actor == "user" and request.status != "user":
                 return failure("EXTERNAL_NOT_ESCALATED", "这项请求尚未交给用户。")
             escalate = actor == "bot" and decision == "user"
+            if escalate and owner != MAIN_SESSION_ID:
+                return failure("MAIN_ONLY", "只有 main 能向用户发起审批。请拒绝一次或停止外部任务，按委派要求汇报。")
             option = None if escalate else next((o for o in request.options
                 if (o["kind"] == decision if actor == "bot" else o["optionId"] == decision)), None)
             if not escalate and option is None:
