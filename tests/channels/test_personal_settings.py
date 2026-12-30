@@ -118,5 +118,13 @@ def test_external_agents_settings_api_manages_default_toggle_and_check(tmp_path)
 
         checked_ok = client.post("/api/external/agents/first/check").json()
         assert checked_ok["ok"] is True
+        path = "/api/external/agents/first"
+        preview = client.post(path + "/options", params={"model": "plus"}).json()
+        assert preview["fields"]["thought_level"]["values"][-1]["value"] == "deep"
+        assert registry.read().agents[0].options == {}
+        selected = {"model": "plus", "thought_level": "deep"}
+        assert client.post(path + "/configure", json=selected).json()["ok"]
+        assert not client.post(path + "/configure", json={"model": "basic", "thought_level": "deep"}).json()["ok"]
+        assert registry.read().agents[0].options == selected
         checked_missing = client.post("/api/external/agents/missing/check").json()
         assert checked_missing["ok"] is False and "未安装" in checked_missing["message"]

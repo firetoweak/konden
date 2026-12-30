@@ -117,6 +117,9 @@ class SessionSettings:
         return None
 
     async def check_external_agent(self, identity: str) -> dict:
+        return await self.configure_external_agent(identity, None)
+
+    async def configure_external_agent(self, identity: str, preferences: dict | None, *, save=False) -> dict:
         env = self.host.command_environment
         try:
             agents = self.host.external.registry.read(env=env).agents
@@ -125,7 +128,20 @@ class SessionSettings:
         target = next((agent for agent in agents if agent.id == identity), None)
         if target is None:
             return {"ok": False, "message": f"外部助手未登记：{identity}"}
-        return await self.host.external.check(target)
+        if preferences is None:
+            return await self.host.external.check(target)
+        if not target.enabled:
+            return {"ok": False, "message": "请先启用外部助手。"}
+        mode = preferences.get("mode")
+        options = {k: v for k, v in preferences.items() if k != "mode"}
+        candidate = target.model_copy(update={"mode": mode, "options": options})
+        result = await self.host.external.check(candidate, preview=not save)
+        if save and result["ok"]:
+            try:
+                self.host.external.registry.configure(target, candidate, env=env)
+            except ExternalAgentUnavailable as error:
+                return {"ok": False, "message": str(error)}
+        return result
 
     def authorizations(self) -> dict:
         return self.host.authorizations.list_web()

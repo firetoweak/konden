@@ -16,6 +16,16 @@ choices = {}
 active = None
 session = "fixture-session"
 modes_set = []
+selection = {"engine": "basic", "depth": "low"}
+
+
+def options():
+    levels = ["low", "deep"] if selection["engine"] == "plus" else ["low"]
+    return {"configOptions": [
+        {"type": "select", "category": category, "id": key, "currentValue": selection[key],
+         "options": [{"value": v, "name": v.title()} for v in values]}
+        for category, key, values in (("model", "engine", ["basic", "plus"]), ("thought_level", "depth", levels))
+    ]}
 
 
 def send(message):
@@ -34,6 +44,7 @@ def prompt(identity, params):
             "antigravity_host": os.environ.get("ANTIGRAVITY_LS_ADDRESS"),
             "custom_token": os.environ.get("CUSTOM_TOKEN"),
             "modes_set": modes_set,
+            "selection": selection,
         }), encoding="utf-8")
         send({"method": "session/update", "params": {"sessionId": session,
             "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "env-ok"}}}})
@@ -70,13 +81,17 @@ for line in sys.stdin:
     if method == "initialize":
         reply(identity, {"protocolVersion": 1, "agentCapabilities": {"sessionCapabilities": {"resume": {}, "close": {}}}, "agentInfo": {"name": "fixture"}})
     elif method == "session/new":
-        reply(identity, {"sessionId": session})
+        reply(identity, {"sessionId": session, **options()})
+    elif method == "session/set_config_option":
+        params = message["params"]
+        selection[params["configId"]] = params["value"]
+        reply(identity, options())
     elif method == "session/resume":
         if Path("busy").exists():
             send({"id": identity, "error": {"code": -32600, "message": "Busy", "data": {"reason": "thread_active_writer"}}})
         else:
             Path("resumed").write_text("yes")
-            reply(identity, {})
+            reply(identity, options())
     elif method == "session/set_mode":
         modes_set.append(message["params"]["modeId"])
         reply(identity, {})

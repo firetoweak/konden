@@ -11,6 +11,7 @@ class AcpData(BaseModel):
 
 
 class SessionCapabilities(AcpData):
+    options: dict[str, object] | None = None
     resume: dict[str, object] | None = None
     close: dict[str, object] | None = None
 
@@ -39,7 +40,37 @@ class InitializeResult(AcpData):
         return self.agentCapabilities.get("sessionCapabilities", {}).get("close") is not None
 
 
-class SessionOpened(AcpData):
+class Choice(AcpData):
+    value: str = Field(min_length=1)
+    name: str
+
+
+class ChoiceGroup(AcpData):
+    options: list[Choice]
+
+
+class SelectOption(AcpData):
+    id: str = Field(min_length=1)
+    currentValue: str
+    options: list[Choice | ChoiceGroup]
+
+
+class Mode(AcpData):
+    id: str
+    name: str
+
+
+class Modes(AcpData):
+    currentModeId: str
+    availableModes: list[Mode]
+
+
+class SessionOptions(AcpData):
+    configOptions: list[dict[str, object]] | None = None
+    modes: Modes | None = None
+
+
+class SessionOpened(SessionOptions):
     sessionId: str = Field(min_length=1)
 
 

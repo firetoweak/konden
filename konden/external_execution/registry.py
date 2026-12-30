@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+from typing import Annotated, Literal
 
 from filelock import FileLock
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -14,6 +15,7 @@ from konden.config import write_json
 
 ROOT = Path(__file__).resolve().parents[2]
 CODEX_ENTRY = ROOT / "scripts/external_agents/node_modules/@agentclientprotocol/codex-acp/dist/index.js"
+Selections = dict[Literal["model", "thought_level", "speed"], Annotated[str, Field(min_length=1)]]
 
 
 class ExternalAgent(BaseModel):
@@ -23,8 +25,13 @@ class ExternalAgent(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     command: list[str] = Field(min_length=1, max_length=40)
     mode: str | None = Field(default=None, min_length=1, max_length=100)
+    options: Selections = Field(default_factory=dict)
     env: dict[str, str] = Field(default_factory=dict)
     enabled: bool = True
+
+    @property
+    def preferences(self) -> dict[str, str]:
+        return {**self.options, **({"mode": self.mode} if self.mode else {})}
 
     @field_validator("name", "command")
     @classmethod
@@ -212,6 +219,14 @@ class ExternalAgentRegistry:
             write_json(self.path, updated.model_dump(mode="json"))
             return updated
 
+    def configure(self, original: ExternalAgent, updated: ExternalAgent, *, env: Mapping[str, str]) -> None:
+        def transform(current: ExternalAgents) -> ExternalAgents:
+            if original not in current.agents:
+                raise ExternalAgentUnavailable("助手配置已变化，请刷新后重试。")
+            return ExternalAgents(agents=[updated if a == original else a for a in current.agents], default=current.default)
+
+        self._mutate(transform, env=env)
+
     def set_enabled(
         self, identity: str, enabled: bool, *, path: str | None = None, env: Mapping[str, str] | None = None,
     ) -> ExternalAgents:
@@ -284,6 +299,7 @@ class ExternalAgentRegistry:
                 "name": agent.name,
                 "command": agent.command,
                 "mode": agent.mode,
+                "options": agent.options,
                 "enabled": agent.enabled,
                 "installed": installed,
                 "is_default": settings.default == agent.id and agent.enabled and installed,
