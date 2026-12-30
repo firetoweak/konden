@@ -8,6 +8,7 @@ from konden.assistant.experience import (
     REVIEW,
     ExperienceQuery,
     directory,
+    has_new_experience,
     read_experience,
 )
 from konden.assistant.host.session_store import SessionStore
@@ -17,6 +18,7 @@ from konden.automation import once
 from konden.config import AssistantConfig
 from konden.paths import KondenHome
 from konden.runtime import CommandOutcomeReceived, DomainFactCommitted
+from tests.assistant.test_fork import MAIN_TOOLS, assignment, result
 from tests.assistant.test_session_commands_process import action
 
 
@@ -35,7 +37,7 @@ def test_inner_self_keeps_history_can_answer_and_has_no_external_tools(tmp_path)
                 dreams.append(messages)
                 assert {t["function"]["name"] for t in tools} == {
                     "rest", "read_experience", "read_personal_memory", "update_personal_memory", "send",
-                    "update_soul", "schedule_once", "cancel_schedule", "read_attachment"}
+                    "update_soul", "schedule_once", "cancel_schedule", "read_attachment", "delegate"}
                 if len(dreams) == 1:
                     return action("read_experience", query="violet")
                 if len(dreams) == 2:
@@ -75,6 +77,75 @@ def test_inner_self_keeps_history_can_answer_and_has_no_external_tools(tmp_path)
         assert sum(isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == REVIEW for e in events) == 1
 
     asyncio.run(asyncio.wait_for(run(), 30))
+
+
+@pytest.mark.usefixtures("manual_self")
+def test_self_delegates_a_reusable_tool_without_generating_more_reviews(tmp_path):
+    """内我的分身能交付可复用的文件，成果可查，不能给用户发信、接管订阅或自己触发下一次回顾。"""
+    async def run():
+        home = KondenHome(tmp_path)
+        tool = home.personal_tools / "count.py"
+        llm, sink = AsyncMock(), Mock()
+        config = AssistantConfig("openai/test", 200000, llm)
+        entered, release, reported = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        requests = []
+
+        async def chat(messages, model, tools, **kwargs):
+            requests.append((messages, {t["function"]["name"] for t in tools}))
+            match len(requests):
+                case 1:
+                    return result("delegate", task="编写计数器", cwd=str(home.personal_tools))
+                case 2:
+                    return result("delegate", task="实现计数器", cwd=".")
+                case 3:
+                    entered.set()
+                    await release.wait()
+                    return action("load_toolset", toolset_id="builtin:edit")
+                case 4:
+                    return action("write_file", path=tool.name, content="print('unique-count-marker')")
+                case 5:
+                    return result("send", target="self", text="计数器已写好")
+                case 6:
+                    reported.set()
+                case 7:
+                    return action("read_file", path=str(tool))
+            return action("rest")
+
+        llm.chat.side_effect = chat
+        async with open_main_session(home, config, sink) as main:
+            await main.dreams.request("review")
+            await entered.wait()
+            host = main._host
+            await host.workers.wait_idle("self")
+            first, leaf = [assignment(messages)["address"] for messages, _ in requests[1:]]
+            await host.workers.wait_idle(first)
+            agent, = (await main.conversation())["agents"]
+            assert agent["id"] == leaf and agent["name"] == "内我分身"
+            assert first.startswith("self/") and leaf.rpartition("/")[0] == first
+            for (messages, names), owner in zip(requests[1:], (first, leaf), strict=True):
+                assert names.isdisjoint(MAIN_TOOLS) and {"send", "rest", "read_file", "load_toolset"} <= names
+                assert ("delegate" in names) == (owner == first)
+                assert "builtin:events" not in str(messages)
+                assert (await host.route("list_subscriptions", owner, {}))["code"] == "UNKNOWN_SESSION"
+                with pytest.raises(ValueError, match="只有主线"):
+                    await host.route("output", owner, {})
+            release.set()
+            await reported.wait()
+            await host.workers.wait_idle("self")
+            assert "计数器已写好" in str(requests[5][0])
+            assert not await has_new_experience(host.store)
+            found = await read_experience(host.store, personal_memory_store(home),
+                                          ExperienceQuery(query="unique-count-marker"))
+            assert found["data"]["session"] == leaf
+            assert tool.is_file()
+        async with open_main_session(home, config, sink) as main:
+            await main.send("复用计数器", delivery_id="reuse")
+            await main.wait_idle()
+        assert all(str(home.personal_tools) in messages[0]["content"] for messages, _ in requests)
+        assert "unique-count-marker" in str(requests[-1][0])
+        sink.assert_not_called()
+
+    asyncio.run(asyncio.wait_for(run(), timeout=40))
 
 
 def test_self_schedules_skips_empty_intervals_and_reviews_after_restart(tmp_path, monkeypatch):
@@ -122,6 +193,8 @@ def test_self_schedules_skips_empty_intervals_and_reviews_after_restart(tmp_path
             await main.send("串口调试", delivery_id="m1")
             await main.wait_idle()
             assert len(calls) == 0
+            entry, = await directory(main._host.store)
+            assert not entry["counts"].get("attachments")
             clock = main._host.clock
             now = postponed.due_at
             clock.changed.set()

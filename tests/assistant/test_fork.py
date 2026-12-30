@@ -234,7 +234,8 @@ def test_tools_match_delegation_depth_and_sleeping_child_reopens(tmp_path):
     asyncio.run(asyncio.wait_for(run(), timeout=40))
 
 
-def test_recovery_reuses_created_child_and_accepted_message_after_lost_acknowledgements(tmp_path, monkeypatch):
+@pytest.mark.parametrize("root", ["main", "self"])
+def test_recovery_reuses_created_child_and_accepted_message_after_lost_acknowledgements(tmp_path, monkeypatch, root):
     async def run():
         home = KondenHome(tmp_path)
         llm = AsyncMock()
@@ -244,11 +245,15 @@ def test_recovery_reuses_created_child_and_accepted_message_after_lost_acknowled
         async def chat(messages, model, tools, **kwargs):
             nonlocal source
             if origin := assignment(messages):
+                if root == "self":
+                    return result("send", target="self", text="已核对")
                 source = Path(origin["directory"]) / "proof.txt"
                 source.write_bytes(b"proof")
                 return result("send", target="main", text="已核对", path="proof.txt")
             if llm.chat.await_count == 1:
                 return result("delegate", task="核对")
+            if root == "self":
+                return rest()
             return result("send_message", recipient="user", text="完成")
 
         llm.chat.side_effect = chat
@@ -270,44 +275,61 @@ def test_recovery_reuses_created_child_and_accepted_message_after_lost_acknowled
         with monkeypatch.context() as patch:
             patch.setattr(SessionHost, "route", lose_ack)
             async with open_main_session(home, config, sink) as main:
-                await main.send("开始", delivery_id="start")
+                if root == "main":
+                    await main.send("开始", delivery_id="start")
+                else:
+                    await main.dreams.request("start")
                 await accepted.wait()
-        source.unlink()
+        if source:
+            source.unlink()
         async with open_main_session(home, config, sink) as main:
-            await main.wait_idle()
+            await main._host.workers.wait_idle(root)
         store = SessionStore(home.runtime_sessions_root)
-        identities = set(await store.identities()) - {"self"}
-        assert len(identities) == 2
-        events, _ = await store.projected("main")
+        child, = set(await store.identities()) - {"main", "self"}
+        assert child.startswith(root + "/")
+        events, _ = await store.projected(root)
         assert sum(isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == "session.message"
                    for e in events) == 1
-        for identity in identities:
+        for identity in (root, child):
             history, state = await store.projected(identity)
             assert all(c.phase is CommandPhase.TERMINAL for c in state.commands)
-            if identity != "main":
+            if identity != root:
                 assert any(isinstance(e.payload, CommandOutcomeReceived) and e.payload.outcome.value
                            and e.payload.outcome.value.get("code") == "MESSAGE_ACCEPTED" for e in history)
         assert llm.chat.await_count == 3
-        sink.assert_called_once()
+        assert sink.call_count == (1 if root == "main" else 0)
 
     asyncio.run(asyncio.wait_for(run(), timeout=30))
 
 
-def test_child_model_failure_wakes_parent_without_sending_an_error_to_the_user(tmp_path):
+@pytest.mark.parametrize("root", ["main", "self"])
+def test_child_model_failure_wakes_parent_without_sending_an_error_to_the_user(tmp_path, root):
     async def run():
         llm = AsyncMock()
-        llm.chat.side_effect = [result("delegate", task="检查"), LLMTransientError("provider timeout"),
-                                result("send_message", recipient="user", text="稍后重试")]
         done = asyncio.Event()
-        sink = Mock(side_effect=lambda *_: done.set())
+        sink = Mock()
+
+        async def chat(messages, model, tools, **kwargs):
+            if assignment(messages):
+                raise LLMTransientError("provider timeout")
+            if llm.chat.await_count == 1:
+                return result("delegate", task="检查")
+            done.set()
+            return rest() if root == "self" else result("send_message", recipient="user", text="稍后重试")
+
+        llm.chat.side_effect = chat
         config = AssistantConfig("openai/gpt-6.1-sol", 200000, llm)
         async with open_main_session(KondenHome(tmp_path), config, sink) as main:
-            await main.send("开始", delivery_id="first")
+            if root == "self":
+                await main.dreams.request("first")
+            else:
+                await main.send("开始", delivery_id="first")
             await done.wait()
-            await main.wait_idle()
+            await main._host.workers.wait_idle(root)
+            if root == "self":
+                assert (await main.dreams.view())["last_wake"]["reason"] == "分身执行失败"
         assert "session.failure" in str(llm.chat.await_args.args[0])
-        sink.assert_called_once()
-        assert sink.call_args.args[2] == "稍后重试"
+        assert [c.args[2] for c in sink.call_args_list] == ([] if root == "self" else ["稍后重试"])
 
     asyncio.run(asyncio.wait_for(run(), timeout=30))
 

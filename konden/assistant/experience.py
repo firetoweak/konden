@@ -5,7 +5,7 @@ import json
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from konden.assistant.attachments import AttachmentGateway
+from konden.assistant.attachments import AttachmentGateway, is_valid_attachment_id
 from konden.assistant.clarification import QUESTION_SENT, question_text
 from konden.assistant.context.memory import PERSONAL_MEMORY, SOUL
 from konden.assistant.context.projection import (
@@ -20,7 +20,7 @@ from konden.assistant.delivery import USER_MESSAGE_SENT
 from konden.assistant.experience_attachments import attachment_list, message_refs
 from konden.assistant.host.inbox import INBOX_BATCH_FACT
 from konden.assistant.host.session_store import SessionStore
-from konden.assistant.session_tools import session_role
+from konden.assistant.session_tools import in_self_tree, session_role
 from konden.automation.once import TIME_REACHED
 from konden.events.ingress import EVENT_FACT
 from konden.runtime import (
@@ -41,8 +41,16 @@ EXPERIENCE_PAGE_CHARS = 24_000
 EXPERIENCE_PAGE_LIMIT = 200
 
 
+def _main_experience(identity):
+    return identity == "main" or (identity.startswith("main/") and not identity.startswith("main/evt-"))
+
+
 def active_session(identity):
-    return identity in ("main", "self") or (identity.startswith("main/") and not identity.startswith("main/evt-"))
+    return _main_experience(identity) or in_self_tree(identity)
+
+
+def _readable_session(identity):
+    return in_self_tree(identity) or identity == "main" or identity.startswith(("main/", DREAM))
 
 
 class ExperienceQuery(BaseModel):
@@ -147,8 +155,7 @@ async def read_experience(sessions, memory, request, *, inbox=None, for_self=Fal
     if request.session is None and request.ref is None:
         if not request.query.strip():
             return {"ok": False, "code": "INVALID_ARGUMENT", "error": "请提供会话、引用或全局关键词。"}
-        identities = sorted(s for s in await sessions.identities()
-                            if s in ("main", "self") or s.startswith(("main/", DREAM)))
+        identities = sorted(s for s in await sessions.identities() if _readable_session(s))
         for identity in identities:
             if request.resume and identity < request.resume:
                 continue
@@ -175,7 +182,7 @@ async def read_experience(sessions, memory, request, *, inbox=None, for_self=Fal
         identity, command_id = origin
         if identity == "user":
             return {"ok": False, "code": "NO_SESSION", "error": "这是用户直接修改的记忆，没有对应的会话记录。"}
-    elif not (identity in ("main", "self") or identity.startswith(("main/", DREAM))) or not sessions.path(identity).is_file():
+    elif not _readable_session(identity) or not sessions.path(identity).is_file():
         return {"ok": False, "code": "UNKNOWN_SESSION", "error": "请核对会话地址。"}
     events = await sessions.journal(identity).snapshot(identity)
     first, last = 1, events[-1].sequence
@@ -251,9 +258,8 @@ async def _unreviewed(sessions: SessionStore):
                 _record_listed_ranges(starts, value["data"].get("sessions"))
         elif isinstance(payload, DomainFactCommitted) and payload.fact_type in (TIME_REACHED, REVIEW):
             _record_listed_ranges(starts, payload.data.get("new_experiences"))
-    async for identity, events in sessions.scan(
-        lambda sid: active_session(sid) and sid != "self"
-    ):
+    # Self's own work is searchable and reports by message, not a reason for another review.
+    async for identity, events in sessions.scan(_main_experience):
         start = starts.get(identity, 1)
         # Workspace binding and context refreshes alone are not experiences.
         for event in reversed(events):
@@ -285,7 +291,7 @@ async def directory(sessions: SessionStore):
                 first_at = e.occurred_at.isoformat()
             counts["events"] += 1
             if e.artifact_refs:
-                counts["attachments"] += len(e.artifact_refs)
+                counts["attachments"] += sum(is_valid_attachment_id(ref) for ref in e.artifact_refs)
             p = e.payload
             if isinstance(p, UserMessageReceived):
                 counts["user"] += 1

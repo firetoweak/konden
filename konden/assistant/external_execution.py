@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from konden.assistant.annotations import AnnotationRef
+from konden.assistant.session_tools import MAIN_SESSION_ID
 from konden.assistant.workspaces import delegation_directory
 from konden.external_execution.registry import ExternalAgentRegistry
 from konden.filesystem import FileAccess
@@ -52,7 +53,7 @@ class Stop(Arguments):
 class Decide(Arguments):
     request: str = Field(min_length=1, description="操作请求通知中的 request。")
     decision: Literal["allow_once", "reject_once", "user"]
-    reason: str = Field(min_length=1, description="决定的依据，或需要用户判断的问题。")
+    reason: str = Field(min_length=1, description="说明作出这项决定的依据。")
 
 
 _CONTRACTS = {
@@ -99,6 +100,9 @@ def schema_groups(events) -> list[tuple[int, str, list[dict]]]:
     def build_tool(name: str) -> dict:
         model, description = _CONTRACTS[name]
         parameters = PydanticParameters(model).schema()
+        if name == DECIDE and events[0].session_id != MAIN_SESSION_ID:
+            description = "在已有授权内允许一次或拒绝一次。需要用户参与时先拒绝或停止外部任务，按委派要求汇报。"
+            parameters["properties"]["decision"]["enum"] = ["allow_once", "reject_once"]
         if name == DELEGATE:
             names_text = "、".join(f"{a['agent']}（{a['name']}）" for a in catalog)
             default_entry = next((a for a in catalog if a["agent"] == default_id), None)
@@ -270,8 +274,8 @@ def fact_for_model(fact):
                "decision", "reason", "reply", "stop_reason", "files", "message"}
     shown = {key: value for key, value in data.items() if key in allowed}
     if action == "permission":
-        shown["choices"] = [option["kind"] for option in data["options"] if option["kind"] in {"allow_once", "reject_once"}] + ["user"]
-        shown["notice"] = "请核对现场并决定；不确定时交给用户。"
+        shown["choices"] = [option["kind"] for option in data["options"] if option["kind"] in {"allow_once", "reject_once"}]
+        shown["notice"] = "以上是对方提供的单次选项。核对现场和授权后按 decide_external_request 的说明处理。"
     elif action == "finished":
         shown["notice"] = "外部 Agent 已结束本轮工作，请核对成果再决定下一步。"
     elif action == "unknown":

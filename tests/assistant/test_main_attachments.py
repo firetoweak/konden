@@ -9,6 +9,7 @@ import pytest
 
 from konden.assistant.attachments import AttachmentGateway
 from konden.assistant.context.projection import SYSTEM_EVENT_TAG, unwrap_xml
+from konden.assistant.experience import directory
 from konden.assistant.host.session_store import SessionStore
 from konden.assistant.inputs import InputConflict
 from konden.assistant.main import open_main_session
@@ -37,6 +38,9 @@ def test_self_can_review_unopened_attachments_but_not_unsent_uploads(tmp_path):
             picture = store.save_image(image.getvalue(), "image/png")
             await main.send("交接", delivery_id="letter", artifact_refs=(file.attachment_id, picture.attachment_id))
             await main.wait_idle()
+            # 模型调用的存档也带引用，不能把它算作第三个可查阅的附件。
+            entry, = await directory(main._host.store)
+            assert entry["counts"]["attachments"] == 2
 
         responses = []
 

@@ -17,7 +17,7 @@ from konden.external_execution.registry import (
     ExternalAgents,
 )
 from konden.paths import KondenHome
-from tests.assistant.test_fork import result
+from tests.assistant.test_fork import assignment, result
 from tests.assistant.test_main_session import reply
 from tests.assistant.test_session_commands_process import action
 
@@ -41,8 +41,41 @@ def test_self_trace_resolves_its_own_calls_and_model_archives(tmp_path):
         assert "你的通信地址是 self" in archive["request"]["messages"][0]["content"]
         assert archive["response"]["calls"][0]["name"] == "update_personal_memory"
         assert not any(r["title"] == "手动回顾" for r in client.get("/api/trace").json()["entries"])
-        assert client.get("/api/trace?trail=self.1").status_code == 422
+        assert client.get("/api/trace?trail=self.1").status_code == 404
+        assert client.get("/api/trace?trail=self.main").status_code == 422
         assert llm.chat.await_count == 2
+
+
+def test_self_trace_follows_both_delegations_without_a_main_conversation(tmp_path):
+    """A valid inner branch must not resolve against a similarly numbered main event."""
+    llm = AsyncMock()
+    llm.chat.side_effect = [
+        result("delegate", task="研究计数", role="研究员"),
+        result("delegate", task="检验计数"),
+        result("send", target="self", text="检验完毕"),
+        action("rest"),
+    ]
+    app = create_app(KondenHome(tmp_path), AssistantConfig("openai/test", 200000, llm), tmp_path)
+    with TestClient(app, base_url="http://localhost", headers={"X-Konden": "1"}) as client:
+        client.post("/api/dream", json={"delivery_id": "review"}).raise_for_status()
+        host = app.state.main._host
+        trail = owner = "self"
+        for task in ("研究计数", "检验计数"):
+            client.portal.call(host.workers.wait_idle, owner)
+            rows = client.get("/api/trace", params={"trail": trail}).json()["entries"]
+            branch, = [r["branch"] for r in rows if r["kind"] == "subtask"]
+            trail += "." + branch
+            owner, = [s for s in client.portal.call(host.store.identities) if s.rpartition("/")[0] == owner]
+            client.portal.call(host.workers.wait_idle, owner)
+            rows = client.get("/api/trace", params={"trail": trail}).json()["entries"]
+            seq = next(r["sequence"] for r in rows if r["kind"] == "model")
+            archive = client.get("/api/trace/archive", params={"trail": trail, "seq": seq}).json()
+            assigned = assignment(archive["request"]["messages"])
+            assert assigned["address"] == owner and assigned["task"] == task
+        client.portal.call(host.workers.wait_idle, "self")
+        assert "检验完毕" in str(llm.chat.await_args.args[0])
+        assert not client.get("/api/conversation").json()["head"]
+        assert not any(r["kind"] == "model" for r in client.get("/api/trace").json()["entries"])
 
 
 def test_failed_delivery_is_filterable_and_its_correction_is_a_separate_call(tmp_path):

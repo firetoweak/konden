@@ -27,7 +27,7 @@ from konden.paths import KondenHome
 _PAGE = 96
 _MAX = 2**63 - 1
 Position = Annotated[int, Query(gt=0, le=_MAX)]
-Trail = Annotated[str, Query(max_length=320, pattern=r"^(self|[1-9][0-9]{0,17}(\.[1-9][0-9]{0,17})*)?$")]
+Trail = Annotated[str, Query(max_length=320, pattern=r"^((self|[1-9][0-9]{0,17})(\.[1-9][0-9]{0,17})*)?$")]
 
 
 def _open(root, session):
@@ -60,10 +60,9 @@ def _child(row, payload):
 
 
 def _session(root, trail):
-    if trail == "self":
-        return "self"
-    session = MAIN_SESSION_ID
-    for seq in trail.split(".") if trail else ():
+    segments = trail.split(".") if trail else []
+    session = segments.pop(0) if segments and segments[0] == "self" else MAIN_SESSION_ID
+    for seq in segments:
         with _open(root, session) as db:
             row = _event(db, session, int(seq))
             session = _child(row, json.loads(row["payload_json"]))
