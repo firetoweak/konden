@@ -209,7 +209,8 @@ def test_retry_redelivers_background_result_without_rerunning_command(tmp_path):
     asyncio.run(asyncio.wait_for(run(), 40))
 
 
-def test_parent_stop_terminates_background_without_reviving_child(tmp_path):
+@pytest.mark.parametrize("root", ["main", "self"])
+def test_parent_stop_terminates_background_without_reviving_child(tmp_path, root):
     async def run():
         home = KondenHome(tmp_path)
         store = SessionStore(home.runtime_sessions_root)
@@ -230,15 +231,20 @@ def test_parent_stop_terminates_background_without_reviving_child(tmp_path):
 
         llm.chat.side_effect = chat
         async with open_main_session(home, config, Mock()) as main:
-            await main.send("start", delivery_id="start")
-            await main.wait_idle()
+            async def trigger(key):
+                if root == "self":
+                    await main.dreams.request(key)
+                else:
+                    await main.send(key, delivery_id=key)
+                await main._host.workers.wait_idle(root)
+
+            await trigger("start")
             identity = await child
             journal = store.journal(identity)
             while not list(background_commands(await journal.snapshot(identity))):
                 await asyncio.sleep(.05)
             parent_actions = iter([action("rest", target=identity, reason="stop"), action("rest")])
-            await main.send("stop", delivery_id="stop")
-            await main.wait_idle()
+            await trigger("stop")
             while True:
                 facts = [e.payload for e in await journal.snapshot(identity)
                          if isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == COMMAND_FINISHED]
@@ -251,8 +257,7 @@ def test_parent_stop_terminates_background_without_reviving_child(tmp_path):
             # Closing the old work must not permanently disable the session's shell.
             parent_actions = iter([action("send", target=identity, text="fresh work"), action("rest")])
             worker_actions = iter([action("execute_command", command="echo fresh"), action("rest")])
-            await main.send("resume", delivery_id="resume")
-            await main.wait_idle()
+            await trigger("resume")
             while not any(isinstance(e.payload, CommandOutcomeReceived)
                           and "COMMAND_COMPLETED" in str(e.payload.outcome.value)
                           for e in await journal.snapshot(identity)):

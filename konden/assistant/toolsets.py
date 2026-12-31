@@ -347,6 +347,19 @@ class ToolSurface:
             schemas.extend(group_schemas)
         return schemas
 
+    async def ensure_current(self, session_id: str, toolset_id: str, *, activate: bool) -> None:
+        """Refresh a previously loaded contract. Only an explicit activation loads a new one."""
+        loaded = self._loaded.get(session_id, {}).get(toolset_id)
+        if not loaded and not activate:
+            return
+        current = next((item for item in self._catalogs.get(session_id, ()) if item.id == toolset_id), None)
+        if current is None:
+            self._loaded.get(session_id, {}).pop(toolset_id, None)
+        elif not loaded or loaded.revision != current.revision:
+            result = await self.load(session_id, toolset_id)
+            if not result["ok"]:
+                self._loaded.get(session_id, {}).pop(toolset_id, None)
+
     async def load(
         self,
         session_id: str,

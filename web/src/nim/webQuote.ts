@@ -34,7 +34,7 @@ function details(mark: Mark, box: Bounds): NodeInfo[] {
   }).slice(0, 6);
 }
 
-export function webQuote(mark: Mark, box = mark.rect, shared = false) {
+export function webQuote(mark: Mark, box = mark.rect) {
   const view = mark.viewport;
   const x = Math.round(view.x + view.width * box.x), y = Math.round(view.y + view.height * box.y);
   const width = Math.round(view.width * box.width), height = Math.round(view.height * box.height);
@@ -47,7 +47,6 @@ export function webQuote(mark: Mark, box = mark.rect, shared = false) {
     `页面位置 x=${x}, y=${y}, ${width}×${height} CSS px`,
     `视口 ${view.width}×${view.height}，滚动位置 (${Math.round(view.x)}, ${Math.round(view.y)})`,
     "附图为批注时的可见页面，蓝框标出选区。",
-    ...(shared ? ["批注时已只读共享此页。"] : []),
     ...(mark.project ? [(mark.project.local ? "用户选择的本机项目（绝对路径） " : "用户关联的项目（工作区相对路径） ") + mark.project.path] : []),
     ...nodes.flatMap(node => [
       "DOM " + node.dom,

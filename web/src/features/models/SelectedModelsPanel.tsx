@@ -66,7 +66,7 @@ export function SelectedModelsPanel({ models, preferences, saving, onChange, onR
   saving: boolean;
   onChange(id: string, values: Partial<Favorite>): void;
   onRemove(model: CatalogModel): void;
-  onSelectionChange(selection: {defaultModel: string} | {computerUseModel: string | null}): void;
+  onSelectionChange(selection: {defaultModel: string}): void;
   testModel: ModelSettingsApi["testModel"];
 }) {
   const options = models.map(item => ({value: item.id, label: `${providerName(item.provider)} · ${item.name}`}));
@@ -85,12 +85,6 @@ export function SelectedModelsPanel({ models, preferences, saving, onChange, onR
       <Select aria-label="当前模型" searchable allowDeselect={false} disabled={saving}
         value={preferences.defaultModel} data={options}
         onChange={(value) => { if (value) onSelectionChange({defaultModel: value}); }} />
-    </div>
-    <div className="selected-models-default catalog-default">
-      <div><Text size="sm" fw={550}>Computer Use 模型</Text><Text size="xs" c="dimmed" mt={4}>操作工作面板网页时使用。需支持图片输入，新任务生效。</Text></div>
-      <Select aria-label="Computer Use 模型" searchable allowDeselect={false} disabled={saving}
-        value={preferences.computerUseModel ?? "follow"} data={[{value: "follow", label: "跟随主模型"}, ...options]}
-        onChange={(value) => { if (value) onSelectionChange({computerUseModel: value === "follow" ? null : value}); }} />
     </div>
   </>;
 }

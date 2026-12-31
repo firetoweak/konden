@@ -108,7 +108,7 @@ def create_mcp_management_specs(
                 "runtime": runtime.to_dict(),
             },
             "error": None if available else runtime.last_error_summary,
-            "hint": None if available else (connection_hint(runtime.last_http_status, runtime.toolset_error_code) if main_session else "请向主线汇报服务名和失败原因。"),
+            "hint": None if available else (connection_hint(runtime.last_http_status, runtime.toolset_error_code) if main_session else "请按委派要求汇报服务名和失败原因，由主线处理需要用户参与的登录或授权。"),
         }
 
     return (

@@ -32,7 +32,7 @@ export function ProjectPicker({ origin, current, onSelect, onChooseLocal, onCanc
   const folders = listing?.entries.filter(entry => entry.is_dir) ?? [];
   return <section className="nim-project" aria-label="关联项目">
     <strong>{origin}</strong>
-    <p>请选择运行此页的项目目录。关联仅对本标签同源页面有效，不会自动共享网页。</p>
+    <p>请选择运行此页的项目目录。关联仅对本标签同源页面有效。</p>
     {current && <div className="nim-project-current">
       <span>已关联 {current === "." ? "工作区根目录" : current}</span>
       <button type="button" onClick={() => onSelect(null)}>解除关联</button>

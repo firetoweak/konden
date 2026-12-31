@@ -30,13 +30,6 @@ REST_SCHEMA = {"type": "function", "function": {
 }}
 
 
-REVIEW_REST_SCHEMA = {"type": "function", "function": {
-    "name": REST,
-    "description": _PLAIN_TEXT + "结束本次回顾，等待下次提醒、来信或回顾请求。有人等你答复时先用 send 回复。需要核实工具结果时先等结果。" + _DELIVERY,
-    "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
-}}
-
-
 DELEGATE_REST_SCHEMA = {"type": "function", "function": {
     "name": REST,
     "description": _PLAIN_TEXT + "休息并等待新消息或后台结果。最终汇报可同批调用 send 和 rest。需要核实工具结果时先等结果。" + _DELIVERY,
@@ -48,7 +41,7 @@ SESSION_REST_SCHEMA = {"type": "function", "function": {
     "name": REST,
     "description": (
         _PLAIN_TEXT + "不填参数时自己休息，已委派的任务继续。休息不会代你汇报。同批调用照常执行，需要看结果时先不要休息。"
-        "新消息和后台结果会提醒你。若需要定时跟进，先加载 builtin:reminders 安排提醒。"
+        "新消息和后台结果会提醒你。若需要定时跟进，先安排提醒。"
         "填写 target 时叫停你直接委派的分身及其下级分身，你自己继续工作。可用 reason 说明原因。"
         "叫停不能撤销已有影响。之后可用 send 向原地址追问，或明确要求继续工作。"
         + _DELIVERY

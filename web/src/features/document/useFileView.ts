@@ -231,6 +231,16 @@ export function useFileView(
     return true;
   }
 
+  const seek: FileHandle["seek"] = async target => {
+    if (protectedView()) throw new Error("请先退出编辑并更新预览，再定位到引用。");
+    locateLines();
+    const handle = await ready();
+    if (kind === "html" && target.version && target.version !== current.current.version && target.rect && !target.anchor) {
+      throw new Error("页面已更新，无法确认原选区。请在最新页面上重新框选。");
+    }
+    const location = await handle.seek(target);
+    return position(location);
+  };
   useImperativeHandle(ref, () => ({
     locateLines(lines) {
       setNotice("");
@@ -242,22 +252,14 @@ export function useFileView(
       return position(preview()?.read() ?? {});
     },
     show,
-    async seek(target) {
-      if (protectedView()) throw new Error("请先退出编辑并更新预览，再定位到引用。");
-      locateLines();
-      const handle = await ready();
-      if (kind === "html" && target.version && target.version !== current.current.version && target.rect && !target.anchor) {
-        throw new Error("页面已更新，无法确认原选区。请在最新页面上重新框选。");
-      }
-      return position(await handle.seek(target));
-    },
+    seek,
   }));
 
   async function reload(signal: AbortSignal, discardConflict = false) {
     const before = current.current;
     const source = doc.source === "workspace" ? { ...doc, result: undefined } : doc;
     const updated = await load(source, kind, signal);
-    if (signal.aborted || before !== current.current) return;
+    if (signal.aborted || before !== current.current) return false;
     if (!discardConflict && editor.protectedView.current) throw new Error("请先退出编辑，再刷新文件。");
     if (frame.current?.busy?.()) throw new Error("请先完成或取消当前选区，再刷新预览。");
     if (updated.status === "binary") throw new Error(updated.reason ?? "无法预览这个文件。");
@@ -269,6 +271,7 @@ export function useFileView(
     locateLines();
     setContent({ ...updated, renderKey: createClientId() });
     setNotice("");
+    return true;
   }
 
   function runSaved() {
@@ -297,7 +300,7 @@ export function useFileView(
     };
   }
   return {
-    body, content, controller, citation, notice, setNotice, reload, runSaved, editor,
+    body, content, controller, citation, notice, setNotice, reload, runSaved, editor, seek,
     locateRegion: () => regionLocator(surface(body.current!), body.current!),
   };
 }

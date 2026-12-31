@@ -94,9 +94,10 @@ from konden.assistant.runner import SessionScheduler
 from konden.assistant.session_tools import (
     DELEGATE_GUIDANCE,
     MAIN_SESSION_ID,
-    SEND,
+    SELF_DELEGATE_GUIDANCE,
     SESSION_GUIDANCE,
     SessionTools,
+    in_self_tree,
 )
 from konden.assistant.sessions import AssistantSessions
 from konden.assistant.skills import SkillToolAdapter
@@ -255,14 +256,6 @@ async def build_assistant_assembly(
         # The reader may resume in another process. Only the connection stays live.
         config = AssistantConfig(llm=config.llm, **compact_context.request["model_settings"])
 
-    def operation_model() -> tuple[str, str | None]:
-        if config.use_model_settings:
-            profile = load_app_config(home.config_path).computer_use
-            if profile is None:
-                return "", None
-            return profile.model, profile.reasoning_effort
-        return config.model_name, config.reasoning_effort
-
     def current_config() -> AssistantConfig:
         if config.use_model_settings:
             return assistant_config_from_app(load_app_config(home.config_path), config.llm)
@@ -274,6 +267,8 @@ async def build_assistant_assembly(
     )
     cli = build_cli(home)
     user_contact = session_tools is None or session_id == MAIN_SESSION_ID
+    if in_self_tree(session_id):
+        event_transport = None
     domains = (
         ManagementDomain(
             "mcp",
@@ -304,7 +299,7 @@ async def build_assistant_assembly(
         ),
     )
     if not user_contact:
-        domains = tuple(replace(domain, control_operations=(), description="查询和诊断，需批准的操作请汇报给主线")
+        domains = tuple(replace(domain, control_operations=(), description="查询和诊断，需批准的操作请按委派要求汇报")
                         for domain in domains)
     operations = tuple(op for domain in domains for op in domain.control_operations)
     control = AssistantControlPlane(operations)
@@ -337,14 +332,14 @@ async def build_assistant_assembly(
     surface = ToolSurface(
         bound_toolsets=groups,
         providers=(
-            McpToolsetAdapter(mcp, attachments, bind=bind_panel(journal, session_id, sink, attachments, operation_model),
+            McpToolsetAdapter(mcp, attachments, bind=bind_panel(journal, session_id, sink, attachments),
                               maintain_catalog=session_id == MAIN_SESSION_ID),
             *((event_tools.EventToolsetProvider(event_transport, session_id),) if event_transport is not None else ()),
         ),
         toolset_owners={
             **(dict.fromkeys(EVENT_TOOLS, event_tools.TOOLSET) if event_transport is not None else {}),
         },
-        base_schemas=[
+        base_schemas=session_tools.schemas if is_dream(session_id) else [
             *(schema for schema in builtin_tools.schemas if schema["function"]["name"] == "read_file"),
             *([ask_user_schema(question_model), *MESSAGE_SCHEMAS] if user_contact else []),
             *((FILE_SCHEMA,) if user_contact and session_tools else ()),
@@ -415,11 +410,9 @@ async def build_assistant_assembly(
     if is_dream(session_id):
         bindings = {
             **memory_tools,
-        **authorization_bindings(authorizations, journal, sink, delegated=not user_contact),
-            SEND: bindings[SEND],
+            **session_bindings,
             SCHEDULE_ONCE: bindings[SCHEDULE_ONCE],
             CANCEL_SCHEDULE: bindings[CANCEL_SCHEDULE],
-            **rest_binding(),
         }
     if "execute_command" in bindings:
         bindings["execute_command"] = with_command_interrupts(bindings["execute_command"], command_interrupts)
@@ -432,7 +425,8 @@ async def build_assistant_assembly(
     if session_tools and user_contact:
         prompt += "\n\n" + SESSION_GUIDANCE
     elif session_tools and not is_dream(session_id):
-        prompt = DELEGATE_PROMPT + "\n\n" + DELEGATE_GUIDANCE
+        guidance = SELF_DELEGATE_GUIDANCE if in_self_tree(session_id) else DELEGATE_GUIDANCE
+        prompt = DELEGATE_PROMPT + "\n\n" + guidance
     decision = JournalBackedLlmDecisionMaker(
         journal,
         current_config,
@@ -443,6 +437,8 @@ async def build_assistant_assembly(
         environment=environment_prompt(
             workspace.task_root,
             personal_directory=personal_directory,
+            personal_tools=home.personal_tools,
+            review=is_dream(session_id),
         ),
         surface=surface,
         skill_tools=skill_tools,

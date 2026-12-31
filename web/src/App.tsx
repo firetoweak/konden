@@ -1,3 +1,5 @@
+import { useRealtime } from "./features/realtime/Realtime";
+import { operatePanel, type PaneHandle } from "./features/document/panel";
 import { AgentIndicators } from "./AgentActivity";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
@@ -400,13 +402,34 @@ function Conversation({data, load, reading, refreshTail, offline}: {
       return recentTranscript(path);
     },
   };
-  const voice = useDictation(draft, text, input, changeText, sending, mic);
+  const pane = useRef<PaneHandle>(null);
   const visibleDoc = paneOpen ? openDocs.find(doc => doc.key === activeDocKey) : undefined;
+  const realtime = useRealtime({
+    focus:{doc:visibleDoc,visible:!!paneOpen,keys:JSON.stringify(openDocs.map(d=>d.key))},
+    context:mic.context, micBusy, busy:data.busy, seq:data.revision, path,
+    async send(body){
+      await request("send",{text:body,delivery_id:createClientId(),reply_to:replyTo,new_conversation:start});
+      if(start || replyTo===null)await refreshTail();
+      if(start)choose(null);
+      followTail.current=true;
+      navigate(null);
+    },
+  });
+  mic.busy ||= realtime.mic;
+  const voice = useDictation(draft, text, input, changeText, sending, mic);
   const workspace = useWorkspaceView(openDoc,
     !mobile && (visibleDoc?.source === "workspace" ||
       (live && !section && !recentOpen && !noteOpen && !inboxOpen && paneOpen === undefined &&
         !voice.active && !uploading && !content && !files.length && !quotes.length)),
-    visibleDoc, openDocs,
+    visibleDoc, openDocs, command => operatePanel(command, {
+      pane, realtime:realtime.control, docs:openDocs, active:activeDocKey, visible:!!paneOpen, width:paneWidth, attachments:availableFiles,
+      show(key) {
+        setSection(null);
+        setPaneOpen(true);
+        if (key) setActiveDocKey(key);
+      },
+      hide:closePreview, resize:resizePane, update:setOpenDocs, close:closeDocTab,
+    }),
   );
   const [historyView,setHistoryView] = useState<{filter:string;open:boolean;key:number}>();
   const covered = !!(historyView?.open || section || recentOpen);
@@ -574,9 +597,6 @@ function Conversation({data, load, reading, refreshTail, offline}: {
       ...(start ? {new_conversation: true} : {}),
       ...(refs.length ? {artifact_refs: refs} : {}),
     };
-    if (!sameInput && visibleDoc?.source === "browser") {
-      await window.workBrowser?.bindPage(visibleDoc.key, payload.delivery_id);
-    }
     retry.current = payload;
     await request("send", payload);
     retry.current = null;
@@ -618,6 +638,7 @@ function Conversation({data, load, reading, refreshTail, offline}: {
     <div className="conversation-pane">
     <header>
       <div className="toolbar">
+        {realtime.trigger}
         {historyView && !historyView.open && <button className="history-back"
           onClick={()=>setHistoryView({...historyView,open:true})}>返回历史</button>}
         {!start && latest && current !== latest && <button title="最新会话" aria-label="最新会话"
@@ -647,6 +668,7 @@ function Conversation({data, load, reading, refreshTail, offline}: {
       {recentOpen && <QuickLinks topics={data.topics} replies={replies} openTopic={openTopic}
         history={history} current={start ? null : current}/>}
     </header>
+    {realtime.panel}
     {reviewItems.length > 0 && inboxOpen && <ReviewInbox mic={mic} items={reviewItems} space={space}
       onClose={() => setInboxOpen(false)}
       onAnswered={() => { setInboxOpen(false); choose(null); navigate(null); }}/>}
@@ -772,7 +794,7 @@ function Conversation({data, load, reading, refreshTail, offline}: {
     </footer>
     </div>
     {(paneOpen || openDocs.length > 0) && (
-      <DocumentPane
+      <DocumentPane pane={pane}
         hidden={!paneOpen}
         tabs={openDocs}
         activeKey={activeDocKey}

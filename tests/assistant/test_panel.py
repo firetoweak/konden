@@ -3,12 +3,13 @@ from unittest.mock import AsyncMock
 
 from mcp.types import CallToolResult, TextContent, Tool
 
+from konden.assistant import realtime
 from konden.assistant.assembly import build_assistant_assembly
 from konden.assistant.attention import ConversationProjection
-from konden.assistant.panel import INSPECT, OPERATE, PRESENT
-from konden.config import AssistantConfig, write_json
+from konden.assistant.panel import INSPECT, PRESENT
+from konden.config import AssistantConfig
 from konden.filesystem import FileWorkspace
-from konden.llm.config import ModelConfig
+from konden.mcp.adapter import encode_tool_name
 from konden.mcp.bundled import WORKSPACE_SERVER_ID
 from konden.mcp.client_manager import McpClientManager
 from konden.paths import KondenHome
@@ -89,62 +90,65 @@ def test_panel_card_and_annotation_replay(tmp_path, monkeypatch):
     asyncio.run(run())
 
 
-def test_operate_takes_only_goal_and_uses_current_profile_on_each_invocation(tmp_path, monkeypatch):
+def test_background_turn_opens_and_reuses_a_tab_without_user_delivery(tmp_path, monkeypatch):
+    """A main-session wakeup can work in the same tab repeatedly without a user message."""
     monkeypatch.setenv("KONDEN_DESKTOP_LINK", str(tmp_path / "desktop.json"))
-    schema = {"type": "object", "properties": {key: {"type": "string"}
-              for key in ("goal", "model", "delivery", "effort")}}
-    tool = Tool(name="workspace_operate", description="网页操作", inputSchema=schema)
-    monkeypatch.setattr(McpClientManager, "discover", AsyncMock(return_value=((tool,), "")))
-    invoke = AsyncMock(return_value=CallToolResult(content=[TextContent(type="text", text="已核对")]))
+    tools = (
+        Tool(name="workspace_open", description="打开", inputSchema={"type": "object", "properties": {
+            "url": {"type": "string"}, "foreground": {"type": "boolean"}}}),
+        Tool(name="workspace_act", description="操作", inputSchema={"type": "object", "properties": {
+            "tab": {"type": "string"}, "actions": {"type": "array", "items": {"type": "object"}}}}),
+    )
+    monkeypatch.setattr(McpClientManager, "discover", AsyncMock(return_value=(tools, "")))
+    invoke = AsyncMock(return_value=CallToolResult(content=[TextContent(type="text", text='{"tab":"B"}')]))
     monkeypatch.setattr(McpClientManager, "call_tool", invoke)
-    profiles = [ModelConfig("vllm/main", 50000).to_dict(), ModelConfig("vllm/vision", 64000, "high").to_dict()]
 
     async def run():
-        home = KondenHome(tmp_path)
         llm = AsyncMock()
-        config = AssistantConfig("", 50000, llm, use_model_settings=True)
         journal = await session_journal(MemoryJournal(), "main", tmp_path)
-        settings = {"default": "vllm/main", "candidates": profiles}
-        write_json(home.config_path, {"model": settings})
         assembly = await build_assistant_assembly(
-            config, None, journal, session_id="main", personal_directory=tmp_path,
-            workspace=FileWorkspace(tmp_path), home=home,
+            AssistantConfig("openai/gpt-6.1-sol", 200000, llm), None, journal,
+            session_id="main", personal_directory=tmp_path,
+            workspace=FileWorkspace(tmp_path), home=KondenHome(tmp_path),
         )
         runtime = assembly.runtime
 
-        async def advance(action):
-            llm.chat.return_value = action
+        try:
+            await assembly.catalog.sync(runtime, "main")
+            await runtime.receive_domain_fact("main", realtime.OBSERVATION, {"kind": "start"},
+                                              source=realtime.OBSERVATION, delivery_id="start")
+            await runtime.receive_domain_fact("main", realtime.OBSERVATION, {"kind": "change"},
+                                              source=realtime.OBSERVATION, delivery_id="click", requests_decision=True)
+            open_tab = encode_tool_name(WORKSPACE_SERVER_ID, "workspace_open")
+            act = encode_tool_name(WORKSPACE_SERVER_ID, "workspace_act")
+            llm.chat.side_effect = [
+                single_action(open_tab, url="https://example.org/", foreground=False),
+                single_action(act, tab="B", actions=[{"click": 1}]),
+                result(act, tab="B", actions=[{"scroll": 250}]),
+            ]
+            for _ in range(3):
+                await runtime.advance("main")
+                while runtime.dispatcher.active_count:
+                    await asyncio.sleep(0)
+            assert act in str(llm.chat.await_args_list[0].kwargs["tools"])
+
+            async def interrupted(*_args, **_kwargs):
+                await runtime.receive_domain_fact("main", realtime.OBSERVATION, {"kind": "stop"},
+                                                  source=realtime.OBSERVATION, delivery_id="stop")
+                return result(act, tab="B", actions=[{"click": 2}])
+
+            llm.chat.side_effect = interrupted
+            await runtime.receive_domain_fact("main", realtime.OBSERVATION, {"kind": "change"},
+                                              source=realtime.OBSERVATION, delivery_id="click2", requests_decision=True)
             await runtime.advance("main")
             while runtime.dispatcher.active_count:
                 await asyncio.sleep(0)
-
-        try:
-            await assembly.catalog.sync(runtime, "main")
-            await runtime.receive_user_message("main", "在这页填表", delivery_id="a" * 32)
-            await advance(single_action("load_toolset", toolset_id=f"mcp:{WORKSPACE_SERVER_ID}"))
-            await assembly.surface.rehydrate("main", await journal.snapshot("main"))
-            await advance(result(OPERATE, goal="填写，不提交"))
-            options = llm.chat.await_args.kwargs["tools"]
-            visible = next(t["function"] for t in options if t["function"]["name"] == OPERATE)
-            assert set(visible["parameters"]["properties"]) == {"goal"}
-            for letter, choice in [("b", {"computer_use": "vllm/vision"}), ("c", {"default": "vllm/vision"})]:
-                write_json(home.config_path, {"model": {**settings, **choice}})
-                await runtime.receive_user_message("main", "翻页", delivery_id=letter * 32)
-                await advance(result(OPERATE, goal="翻页"))
+            assert "WORKSPACE_STOPPED" in str((await journal.snapshot("main"))[-3:])
             assert [call.args[-1] for call in invoke.await_args_list] == [
-                {"goal": "填写，不提交", "delivery": "a" * 32, "model": "vllm/main", "effort": None},
-                {"goal": "翻页", "delivery": "b" * 32, "model": "vllm/vision", "effort": "high"},
-                {"goal": "翻页", "delivery": "c" * 32, "model": "vllm/vision", "effort": "high"},
+                {"url": "https://example.org/", "foreground": False},
+                {"tab": "B", "actions": [{"click": 1}]},
+                {"tab": "B", "actions": [{"scroll": 250}]},
             ]
-            assert [call.args[1] for call in llm.chat.await_args_list] == [
-                "vllm/main", "vllm/main", "vllm/main", "vllm/vision",
-            ]
-            # A background wakeup must not inherit the conversation's last visible page.
-            await runtime.receive_domain_fact("main", "attention.note", {"text": "提示"},
-                                              source="system", delivery_id="wake", requests_decision=True)
-            await advance(result(OPERATE, goal="翻页"))
-            assert llm.chat.await_count == 5
-            assert invoke.await_count == 3
         finally:
             await assembly.scheduler.close()
 

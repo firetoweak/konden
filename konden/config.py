@@ -19,7 +19,6 @@ INITIAL_CONFIG = {"model": {"default": None, "candidates": []}}
 class AppConfig:
     default_model: str | None
     models: tuple[ModelConfig, ...]
-    computer_use_model: str | None = None
 
     def get_model(self, model: str) -> ModelConfig:
         for candidate in self.models:
@@ -31,15 +30,8 @@ class AppConfig:
     def default(self) -> ModelConfig | None:
         return None if self.default_model is None else self.get_model(self.default_model)
 
-    @property
-    def computer_use(self) -> ModelConfig | None:
-        return self.default if self.computer_use_model is None else self.get_model(self.computer_use_model)
-
     def to_dict(self) -> dict:
-        selection = {"default": self.default_model, "candidates": [item.to_dict() for item in self.models]}
-        if self.computer_use_model is not None:
-            selection["computer_use"] = self.computer_use_model
-        return {"model": selection}
+        return {"model": {"default": self.default_model, "candidates": [item.to_dict() for item in self.models]}}
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,9 +69,8 @@ def parse_app_config(data: object) -> AppConfig:
     if type(data) is not dict or set(data) != {"model"}:
         raise ValueError("配置字段必须只有 model")
     model = data["model"]
-    required = {"default", "candidates"}
-    if type(model) is not dict or not required <= model.keys() or model.keys() - required - {"computer_use"}:
-        raise ValueError("model 配置字段必须是 default/candidates，可选 computer_use")
+    if type(model) is not dict or set(model) != {"default", "candidates"}:
+        raise ValueError("model 配置字段必须是 default/candidates")
     if type(model["candidates"]) is not list:
         raise ValueError("candidates 必须是数组")
     candidates = tuple(ModelConfig.from_dict(item) for item in model["candidates"])
@@ -91,10 +82,15 @@ def parse_app_config(data: object) -> AppConfig:
         raise ValueError("默认模型必须来自候选列表")
     if candidates and default is None:
         raise ValueError("有候选模型时必须选择默认模型")
-    computer_use = model.get("computer_use")
-    if computer_use is not None and (type(computer_use) is not str or computer_use not in names):
-        raise ValueError("Computer Use 模型必须来自已选模型")
-    return AppConfig(default, candidates, computer_use)
+    return AppConfig(default, candidates)
+
+
+def retire_workspace_model(data: object) -> bool:
+    """Migrate persisted settings only. The main model now operates the workspace."""
+    if type(data) is dict and type(model := data.get("model")) is dict and "computer_use" in model:
+        del model["computer_use"]
+        return True
+    return False
 
 
 def load_app_config(path: Path | None = None) -> AppConfig:
@@ -103,7 +99,9 @@ def load_app_config(path: Path | None = None) -> AppConfig:
         if path is not None or CONFIG_PATH_ENV in os.environ:
             raise FileNotFoundError(f"配置不存在：{target}")
         write_json(target, INITIAL_CONFIG)
-    return parse_app_config(json.loads(target.read_text(encoding="utf-8")))
+    data = json.loads(target.read_text(encoding="utf-8"))
+    retire_workspace_model(data)
+    return parse_app_config(data)
 
 
 def assistant_config_from_app(app: AppConfig, llm: LLMApi) -> AssistantConfig:

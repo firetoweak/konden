@@ -1,5 +1,6 @@
 """Web conversation interface. The Assistant owns all actions."""
 import asyncio
+from base64 import b64decode
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Annotated, Literal
@@ -22,6 +23,7 @@ from konden.assistant.main import open_main_session
 from konden.channels.connections import mount_connections
 from konden.channels.dictation import mount_dictation
 from konden.channels.lan import LanAccess
+from konden.channels.local_browser import require_local_browser
 from konden.channels.model_settings import mount_settings
 from konden.channels.trace import mount_trace
 from konden.channels.workbench import mount_workbench
@@ -32,6 +34,30 @@ from konden.paths import KondenHome
 class Delivery(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     delivery_id: str = Field(min_length=1, max_length=128)
+
+
+class SceneElement(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: int = Field(gt=0)
+    role: str = Field(max_length=80)
+    label: str = Field(max_length=120)
+    disabled: bool = False
+    outside: bool = False
+    checked: bool | None = None
+    filled: bool | None = None
+
+
+class Scene(Delivery):
+    kind: Literal["start", "change", "voice", "pause", "stop"]
+    tab: str | None = Field(default=None, max_length=180)
+    title: str = Field(default="", max_length=240)
+    change: str = Field(default="", max_length=360)
+    visible_text: str = Field(default="", max_length=1800)
+    pointer: str = Field(default="", max_length=200)
+    observed_at: str = Field(max_length=40)
+    elements: list[SceneElement] = Field(default_factory=list, max_length=90)
+    viewport: list[int] = Field(default_factory=list, max_length=2)
+    screenshot: str | None = Field(default=None, max_length=4_000_000)
 
 
 class PlanChange(BaseModel):
@@ -334,6 +360,25 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
     @app.post("/api/greet", status_code=204)
     async def greet(space: str):
         await app.state.main.greet(space)
+        notify()
+
+    @app.post("/api/realtime", status_code=204)
+    async def observe(body: Scene, request: Request):
+        require_local_browser(request)
+        refs = ()
+        if body.screenshot:
+            try:
+                image = await asyncio.to_thread(
+                    app.state.main.attachments.save_image, b64decode(body.screenshot, validate=True), "image/jpeg",
+                )
+            except ValueError as exc:
+                raise HTTPException(422, "工作区截图格式无效") from exc
+            refs = (image.attachment_id,)
+        await app.state.main.observe_workspace(
+            body.delivery_id, body.kind,
+            body.model_dump(exclude={"delivery_id", "kind", "screenshot"}, exclude_defaults=True),
+            artifact_refs=refs,
+        )
         notify()
 
     @app.post("/api/send", status_code=204)

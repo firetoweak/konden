@@ -1,4 +1,5 @@
-import { Component, lazy, type ReactNode, type Ref, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { PaneHandle } from "./panel";
+import { useImperativeHandle, Component, lazy, type ReactNode, type Ref, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { IconWorld, IconCheck, IconDeviceFloppy, IconPencil, IconPlayerPlay, IconCode, IconDownload, IconEye, IconBlockquote, IconSelect, IconLoader2 } from "@tabler/icons-react";
 import {
   AnnotationPins, selectionIn, SelectionCommentPopover, type HighlightPin, type SelectionTarget,
@@ -79,8 +80,9 @@ export type CitationProps = {
 };
 
 export function FileView({
-  doc: activeDoc, visible, nextBadgeNumber = 1, pinsByFile = {}, onCite: cite, onClip, onLink, onOpenDoc, view, onDraft, agent = false,
+  control, doc: activeDoc, visible, nextBadgeNumber = 1, pinsByFile = {}, onCite: cite, onClip, onLink, onOpenDoc, view, onDraft, agent = false,
 }: CitationProps & {
+  control?: Ref<PaneHandle["file"]>;
   doc: OpenFile;
   visible: boolean;
   nextBadgeNumber?: number;
@@ -163,6 +165,7 @@ export function FileView({
       link.download = activeDoc.name;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
+      return true;
     } catch {
       file.setNotice("下载失败，请重试。");
     }
@@ -189,6 +192,66 @@ export function FileView({
 
   const canSwitchSource =
     (spec.kind === "markdown" || spec.kind === "html") && state.status === "text";
+  useImperativeHandle(control, () => async (key, {mode,lines,text,...location}) => {
+    if (key !== activeKey || !visible) throw Error("文件标签已切换。");
+    if (pending || state.status === "loading") throw Error("文件正在处理，请稍后重试。");
+    if (text !== undefined && mode !== "edit") throw Error("请用 edit 设置草稿内容。");
+    if (mode && (lines || Object.keys(location).length)) throw Error("请将视图切换和定位分开操作。");
+    if (lines) {
+      if (state.status !== "text" || lines.end < lines.start || lines.end > state.text.split(/\r?\n/).length)
+        throw Error("该文件没有指定行。");
+      locateLines(lines);
+      return {lines};
+    }
+    switch (mode) {
+      case "reload":
+        if (!await file.reload(new AbortController().signal)) throw Error("当前文件已变化，未能确认刷新。");
+        setViewMode("rendered");
+        break;
+      case "run":
+        if (spec.kind !== "html" || state.status !== "text" || dirty) throw Error("请先保存 HTML。");
+        runSaved();
+        break;
+      case "select":
+        if (!canReference || !bodyRef.current || !onClip || !window.workBrowser) throw Error("当前视图无法框选。");
+        clip.capture(bodyRef.current, spec.label, undefined, file.locateRegion());
+        return {requested:true};
+      case "edit":
+        if (editing || selectionTarget || clip.layer) throw Error("文件正在编辑或批注。");
+        if (!await editor.begin(text)) throw Error("无法编辑，请检查文件格式和版本。");
+        setViewMode("source");
+        return {mode,dirty:text !== undefined && state.status==="text" && text!==state.text};
+      case "save":
+      case "saveCopy": {
+        if (mode==="save" && editing && !dirty) return {unchanged:true};
+        const saved = await editor.save(mode==="saveCopy");
+        if (!saved) throw Error("未能保存，请检查编辑状态、文件大小及版本冲突。");
+        return saved;
+      }
+      case "finish":
+        if (dirty) throw Error("有未保存的修改，请先保存。");
+        editor.finish();
+        break;
+      case "download":
+        if (dirty || !await downloadActiveDoc()) throw Error("未能发起下载，请检查文件及未保存的修改。");
+        return {requested:true};
+      case "source":
+      case "preview":
+        if (!canSwitchSource) throw Error("仅 HTML 和 Markdown 可切换源码和预览。");
+        setSelectionTarget(null);
+        setViewMode(mode==="source" ? "source" : "rendered");
+        break;
+      case "online":
+      case "offline":
+        if (spec.kind!=="html" || dirty || staleHtml || state.status!=="text") throw Error("请先保存并刷新 HTML。");
+        setViewMode("rendered");
+        setOnlineRun(mode==="online" ? {key:state.renderKey} : undefined);
+        break;
+      default:
+        return file.seek(location);
+    }
+    return {mode};
+  });
   const canCiteText = canReference &&
     state.status === "text" &&
     (spec.kind === "code" || spec.kind === "markdown" || (spec.kind === "html" && viewMode === "source"));
@@ -205,12 +268,12 @@ export function FileView({
   </button>;
   return <>
     {visible && !agent && addressBar && <div className="doc-address-bar">
-      <HtmlAddress address={reference} onOpenDoc={onOpenDoc} reload={file.reload} notify={file.setNotice}
+      <HtmlAddress address={reference} onOpenDoc={onOpenDoc} reload={async signal => { await file.reload(signal); }} notify={file.setNotice}
         local={activeDoc.source === "local"}
         disabled={editing || pending || wholeFile.busy || state.status === "loading" || !!selectionTarget || !!clip.layer}/>
       {citation}
     </div>}
-    <div hidden={!visible} className="nim-document" data-commenting={selectionTarget ? "" : undefined}>
+    <div hidden={!visible} data-version={state.version} data-editing={editing || undefined} className="nim-document" data-commenting={selectionTarget ? "" : undefined}>
       {editor.receipt && !dirty && <div className="file-update doc-receipt" role="status">{editor.receipt}</div>}
       {(file.notice || wholeFile.error) && <button type="button" className="file-update"
         onClick={() => { file.setNotice(""); wholeFile.reset(); }}>
@@ -338,7 +401,7 @@ export function FileView({
           {/* Like Nimbalyst HtmlPageEditor 534f67f, keep both views mounted. */}
           {state.status === "text" && spec.kind === "html" && (
             <div className="doc-running" hidden={!reviewing}>
-              <Artifact key={state.renderKey} controller={controller} html={state.running ?? state.text} name={activeDoc.name}
+              <Artifact key={state.renderKey} frameName={activeDoc.key} controller={controller} html={state.running ?? state.text} name={activeDoc.name}
                 pins={htmlPins} nextBadgeNumber={nextBadgeNumber} annotatingDisabled={!canReference} online={online}
                 onLink={url => {
                   if (window.workBrowser) onOpenDoc?.(docFromWebAddress(url));

@@ -1,8 +1,8 @@
 // The AudioContext resamples to 16 kHz and the node mixes down to mono.
 class DictationPCM extends AudioWorkletProcessor {
-  constructor() {
+  constructor(options) {
     super();
-    this.frame = new DataView(new ArrayBuffer(6400));
+    this.frame = new DataView(new ArrayBuffer(options?.processorOptions?.frameBytes ?? 6400));
     this.used = 0;
     this.finished = false;
     this.port.onmessage = () => {

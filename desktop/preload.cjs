@@ -39,11 +39,16 @@ if (!agent) {
 
 contextBridge.exposeInMainWorld('workBrowser', agent ? { onDocument } : {
   onDocument,
+  onInput: subscribe('workspace:input'),
+  snapshot: (key,kind,bounds) => ipcRenderer.invoke('workspace', 'snapshot', key, kind, bounds),
+  scene: (key,kind) => ipcRenderer.invoke('workspace', 'scene', key, kind),
+  interrupt: () => ipcRenderer.invoke('workspace', 'interrupt', ''),
+  hold: value => ipcRenderer.invoke('workspace', 'hold', '', value),
+  speak: text => ipcRenderer.invoke('workspace', 'speak', '', text),
   chooseFiles: path => ipcRenderer.invoke('workspace', 'choose-files', '', path),
   openExternal: url => ipcRenderer.invoke('workspace', 'open-external', '', url),
   capture: bounds => ipcRenderer.invoke('workspace', 'capture', '', null, bounds),
   show: (key, url, bounds) => ipcRenderer.invoke('workspace', 'show', key, url, bounds),
-  bindPage: (key, delivery) => ipcRenderer.invoke('workspace', 'bind', key, delivery),
   hide: key => ipcRenderer.invoke('workspace', 'hide', key),
   close: key => ipcRenderer.invoke('workspace', 'close', key),
   navigate: (key, url) => ipcRenderer.invoke('workspace', 'navigate', key, url),

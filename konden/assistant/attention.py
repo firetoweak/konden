@@ -42,27 +42,6 @@ def _primary_trigger(step, users):
     return next((key for key in reversed(ids) if key in users), ids[-1])
 
 
-def user_delivery_for_command(events, command_id):
-    """Only a direct user turn and its tool results can target the original page.
-
-    The conversation's display fallback to the latest topic is not an input.
-    """
-    sources = {}
-    issued = {}
-    for event in events:
-        payload = event.payload
-        if isinstance(payload, UserMessageReceived) and event.delivery and event.delivery.source == "user":
-            sources[event.event_id] = event.delivery.delivery_id
-        elif isinstance(payload, CommandOutcomeReceived) and payload.command_id in issued:
-            sources[event.event_id] = issued[payload.command_id]
-        elif isinstance(payload, StepCommitted):
-            requests = {sources[key] for key in payload.step.trigger_event_ids if key in sources}
-            if len(requests) == 1:
-                for command in payload.step.commands:
-                    issued[command.command_id] = next(iter(requests))
-    return issued.get(command_id)
-
-
 def originating_command(events, command_id):
     """Follow a worker's actual trigger, including later mail to a sleeping worker."""
     users = set()
