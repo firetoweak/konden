@@ -80,7 +80,7 @@ from konden.assistant.management import (
     ManagementSurface,
     ResidentTool,
 )
-from konden.assistant.mcp import McpToolsetAdapter
+from konden.assistant.mcp import McpToolsetAdapter, description_binding
 from konden.assistant.model_trace import SqliteModelTraceGateway
 from konden.assistant.panel import bind_panel
 from konden.assistant.personal_memory import (
@@ -129,6 +129,7 @@ from konden.events.tool import bindings as event_bindings
 from konden.external_execution.registry import ExternalAgentRegistry
 from konden.filesystem.workspace import FileWorkspace
 from konden.mcp.composition import McpAssembly, build_mcp
+from konden.mcp.management_tools import UPDATE_DESCRIPTION
 from konden.paths import KondenHome, runtime_data_root
 from konden.runtime import AgentRuntime, ToolBinding, ToolTerminal
 from konden.skills.composition import SkillAssembly, build_skills
@@ -156,13 +157,13 @@ def _builtin_toolsets(
 ) -> list[BoundToolset]:
     files = {schema["function"]["name"]: schema for schema in builtin_tools.schemas}
     groups = [
-        BoundToolset(ToolsetDescriptor("builtin:search", "按名称查找文件和目录，或用正则搜索文本。"),
+        BoundToolset(ToolsetDescriptor("builtin:search", "按名称查找文件和目录，或用正则搜索文本。可包含隐藏项和被忽略的文件。"),
                      [files["glob"], files["grep"]]),
-        BoundToolset(ToolsetDescriptor("builtin:edit", "创建、覆盖文件，一次修改同一文件的多处文本。"),
+        BoundToolset(ToolsetDescriptor("builtin:edit", "创建或覆盖文本文件，按原文一次替换同一文件中的多处内容。"),
                      [files[name] for name in ("write_file", "apply_patch")]),
         BoundToolset(ToolsetDescriptor("builtin:memory", (
-            "读取共享记忆，按会话或关键词回查经历。"
-            if delegated else "读写共享记忆，按需回查经历。"
+            "读取共享记忆，按关键词跨会话搜索经历，或按会话、引用追溯原始交流。"
+            if delegated else "读写共享记忆，按关键词跨会话搜索经历，或按会话、引用追溯原始交流。"
         )), delegated_memory_schemas() if delegated else PERSONAL_MEMORY_SCHEMAS),
         BoundToolset(ToolsetDescriptor(AUTHORIZATION_TOOLSET, (
             "只读查看用户已批准的长期授权约定。"
@@ -171,7 +172,7 @@ def _builtin_toolsets(
     ]
     if "execute_command" in files:
         groups.append(BoundToolset(
-            ToolsetDescriptor("builtin:commands", "执行命令或 CLI，查看输出、列出或停止后台命令。"),
+            ToolsetDescriptor("builtin:commands", "执行命令或 CLI，支持直接返回文字和图片，可在同一次命令中生成并查看图表、截图等视觉结果。可管理后台命令。"),
             [files[name] for name in ("execute_command", "list_commands", "read_command", "stop_command")],
         ))
     if automation:
@@ -180,7 +181,7 @@ def _builtin_toolsets(
             [SCHEDULE_ONCE_SCHEMA, CANCEL_SCHEDULE_SCHEMA],
         ))
         groups.append(BoundToolset(
-            ToolsetDescriptor("builtin:routines", "管理周期性例行任务。"),
+            ToolsetDescriptor("builtin:routines", "按时间表或固定间隔重复唤醒并检查任务。可查看、修改、暂停、恢复或删除例行任务。"),
             () if delegated else ROUTINE_SCHEMAS,
         ))
     return groups
@@ -324,14 +325,17 @@ async def build_assistant_assembly(
     if history_store is not None:
         history = history_tools.tools(history_store, attachments)
         groups.append(BoundToolset(
-            ToolsetDescriptor(history_tools.TOOLSET, "查当前或指定对话的最近交流、跨对话搜索消息、从消息追溯工具执行和其他助手的汇报。"),
+            ToolsetDescriptor(history_tools.TOOLSET, "查对话消息和附件引用，跨对话搜索正文与问答，按消息追溯工具调用、后台结果和其他助手的汇报。"),
             [tool.schema() for tool in history],
         ))
     session_bindings = session_tools.bindings() if session_tools else rest_binding()
     surface = ToolSurface(
         bound_toolsets=groups,
-        providers=(McpToolsetAdapter(mcp, attachments, bind=bind_panel(journal, session_id, sink, attachments)),
-                   *((event_tools.EventToolsetProvider(event_transport, session_id),) if event_transport is not None else ())),
+        providers=(
+            McpToolsetAdapter(mcp, attachments, bind=bind_panel(journal, session_id, sink, attachments),
+                              maintain_catalog=session_id == MAIN_SESSION_ID),
+            *((event_tools.EventToolsetProvider(event_transport, session_id),) if event_transport is not None else ()),
+        ),
         toolset_owners={
             **(dict.fromkeys(EVENT_TOOLS, event_tools.TOOLSET) if event_transport is not None else {}),
         },
@@ -347,6 +351,7 @@ async def build_assistant_assembly(
             *builtin_tools.names(),
             *external_execution.TOOLS,
             READ_CONTENT,
+            UPDATE_DESCRIPTION,
             "read_image",
             ASK_USER,
             LIST_AUTHORIZATIONS,
@@ -395,6 +400,7 @@ async def build_assistant_assembly(
         ),
         **read_image_binding(journal, attachments),
         **load_toolset_binding(surface),
+        **({UPDATE_DESCRIPTION: description_binding(journal, mcp.service.registry)} if session_id == MAIN_SESSION_ID else {}),
         **skill_tools.bindings(),
         **cli_tools.bindings(),
         **management.bindings(),

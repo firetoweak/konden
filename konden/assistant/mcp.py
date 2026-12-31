@@ -4,7 +4,11 @@ from base64 import b64decode
 from binascii import Error as Base64Error
 from collections.abc import Mapping
 
+from pydantic import ValidationError
+
 from konden.assistant.attachments import AttachmentRejected, AttachmentStore
+from konden.assistant.catalog import project_catalog
+from konden.assistant.delivery import command_cutoff
 from konden.assistant.tool_results import runtime_tool_result
 from konden.assistant.toolsets import (
     LoadedTool,
@@ -12,16 +16,55 @@ from konden.assistant.toolsets import (
     LoadedToolSnapshot,
     ToolsetDescriptor,
     ToolsetLoadError,
+    project_toolset_activations,
 )
 from konden.mcp.adapter import parse_toolset_id
+from konden.mcp.errors import McpRecoveryPreconditionError
+from konden.mcp.management_tools import McpDescription, external_mcp
 from konden.mcp.toolsets import ToolsetLoadError as ProviderLoadError
+from konden.runtime import CommandOutcomeReceived, ToolBinding
+
+
+def description_binding(journal, registry):
+    async def handler(context, arguments):
+        try:
+            request = McpDescription.model_validate(arguments)
+        except ValidationError as error:
+            return {"ok": False, "code": "INVALID_ARGUMENT", "error": str(error)}
+        key = request.toolset_id
+        if not external_mcp(key):
+            return {"ok": False, "code": "INVALID_ARGUMENT", "error": "只能修改外部 MCP 的用途说明。"}
+        events = await journal.snapshot(context.session_id)
+        observed = events[:command_cutoff(events, context.command_id)]
+        activation = next((a for a in project_toolset_activations(observed) if a.toolset_id == key), None)
+        catalog = project_catalog(observed)
+        entry = next((t for t in catalog.toolsets if t.id == key), None) if catalog else None
+        if not activation or not activation.tools or not entry or entry.revision != activation.revision:
+            return {"ok": False, "code": "TOOLSET_NOT_LOADED", "error": "请先用 load_toolset 加载当前工具集并核对用途。"}
+        loaded_at = next(e.occurred_at for e in reversed(observed) if isinstance(e.payload, CommandOutcomeReceived)
+                         and e.payload.command_id == activation.command_id)
+        try:
+            record = await registry.update_description(
+                parse_toolset_id(key), request.description, revision=activation.revision,
+                loaded_at=loaded_at, previous=entry.description,
+            )
+        except McpRecoveryPreconditionError as error:
+            return {"ok": False, "code": "MCP_SERVER_CHANGED", "error": str(error)}
+        return {"ok": True, "code": "MCP_DESCRIPTION_UPDATED",
+                "data": {"toolset_id": key, "description": record.description}}
+
+    return ToolBinding(handler)
 
 
 class McpToolsetAdapter:
     """Translate the MCP catalog to the Assistant Toolset port."""
 
-    def __init__(self, mcp, attachments: AttachmentStore, *, read_only_only: bool = False, bind=None) -> None:
+    def __init__(
+        self, mcp, attachments: AttachmentStore, *, read_only_only: bool = False, bind=None,
+        maintain_catalog: bool = False,
+    ) -> None:
         self._provider = mcp.toolset_provider
+        self._maintain_catalog = maintain_catalog
         self._bind = bind
         self._attachments = attachments
         self._read_only_only = read_only_only
@@ -73,7 +116,9 @@ class McpToolsetAdapter:
             )
             for item in discovered
         )
-        return LoadedToolset(tools, (instructions or "").strip() or None)
+        review = self._maintain_catalog and tools and external_mcp(toolset_id)
+        return LoadedToolset(tools, (instructions or "").strip() or None,
+                             catalog_description=current.description if review else None)
 
     def restore(
         self,

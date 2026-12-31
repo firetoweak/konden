@@ -63,6 +63,7 @@ from konden.llm.api import (
     ToolCall,
     encode_images,
 )
+from konden.mcp.management_tools import DESCRIPTION_SCHEMA, external_mcp
 from konden.model_settings import MODEL_REQUIRED, ModelConfigurationError
 from konden.runtime import (
     CommandOutcomeReceived,
@@ -379,6 +380,8 @@ class JournalBackedLlmDecisionMaker:
             seq = toolset_seqs.get(toolset_id, sys.maxsize)
             if toolset_id == EVENT_TOOLSET and event_seq is not None:
                 seq = min(seq, event_seq)
+            if state.session_id == MAIN_SESSION_ID and external_mcp(toolset_id):
+                group_schemas = [*group_schemas, DESCRIPTION_SCHEMA]
             dynamic_groups.append((seq, f"toolset:{toolset_id}", group_schemas))
 
         if self._event_subscriptions and EVENT_TOOLSET not in loaded_toolset_ids and event_seq is not None:

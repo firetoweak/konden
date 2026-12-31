@@ -63,17 +63,10 @@ class McpToolsetProvider:
             if record.enabled and (not read_only_only or record.read_only)
             and (active := self._resolve(record)) is not None
         )
-        descriptors: list[ToolsetDescriptor] = []
-        for record in records:
-            description = f"{record.display_name}: {record.description}".rstrip(": ")
-            descriptors.append(
-                ToolsetDescriptor(
-                    id=record.toolset_id,
-                    description=description,
-                    revision=record.revision,
-                )
-            )
-        return tuple(sorted(descriptors, key=lambda item: item.id))
+        return tuple(
+            ToolsetDescriptor(record.toolset_id, record.catalog_description, record.revision)
+            for record in sorted(records, key=lambda item: item.toolset_id)
+        )
 
     async def _record(self, server_id: str) -> McpServerRecord | None:
         for record in self._bundled_servers():

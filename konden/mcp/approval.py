@@ -71,7 +71,10 @@ class McpInstallProposalInput(BaseModel):
 
     server_id: str = Field(description="1 到 64 个英文字母、数字、下划线或短横线，以字母或数字开头。")
     display_name: str = Field(min_length=1, pattern=r"\S")
-    description: str = ""
+    description: str = Field(default="", description=(
+        "能力目录中的用途说明，供以后选择工具。简述可操作的对象、能完成的任务和特殊能力，"
+        "只写已确认的用途，不重复服务名，不写地址、凭据、连接方式或操作指令。用途尚不清楚时可留空，加载工具后补充。"
+    ))
     read_only: bool = Field(default=False, description="仅当该 Server 的所有工具都只读时设为 true。")
     transport: Literal["stdio", "streamable_http"]
     authentication: Literal["oauth", "bearer", "credentials"] | None = _AUTHENTICATION
@@ -144,6 +147,8 @@ class McpInstallProposalInput(BaseModel):
         lines = [
             f"准备{'更新' if updating else '安装'} MCP 服务 `{self.server_id}`（{' '.join(self.display_name.splitlines())}）",
         ]
+        if self.description.strip():
+            lines.append("目录用途：" + " ".join(self.description.split()))
         if self.transport == "stdio":
             lines.extend([
                 f"可执行文件：{self.command}",
@@ -273,7 +278,8 @@ def create_mcp_install_proposal_spec(
     return ToolSpec(
         name=PROPOSE_MCP_INSTALL,
         description=(
-            "提交 MCP 服务安装提案。stdio 填 command、args 和可选的 cwd，streamable_http 填 url。"
+            "提交 MCP 服务安装提案。用户或文档已说明用途时，在 description 写明它能完成哪些任务，供以后选择工具。"
+            "用途未知时留空，启用后按实际工具补写。stdio 填 command、args 和可选的 cwd，streamable_http 填 url。"
             "先核实包名和地址，等待用户批准后才会安装并测试连接。" + CREDENTIAL_GUIDANCE
         ),
         parameters=PydanticParameters(McpInstallProposalInput),
@@ -286,7 +292,7 @@ def _activation_result(activation: ServerActivationResult, operation: str) -> Co
     record, runtime = activation.record, activation.runtime
     if activation.succeeded:
         message = (f"MCP Server `{record.id}` 已{operation}并启用。"
-                   f"需要时用 load_toolset 加载 `{record.toolset_id}`。")
+                   f"用 load_toolset 加载 `{record.toolset_id}`，核对实际能力并按需完善目录说明。")
     else:
         message = (f"MCP Server `{record.id}` 连接测试失败。{runtime.last_error_summary or ''}"
                    f"{connection_hint(runtime.last_http_status, runtime.toolset_error_code)}")
@@ -363,6 +369,8 @@ def create_mcp_update_proposal_spec(
                 "error": f"MCP Server 未注册: {input_data.server_id}",
                 "hint": "新增 Server 应走 propose_mcp_install。",
             }
+        if not input_data.description.strip():
+            input_data = input_data.model_copy(update={"description": existing.description})
         same_endpoint = (input_data.transport == "streamable_http"
                          and isinstance(existing.transport_config, StreamableHttpTransportConfig)
                          and existing.transport_config.url == input_data.url)
@@ -390,7 +398,7 @@ def create_mcp_update_proposal_spec(
         description=(
             "在诊断证明已登记 MCP Server 的配置需要变化时，"
             "提交新配置的更新审批。"
-            "仅补凭据或重连时用 propose_mcp_recovery。" + CREDENTIAL_GUIDANCE
+            "只改用途说明时加载该工具集后用 update_mcp_description。仅补凭据或重连时用 propose_mcp_recovery。" + CREDENTIAL_GUIDANCE
         ),
         parameters=PydanticParameters(McpInstallProposalInput),
         handler=propose,
