@@ -4,6 +4,7 @@ import { isHtml } from "../document/workspace";
 export type Sample = {
   serial: number;
   busy: boolean;
+  userActive?: boolean;
   gesture?: string;
   at?: number;
   pointer?: string;
@@ -135,14 +136,17 @@ export function observe(
     if (event) {
       cooldownUntil = 0;
       candidate = "";
-      deliver({ ...scene, change: event.slice(0, 340) }, false);
+      if (!snap.userActive || !gesture) deliver({ ...scene, change: event.slice(0, 340) }, false);
+    } else if (snap.userActive) {
+      // Never capture or wake the model while the user is actively selecting text or typing in the page.
+      candidate = "";
     } else if (signature && old.signature !== signature) {
       candidate = signature;
       since = Date.now();
     } else if (candidate && candidate === signature && Date.now() - since > 1100 && Date.now() >= cooldownUntil) {
       // Allow repeated settled content updates (e.g. streaming responses) with a cooldown
       // so timers do not spam while multi-stage async page updates are never dropped.
-      cooldownUntil = Date.now() + 2500;
+      cooldownUntil = Date.now() + 4000;
       candidate = "";
       deliver({ ...scene, change: "页面可见内容更新" }, false);
     }

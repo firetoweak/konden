@@ -432,6 +432,12 @@ async function check() {
   })
   assert.equal(coordReply.content[1].mimeType, 'image/jpeg')
   assert.match(JSON.parse(coordReply.content[0].text).text, /已发送/)
+  // Virtual agent cursor is visible to the user, non-blocking, and contributes zero text.
+  const cursorInfo = await guest.executeJavaScript(`(() => {
+    const el = document.getElementById('__konden_agent_cursor')
+    return el ? { pointerEvents: getComputedStyle(el).pointerEvents, text: el.innerText } : null
+  })()`)
+  assert.deepEqual(cursorInfo, { pointerEvents: 'none', text: '' })
   const reload=await tool('act',{tab:background.tab,actions:[{history:'reload'}]})
   assert.match(reload.text,/Test/)
   assert.notEqual(reload.elements[0].id,background.elements[0].id)

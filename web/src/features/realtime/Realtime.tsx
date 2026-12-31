@@ -115,7 +115,7 @@ export function useRealtime(options: Options) {
           setLast(value.change + " · " + value.title);
           notify("change", value);
         };
-        if (s.change.startsWith("滚动")) timer = window.setTimeout(send, 240);
+        if (s.change.startsWith("滚动")) timer = window.setTimeout(send, 600);
         else send();
       },
       () => setError("暂时无法读取当前页面")

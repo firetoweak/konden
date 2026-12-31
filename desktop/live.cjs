@@ -5,14 +5,24 @@ const { spawn } = require('node:child_process')
 function sample() {
   let info = globalThis.__liveScene
   if (!info) {
-    info = globalThis.__liveScene = { gesture: '', at: 0, pointer: '' }
+    info = globalThis.__liveScene = {
+      gesture: '',
+      at: 0,
+      pointer: '',
+      dragging: false,
+      composing: false,
+      typingAt: 0,
+      selectingAt: 0,
+      formFocusAt: 0,
+    }
     const controller = new AbortController()
     info.stop = () => {
       controller.abort()
       delete globalThis.__liveScene
     }
+    const isEditable = (el) => !!el?.closest?.('input,textarea,select,[contenteditable],[role=textbox]')
     const label = (el) => {
-      if (el?.closest?.('input,textarea,select,[contenteditable],[role=textbox]')) return '表单'
+      if (isEditable(el)) return '表单'
       const node =
         el?.closest?.('a,button,[role=button],label,summary,[title],[aria-label],input,textarea,select') || el
       return (
@@ -32,6 +42,43 @@ function sample() {
         },
         { capture: true, signal: controller.signal }
       )
+    listen('pointerdown', (e) => {
+      if (e.button === 0) info.dragging = true
+      if (isEditable(e.target)) info.formFocusAt = Date.now()
+    })
+    listen('pointerup', () => {
+      info.dragging = false
+      const sel = getSelection?.()
+      if (sel && !sel.isCollapsed) info.selectingAt = Date.now()
+    })
+    listen('pointercancel', () => {
+      info.dragging = false
+    })
+    listen('keydown', (e) => {
+      info.typingAt = Date.now()
+      if (isEditable(e.target)) info.formFocusAt = Date.now()
+    })
+    listen('input', () => {
+      info.typingAt = Date.now()
+      info.formFocusAt = Date.now()
+    })
+    listen('compositionstart', () => {
+      info.composing = true
+      info.typingAt = Date.now()
+    })
+    listen('compositionend', () => {
+      info.composing = false
+      info.typingAt = Date.now()
+    })
+    document.addEventListener(
+      'selectionchange',
+      () => {
+        if (info.injecting) return
+        const sel = getSelection?.()
+        if (sel && !sel.isCollapsed) info.selectingAt = Date.now()
+      },
+      { capture: true, signal: controller.signal }
+    )
     listen('pointermove', (e) => {
       info.pointer = label(e.target) || '(' + e.clientX + ',' + e.clientY + ')'
     })
@@ -47,6 +94,10 @@ function sample() {
       ['dragend', '拖动结束'],
     ]) {
       listen(event, (e) => {
+        if (event === 'click' && isEditable(e.target)) {
+          info.formFocusAt = Date.now()
+          return
+        }
         info.gesture = name + ' ' + label(e.target)
         info.at = Date.now()
       })
@@ -60,11 +111,22 @@ function sample() {
     h1 = Math.imul(h1 ^ code, 0x01000193)
     h2 = Math.imul(h2 ^ (code + i), 0x85ebca6b)
   }
+  const now = Date.now()
+  const activeEditable = !!document.activeElement?.matches?.(
+    'textarea, input:not([type=button]):not([type=submit]):not([type=reset]):not([type=checkbox]):not([type=radio]), [contenteditable=""], [contenteditable="true"], [role=textbox]'
+  )
+  const userActive =
+    info.dragging ||
+    info.composing ||
+    now - info.typingAt < 2500 ||
+    now - info.selectingAt < 1800 ||
+    (activeEditable && now - info.formFocusAt < 4000)
   const { gesture, at, pointer } = info
   return {
     gesture,
     at,
     pointer,
+    userActive,
     signature: text.length + ':' + (h1 >>> 0).toString(36) + ':' + (h2 >>> 0).toString(36),
     url: location.href.slice(0, 500),
     title: document.title,
@@ -72,9 +134,9 @@ function sample() {
 }
 
 const HOLD_WAIT_MS = 1500
-const VISUAL_POLL_MS = 600
-const VISUAL_DIFF_THRESHOLD = 4
-const VISUAL_CELL_THRESHOLD = 6
+const VISUAL_POLL_MS = 900
+const VISUAL_DIFF_THRESHOLD = 8
+const VISUAL_CELL_THRESHOLD = 14
 
 function frameLumaGrid(image) {
   const small = image.resize({ width: 16, height: 12, quality: 'good' })
@@ -108,7 +170,7 @@ function jpeg(image, maxEdge = 896, quality = 72) {
 }
 
 const code = '(' + sample.toString() + ')()'
-function liveWorkspace(host, tabs, captureSelection) {
+function liveWorkspace(host, tabs, captureSelection, isCapturing = () => false) {
   let serial = 0,
     paused = false,
     watching,
@@ -186,11 +248,18 @@ function liveWorkspace(host, tabs, captureSelection) {
           const wc = tabs.get(key)?.view.webContents
           const now = Date.now()
           if (visualState.key !== key) visualState = { key, at: 0, epoch: 0, grid: null }
-          if (wc && !wc.isDestroyed() && !wc.isLoadingMainFrame() && now - visualState.at >= VISUAL_POLL_MS) {
+          if (isCapturing() || value.userActive) {
+            // Never capture or bump visual epoch while captureSelection hides inputs or the user is selecting/typing.
+            visualState.grid = null
+            visualState.at = now
+          } else if (wc && !wc.isDestroyed() && !wc.isLoadingMainFrame() && now - visualState.at >= VISUAL_POLL_MS) {
             visualState.at = now
             try {
               const image = await wc.capturePage()
-              if (epoch !== serial) return { busy: true, serial }
+              if (epoch !== serial || isCapturing()) {
+                visualState.grid = null
+                return { busy: true, serial }
+              }
               if (!image.isEmpty()) {
                 const grid = frameLumaGrid(image)
                 const result = visualChanged(visualState.grid, grid)
@@ -220,6 +289,11 @@ function liveWorkspace(host, tabs, captureSelection) {
       kind === 'web' ? webpage(tab, captureSelection) : kind === 'html' ? await localPage(host, key) : null
     const version = tab?.version
     const { image, ...details } = page ? await describePage(page, jpeg) : {}
+    // Reset visual baseline after captureSelection removes its temporary input-hiding CSS.
+    if (visualState.key === key) {
+      visualState.grid = null
+      visualState.at = Date.now()
+    }
     if (image) details.screenshot = image
     else if (!page && rect) details.screenshot = jpeg(await host.webContents.capturePage(rect))
     if (epoch !== serial || (tab && (tabs.get(key) !== tab || tab.version !== version))) return { busy: true }

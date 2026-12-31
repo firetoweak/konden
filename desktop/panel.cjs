@@ -156,6 +156,53 @@ async function describePage(page, encode) {
   return result
 }
 
+function showAgentCursor(x, y, clicked) {
+  let root = document.getElementById('__konden_agent_cursor')
+  if (!root) {
+    root = document.createElement('div')
+    root.id = '__konden_agent_cursor'
+    root.setAttribute('aria-hidden', 'true')
+    root.style.cssText =
+      'position:fixed;left:0;top:0;width:0;height:0;pointer-events:none!important;user-select:none!important;z-index:2147483647;transition:opacity 220ms ease;opacity:0'
+    const ptr = document.createElement('div')
+    ptr.dataset.part = 'pointer'
+    ptr.style.cssText =
+      'position:fixed;left:0;top:0;pointer-events:none!important;transition:transform 90ms ease-out;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.45))'
+    ptr.innerHTML =
+      '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">' +
+      '<path d="M3 2L11 21L13.8 14.2L20.5 11.4L3 2Z" fill="#22d3ee" stroke="#083344" stroke-width="1.6" stroke-linejoin="round"/>' +
+      '</svg>'
+    const ring = document.createElement('div')
+    ring.dataset.part = 'ring'
+    ring.style.cssText =
+      'position:fixed;left:0;top:0;width:28px;height:28px;margin-left:-14px;margin-top:-14px;border-radius:999px;border:2.5px solid #22d3ee;box-sizing:border-box;pointer-events:none!important;opacity:0'
+    root.append(ring, ptr)
+    ;(document.documentElement || document.body)?.appendChild(root)
+  }
+  const ptr = root.querySelector('[data-part="pointer"]')
+  const ring = root.querySelector('[data-part="ring"]')
+  root.style.opacity = '1'
+  if (ptr) ptr.style.transform = 'translate3d(' + Math.round(x) + 'px,' + Math.round(y) + 'px,0)'
+  if (clicked && ring) {
+    ring.style.transition = 'none'
+    ring.style.transform = 'translate3d(' + Math.round(x) + 'px,' + Math.round(y) + 'px,0) scale(0.35)'
+    ring.style.opacity = '0.95'
+    void ring.offsetWidth
+    ring.style.transition = 'transform 380ms ease-out, opacity 380ms ease-out'
+    ring.style.transform = 'translate3d(' + Math.round(x) + 'px,' + Math.round(y) + 'px,0) scale(1.45)'
+    ring.style.opacity = '0'
+  }
+  clearTimeout(globalThis.__kondenCursorTimer)
+  globalThis.__kondenCursorTimer = setTimeout(() => {
+    const el = document.getElementById('__konden_agent_cursor')
+    if (el) el.style.opacity = '0'
+  }, 2500)
+}
+
+async function indicateCursor(page, x, y, clicked) {
+  await page.run('(' + showAgentCursor.toString() + ')(' + x + ',' + y + ',' + Boolean(clicked) + ')').catch(() => {})
+}
+
 // Yield to rendering after input. Background or navigating frames may skip animation callbacks.
 async function paint(page) {
   await page
@@ -212,6 +259,7 @@ async function input(page, step, check) {
     const { x, y, label, tag } = point
     done.label = label
     if (typeof ref === 'object' && tag) done.tag = tag
+    await indicateCursor(page, x, y, true)
     await mouse('mouseMoved', x, y)
     await mouse('mousePressed', x, y, { ...left, buttons: 1 })
     await mouse('mouseReleased', x, y, { ...left, buttons: 0 })
@@ -250,13 +298,16 @@ async function input(page, step, check) {
     await send('dispatchKeyEvent', { ...props, type: 'keyUp' })
   } else if (dragPixels) {
     const { x, y, toX, toY } = dragPixels
+    await indicateCursor(page, x, y, true)
     await mouse('mouseMoved', x, y)
     await mouse('mousePressed', x, y, { ...left, buttons: 1 })
     for (let i = 1; i <= 8; i++)
       await mouse('mouseMoved', x + ((toX - x) * i) / 8, y + ((toY - y) * i) / 8, { button: 'left', buttons: 1 })
+    await indicateCursor(page, toX, toY, false)
     await mouse('mouseReleased', toX, toY, { ...left, buttons: 0 })
   } else if ('scroll' in step) {
     const [x, y] = await run('[innerWidth/2,innerHeight/2]')
+    await indicateCursor(page, x, y, false)
     await mouse('mouseWheel', x, y, { deltaY: step.scroll, deltaX: 0 })
   }
   return done
