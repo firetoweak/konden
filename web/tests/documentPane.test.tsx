@@ -449,4 +449,153 @@ describe("DocumentPane", () => {
     expect(await screen.findByLabelText("搜索工作区或对话文件")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /启动 DevTools 批注/ })).not.toBeInTheDocument();
   });
+
+  it("框选区域按钮在截图中和框选激活时不可重复点击，取消或切走后恢复正常", async () => {
+    const firstShot = Promise.withResolvers<string>();
+    const secondShot = Promise.withResolvers<string>();
+    const capture = vi.fn<() => Promise<string>>()
+      .mockReturnValueOnce(firstShot.promise)
+      .mockReturnValueOnce(secondShot.promise);
+    vi.stubGlobal("workBrowser", { capture });
+    const a = workspaceFile("notes.md");
+    const b = workspaceFile("other.md");
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      const body = url.includes("other.md") ? "# 另一篇\n\n其他文档。" : "# 标题\n\n正文内容。";
+      return new Response(body, { headers: { "Content-Type": "text/markdown", ETag: '"v1"' } });
+    });
+    const renderPane = (activeKey: string) => (
+      <DocumentPane
+        tabs={[a, b]}
+        activeKey={activeKey}
+        width={48}
+        onSelectTab={vi.fn()}
+        onOpenDoc={vi.fn()}
+        onLink={vi.fn()}
+        onCloseTab={vi.fn()}
+        onResize={vi.fn()}
+        onClose={vi.fn()}
+        onCite={vi.fn()}
+        onClip={vi.fn().mockResolvedValue(undefined)}
+      />
+    );
+    const { rerender } = render(renderPane(a.key));
+    await screen.findByText("正文内容。");
+
+    const selectBtn = screen.getByRole("button", { name: "框选区域" });
+    expect(selectBtn).toBeEnabled();
+    expect(selectBtn).toHaveAttribute("aria-pressed", "false");
+
+    // 截图中禁止重入，连点只发起一次 capture
+    fireEvent.click(selectBtn);
+    expect(selectBtn).toBeDisabled();
+    expect(selectBtn).toHaveAttribute("aria-busy", "true");
+    fireEvent.click(selectBtn);
+    expect(capture).toHaveBeenCalledTimes(1);
+
+    // 截图返回进入框选浮层后，按钮保持禁用且处于激活态，避免套娃截图
+    firstShot.resolve("data:image/png;base64,iVBORw0KGgo=");
+    expect(await screen.findByRole("dialog", { name: "框选批注" })).toBeVisible();
+    expect(selectBtn).toBeDisabled();
+    expect(selectBtn).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "源码" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "编辑" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "引用文档" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "下载 notes.md" })).toBeDisabled();
+    fireEvent.click(selectBtn);
+    expect(capture).toHaveBeenCalledTimes(1);
+
+    // 取消框选后按钮恢复可点
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(screen.queryByRole("dialog", { name: "框选批注" })).toBeNull();
+    expect(selectBtn).toBeEnabled();
+    expect(selectBtn).toHaveAttribute("aria-pressed", "false");
+
+    // 截图挂起期间切换标签页离开，迟到结果不得弹出旧浮层，切回后仍可再次框选
+    fireEvent.click(selectBtn);
+    expect(capture).toHaveBeenCalledTimes(2);
+    rerender(renderPane(b.key));
+    secondShot.resolve("data:image/png;base64,iVBORw0KGgo=");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "框选批注" })).toBeNull());
+    rerender(renderPane(a.key));
+    expect(screen.queryByRole("dialog", { name: "框选批注" })).toBeNull();
+    expect(screen.getByRole("button", { name: "框选区域" })).toBeEnabled();
+  });
+
+  it("工作区支持从顶栏和目录页在系统文件管理器中打开目录或当前文件，失败时明确提示", async () => {
+    const requests: { url: string; method?: string }[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      requests.push({ url, method: init?.method });
+      if (url === "/api/workbench/files") {
+        return Response.json({
+          root_name: "workspace",
+          path: "",
+          parent: null,
+          entries: [{ name: "docs", path: "docs", is_dir: true, size: null }],
+        });
+      }
+      if (url === "/api/workbench/files?path=docs") {
+        return Response.json({
+          root_name: "workspace",
+          path: "docs",
+          parent: "",
+          entries: [{ name: "plan.md", path: "docs/plan.md", is_dir: false, size: 12 }],
+        });
+      }
+      if (url.startsWith("/api/workbench/file")) {
+        return new Response("# Plan", { headers: { "Content-Type": "text/markdown", ETag: '"v1"' } });
+      }
+      if (url.startsWith("/api/workbench/open-folder")) {
+        return new Response(null, { status: 204 });
+      }
+      throw new Error("unexpected url: " + url);
+    });
+
+    const doc = workspaceFile("docs/plan.md");
+    const renderPane = (tabs: WorkbenchDoc[], activeKey: string) => (
+      <DocumentPane
+        tabs={tabs}
+        activeKey={activeKey}
+        width={48}
+        onSelectTab={vi.fn()}
+        onOpenDoc={vi.fn()}
+        onCloseTab={vi.fn()}
+        onResize={vi.fn()}
+        onClose={vi.fn()}
+        onCite={vi.fn()}
+      />
+    );
+
+    const { rerender } = render(renderPane([], "launcher"));
+    fireEvent.click(await screen.findByRole("button", { name: "docs" }));
+    await screen.findByRole("button", { name: /plan\.md/ });
+
+    // Launcher 目录头入口打开当前浏览的子目录
+    fireEvent.click(screen.getByRole("button", { name: "在文件管理器中打开当前目录" }));
+    await waitFor(() => expect(requests).toContainEqual({ url: "/api/workbench/open-folder?path=docs", method: "POST" }));
+
+    // 查看工作区文件时，顶栏入口定位当前文件
+    rerender(renderPane([doc], doc.key));
+    await screen.findByText("Plan");
+    fireEvent.click(screen.getByRole("button", { name: "在文件管理器中打开工作区" }));
+    await waitFor(() => expect(requests).toContainEqual({ url: "/api/workbench/open-folder?path=docs%2Fplan.md", method: "POST" }));
+
+    // 后端报错时显示可关闭提示
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      Response.json({ detail: "找不到对应文件或目录。" }, { status: 404 }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "在文件管理器中打开工作区" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("找不到对应文件或目录。");
+    fireEvent.click(alert);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // 局域网等非本机页面不暴露打开本机文件管理器入口
+    const originalLocation = window.location;
+    vi.stubGlobal("location", { ...originalLocation, protocol: "http:", hostname: "192.168.1.20" });
+    rerender(renderPane([], "launcher"));
+    expect(screen.queryByRole("button", { name: "在文件管理器中打开工作区" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "在文件管理器中打开当前目录" })).toBeNull();
+  });
 });

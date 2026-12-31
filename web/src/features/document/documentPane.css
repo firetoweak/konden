@@ -169,6 +169,7 @@ body:has(.shell.has-doc-pane) { overflow: hidden; }
   background: var(--surface);
 }
 
+.doc-pane-action,
 .doc-pane-close {
   width: 30px;
   height: 30px;
@@ -178,10 +179,8 @@ body:has(.shell.has-doc-pane) { overflow: hidden; }
   flex-shrink: 0;
 }
 
-
-
-.doc-pane-close {
-  margin-left: auto;
+.doc-pane-action:disabled {
+  opacity: .5;
 }
 
 .doc-launcher {
@@ -257,10 +256,24 @@ body:has(.shell.has-doc-pane) { overflow: hidden; }
   padding: 0 6px 4px;
 }
 
+.doc-group-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
 .doc-group-head button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 2px 7px;
   font-size: 12px;
   color: var(--muted);
+}
+
+.doc-group-head button:disabled {
+  opacity: .5;
 }
 
 .doc-file-row {

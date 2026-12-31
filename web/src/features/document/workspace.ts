@@ -111,6 +111,24 @@ export async function saveResult(path: string, version: string, task?: string): 
   return response.json();
 }
 
+export function isLocalWorkbench(): boolean {
+  return window.location.protocol === "http:" &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+}
+
+export async function openWorkspaceFolder(path = ""): Promise<void> {
+  const suffix = path ? "?" + new URLSearchParams({ path }) : "";
+  const response = await fetch("/api/workbench/open-folder" + suffix, {
+    method: "POST",
+    headers: { "X-Konden": "1" },
+  });
+  if (!response.ok) {
+    const detail = response.headers.get("content-type")?.includes("application/json")
+      && (await response.json().catch(() => null))?.detail;
+    throw new Error(typeof detail === "string" ? detail : "无法打开系统文件管理器。");
+  }
+}
+
 export function docEndpoint(doc: WorkbenchDoc): string | null {
   if (doc.source === "attachment") return "/api/attachments/" + encodeURIComponent(doc.attachmentId);
   if (doc.source === "workspace" && doc.result?.snapshot) {

@@ -11,6 +11,8 @@ from pathlib import Path, PurePosixPath
 from secrets import token_hex
 import shutil
 import stat
+import subprocess
+import sys
 import tempfile
 from threading import Lock
 from typing import BinaryIO
@@ -29,6 +31,7 @@ from konden.assistant.file_attachments import (
     validate_attachment_name,
 )
 from konden.assistant.file_versions import file_version
+from konden.channels.local_browser import require_local_browser
 from konden.paths import KondenHome
 
 _IGNORED_NAMES = frozenset({
@@ -253,6 +256,56 @@ def _save_result(home: KondenHome, root: Path, path: str, match: str | None, tas
     return {**result, "snapshot": snapshot}
 
 
+def _reveal_windows(target: Path) -> None:
+    import ctypes
+
+    ole32 = ctypes.windll.ole32
+    shell32 = ctypes.windll.shell32
+    shell32.ILCreateFromPathW.argtypes = [ctypes.c_wchar_p]
+    shell32.ILCreateFromPathW.restype = ctypes.c_void_p
+    shell32.SHOpenFolderAndSelectItems.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_uint,
+        ctypes.c_void_p,
+        ctypes.c_ulong,
+    ]
+    shell32.SHOpenFolderAndSelectItems.restype = ctypes.c_long
+    shell32.ILFree.argtypes = [ctypes.c_void_p]
+    shell32.ILFree.restype = None
+
+    hr_init = ole32.CoInitializeEx(None, 0x2)
+    try:
+        pidl = shell32.ILCreateFromPathW(str(target))
+        if not pidl:
+            raise OSError(f"无法定位路径：{target}")
+        try:
+            hr = shell32.SHOpenFolderAndSelectItems(pidl, 0, None, 0)
+            if hr != 0:
+                raise OSError(f"无法打开系统文件管理器（0x{hr & 0xFFFFFFFF:08x}）")
+        finally:
+            shell32.ILFree(pidl)
+    finally:
+        if hr_init in (0, 1):
+            ole32.CoUninitialize()
+
+
+def _open_in_file_manager(target: Path) -> None:
+    if os.name == "nt":
+        if target.is_dir():
+            os.startfile(str(target))
+            return
+        if target.is_file():
+            _reveal_windows(target)
+            return
+        os.startfile(str(target.parent))
+        return
+    if sys.platform == "darwin":
+        command = ["open", str(target)] if target.is_dir() else ["open", "-R", str(target)]
+    else:
+        command = ["xdg-open", str(target if target.is_dir() else target.parent)]
+    subprocess.Popen(command, start_new_session=True)
+
+
 def _download(target: Path, name: str, version: str | None = None):
     info = _file_stat(target)
     media_type, _ = mimetypes.guess_type(name)
@@ -272,6 +325,19 @@ def mount_workbench(app: FastAPI, home: KondenHome) -> None:
         root = await workspace()
         target, rel = _resolve_workspace_path(root, path)
         return await asyncio.to_thread(_list_directory, root, target, rel)
+
+    @app.post("/api/workbench/open-folder", status_code=204)
+    async def open_folder(request: Request, path: str = Query(default="", max_length=2048)):
+        require_local_browser(request)
+        root = await workspace()
+        target, _ = _resolve_workspace_path(root, path)
+        if not target.exists():
+            raise HTTPException(404, "找不到对应文件或目录。")
+        try:
+            await asyncio.to_thread(_open_in_file_manager, target)
+        except OSError as error:
+            raise HTTPException(500, "无法打开系统文件管理器。") from error
+        return Response(status_code=204)
 
     @app.get("/api/workbench/relative")
     async def relative_path(path: str = Query(min_length=1, max_length=4096)) -> str | None:
