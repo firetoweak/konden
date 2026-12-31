@@ -15,7 +15,7 @@ from konden.media.doubao import RecognitionError
 from konden.media.doubao_realtime import Realtime
 from konden.paths import KondenHome
 
-PROTOCOL = "konden.dictation.v3"
+PROTOCOL = "konden.dictation.v4"
 
 
 class Turn(BaseModel):
@@ -60,7 +60,13 @@ class SpeechModel(BaseModel):
         return value
 
 
-class SpeechSettings(Hotwords, RecentContext, SpeechModel):
+class SmartEditing(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    smart: bool
+
+
+class SpeechSettings(Hotwords, RecentContext, SpeechModel, SmartEditing):
+    smart: bool = False
     model: str = ""
 
 
@@ -97,7 +103,7 @@ async def _relay(browser: WebSocket, key: str, start: Start, settings: SpeechSet
         audio = group.create_task(_receive(browser))
         async with doubao.connection(key, settings.model) as cloud:
             dialog = [turn.model_dump() for turn in start.dialog]
-            session = Realtime(cloud, settings.model) if settings.model else doubao.Sauc(cloud)
+            session = Realtime(cloud, settings.model, smart=settings.smart) if settings.model else doubao.Sauc(cloud)
             await session.start(dialog, settings.hotwords)
             await browser.send_json({"type": "ready"})
             stopping = False
@@ -121,14 +127,14 @@ async def _relay(browser: WebSocket, key: str, start: Start, settings: SpeechSet
                     if result is None:
                         reply = group.create_task(cloud.recv())
                         continue
-                    text, words, final = result
+                    text, final = result
                     if final:
                         if not stopping:
                             raise RecognitionError("豆包提前结束了识别，请重试。")
-                        await browser.send_json({"type": "final", "text": text, "words": words})
+                        await browser.send_json({"type": "final", "text": text})
                         audio.cancel()
                         return
-                    await browser.send_json({"type": "partial", "text": text, "words": words})
+                    await browser.send_json({"type": "partial", "text": text})
                     reply = group.create_task(cloud.recv())
 
 
@@ -151,8 +157,13 @@ def mount_dictation(app: FastAPI, home: KondenHome):
         return read_settings(home)
 
     @app.post("/api/dictation/settings")
-    async def save_settings(change: Hotwords | RecentContext | SpeechModel):
-        updated = read_settings(home).model_copy(update=change.model_dump())
+    async def save_settings(change: Hotwords | RecentContext | SpeechModel | SmartEditing):
+        current = read_settings(home)
+        if isinstance(change, SmartEditing) and change.smart and not current.model:
+            raise HTTPException(400, "请先保存支持智能整理的 Realtime 模型 ID。")
+        updated = current.model_copy(update=change.model_dump())
+        if updated.model != current.model:
+            updated.smart = False
         write_json(home.root / "dictation.json", updated.model_dump())
         return updated
 
@@ -163,7 +174,7 @@ def mount_dictation(app: FastAPI, home: KondenHome):
             prefs = read_settings(home)
             async with doubao.connection(doubao.api_key(home.connections_path), prefs.model) as cloud:
                 if prefs.model:
-                    await Realtime(cloud, prefs.model).probe()
+                    await Realtime(cloud, prefs.model, smart=prefs.smart).probe()
                 return {"connected": True}
         except RecognitionError as error:
             raise HTTPException(400, str(error)) from error

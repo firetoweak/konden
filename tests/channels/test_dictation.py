@@ -72,7 +72,7 @@ def service(tmp_path, monkeypatch):
 
 
 def open_socket(client):
-    return client.websocket_connect(URL, headers={"origin": ORIGIN}, subprotocols=["konden.dictation.v3"])
+    return client.websocket_connect(URL, headers={"origin": ORIGIN}, subprotocols=["konden.dictation.v4"])
 
 
 @pytest.mark.parametrize(("origin", "protocols"), [
@@ -157,10 +157,9 @@ def test_full_revisions_and_tail_preserve_provider_text(service):
         browser.send_json({"dialog": dialog})
         assert browser.receive_json() == {"type": "ready"}
         browser.send_bytes(bytes(6400))
-        assert browser.receive_json() == {"type": "partial", "text": "康",
-                                          "words": [{"text": "康", "start": 100, "end": 240}]}
+        assert browser.receive_json() == {"type": "partial", "text": "康"}
         browser.send_bytes(b"\x10\x00")
-        assert browser.receive_json() == {"type": "final", "text": " Konden！", "words": []}
+        assert browser.receive_json() == {"type": "final", "text": " Konden！"}
     assert cloud.closed.wait(1)
     assert cloud.headers["X-Api-Key"] == "mock-key"
     assert cloud.headers["X-Api-Resource-Id"] == "volc.seedasr.sauc.duration"
@@ -173,7 +172,7 @@ def test_full_revisions_and_tail_preserve_provider_text(service):
     body = json.loads(gzip.decompress(start[8:]))
     assert body["audio"] == {"format": "pcm", "codec": "raw", "bits": 16, "rate": 16000, "channel": 1}
     assert body["request"]["model_name"] == "bigmodel"
-    assert body["request"]["show_utterances"] is True
+    assert "show_utterances" not in body["request"]
     assert json.loads(body["request"]["corpus"]["context"]) == {
         "context_type": "dialog_ctx", "context_data": dialog,
         "hotwords": [{"word": "Konden"}, {"word": "ASR"}, {"word": "thinllm"}],
@@ -201,7 +200,7 @@ def test_cancel_or_bad_pcm_closes_cloud_without_sending_tail(service, bad):
 
 
 def test_malformed_and_error_responses_never_expose_provider_payload():
-    for packet in (response("hello", utterances=[{"words": ["mock-key"]}]), response("hello")[:-1], b"\x11\xf0\x10\0mock-key", "mock-key"):
+    for packet in (response(["mock-key"]), response("hello")[:-1], b"\x11\xf0\x10\0mock-key", "mock-key"):
         with pytest.raises(doubao.RecognitionError) as error:
             doubao.transcript(packet)
         assert "mock-key" not in str(error.value)
@@ -210,7 +209,7 @@ def test_malformed_and_error_responses_never_expose_provider_payload():
 def test_disabled_context_rejects_dialog_and_old_protocol(service):
     client, cloud = service
     with pytest.raises(WebSocketDisconnect), client.websocket_connect(
-        URL, headers={"origin": ORIGIN}, subprotocols=["konden.dictation.v2"],
+        URL, headers={"origin": ORIGIN}, subprotocols=["konden.dictation.v3"],
     ):
         pytest.fail("旧页面不能发送草稿")
     with open_socket(client) as browser:
@@ -226,7 +225,7 @@ def test_invalid_hotwords_preserve_saved_preferences(service, hotwords):
     url = "/api/dictation/settings"
     assert client.post(url, json={"hotwords": ["原词"]}).is_success
     assert client.post(url, json={"hotwords": hotwords}).status_code == 422
-    assert client.get(url).json() == {"model": "", "recent": False, "hotwords": ["原词"]}
+    assert client.get(url).json() == {"model": "", "smart": False, "recent": False, "hotwords": ["原词"]}
 
 
 def test_cleared_hotwords_survive_new_app_and_omit_hints(service, tmp_path):
@@ -234,7 +233,7 @@ def test_cleared_hotwords_survive_new_app_and_omit_hints(service, tmp_path):
     url = "/api/dictation/settings"
     assert client.post(url, json={"hotwords": []}).is_success
     client = TestClient(create_app(KondenHome(tmp_path), None, tmp_path), base_url=ORIGIN)
-    assert client.get(url, headers={"X-Konden": "1"}).json() == {"model": "", "recent": False, "hotwords": []}
+    assert client.get(url, headers={"X-Konden": "1"}).json() == {"model": "", "smart": False, "recent": False, "hotwords": []}
     with open_socket(client) as browser:
         browser.receive_json()
         browser.send_json({"dialog": []})
@@ -250,7 +249,7 @@ def test_full_fixed_budget_still_leaves_room_for_recent_dialog(service):
     word = "🌱" * 57
     url = "/api/dictation/settings"
     assert client.post(url, json={"hotwords": [" ASR ", "asr", "  ", word]}).is_success
-    assert client.post(url, json={"recent": True}).json() == {"model": "", "recent": True, "hotwords": ["ASR", word]}
+    assert client.post(url, json={"recent": True}).json() == {"model": "", "smart": False, "recent": True, "hotwords": ["ASR", word]}
     dialog = [{"speaker": "bot", "text": "字" * 497 + "ABC"}]
     with open_socket(client) as browser:
         browser.receive_json()
@@ -329,9 +328,9 @@ def test_saved_model_drives_probe_and_next_dictation_after_restart(realtime, tmp
     client, cloud = realtime
     old = {"recent": False, "hotwords": ["固定词"]}
     write_json(tmp_path / "dictation.json", old)
-    assert client.get(SETTINGS).json() == {**old, "model": ""}
+    assert client.get(SETTINGS).json() == {**old, "smart": False, "model": ""}
     model = "future-asr-42.9-preview"
-    assert client.post(SETTINGS, json={"model": f" {model} "}).json() == {**old, "model": model}
+    assert client.post(SETTINGS, json={"model": f" {model} "}).json() == {**old, "smart": False, "model": model}
     for bad in ({"model": "x\ny"}, {"model": "a" * 257}, {"model": None}, {"model": "x", "url": "ws://other"}):
         assert client.post(SETTINGS, json=bad).status_code == 422
     assert client.post(SETTINGS, json={"recent": True}).is_success
@@ -344,7 +343,7 @@ def test_saved_model_drives_probe_and_next_dictation_after_restart(realtime, tmp
 
     client = TestClient(create_app(KondenHome(tmp_path), None, tmp_path), base_url=ORIGIN)
     cloud.tail = [{"type": TRANSCRIPTION + "completed", "item_id": "one", "transcript": "第一句。",
-                   "words": [{"text": "第一句", "start_ms": 10, "end_ms": 99.5}]}]
+                   "words": [{"text": ":"}, {"text": " "}]}]
     with open_socket(client) as browser:
         assert browser.receive_json()["recent"] is True
         browser.send_json({"dialog": [{"speaker": "bot", "text": "项目"}, {"speaker": "user", "text": "Demo"}]})
@@ -354,7 +353,7 @@ def test_saved_model_drives_probe_and_next_dictation_after_restart(realtime, tmp
         assert browser.receive_json()["text"] == "草第二句。"
         browser.send_bytes(b"\x10\0")
         update = browser.receive_json()
-        assert update == {"type": "partial", "text": "第一句。第二句。", "words": [{"text": "第一句", "start": 10, "end": 99.5}]}
+        assert update == {"type": "partial", "text": "第一句。第二句。"}
         assert browser.receive_json() == {**update, "type": "final"}
     frames = cloud.sessions[1]
     assert len({event["event_id"] for event in frames}) == len(frames)
@@ -366,7 +365,6 @@ def test_saved_model_drives_probe_and_next_dictation_after_restart(realtime, tmp
         "turn_detection": {"type": "server_vad", "silence_duration_ms": 800},
     }
     assert frames[0]["extension"]["request"] == {
-        "mode": "transcribe", "show_words_timestamps": True,
         "context": [{"role": "assistant", "content": [{"type": "text", "text": "项目"}]},
                     {"role": "user", "content": [{"type": "input_text", "text": "Demo"}]}],
     }
@@ -392,7 +390,7 @@ def test_rejected_model_never_becomes_ready_or_falls_back_and_can_be_replaced(re
         browser.send_json({"dialog": []})
         assert browser.receive_json()["type"] == "ready"
         browser.send_bytes(b"")
-        assert browser.receive_json() == {"type": "final", "text": "", "words": []}
+        assert browser.receive_json() == {"type": "final", "text": ""}
     assert [s[0]["session"]["audio"]["input"]["transcription"]["model"] for s in cloud.sessions] == [
         "unsupported", "unsupported", "replacement",
     ]
@@ -410,3 +408,32 @@ def test_incomplete_realtime_tail_cannot_finalize_provisional_text(realtime):
         browser.receive_json()
         browser.send_bytes(b"")
         assert browser.receive_json()["type"] == "error"
+
+
+@pytest.mark.parametrize("edited", [True, False])
+def test_smart_edit_replaces_multiple_originals_and_never_sends_unedited_tail(realtime, edited):
+    client, cloud = realtime
+    assert client.post(SETTINGS, json={"smart": True}).status_code == 400
+    client.post(SETTINGS, json={"model": "smart-model"})
+    assert client.post(SETTINGS, json={"smart": True}).json()["smart"]
+    assert client.post("/api/dictation/test", json={}).is_success
+    cloud.tail = [{"type": TRANSCRIPTION + "completed", "item_id": "one", "transcript": "第一句。"}]
+    if edited:
+        cloud.tail.append({"type": "conversation.transcript_edit.completed",
+                           "source_item_ids": ["one", "two"], "text": "合并稿。"})
+    with open_socket(client) as browser:
+        browser.receive_json()
+        browser.send_json({"dialog": []})
+        assert browser.receive_json()["type"] == "ready"
+        browser.send_bytes(bytes(6400))
+        assert browser.receive_json()["text"] == "草"
+        assert browser.receive_json()["text"] == "草第二句。"
+        browser.send_bytes(b"")
+        assert browser.receive_json()["text"] == "第一句。第二句。"
+        if edited:
+            assert browser.receive_json() == {"type": "partial", "text": "合并稿。"}
+            assert browser.receive_json() == {"type": "final", "text": "合并稿。"}
+        else:
+            assert browser.receive_json()["type"] == "error"
+    assert all(s[0]["extension"]["request"] == {"mode": "smart"} for s in cloud.sessions)
+    assert not client.post(SETTINGS, json={"model": ""}).json()["smart"]

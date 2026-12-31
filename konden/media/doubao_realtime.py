@@ -1,9 +1,8 @@
-"""豆包 Realtime 标准转写。按语音段归并修订，session.closed 才结束整次听写。"""
+"""豆包 Realtime 听写。按语音段归并原稿与整理稿，session.closed 才结束整次听写。"""
 import asyncio
 from base64 import b64encode
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import json
-import math
 from uuid import uuid4
 
 from konden.media.doubao import RecognitionError, hints
@@ -26,33 +25,18 @@ def _event(packet: str | bytes) -> dict:
     return event
 
 
-def _words(words: list) -> list[dict]:
-    if not isinstance(words, list):
-        raise RecognitionError(_INVALID)
-    result = []
-    for word in words:
-        match word:
-            case {"text": str(text), "start_ms": start, "end_ms": end} if (
-                type(start) in (int, float) and type(end) in (int, float)
-                and -math.inf < start <= end < math.inf
-            ):
-                result.append({"text": text, "start": start, "end": end})
-            case _:
-                raise RecognitionError(_INVALID)
-    return result
-
-
 @dataclass
 class _Segment:
     text: str = ""
-    words: list[dict] = field(default_factory=list)
+    edited: bool = False
     completed: bool = False
 
 
 class Realtime:
-    def __init__(self, cloud, model: str):
+    def __init__(self, cloud, model: str, *, smart: bool):
         self.cloud = cloud
         self.model = model
+        self.smart = smart
         self.segments: dict[str, _Segment] = {}
 
     async def _send(self, kind: str, **body):
@@ -63,7 +47,7 @@ class Realtime:
         transcription = {"model": self.model, "delay": "high"}
         if terms:
             transcription["keywords"] = terms
-        request = {"mode": "transcribe", "show_words_timestamps": True}
+        request = {"mode": "smart"} if self.smart else {}
         if recent:
             request["context"] = [{
                 "role": "user" if turn["speaker"] == "user" else "assistant",
@@ -86,7 +70,7 @@ class Realtime:
             await self.audio(b"", last=True)
             while True:
                 result = self.transcript(await self.cloud.recv())
-                if result and result[2]:
+                if result and result[1]:
                     return
 
     async def audio(self, data: bytes, *, last: bool):
@@ -96,13 +80,24 @@ class Realtime:
         if last:
             await self._send("session.close")
 
-    def transcript(self, packet: str | bytes) -> tuple[str, list[dict], bool] | None:
+    def transcript(self, packet: str | bytes) -> tuple[str, bool] | None:
         event = _event(packet)
         kind = event["type"]
         final = kind == "session.closed"
         if final:
-            if any(not segment.completed for segment in self.segments.values()):
+            if any(not seg.completed or (self.smart and not seg.edited) for seg in self.segments.values()):
                 raise RecognitionError("豆包未返回完整识别结果，请重试。")
+        elif self.smart and kind == "conversation.transcript_edit.completed":
+            items = event.get("source_item_ids")
+            text = event.get("text")
+            if (not isinstance(text, str) or not isinstance(items, list) or not items
+                    or not all(isinstance(i, str) and i in self.segments for i in items)):
+                raise RecognitionError(_INVALID)
+            # Each window replaces one or more originals at their position in speech order.
+            for i in items:
+                self.segments[i].text = ""
+                self.segments[i].edited = True
+            self.segments[items[0]].text = text
         else:
             if kind not in ("input_audio_buffer.speech_started", "input_audio_buffer.committed",
                             _TRANSCRIPTION + "partial", _TRANSCRIPTION + "completed"):
@@ -118,9 +113,8 @@ class Realtime:
             text = event.get("transcript" if completed else "partial_transcript")
             if not isinstance(text, str):
                 raise RecognitionError(_INVALID)
-            segment.text = text
-            segment.words = _words(event.get("words", []))
+            if not segment.edited:
+                segment.text = text
             segment.completed = completed
         text = "".join(segment.text for segment in self.segments.values())
-        words = [word for segment in self.segments.values() for word in segment.words]
-        return text, words, final
+        return text, final

@@ -20,16 +20,11 @@ export function useDictation(draft: string, text: string, input: RefObject<HTMLT
   const [phase, setPhase] = useState<Phase>();
   const [preview, setPreview] = useState("");
   const at = useRef(0);
-  const base = useRef("");
-  const composing = useRef(false);
-  const deferred = useRef<(() => void) | null>(null);
   const [error, setError] = useState("");
   const caret = useRef<number | null>(null);
 
   useLayoutEffect(() => {
     const cancel = () => {
-      composing.current = false;
-      deferred.current = null;
       session.current?.cancel();
       setPhase(undefined);
       setPreview("");
@@ -48,45 +43,8 @@ export function useDictation(draft: string, text: string, input: RefObject<HTMLT
     caret.current = null;
   });
 
-  // Only the visible hypothesis is replaceable. Keyboard input and cursor
-  // moves commit the current value before later hypotheses arrive.
-  function edit(field: HTMLTextAreaElement) {
-    at.current = field.selectionEnd;
-    caret.current = null;
-    base.current = field.value;
-    if (field.value !== text) change(field.value);
-    if (preview) {
-      setPreview("");
-      session.current?.accept();
-    } else if (field.selectionStart === field.selectionEnd && !composing.current) {
-      deferred.current?.();
-    }
-  }
-
-  function select(field: HTMLTextAreaElement) {
-    if (!phase || pendingSend.current || composing.current) return;
-    const moved = field.selectionEnd !== at.current + preview.length;
-    if (moved || deferred.current || field.selectionStart !== field.selectionEnd) edit(field);
-  }
-
-  function insert(value: string, next: string) {
-    return value.slice(0, at.current) + next + value.slice(at.current);
-  }
-
-  function display(next: string, final: boolean) {
-    const field = input.current;
-    const selecting = field && field.selectionStart !== field.selectionEnd;
-    if (next && (composing.current || (selecting && !final))) {
-      deferred.current = () => display(next, final);
-      return;
-    }
-    deferred.current = null;
-    if (next) {
-      caret.current = at.current + next.length;
-      if (final) commit.current(insert(base.current, next));
-    }
-    setPreview(final ? "" : next);
-    if (final) setPhase(undefined);
+  function insert(next: string) {
+    return text.slice(0, at.current) + next + text.slice(at.current);
   }
 
   function begin() {
@@ -99,7 +57,6 @@ export function useDictation(draft: string, text: string, input: RefObject<HTMLT
       setError("当前页面无法录音，请使用支持麦克风的浏览器打开本机页面。");
       return;
     }
-    base.current = text;
     at.current = input.current.selectionEnd;
     input.current.focus({preventScroll:true});
     input.current.setSelectionRange(at.current, at.current);
@@ -108,14 +65,21 @@ export function useDictation(draft: string, text: string, input: RefObject<HTMLT
     mic.setBusy(true);
     session.current = startDictation(mic.context, (phase, next) => {
       setPhase(phase);
-      display(next, false);
+      caret.current = at.current + next.length;
+      setPreview(next);
     }, (result, problem) => {
       session.current = null;
       mic.setBusy(false);
       setError(problem);
-      display(result ?? "", true);
-      // An empty continuation can mean the user already edited the whole transcript.
-      pendingSend.current?.(problem || result === undefined ? undefined : insert(base.current, result));
+      setPhase(undefined);
+      setPreview("");
+      let body: string | undefined;
+      if (result !== undefined) {
+        body = insert(result);
+        caret.current = at.current + result.length;
+        commit.current(body);
+      }
+      pendingSend.current?.(problem ? undefined : body);
       pendingSend.current = null;
     });
   }
@@ -124,26 +88,15 @@ export function useDictation(draft: string, text: string, input: RefObject<HTMLT
   const hint = recording ? "正在听写" : phase === "finishing" ? "正在收尾…" : "正在连接，请允许使用麦克风…";
   const label = recording ? "停止听写" : phase ? hint : "开始听写";
   const field: TextareaHTMLAttributes<HTMLTextAreaElement> = {
-    value: preview ? insert(text, preview) : text,
-    onChange: e => edit(e.currentTarget),
-    onSelect: e => select(e.currentTarget),
-    onCompositionStart(e) {
-      composing.current = true;
-      if (preview) edit(e.currentTarget);
-    },
-    onCompositionEnd(e) {
-      composing.current = false;
-      at.current = e.currentTarget.selectionEnd;
-      base.current = e.currentTarget.value;
-      deferred.current?.();
-    },
+    value: preview ? insert(preview) : text,
+    ...(phase ? {readOnly: true} : {onChange: e => change(e.currentTarget.value)}),
   };
   return {
     active: !!phase,
     recording,
     finishForSend() {
       const current = session.current;
-      if (!current || composing.current || pendingSend.current) return;
+      if (!current || pendingSend.current) return;
       return new Promise<string | undefined>(resolve => {
         pendingSend.current = resolve;
         current.stop();

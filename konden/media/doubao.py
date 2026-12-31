@@ -82,7 +82,7 @@ def hints(dialog: list[dict[str, str]], hotwords: list[str]) -> tuple[list[str],
 
 
 def start_frame(dialog: list[dict[str, str]], hotwords: list[str]) -> bytes:
-    request = {"model_name": "bigmodel", "result_type": "full", "show_utterances": True}
+    request = {"model_name": "bigmodel", "result_type": "full"}
     terms, recent = hints(dialog, hotwords)
     context: dict = {}
     if terms:
@@ -103,7 +103,7 @@ def audio_frame(data: bytes, *, last: bool) -> bytes:
     return _frame(0x22 if last else 0x20, 0x01, data)
 
 
-def transcript(packet: bytes | str) -> tuple[str, list[dict], bool]:
+def transcript(packet: bytes | str) -> tuple[str, bool]:
     invalid = RecognitionError("豆包返回的识别数据格式异常。")
     if not isinstance(packet, bytes) or len(packet) < 8 or packet[0] != 0x11:
         raise invalid
@@ -129,22 +129,7 @@ def transcript(packet: bytes | str) -> tuple[str, list[dict], bool]:
     result = body.get("result", {})
     if not isinstance(result, dict) or not isinstance(result.get("text", ""), str):
         raise invalid
-    utterances = result.get("utterances", [])
-    if not isinstance(utterances, list):
-        raise invalid
-    words = []
-    for utterance in utterances:
-        if not isinstance(utterance, dict) or not isinstance(utterance.get("words", []), list):
-            raise invalid
-        for word in utterance.get("words", []):
-            match word:
-                case {"text": str(text), "start_time": start, "end_time": end} if (
-                    type(start) is int and type(end) is int and start <= end
-                ):
-                    words.append({"text": text, "start": start, "end": end})
-                case _:
-                    raise invalid
-    return result.get("text", ""), words, bool(packet[1] & 2)
+    return result.get("text", ""), bool(packet[1] & 2)
 
 
 class Sauc:
