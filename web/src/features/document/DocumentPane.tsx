@@ -1,7 +1,7 @@
 import type { PaneHandle } from "./panel";
 import { useImperativeHandle, useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
 import {
-  IconArrowLeft, IconFile, IconFolder, IconSearch, IconUpload, IconX,
+  IconArrowLeft, IconFile, IconFolder, IconFolderOpen, IconSearch, IconUpload, IconX,
 } from "@tabler/icons-react";
 import type { Attachment } from "../../Attachments";
 import {
@@ -10,6 +10,7 @@ import {
 import { DirectoryEntries, type WorkspaceListing } from "./DirectoryEntries";
 import { FileView, type CitationProps, type FilePin } from "./FileView";
 import type { FileHandle, FileLink } from "./useFileView";
+import { isLocalWorkbench, openWorkspaceFolder } from "./workspace";
 import { WorkTabs } from "../../nim/tabs";
 import { webAddress } from "../../nim/webQuote";
 import { Browser } from "../../nim/Browser";
@@ -88,6 +89,9 @@ export function DocumentPane({
   const localPicker = useRef<HTMLInputElement>(null);
   const [opening, setOpening] = useState(false);
   const [openError, setOpenError] = useState("");
+  const [openingFolder, setOpeningFolder] = useState(false);
+  const [folderError, setFolderError] = useState("");
+  const localWorkbench = isLocalWorkbench();
 
   const [query, setQuery] = useState("");
   const [wsPath, setWsPath] = useState("");
@@ -193,6 +197,23 @@ export function DocumentPane({
     }
   }
 
+  async function openInFileManager(path: string) {
+    if (openingFolder) return;
+    setOpeningFolder(true);
+    setFolderError("");
+    try {
+      await openWorkspaceFolder(path);
+    } catch (error) {
+      setFolderError(error instanceof Error ? error.message : "无法打开系统文件管理器。");
+    } finally {
+      setOpeningFolder(false);
+    }
+  }
+
+  const activeWorkspaceFile = activeDoc?.source === "workspace" && !activeDoc.result?.snapshot ? activeDoc.path : null;
+  const folderTarget = activeWorkspaceFile ?? (!activeDoc ? wsPath : "");
+  const folderTitle = activeWorkspaceFile ? "在文件管理器中显示当前文件" : "在文件管理器中打开工作区目录";
+
   const normalizedQuery = query.trim().toLowerCase();
   const filteredWorkspaceEntries = useMemo(() => {
     const entries = wsListing?.entries ?? [];
@@ -289,10 +310,22 @@ export function DocumentPane({
         </div>
       )}
 
-      {/* Top Tab Bar: open file tabs + New Tab "+" + Close Pane */}
+      {/* Top Tab Bar: open file tabs + New Tab "+" + Open Workspace Folder + Close Pane */}
       <div className="doc-tabbar">
         <WorkTabs tabs={tabs} activeKey={activeKey} onSelect={onSelectTab}
           unsaved={unsaved} onClose={closeTab} onReorder={keys=>onReorder?.(keys)} onNew={()=>onSelectTab("launcher")} />
+        {localWorkbench && (
+          <button
+            type="button"
+            className="doc-pane-action" data-keep-recent
+            title={folderTitle}
+            aria-label="在文件管理器中打开工作区"
+            disabled={openingFolder}
+            onClick={() => void openInFileManager(folderTarget)}
+          >
+            <IconFolderOpen size={17} />
+          </button>
+        )}
         <button
           type="button"
           className="doc-pane-close" data-keep-recent
@@ -303,6 +336,11 @@ export function DocumentPane({
           <IconX size={17} />
         </button>
       </div>
+      {folderError && (
+        <button type="button" className="file-update" onClick={() => setFolderError("")}>
+          <span role="alert">{folderError}</span>
+        </button>
+      )}
 
       {/* Launcher View: Read-only Workspace, Conversation Attachments, Local Drag & Drop */}
       {!activeDoc && (
@@ -356,11 +394,25 @@ export function DocumentPane({
                 <span>
                   <IconFolder size={14} aria-label="工作区"/> {wsListing ? (wsListing.path ? `${wsListing.root_name}/${wsListing.path}` : wsListing.root_name) : "加载中"}
                 </span>
-                {wsListing && wsListing.parent !== null && (
-                  <button type="button" aria-label="上级目录" title="上级目录" onClick={() => setWsPath(wsListing.parent ?? "")}>
-                    <IconArrowLeft size={14} />
-                  </button>
-                )}
+                <div className="doc-group-actions">
+                  {wsListing && wsListing.parent !== null && (
+                    <button type="button" aria-label="上级目录" title="上级目录" onClick={() => setWsPath(wsListing.parent ?? "")}>
+                      <IconArrowLeft size={14} />
+                    </button>
+                  )}
+                  {localWorkbench && (
+                    <button
+                      type="button"
+                      aria-label="在文件管理器中打开当前目录"
+                      title="在系统文件管理器中打开当前目录"
+                      disabled={openingFolder}
+                      onClick={() => void openInFileManager(wsPath)}
+                    >
+                      <IconFolderOpen size={14} />
+                      <span>打开目录</span>
+                    </button>
+                  )}
+                </div>
               </div>
               {wsError && <p className="doc-muted">{wsError}</p>}
               {!wsError && wsListing && filteredWorkspaceEntries.length === 0 && (

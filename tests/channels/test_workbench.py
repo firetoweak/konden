@@ -348,3 +348,44 @@ def test_save_does_not_replace_external_edits_or_binary_files(tmp_path):
     assert client.put(url, headers=match, content=b"text").status_code == 422
     assert doc.read_bytes() == b"\xff"
     assert client.put("/api/workbench/file?path=../demo.html", headers=match, content=b"x").status_code == 403
+
+
+def test_open_folder_opens_workspace_targets_for_local_browser_only(tmp_path, monkeypatch):
+    """防止局域网/跨站请求或越界路径拉起宿主机文件管理器，同时确保本机能打开目录与文件。"""
+    workspace = tmp_path / "workspace"
+    (workspace / "docs").mkdir(parents=True)
+    doc = workspace / "docs" / "plan.md"
+    doc.write_text("# Plan", encoding="utf-8")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("nope", encoding="utf-8")
+
+    opened: list[Path] = []
+    monkeypatch.setattr(workbench, "_open_in_file_manager", opened.append)
+
+    client = _make_app(workspace)
+    origin = {"Origin": "http://127.0.0.1:8765"}
+
+    assert client.post("/api/workbench/open-folder", headers=origin).status_code == 204
+    assert client.post("/api/workbench/open-folder", params={"path": "docs"}, headers=origin).status_code == 204
+    assert client.post("/api/workbench/open-folder", params={"path": "docs/plan.md"}, headers=origin).status_code == 204
+    assert opened == [workspace.resolve(), (workspace / "docs").resolve(), doc.resolve()]
+
+    opened.clear()
+    # 缺少同源 Origin 或来自局域网时必须拦截
+    assert client.post("/api/workbench/open-folder").status_code == 403
+    assert client.post("/api/workbench/open-folder", headers={"Origin": "http://evil.example"}).status_code == 403
+    lan_client = TestClient(client.app, base_url="http://192.168.1.10:8765", client=("192.168.1.20", 50000))
+    assert lan_client.post("/api/workbench/open-folder", headers={"Origin": "http://192.168.1.10:8765"}).status_code == 403
+
+    # 越界路径与不存在路径不得触发系统文件管理器
+    assert client.post("/api/workbench/open-folder", params={"path": "../outside.txt"}, headers=origin).status_code == 403
+    assert client.post("/api/workbench/open-folder", params={"path": "docs/missing.md"}, headers=origin).status_code == 404
+    assert opened == []
+
+    def fail(_target: Path) -> None:
+        raise OSError("explorer unavailable")
+
+    monkeypatch.setattr(workbench, "_open_in_file_manager", fail)
+    error_response = client.post("/api/workbench/open-folder", headers=origin)
+    assert error_response.status_code == 500
+    assert "文件管理器" in error_response.json()["detail"]

@@ -214,7 +214,9 @@ export function FileView({
         break;
       case "select":
         if (!canReference || !bodyRef.current || !onClip || !window.workBrowser) throw Error("当前视图无法框选。");
-        clip.capture(bodyRef.current, spec.label, undefined, file.locateRegion());
+        if (clip.active || clip.capturing) throw Error("当前正在框选区域。");
+        setSelectionTarget(null);
+        void clip.capture(bodyRef.current, spec.label, undefined, file.locateRegion());
         return {requested:true};
       case "edit":
         if (editing || selectionTarget || clip.layer) throw Error("文件正在编辑或批注。");
@@ -257,12 +259,13 @@ export function FileView({
     (spec.kind === "code" || spec.kind === "markdown" || (spec.kind === "html" && viewMode === "source"));
   const sizeLabel = formatFileSize(state.status === "blob" ? state.blob.size : activeDoc.size);
 
+  const clipping = clip.active || clip.capturing;
   const addressBar = spec.kind === "html" && !!onOpenDoc;
   const origin = activeDoc.source !== "workspace" ? "仅预览，引用时创建工作副本，保留原件"
     : activeDoc.workingCopy ? "工作副本，原件保留" : reference;
   const citation = visible && !agent && canReference && <button type="button" aria-label="引用文档"
     aria-busy={wholeFile.busy} title={wholeFile.busy ? "正在引用…" : "引用文档 · " + origin}
-    disabled={wholeFile.busy || state.status === "loading"}
+    disabled={wholeFile.busy || state.status === "loading" || clipping}
     onClick={() => void wholeFile.submit(() => onCite(reference, "当前文档"))}>
     {wholeFile.busy ? <IconLoader2 size={17}/> : <IconBlockquote size={17}/>}
   </button>;
@@ -270,7 +273,7 @@ export function FileView({
     {visible && !agent && addressBar && <div className="doc-address-bar">
       <HtmlAddress address={reference} onOpenDoc={onOpenDoc} reload={async signal => { await file.reload(signal); }} notify={file.setNotice}
         local={activeDoc.source === "local"}
-        disabled={editing || pending || wholeFile.busy || state.status === "loading" || !!selectionTarget || !!clip.layer}/>
+        disabled={editing || pending || wholeFile.busy || state.status === "loading" || !!selectionTarget || clipping}/>
       {citation}
     </div>}
     <div hidden={!visible} data-version={state.version} data-editing={editing || undefined} className="nim-document" data-commenting={selectionTarget ? "" : undefined}>
@@ -293,14 +296,28 @@ export function FileView({
           {sizeLabel && <small>{sizeLabel}</small>}
         </>}
         <div className="doc-actions">
-          {canReference && window.workBrowser && (spec.kind==="image" || spec.kind==="markdown" || spec.kind==="code" || viewMode==="source") && (
-            <button type="button" aria-label="框选区域" title="框选区域" onClick={()=>clip.capture(bodyRef.current!, spec.label, undefined, file.locateRegion())}><IconSelect size={17}/></button>
+          {canReference && onClip && window.workBrowser && (spec.kind==="image" || spec.kind==="markdown" || spec.kind==="code" || viewMode==="source") && (
+            <button
+              type="button"
+              aria-label="框选区域"
+              aria-pressed={clip.active}
+              aria-busy={clip.capturing || undefined}
+              title={clip.active ? "正在框选区域（Esc 取消）" : clip.capturing ? "正在准备框选…" : "框选区域"}
+              disabled={clipping || wholeFile.busy || state.status === "loading" || state.status === "error" || state.status === "binary"}
+              onClick={() => {
+                setSelectionTarget(null);
+                void clip.capture(bodyRef.current!, spec.label, undefined, file.locateRegion());
+              }}
+            >
+              <IconSelect size={17}/>
+            </button>
           )}
           {canSwitchSource && (
             <div className="doc-mode" role="group" aria-label="视图切换">
               <button
                 type="button"
                 title="预览" aria-label="预览" aria-pressed={viewMode === "rendered"}
+                disabled={clipping}
                 onClick={() => {
                   setSelectionTarget(null);
                   setViewMode("rendered");
@@ -311,6 +328,7 @@ export function FileView({
               <button
                 type="button"
                 title="源码" aria-label="源码" aria-pressed={viewMode === "source"}
+                disabled={clipping}
                 onClick={() => {
                   setSelectionTarget(null);
                   setViewMode("source");
@@ -322,23 +340,23 @@ export function FileView({
           )}
           {state.status === "text" && !agent && onLink && <div className="doc-edit-actions">
             {activeDoc.source === "workspace" && activeDoc.result?.snapshot ?
-              <button type="button" onClick={() => void file.reload(new AbortController().signal).catch(error => file.setNotice(error.message))}>打开当前文件</button>
+              <button type="button" disabled={clipping} onClick={() => void file.reload(new AbortController().signal).catch(error => file.setNotice(error.message))}>打开当前文件</button>
             : editing ? <>
               <button type="button" disabled={!dirty || pending || editor.conflict} title="保存 (Ctrl+S)" onClick={() => void editor.save()}>
                 <IconDeviceFloppy size={16}/>{pending ? "保存中" : "保存"}
               </button>
               <button type="button" disabled={pending} title="退出编辑" aria-label="退出编辑" onClick={editor.finish}><IconCheck size={17}/></button>
             </> :
-              <button type="button" disabled={pending || wholeFile.busy || !!selectionTarget || !!clip.layer} onClick={startEditing}>
+              <button type="button" disabled={pending || wholeFile.busy || !!selectionTarget || clipping} onClick={startEditing}>
                 <IconPencil size={15}/>{activeDoc.source === "workspace" ? "编辑" : "编辑副本"}
               </button>}
             {spec.kind === "html" && (editing || staleHtml) && <button type="button" title="重新运行已保存的 HTML"
-              disabled={dirty || pending} className={staleHtml ? "doc-run" : undefined} onClick={runSaved}>
+              disabled={dirty || pending || clipping} className={staleHtml ? "doc-run" : undefined} onClick={runSaved}>
               <IconPlayerPlay size={15}/>{staleHtml ? "运行新版" : "运行"}
             </button>}
           </div>}
           {addressBar && reviewing && !agent && state.status === "text" && <button type="button"
-            disabled={dirty || pending || staleHtml} aria-pressed={online} aria-label="联网运行"
+            disabled={dirty || pending || staleHtml || clipping} aria-pressed={online} aria-label="联网运行"
             title={online ? "切换到离线运行，页面将重置" : "联网运行，允许加载 HTTPS 资源，页面将重置"}
             onClick={() => setOnlineRun(online ? undefined : {key: state.renderKey})}><IconWorld size={16}/></button>}
           {!addressBar && citation}
@@ -346,7 +364,7 @@ export function FileView({
             type="button"
             title="下载文件"
             aria-label={`下载 ${activeDoc.name}`}
-            disabled={dirty || pending} onClick={downloadActiveDoc}
+            disabled={dirty || pending || clipping} onClick={downloadActiveDoc}
           >
             <IconDownload size={16} />
           </button>
