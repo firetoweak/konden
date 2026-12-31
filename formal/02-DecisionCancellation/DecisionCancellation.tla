@@ -4,7 +4,7 @@ CONSTANTS Inputs, Workers
 VARIABLES priority, waiting, interrupt, arrived, pending, prep, validated, atValidation, claims, decisions, cancelled, closed, ticket, cancelScope, rolledBack
 vars == <<priority, waiting, interrupt, arrived, pending, prep, validated, atValidation, claims, decisions, cancelled, closed, ticket, cancelScope, rolledBack>>
 Batches == {decisions[i].batch : i \in 1..Len(decisions)}
-Consumed == UNION Batches
+Consumed == UNION {decisions[i].visible : i \in 1..Len(decisions)}
 Position == Cardinality(arrived) + Len(decisions) + Cardinality(cancelled) + (IF waiting THEN 0 ELSE 1)
 Ready == IF pending \cap priority # {} THEN pending \cap priority
          ELSE IF waiting THEN {} ELSE pending
@@ -31,31 +31,31 @@ Arrive(i, urgent) ==
 
 Prepare(w) ==
     /\ prep = {} /\ Ready # {}
-    /\ prep' = {[worker |-> w, batch |-> Ready, seen |-> Position]}
+    /\ prep' = {[worker |-> w, batch |-> Ready, visible |-> pending, seen |-> Position]}
     /\ UNCHANGED <<priority, waiting, interrupt, arrived, pending, validated, atValidation, claims, decisions, cancelled, closed, ticket, cancelScope, rolledBack>>
 Validate(p) ==
-    /\ ~validated /\ p.seen = Position /\ p.batch \subseteq pending
+    /\ ~validated /\ p.seen = Position /\ p.visible \subseteq pending
     /\ validated' = TRUE /\ atValidation' = Position
     /\ UNCHANGED <<priority, waiting, interrupt, arrived, pending, prep, claims, decisions, cancelled, closed, ticket, cancelScope, rolledBack>>
 Acquire(p) ==
-    /\ validated /\ p.seen >= interrupt /\ claims = {} /\ p.batch \subseteq pending
+    /\ validated /\ p.seen >= interrupt /\ claims = {} /\ p.visible \subseteq pending
     /\ ticket \cap p.batch = {} \/ ticket = p.batch
-    /\ claims' = claims \cup {[worker |-> p.worker, batch |-> p.batch, seen |-> p.seen,
+    /\ claims' = claims \cup {[worker |-> p.worker, batch |-> p.batch, visible |-> p.visible, seen |-> p.seen,
                               atValidation |-> atValidation, atClaim |-> Position]}
     /\ prep' = {} /\ validated' = FALSE /\ atValidation' = 0
     /\ UNCHANGED <<priority, waiting, interrupt, arrived, pending, decisions, cancelled, closed, ticket, cancelScope, rolledBack>>
 Discard(p) ==
-    /\ p.seen < interrupt \/ (~validated /\ p.seen # Position) \/ ~(p.batch \subseteq pending)
+    /\ p.seen < interrupt \/ (~validated /\ p.seen # Position) \/ ~(p.visible \subseteq pending)
     /\ prep' = {} /\ validated' = FALSE /\ atValidation' = 0
     /\ UNCHANGED <<priority, waiting, interrupt, arrived, pending, claims, decisions, cancelled, closed, ticket, cancelScope, rolledBack>>
 
 Commit(f) ==
-    /\ f.batch \cap Consumed = {} /\ f.batch \cap cancelled = {}
-    /\ decisions' = Append(decisions, [batch |-> f.batch, seen |-> f.seen, atValidation |-> f.atValidation,
-                                    lastInterrupt |-> interrupt]) /\ pending' = pending \ f.batch /\ claims' = claims \ {f}
+    /\ f.visible \cap Consumed = {} /\ f.visible \cap cancelled = {}
+    /\ decisions' = Append(decisions, [batch |-> f.batch, visible |-> f.visible, seen |-> f.seen, atValidation |-> f.atValidation,
+                                    lastInterrupt |-> interrupt]) /\ pending' = pending \ f.visible /\ claims' = claims \ {f}
     /\ UNCHANGED <<priority, waiting, interrupt, arrived, prep, validated, atValidation, cancelled, closed, ticket, cancelScope, rolledBack>>
 Release(f) ==
-    /\ (f.batch \cap cancelled # {} \/ ~rolledBack)
+    /\ (f.visible \cap cancelled # {} \/ ~rolledBack)
     /\ rolledBack' = TRUE /\ claims' = claims \ {f}
     /\ UNCHANGED <<priority, waiting, interrupt, arrived, pending, prep, validated, atValidation, decisions, cancelled, closed, ticket, cancelScope>>
 
@@ -75,7 +75,12 @@ CloseContinuation ==
     /\ ticket # {} /\ ticket \in Batches /\ closed' = closed \cup {ticket} /\ ticket' = {}
     /\ UNCHANGED <<priority, waiting, interrupt, arrived, pending, prep, validated, atValidation, claims, decisions, cancelled, cancelScope, rolledBack>>
 
-Work == \/ Finish
+Superseded ==
+    /\ ticket # {} /\ ticket \notin Batches /\ ticket \cap Consumed # {}
+    /\ ticket' = {}
+    /\ UNCHANGED <<priority, waiting, interrupt, arrived, pending, prep, validated, atValidation, claims, decisions, cancelled, closed, cancelScope, rolledBack>>
+
+Work == \/ Superseded \/ Finish
         \/ \E w \in Workers : Prepare(w)
         \/ \E p \in prep : Validate(p) \/ Acquire(p) \/ Discard(p)
         \/ \E f \in claims : Commit(f) \/ Release(f)
@@ -85,11 +90,12 @@ Spec == Init /\ [][Next]_vars /\ WF_vars(Work)
 
 EligibleBatch ==
     \A p \in prep : Position = p.seen =>
-        IF pending \cap priority # {} THEN p.batch = pending \cap priority
-        ELSE ~waiting /\ p.batch = pending
+        /\ p.visible = pending
+        /\ IF pending \cap priority # {} THEN p.batch = pending \cap priority
+           ELSE ~waiting /\ p.batch = pending
 
 AtMostOnceConsume == \A i \in 1..Len(decisions), j \in 1..Len(decisions) :
-    i # j => decisions[i].batch \cap decisions[j].batch = {}
+    i # j => decisions[i].visible \cap decisions[j].visible = {}
 NoStaleDecision == \A i \in 1..Len(decisions) : decisions[i].seen = decisions[i].atValidation
 NoPreemptedCommit == \A i \in 1..Len(decisions) : decisions[i].seen >= decisions[i].lastInterrupt
 CancelCommitExclusive == cancelled \cap Consumed = {}

@@ -340,14 +340,8 @@ class RuntimeSemanticSliceTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone((await runtime.advance("session")).step)
         self.assertEqual(len(model.frames), 2)
 
-    async def test_second_burst_fact_sees_first_fact_step_outcomes(self):
-        """在后一条外部事实到达之后才提交的前置 Step，也必须带着自己的命令终局出现。
-
-        用户插话越过排队中的普通事实先提交 Step，其观测位置越过了后者。
-        随后消费该普通事实时，前置 Step 与它的命令终局必须一起可见，
-        否则冻结出的这一帧会带着一个没有结果的工具调用。
-        """
-
+    async def test_notice_joins_interjection_without_hiding_its_followup(self):
+        """插话已带上普通通知，下一次由新工具结果续步，不能再投递通知。"""
         tool = RecordingTool("work")
         model = ScriptedDecisionMaker(
             (
@@ -361,7 +355,7 @@ class RuntimeSemanticSliceTest(unittest.IsolatedAsyncioTestCase):
         await runtime.receive_user_message("session", "go", delivery_id="user-1")
         await runtime.advance("session")
         await asyncio.wait_for(tool.started.wait(), timeout=1)
-        await runtime.receive_domain_fact(
+        notice = await runtime.receive_domain_fact(
             "session",
             "subtask.closed",
             {"child_session_id": "child-1"},
@@ -381,7 +375,8 @@ class RuntimeSemanticSliceTest(unittest.IsolatedAsyncioTestCase):
         await runtime.advance("session")
 
         frame = model.frames[2]
-        self.assertEqual(frame.trigger_event.payload.data["child_session_id"], "child-1")
+        self.assertEqual(second.step.observed_notice_ids, (notice.event_id,))
+        self.assertEqual(frame.trigger_event.payload.command_id, command_id)
         outcome_ids = _outcome_ids(await runtime.snapshot("session"), command_id)
         self.assertEqual(len(outcome_ids), 1)
         self.assertTrue(outcome_ids <= set(frame.state.visible_event_ids))

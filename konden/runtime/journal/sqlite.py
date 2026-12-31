@@ -920,7 +920,7 @@ class SqliteJournal:
         ):
             raise LeaseLostError(lease.token)
         self._validate_step_draft(lease.request, draft)
-        if self._decision_consumed_tx(connection, lease.request.trigger_event_ids):
+        if self._decision_consumed_tx(connection, draft.payload.step.consumed_event_ids):
             raise LeaseLostError(lease.token)
 
         event = self._append_tx(connection, draft).event
@@ -1129,7 +1129,7 @@ class SqliteJournal:
                 ) VALUES (?, ?, ?, ?)
                 """,
                 [(input_id, event.session_id, event.event_id, step.step_id)
-                 for input_id in step.trigger_event_ids],
+                 for input_id in step.consumed_event_ids],
             )
             for command in step.commands:
                 connection.execute(

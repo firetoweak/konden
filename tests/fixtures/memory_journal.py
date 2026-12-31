@@ -449,7 +449,7 @@ class MemoryJournal:
         payload = event.payload
         if isinstance(payload, StepCommitted):
             step = payload.step
-            for input_id in step.trigger_event_ids:
+            for input_id in step.consumed_event_ids:
                 self._decision_consumptions[input_id] = event.event_id
             self._step_ids.add(step.step_id)
             for command in step.commands:
@@ -492,7 +492,7 @@ class MemoryJournal:
             step = payload.step
             if step.step_id in self._step_ids:
                 raise ValueError(f"duplicate step id: {step.step_id}")
-            if any(item in self._decision_consumptions for item in step.trigger_event_ids):
+            if any(item in self._decision_consumptions for item in step.consumed_event_ids):
                 raise ValueError(
                     f"decision event consumed twice: {step.trigger_event_id}"
                 )

@@ -249,14 +249,14 @@ class AgentRuntime:
             async with self._step_locks.setdefault(session_id, asyncio.Lock()):
                 events = await self._journal.snapshot(session_id)
                 if committed_inputs is not None:
-                    settled = next(
+                    # A newer trigger may already have delivered the old notices.
+                    # Only close the continuation of the exact decision we cancelled.
+                    settled = next((
                         event for event in events
-                        if (isinstance(event.payload, StepCommitted)
-                            and event.payload.step.trigger_event_ids == committed_inputs)
-                        or (isinstance(event.payload, DecisionCancelled)
-                            and event.payload.trigger_event_ids == committed_inputs)
-                    )
-                    if isinstance(settled.payload, DecisionCancelled):
+                        if isinstance(event.payload, StepCommitted)
+                        and event.payload.step.trigger_event_ids == committed_inputs
+                    ), None)
+                    if settled is None:
                         return tuple(recorded)
                     cancellation = await self._journal.cancel_continuation(
                         EventDraft(

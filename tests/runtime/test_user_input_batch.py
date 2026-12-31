@@ -199,7 +199,6 @@ class UserInputBatchTest(unittest.IsolatedAsyncioTestCase):
         model = ScriptedDecisionMaker((
             lambda _: ModelDecision(command_requests=(InvokeTool("work"),)),
             lambda _: ModelDecision(content="release 2.1"),
-            lambda _: ModelDecision(content="answer B"),
         ))
         runtime = runtime_for(tool, model, journal=self.journal)
         self.addAsyncCleanup(runtime.dispatcher.close)
@@ -222,19 +221,50 @@ class UserInputBatchTest(unittest.IsolatedAsyncioTestCase):
         result = await runtime.advance("session")
         frame = model.frames[1]
         self.assertEqual(result.step.trigger_event_ids, (one.event_id, two.event_id))
-        self.assertNotIn(request.event_id, frame.state.visible_event_ids)
+        self.assertIn(request.event_id, frame.state.visible_event_ids)
+        self.assertEqual(result.step.observed_notice_ids, (request.event_id,))
         self.assertIn(note.event_id, frame.state.visible_event_ids)
         self.assertIsNotNone(frame.state.command(first.step.commands[0].command_id).outcome)
         self.assertEqual(frame.state.user_messages, ("start", "release 2.0", "change to 2.1"))
-        self.assertEqual((await runtime.advance("session")).step.trigger_event_ids, (request.event_id,))
         self.assertIsNone((await runtime.advance("session")).step)
         # Replay consumes the recorded sets, even if today's selection policy changes.
-        with patch.object(StateProjector, "_requires_decision", return_value=False):
+        with patch.object(StateProjector, "_continuation", return_value=()):
             state = StateProjector().project("session", await SqliteJournal(self.path).snapshot("session")).state
-        self.assertEqual(state.decision_cursor, 3)
-        self.assertEqual([item.step.trigger_event_ids for item in state.steps],
-                         [(model.frames[0].trigger_event.event_id,),
-                          (one.event_id, two.event_id), (request.event_id,)])
+        self.assertEqual(state.decision_cursor, 2)
+        self.assertEqual(state.steps[-1].step, result.step)
+
+    async def test_notice_does_not_veto_or_take_ownership_of_newer_result(self):
+        """X must not hold B behind older A or become the source of B's follow-up."""
+        tools, issue, finish = self.gated_work()
+        runtime = self.runtime(issue("A"), issue("B"), issue("C"),
+                               lambda _: ModelDecision(content="done"), tools=tools)
+        for text in ("start", "also B"):
+            await self.user(runtime, text)
+            await runtime.advance("session")
+        notice = await runtime.receive_domain_fact(
+            "session", "session.message", {}, source="peer", delivery_id="x", requests_decision=True,
+        )
+        await finish(runtime, "B")
+        step = (await runtime.advance("session")).step
+        frame = self.model.frames[-1]
+        self.assertEqual(self.results(frame), [None, "B"])
+        self.assertEqual(step.trigger_event_ids, (frame.state.commands[1].canonical_outcome_event_id,))
+        self.assertEqual(step.observed_notice_ids, (notice.event_id,))
+        await finish(runtime, "A")
+        self.assertIsNone((await runtime.advance("session")).step)
+        await finish(runtime, "C")
+        await runtime.advance("session")
+        self.assertIsNone((await runtime.advance("session")).step)
+
+    async def test_cancelling_user_trigger_keeps_observed_notification_pending(self):
+        runtime = self.runtime(lambda _: ModelDecision(content="report"))
+        notice = await runtime.receive_domain_fact(
+            "session", "session.message", {}, source="peer", delivery_id="x", requests_decision=True,
+        )
+        user = await self.user(runtime, "cancel this")
+        cancelled, = await runtime.cancel_turn("session")
+        self.assertEqual(cancelled.payload.trigger_event_ids, (user.event_id,))
+        self.assertEqual((await runtime.advance("session")).step.trigger_event_ids, (notice.event_id,))
 
     async def test_failed_attempt_consumes_nothing_and_retry_extends_batch(self):
         def fail(_):
@@ -387,7 +417,7 @@ class UserInputBatchTest(unittest.IsolatedAsyncioTestCase):
         await _drain(runtime)
         step = (await runtime.advance("session")).step
         self.assertIsNotNone(step)
-        self.assertEqual(step.trigger_event_ids, (first.event_id, second.event_id))
+        self.assertEqual(step.observed_notice_ids, (first.event_id, second.event_id))
         frame = self.model.frames[-1]
         self.assertIsNotNone(frame.state.commands[0].outcome)
         self.assertIn(first.event_id, frame.state.visible_event_ids)
@@ -396,4 +426,4 @@ class UserInputBatchTest(unittest.IsolatedAsyncioTestCase):
         # 重放含普通合批的历史记录必须保持合法且决定游标一致。
         replayed = StateProjector().project("session", await SqliteJournal(self.path).snapshot("session")).state
         self.assertEqual(replayed.decision_cursor, 2)
-        self.assertEqual(replayed.steps[-1].step.trigger_event_ids, (first.event_id, second.event_id))
+        self.assertEqual(replayed.steps[-1].step, step)

@@ -12,7 +12,7 @@ description: 按要保护的保证选择 konden 现有 TLA+ 检查，运行统�
 | 改动涉及的保证与破坏后果 | 检查条目 | 仓库根目录命令 |
 |---|---|---|
 | 命令接管后不盲目重跑，失权者不能补写终局；否则可能重复副作用或伪造结果。 | [01 命令执行与接管](../../../formal/01-CommandRecovery/README.md) | `python scripts/ci.py formal --model 1` |
-| 用户和紧急输入优先，普通外部事实等待前序工具后合批，冻结输入只消费一次，新发言或紧急事实抢占后旧判断不能提交，取消与提交互斥；否则会吞输入、重复处理或提交已取消批次。 | [02 决策与取消](../../../formal/02-DecisionCancellation/README.md) | `python scripts/ci.py formal --model 2` |
+| 用户和紧急输入优先，普通通知随冻结判断交付，取消只覆盖触发批次，冻结输入只消费一次，新发言或紧急事实抢占后旧判断不能提交，取消与提交互斥；否则会吞输入、重复处理或提交已取消批次。 | [02 决策与取消](../../../formal/02-DecisionCancellation/README.md) | `python scripts/ci.py formal --model 2` |
 | 前台打断禁止旧命令再启动，关闭续步并停止原操作后登记未知，终局按原身份接纳一次；否则可能打断后仍启动或记录已中断却仍执行。 | [03 前台打断](../../../formal/03-ForegroundInterrupt/README.md) | `python scripts/ci.py formal --model 3` |
 | 调用与结果按身份配对，收齐后最多续步一次。休息后仅明确未送达才有纠正机会，叫停后不唤醒。 | [04 并行收口与配对](../../../formal/04-ToolPairing/README.md) | `python scripts/ci.py formal --model 4` |
 | 后台交接不阻塞原轮，补报独立去重，前台打断不误停后台，父级叫停后的补报不重新唤醒旧工作；否则会卡住会话、重复补报或误杀任务。 | [05 后台交接与补报](../../../formal/05-BackgroundReport/README.md) | `python scripts/ci.py formal --model 5` |

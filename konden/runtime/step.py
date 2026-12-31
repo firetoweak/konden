@@ -124,6 +124,7 @@ class StepRunner:
             observed_journal_position=frame.observed_journal_position,
             decision=decision,
             commands=command_tuple,
+            observed_notice_ids=frame.observed_notice_ids,
         )
         return await self._journal.commit_step(
             lease,

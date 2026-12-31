@@ -53,6 +53,7 @@ class DecisionFrame:
     decision_cursor: int
     basis_state_version: str
     observed_journal_position: int
+    observed_notice_ids: tuple[str, ...] = ()
 
     @property
     def trigger_event(self) -> Event:
@@ -344,10 +345,6 @@ class StateProjector:
             event.event_id: event.payload.step.observed_journal_position
             for event in events if isinstance(event.payload, StepCommitted)
         }
-        handled = {
-            trigger for event in events if isinstance(event.payload, StepCommitted)
-            for trigger in event.payload.step.trigger_event_ids
-        }
         additions = events[len(prefix.events):] if prefix else events
         operational = prefix.operational.fork() if prefix else _StateBuilder(session_id)
         for event in additions:
@@ -365,16 +362,16 @@ class StateProjector:
             if isinstance(payload, StepCommitted):
                 step = payload.step
                 minimum_observed = max(decision.max_visible_sequence,
-                                       max(by_id[item].sequence for item in step.trigger_event_ids))
+                                       max(by_id[item].sequence for item in step.consumed_event_ids))
                 if not minimum_observed <= step.observed_journal_position < event.sequence:
                     raise ValueError(f"step observed position mismatch: {step.step_id}")
                 self._include_frame_events(
-                    decision, events, tuple(by_id[key] for key in step.trigger_event_ids), step.observed_journal_position,
+                    decision, events, tuple(by_id[key] for key in step.consumed_event_ids), step.observed_journal_position,
                 )
                 if step.decision_cursor != cursor + 1:
                     raise ValueError(f"step decision cursor mismatch: {step.step_id}")
                 decision.apply_step(event, expected_basis_state_version=decision.version())
-                consumed.extend(step.trigger_event_ids)
+                consumed.extend(step.consumed_event_ids)
                 cursor += 1
             elif isinstance(payload, DecisionCancelled):
                 self._include_frame_events(
@@ -391,40 +388,33 @@ class StateProjector:
         self._include_frame_events(decision, events, (), journal_position)
         cutoff = last_stop(events)
         consumed_ids = set(consumed)
-        pending = tuple(
+        inputs = tuple(
             event for event in events
             if event.sequence > cutoff and event.event_id not in consumed_ids
-            and priority_input(event.payload)
+            and _is_external_decision_fact(event.payload)
         )
-        if not pending:
-            unhandled_external = tuple(
-                event for event in events
-                if event.sequence > cutoff and event.event_id not in consumed_ids
-                and _is_external_decision_fact(event.payload)
-            )
-            if unhandled_external:
-                # 非抢占外部事实须等在途工具结束，就绪后一次性合批进入下一帧。
-                pending = tuple(
-                    event for event in unhandled_external
-                    if not self._blocked_by_in_flight(event, operational, issuing_observed, cutoff)
-                )
-            else:
-                pending = next((
-                    (event,) for event in events
-                    if event.sequence > cutoff and event.event_id not in consumed_ids
-                    and self._requires_decision(
-                        event, decision, operational, events,
-                        issuing_observed, continuation_cancellations, handled, cutoff,
-                    )
-                ), ())
+        priority = tuple(e for e in inputs if priority_input(e.payload))
+        notices = tuple(e for e in inputs if not priority_input(e.payload))
+        running = tuple(
+            c for c in operational.commands.values()
+            if not _settled(c) and issuing_observed[c.issued_by_event_id] >= cutoff
+        )
+        pending = priority or self._continuation(
+            events, operational.commands, running, issuing_observed,
+            continuation_cancellations, consumed_ids, cutoff,
+        )
+        # Only the trigger owns the decision. Incidental notices are delivered
+        # on commit, so cancelling the trigger leaves those notices pending.
+        observed = notices if pending else ()
+        if not pending and not running:
+            pending = notices
         if pending:
-            self._include_frame_events(
-                decision, events, pending, journal_position,
-            )
+            self._include_frame_events(decision, events, pending + observed, journal_position)
         decision_state = decision.decision_state(tuple(consumed)) if pending else None
         next_frame = (
             DecisionFrame(
                 trigger_events=pending,
+                observed_notice_ids=tuple(e.event_id for e in observed),
                 state=decision_state,
                 decision_cursor=cursor + 1,
                 basis_state_version=decision_state.version,
@@ -432,10 +422,7 @@ class StateProjector:
             ) if pending else None
         )
         command_states = tuple(operational.commands.values())
-        waiting_command_ids = tuple(
-            state.command.command_id for state in command_states
-            if not _settled(state) and issuing_observed[state.issued_by_event_id] >= cutoff
-        )
+        waiting_command_ids = tuple(c.command.command_id for c in running)
         waiting_for = (
             () if next_frame is not None
             else tuple(f"command:{command_id}" for command_id in waiting_command_ids)
@@ -530,6 +517,16 @@ class StateProjector:
                 if input_id in consumed:
                     raise ValueError(f"decision event consumed twice: {input_id}")
                 consumed.add(input_id)
+            if isinstance(payload, StepCommitted):
+                previous_sequence = 0
+                for key in payload.step.observed_notice_ids:
+                    notice = events_by_id.get(key)
+                    if (notice is None or key in consumed
+                            or not previous_sequence < notice.sequence <= payload.step.observed_journal_position
+                            or not _is_external_decision_fact(notice.payload) or priority_input(notice.payload)):
+                        raise ValueError(f"invalid observed notice: {key}")
+                    previous_sequence = notice.sequence
+                    consumed.add(key)
 
     @staticmethod
     def _index_continuation_cancellations(
@@ -566,103 +563,50 @@ class StateProjector:
         return result
 
     @staticmethod
-    def _requires_decision(
-        event: Event,
-        state: _StateBuilder,
-        operational: _StateBuilder,
+    def _continuation(
         events: tuple[Event, ...],
-        issuing_observed: dict[str, int],
-        continuation_cancellations: dict[str, Event],
-        handled: set[str],
+        commands: Mapping[str, CommandState],
+        running: tuple[CommandState, ...],
+        issued: Mapping[str, int],
+        cancelled: Mapping[str, Event],
+        consumed: set[str],
         cutoff: int,
-    ) -> bool:
-        payload = event.payload
-        if _is_external_decision_fact(payload):
-            return True
-        if isinstance(payload, CommandOutcomeReceived):
-            if event.event_id not in state.canonical_outcome_event_ids:
-                return False
-        elif isinstance(payload, AttemptOrphaned):
-            # 恢复协议随后补交了确定结果时，由那条 Outcome 续步。
-            if (
-                operational.commands[payload.command_id].phase
-                is CommandPhase.TERMINAL
-            ):
-                return False
-        else:
-            return False
-        command_state = state.commands[payload.command_id]
-        if not (
-            _requests_decision(command_state)
-            and issuing_observed[command_state.issued_by_event_id] >= cutoff
-            and command_state.issued_by_event_id not in continuation_cancellations
-            and _parallel_decision_group_closed(state, command_state)
-        ):
-            return False
-        # 收齐后只用最后一条需要续步的结果，其后可能还有不触发续步的成功回执。
-        for later in events:
-            if later.sequence <= event.sequence:
-                continue
-            fact = later.payload
+    ) -> tuple[Event, ...]:
+        # Only unseen outcomes can continue. A cancelled external trigger also
+        # closes earlier automatic work, even though no Step observed it.
+        seen = max(issued.values(), default=0)
+        cancelled_inputs = {
+            key for e in events if isinstance(e.payload, DecisionCancelled)
+            for key in e.payload.trigger_event_ids
+        }
+        barrier = max((e.sequence for e in events if e.event_id in cancelled_inputs
+                       and _is_external_decision_fact(e.payload)), default=cutoff)
+        open_groups = set()
+        for c in running:
+            group = c.issued_by_event_id
+            if c.command.decision_on_outcome is not False:
+                open_groups.add(group)
+            if c.command.decision_on_outcome is True and group not in cancelled:
+                barrier = max(barrier, issued[group])
+
+        # Keep the last qualifying result per closed group. A successful
+        # rejection-only receipt closes the group without replacing a refusal.
+        ready: dict[str, Event] = {}
+        for event in reversed(events):
+            if event.sequence <= max(seen, cutoff):
+                break
+            fact = event.payload
             if not isinstance(fact, (CommandOutcomeReceived, AttemptOrphaned)):
                 continue
-            sibling = operational.commands[fact.command_id]
-            if (sibling.issued_by_event_id == command_state.issued_by_event_id
-                    and _requests_decision(sibling)
-                    and (later.event_id == sibling.canonical_outcome_event_id
-                         or (isinstance(fact, AttemptOrphaned)
-                         and sibling.phase is CommandPhase.UNKNOWN))):
-                return False
-        # 一个会话只有一条决策链。结果只在没有别的判断会带上它时才单独续步，
-        # 否则插话后发出的新工作会与旧结果各自续步，互相看不到对方的进展。
-        observed = issuing_observed[command_state.issued_by_event_id]
-        for item in events:
-            if _is_external_decision_fact(item.payload):
-                if item.sequence > observed and item.event_id not in handled:
-                    return False
-            elif isinstance(item.payload, StepCommitted):
-                step = item.payload.step
-                if step.observed_journal_position >= event.sequence:
-                    return False
-                if (
-                    step.observed_journal_position > observed
-                    and item.event_id not in continuation_cancellations
-                    and any(
-                        command.decision_on_outcome is True
-                        and not _settled(operational.commands[command.command_id])
-                        for command in step.commands
-                    )
-                ):
-                    return False
-        return True
-
-    @staticmethod
-    def _blocked_by_in_flight(
-        message: Event,
-        operational: _StateBuilder,
-        issuing_observed: dict[str, int],
-        cutoff: int,
-    ) -> bool:
-        """Whether this external fact must wait for Commands that precede it.
-
-        Deliberately asymmetric with `_is_waited_follow_up`. This asks
-        whether the trigger should wait, so it compares journal positions:
-        a Step committed after the fact arrived is not that fact's business.
-        That one asks what a frozen frame must show, so it follows the
-        decision's causal order: the same Step, once visible, still has to
-        carry its own Command outcomes. Unifying them would deadlock this
-        fact behind a Step it never waited for.
-        """
-
-        for command_state in operational.commands.values():
-            if not cutoff <= issuing_observed[command_state.issued_by_event_id] < message.sequence:
+            command = commands[fact.command_id]
+            group = command.issued_by_event_id
+            if (issued[group] < max(barrier, cutoff) or group in cancelled
+                    or group in open_groups or not _requests_decision(command)):
                 continue
-            if not command_state.attempts:
-                continue
-            if _settled(command_state):
-                continue
-            return True
-        return False
+            if (event.event_id == command.canonical_outcome_event_id
+                    or (isinstance(fact, AttemptOrphaned) and command.phase is CommandPhase.UNKNOWN)):
+                ready.setdefault(group, event)
+        return next(((e,) for e in reversed(ready.values()) if e.event_id not in consumed), ())
 
     @staticmethod
     def _include_frame_events(
@@ -690,26 +634,6 @@ def _requests_decision(state: CommandState) -> bool:
     return rule is True or (
         rule == "rejected" and state.outcome is not None and state.outcome.status is OutcomeStatus.REJECTED
     )
-
-
-def _parallel_decision_group_closed(
-    state: _StateBuilder,
-    command_state: CommandState,
-) -> bool:
-    """Return whether an unordered parallel command group is terminal.
-
-    A rejection-only call belongs to the group even if it succeeds.
-    Unrelated silent commands never delay or trigger a continuation.
-    """
-    issued_by = command_state.issued_by_event_id
-    for sibling in state.commands.values():
-        if sibling.issued_by_event_id != issued_by:
-            continue
-        if sibling.command.decision_on_outcome is False:
-            continue
-        if not _settled(sibling):
-            return False
-    return True
 
 
 def _settled(state: CommandState) -> bool:

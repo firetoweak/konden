@@ -210,10 +210,9 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
             for message in prepared.messages if message["role"] != "system"
         ], [("user", "one"), ("user", "two"), ("assistant", "first reply")])
 
-    async def test_overtaken_request_keeps_committed_reply_order(self):
+    async def test_peer_request_is_visible_before_user_reply_without_second_wake(self):
         model = ScriptedDecisionMaker((
             lambda _: ModelDecision(content="human reply"),
-            lambda _: ModelDecision(content="peer reply"),
         ))
         runtime = AgentRuntime(MemoryJournal(), model, {}, SequentialIds())
         await runtime.receive_domain_fact(
@@ -231,7 +230,8 @@ class ModelContextProjectorTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([
             message["content"] for message in prepared.messages
             if message["role"] == "assistant"
-        ], ["human reply", "peer reply"])
+        ], ["human reply"])
+        self.assertIn("peer.request", str(prepared.messages[:-1]))
 
     async def test_error_or_unknown_result_keeps_reported_status(self):
         for ok in (False, None):

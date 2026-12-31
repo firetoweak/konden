@@ -447,7 +447,7 @@ def _translate_visible_events(
             late_count = bisect_right(late_positions, step.observed_journal_position)
             position = max(
                 position,
-                *(sequences[item] for item in step.trigger_event_ids),
+                *(sequences[item] for item in step.consumed_event_ids),
                 passive_positions[passive_count - 1] if passive_count else 0,
                 late_positions[late_count - 1] if late_count else 0,
             )
