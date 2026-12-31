@@ -1,12 +1,19 @@
 import {useEffect, useMemo, useState, type RefObject} from "react";
 import type {Message} from "../../ConversationRail";
 import {request} from "../../request";
-import type {Summary} from "./topics";
+import type {Summary, Topic} from "./topics";
 
 export async function historyPage(params:URLSearchParams, signal:AbortSignal):Promise<{
   entries:Summary[]; more:boolean; space:string;
 }> {
   params.set("index","history");
+  return (await request("conversation?"+params,undefined,signal)).json();
+}
+
+export async function topicsPage(offset:number, signal:AbortSignal):Promise<{
+  entries:Topic[]; more:boolean; space:string;
+}> {
+  const params = new URLSearchParams({index:"topics", offset:String(offset)});
   return (await request("conversation?"+params,undefined,signal)).json();
 }
 

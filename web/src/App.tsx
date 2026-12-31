@@ -43,15 +43,16 @@ function ThreadFooter() {
 }
 
 export function App() {
-  const {data,offline,load,reading,refreshTail,renameTopic} = useConversation();
-  return data ? <Conversation key={data.space} data={data} load={load} reading={reading} refreshTail={refreshTail} renameTopic={renameTopic} offline={offline}/>
+  const {data,offline,load,reading,refreshTail,renameTopic,pinTopic} = useConversation();
+  return data ? <Conversation key={data.space} data={data} load={load} reading={reading} refreshTail={refreshTail} renameTopic={renameTopic} pinTopic={pinTopic} offline={offline}/>
     : offline ? <p className="loading">本地服务未连接，正在重试…</p> : null;
 }
 
-function Conversation({data, load, reading, refreshTail, renameTopic, offline}: {
+function Conversation({data, load, reading, refreshTail, renameTopic, pinTopic, offline}: {
   data: Snapshot; reading: React.RefObject<string|null>; load: Load; offline: boolean;
   refreshTail: () => Promise<void> | undefined;
-  renameTopic: (id: string, title: string) => Promise<void>;
+  renameTopic: (id: string, title: string) => Promise<{id: string; title: string | null}>;
+  pinTopic: (id: string, pinned: boolean) => Promise<void>;
 }) {
   const {space, head, note, windows} = data;
   const reviewItems = useMemo(() => (data.questions ?? []).filter(q => q.in_inbox), [data.questions]);
@@ -667,8 +668,9 @@ function Conversation({data, load, reading, refreshTail, renameTopic, offline}: 
           onClick={()=>setPaneOpen(open=>!open)}><IconLayoutSidebarRight/></button>
         <button aria-label="设置" title="设置" onClick={()=>{setNoteOpen(false);setInboxOpen(false);setSection("models");}}><IconAdjustments/></button>
       </div>
-      {recentOpen && <QuickLinks topics={data.topics} replies={replies} openTopic={openTopic}
-        renameTopic={renameTopic} history={history} current={start ? null : current}/>}
+      {recentOpen && <QuickLinks space={space} sequence={data.sequence} directoryVersion={data.directoryVersion}
+        topics={data.topics} moreTopics={!!data.moreTopics} replies={replies} openTopic={openTopic}
+        renameTopic={renameTopic} pinTopic={pinTopic} history={history} current={start ? null : current}/>}
     </header>
     {realtime.panel}
     {reviewItems.length > 0 && inboxOpen && <ReviewInbox mic={mic} items={reviewItems} space={space}

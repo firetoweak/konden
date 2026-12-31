@@ -142,23 +142,24 @@ def test_topic_title_persists_syncs_and_validates(tmp_path):
     second = add(UserMessageReceived("第二个话题", new_conversation=True))
 
     initial = client.get("/api/conversation").json()
-    assert initial["titleVersion"] == 0
+    assert initial["directoryVersion"] == 0
+    assert initial["moreTopics"] is False
     assert all("title" not in topic for topic in initial["topics"])
 
     # Invalid inputs and unknown topics fail cleanly at the boundary without mutating state.
     assert client.post("/api/topics/missing/title", json={"title": "不存在"}).status_code == 409
     assert client.post(f"/api/topics/{first}/title", json={"title": "长" * 81}).status_code == 422
-    assert client.get("/api/conversation?title_version=-1").status_code == 422
+    assert client.get("/api/conversation?directory_version=-1").status_code == 422
 
-    # Rename normalizes whitespace and bumps titleVersion so another polling client sees topics immediately.
+    # Rename normalizes whitespace and bumps directoryVersion so another polling client sees topics immediately.
     renamed = client.post(f"/api/topics/{first}/title", json={"title": "  听写\n开发  "})
     assert renamed.status_code == 200
     assert renamed.json() == {"id": first, "title": "听写 开发"}
 
     poll = client.get("/api/conversation", params={
-        "space": initial["space"], "after": initial["revision"], "title_version": initial["titleVersion"],
+        "space": initial["space"], "after": initial["revision"], "directory_version": initial["directoryVersion"],
     }).json()
-    assert poll["titleVersion"] == 1
+    assert poll["directoryVersion"] == 1
     assert "messages" not in poll
     by_id = {t["id"]: t for t in poll["topics"]}
     assert by_id[first]["title"] == "听写 开发"
@@ -183,4 +184,92 @@ def test_topic_title_persists_syncs_and_validates(tmp_path):
     assert cleared.json() == {"id": first, "title": None}
     after_clear = client.get("/api/conversation").json()
     assert "title" not in after_clear["topics"][0]
+
+
+def test_topic_pins_and_topics_pagination(tmp_path):
+    """Protect pinned topic order, persistence across restarts, quota boundary, and older-topic pagination."""
+    events = []
+    host = Mock(home=KondenHome(tmp_path), failures={})
+    host.workers.live = {}
+    host.inbox.list_pending.return_value = []
+    host.external.approvals = AsyncMock(return_value=[])
+    host.interactions.view = AsyncMock(return_value={})
+    host.store.journal.return_value.snapshot = AsyncMock(side_effect=lambda _: tuple(events))
+    app = create_app(None, None, tmp_path)
+    app.state.main = MainSession(host)
+    client = TestClient(app, base_url="http://localhost", headers={"X-Konden": "1"})
+
+    def add(payload, parent=None):
+        seq = len(events) + 1
+        key = f"p{seq:03}"
+        events.append(Event(key, "main", seq, payload, datetime(2026, 1, 1, tzinfo=UTC),
+                            parent, None, EVENT_SCHEMA_VERSION, (), DeliveryIdentity("main", key)))
+        return key
+
+    ids = [add(UserMessageReceived(f"话题{i}", new_conversation=(i > 0))) for i in range(1, 28)]
+    # 27 unpinned topics: directory returns latest 5 + moreTopics=True; index=topics paginates the rest.
+    initial = client.get("/api/conversation").json()
+    assert [t["id"] for t in initial["topics"]] == list(reversed(ids[-5:]))
+    assert initial["moreTopics"] is True
+
+    page1 = client.get("/api/conversation", params={"index": "topics", "offset": 5}).json()
+    assert len(page1["entries"]) == 20 and page1["more"] is True
+    assert page1["entries"][0]["id"] == ids[-6]
+    page2 = client.get("/api/conversation", params={"index": "topics", "offset": 25}).json()
+    assert [t["id"] for t in page2["entries"]] == [ids[1], ids[0]]
+    assert page2["more"] is False
+
+    # Invalid / unknown pin requests fail cleanly at the boundary.
+    assert client.post("/api/topics/missing/pin", json={"pinned": True}).status_code == 409
+    assert client.post(f"/api/topics/{ids[0]}/pin", json={"pinned": "yes"}).status_code == 422
+
+    # Pin the oldest topic (ids[0]) then ids[2]: newest pinned stays on top, followed by 5 recent unpinned.
+    p1 = client.post(f"/api/topics/{ids[0]}/pin", json={"pinned": True})
+    assert p1.status_code == 200
+    assert p1.json()["pinned"] is True
+    p2 = client.post(f"/api/topics/{ids[2]}/pin", json={"pinned": True})
+    assert p2.status_code == 200
+    body = p2.json()
+    assert [t["id"] for t in body["topics"]] == [ids[2], ids[0], *reversed(ids[-5:])]
+    assert body["topics"][0]["pinned"] is True and body["topics"][1]["pinned"] is True
+    assert all("pinned" not in t for t in body["topics"][2:])
+
+    # Polling with stale directory_version returns updated topics & moreTopics immediately.
+    poll = client.get("/api/conversation", params={
+        "space": initial["space"], "after": initial["revision"], "directory_version": initial["directoryVersion"],
+    }).json()
+    assert poll["directoryVersion"] == 2
+    assert [t["id"] for t in poll["topics"][:2]] == [ids[2], ids[0]]
+
+    # New messages in unpinned or pinned topics never disturb the pinned section order.
+    add(UserMessageReceived("新追问"), parent=ids[0])
+    add(UserMessageReceived("未置顶新消息"), parent=ids[4])
+    after_msgs = client.get("/api/conversation").json()
+    assert [t["id"] for t in after_msgs["topics"][:3]] == [ids[2], ids[0], ids[4]]
+
+    # Pinned topics are excluded from index=topics unpinned pagination.
+    unpinned_all = []
+    offset = 0
+    while True:
+        chunk = client.get("/api/conversation", params={"index": "topics", "offset": offset}).json()
+        unpinned_all.extend(t["id"] for t in chunk["entries"])
+        if not chunk["more"]:
+            break
+        offset += len(chunk["entries"])
+    assert ids[0] not in unpinned_all and ids[2] not in unpinned_all
+    assert len(unpinned_all) == len(ids) - 2
+
+    # Restarting MainSession on the same KondenHome preserves pin order from topic_pins.json.
+    app.state.main = MainSession(host)
+    restarted = client.get("/api/conversation").json()
+    assert [t["id"] for t in restarted["topics"][:2]] == [ids[2], ids[0]]
+    assert restarted["topics"][0]["pinned"] is True
+
+    # Pinning beyond the 20-topic limit fails cleanly with 409; unpinning frees a slot.
+    for tid in ids[3:21]:
+        assert client.post(f"/api/topics/{tid}/pin", json={"pinned": True}).status_code == 200
+    assert client.post(f"/api/topics/{ids[22]}/pin", json={"pinned": True}).status_code == 409
+    unpin = client.post(f"/api/topics/{ids[2]}/pin", json={"pinned": False})
+    assert unpin.status_code == 200 and unpin.json()["pinned"] is False
+    assert client.post(f"/api/topics/{ids[22]}/pin", json={"pinned": True}).status_code == 200
 

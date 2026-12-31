@@ -3,7 +3,7 @@ from bisect import bisect_left, bisect_right
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
-from itertools import islice, takewhile
+from itertools import takewhile
 import json
 from pathlib import Path
 import re
@@ -13,7 +13,10 @@ from konden.assistant.inputs import InputConflict
 from konden.config import write_json
 
 PAGE = 48
+RECENT_TOPICS = 5
+TOPIC_PAGE = 20
 MAX_TOPIC_TITLE_LENGTH = 80
+MAX_PINNED_TOPICS = 20
 QUOTE = re.compile(r"^> \[(?:我|Konden)\]\(#message-\d+\)\n(?:> [^\n]*\n)+\n")
 
 
@@ -50,6 +53,46 @@ class TopicTitleStore:
         return title or None
 
 
+class TopicPinStore:
+    """Single owner of user-pinned topic order under KondenHome.state_root."""
+
+    def __init__(self, path: Path):
+        self._path = path
+        self._pins = self._load()
+        self.version = 0
+
+    def _load(self) -> list[str]:
+        try:
+            raw = json.loads(self._path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return []
+        if (not isinstance(raw, dict) or set(raw) != {"pinned"}
+                or not isinstance(raw["pinned"], list)
+                or not all(isinstance(k, str) for k in raw["pinned"])):
+            raise ValueError("topic_pins.json 格式无效。")
+        return list(dict.fromkeys(raw["pinned"]))
+
+    def ids(self) -> tuple[str, ...]:
+        return tuple(self._pins)
+
+    def has(self, topic_id: str) -> bool:
+        return topic_id in self._pins
+
+    def set(self, topic_id: str, pinned: bool, *, valid: set[str] | None = None) -> bool:
+        current = [tid for tid in self._pins if valid is None or tid in valid]
+        if pinned:
+            if topic_id not in current and len(current) >= MAX_PINNED_TOPICS:
+                raise InputConflict(f"最多置顶 {MAX_PINNED_TOPICS} 个话题。")
+            updated = [topic_id, *(tid for tid in current if tid != topic_id)]
+        else:
+            updated = [tid for tid in current if tid != topic_id]
+        if updated != self._pins:
+            write_json(self._path, {"pinned": updated})
+            self._pins = updated
+            self.version += 1
+        return pinned
+
+
 @dataclass(frozen=True)
 class Page:
     topic: str | None = None
@@ -57,7 +100,7 @@ class Page:
     newer: int | None = None
     around: int | None = None
     target: str | None = None
-    index: Literal["history", "speech"] | None = None
+    index: Literal["history", "speech", "topics"] | None = None
     query: str = ""
     author: Literal["user", "agent", ""] = ""
     files: bool = False
@@ -86,7 +129,7 @@ def _summary(h, key):
             "files": [a["name"] for a in m["attachments"]]}
 
 
-def _topic(h, root, titles: TopicTitleStore | None = None):
+def _topic(h, root, titles: TopicTitleStore | None = None, pins: TopicPinStore | None = None):
     m = h.messages[root]
     latest = h.rows[h.by_topic[root][-1]]
     item = {"id": root, "user": m["user"], "tail": h.topic_tails[root],
@@ -95,11 +138,19 @@ def _topic(h, root, titles: TopicTitleStore | None = None):
             "reply": _summary(h, h.last_reply[root]) if root in h.last_reply else None}
     if titles and (title := titles.get(root)):
         item["title"] = title
+    if pins and pins.has(root):
+        item["pinned"] = True
     return item
 
 
-def read_topics(h, titles: TopicTitleStore | None = None):
-    return deepcopy([_topic(h, k, titles) for k in islice(reversed(h.by_topic), 6)])
+def read_directory(h, titles: TopicTitleStore | None = None, pins: TopicPinStore | None = None):
+    pinned_ids = [k for k in (pins.ids() if pins else ()) if k in h.by_topic]
+    pinned_set = set(pinned_ids)
+    unpinned = [k for k in reversed(h.by_topic) if k not in pinned_set]
+    return deepcopy({
+        "topics": [_topic(h, k, titles, pins) for k in (*pinned_ids, *unpinned[:RECENT_TOPICS])],
+        "moreTopics": len(unpinned) > RECENT_TOPICS,
+    })
 
 
 def _sequences(h, topic):
@@ -133,9 +184,27 @@ def _speech(h, q):
     return {"turns": turns[::-1]}
 
 
-def _index(h, q):
+def _topics_page(h, q, titles: TopicTitleStore | None = None, pins: TopicPinStore | None = None):
+    pinned_set = set(pins.ids()) if pins else set()
+    entries = []
+    skip = q.offset
+    for key in reversed(h.by_topic):
+        if key in pinned_set:
+            continue
+        if skip:
+            skip -= 1
+            continue
+        if len(entries) == TOPIC_PAGE:
+            return {"entries": entries, "more": True}
+        entries.append(_topic(h, key, titles, pins))
+    return {"entries": entries, "more": False}
+
+
+def _index(h, q, titles: TopicTitleStore | None = None, pins: TopicPinStore | None = None):
     if q.index == "speech":
         return _speech(h, q)
+    if q.index == "topics":
+        return deepcopy(_topics_page(h, q, titles, pins))
     keys = h.messages
     term = q.query.strip().casefold()
     entries = []
@@ -170,7 +239,7 @@ def _index(h, q):
     return {"entries": entries, "more": False}
 
 
-def _window(h, q, titles: TopicTitleStore | None = None):
+def _window(h, q, titles: TopicTitleStore | None = None, pins: TopicPinStore | None = None):
     target = q.target
     if q.around is not None:
         if q.around not in h.rows:
@@ -190,7 +259,7 @@ def _window(h, q, titles: TopicTitleStore | None = None):
         end = min(len(rows), max(PAGE, bisect_left(rows, center) + PAGE//2))
     start = bisect_right(rows, q.newer) if q.newer is not None else max(0, end-PAGE)
     return rows[start:end], {"topic": topic, "start": start, "newer": end < len(rows),
-                             "info": _topic(h, topic, titles) if topic else None}
+                             "info": _topic(h, topic, titles, pins) if topic else None}
 
 
 def _messages(h, sequences):
@@ -204,11 +273,11 @@ def _messages(h, sequences):
     return result
 
 
-def read_page(h, q, previous=None, *, titles: TopicTitleStore | None = None):
+def read_page(h, q, previous=None, *, titles: TopicTitleStore | None = None, pins: TopicPinStore | None = None):
     if q.index:
-        return _index(h, q)
+        return _index(h, q, titles, pins)
     if previous is None:
-        sequences, window = _window(h, q, titles)
+        sequences, window = _window(h, q, titles, pins)
         view = {"window": window}
     else:
         sequence = previous
@@ -216,12 +285,12 @@ def read_page(h, q, previous=None, *, titles: TopicTitleStore | None = None):
         changed.update(s for s, edit in h.edits.items() if edit > sequence)
         sequences = sorted(changed)
         if len(sequences) > PAGE:
-            return read_page(h, q, titles=titles)
+            return read_page(h, q, titles=titles, pins=pins)
         view = {"delta": True, "since": sequence}
     messages = _messages(h, sequences)
     if previous is None and any(v is not None for v in (q.before, q.newer, q.around, q.target)):
         return deepcopy({**view, "messages": messages})
-    directory = {"topics": [_topic(h, k, titles) for k in islice(reversed(h.by_topic), 6)]}
+    directory = read_directory(h, titles, pins)
     return deepcopy({**view, **directory, "messages": messages, "sequence": next(reversed(h.rows), 0),
                      "latestUserTopic": h.latest_user_topic,
                      "head": h.head, "active": h.head and h.messages[h.head]["topic"], "note": h.note})

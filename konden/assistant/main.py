@@ -12,7 +12,13 @@ from konden.assistant.control import (
     pending_approval_views,
     project_control_message,
 )
-from konden.assistant.conversation import Page, TopicTitleStore, read_page, read_topics
+from konden.assistant.conversation import (
+    Page,
+    TopicPinStore,
+    TopicTitleStore,
+    read_directory,
+    read_page,
+)
 from konden.assistant.delivery import DeliverySink
 from konden.assistant.external_execution import source_task
 from konden.assistant.file_attachments import is_file_attachment_id
@@ -48,13 +54,18 @@ class MainSession:
         self._file_names = {}
         self._conversation = ConversationProjection()
         self._titles = TopicTitleStore(host.home.state_root / "topic_titles.json")
-        self._title_lock = asyncio.Lock()
+        self._pins = TopicPinStore(host.home.state_root / "topic_pins.json")
+        self._directory_lock = asyncio.Lock()
         self._cursors = {}
         self._input_lock = asyncio.Lock()
         self._external = host.external
 
+    @property
+    def _directory_version(self) -> int:
+        return self._titles.version + self._pins.version
+
     async def conversation(self, *, space: str | None = None, after: int | None = None,
-                           page: Page | None = None, title_version: int | None = None):
+                           page: Page | None = None, directory_version: int | None = None):
         page = page or Page()
         host = self._host
         host.workers.require_open(MAIN_SESSION_ID)
@@ -65,16 +76,16 @@ class MainSession:
         approvals = await self._external.approvals()
         status = {
             "space": events[0].event_id, "revision": len(events),
-            "titleVersion": self._titles.version,
+            "directoryVersion": self._directory_version,
             "busy": worker is not None and worker.busy, "failure": failure,
             "approvals": approvals,
             **interactions,
         }
         if space == status["space"] and after == status["revision"]:
-            if title_version is None or title_version == self._titles.version:
+            if directory_version is None or directory_version == self._directory_version:
                 return status
             self._conversation.update(events)
-            return {**status, "topics": read_topics(self._conversation.history, self._titles)}
+            return {**status, **read_directory(self._conversation.history, self._titles, self._pins)}
         if space and space != status["space"]:
             page = Page()
         self._conversation.update(events)
@@ -89,7 +100,7 @@ class MainSession:
                 items = await self._attachments(refs)
                 history.messages[key]["attachments"] = items
                 history.uploads.pop(key, None)
-        view = read_page(history, page, previous, titles=self._titles)
+        view = read_page(history, page, previous, titles=self._titles, pins=self._pins)
         if "head" in view and not view["head"]:
             view["firstVisit"] = not any(
                 isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == FIRST_VISIT for e in events
@@ -106,12 +117,28 @@ class MainSession:
 
     async def rename_topic(self, topic_id: str, title: str) -> str | None:
         self._host.workers.require_open(MAIN_SESSION_ID)
-        async with self._title_lock:
+        async with self._directory_lock:
             events = await self._host.store.journal(MAIN_SESSION_ID).snapshot(MAIN_SESSION_ID)
             self._conversation.update(events)
             if topic_id not in self._conversation.history.by_topic:
                 raise InputConflict("找不到这个话题。")
             return await asyncio.to_thread(self._titles.set, topic_id, title)
+
+    async def pin_topic(self, topic_id: str, pinned: bool) -> dict:
+        self._host.workers.require_open(MAIN_SESSION_ID)
+        async with self._directory_lock:
+            events = await self._host.store.journal(MAIN_SESSION_ID).snapshot(MAIN_SESSION_ID)
+            self._conversation.update(events)
+            history = self._conversation.history
+            if topic_id not in history.by_topic:
+                raise InputConflict("找不到这个话题。")
+            saved = await asyncio.to_thread(self._pins.set, topic_id, pinned, valid=set(history.by_topic))
+            return {
+                "id": topic_id,
+                "pinned": saved,
+                "directoryVersion": self._directory_version,
+                **read_directory(history, self._titles, self._pins),
+            }
 
     async def _attachments(self, refs):
         items = []

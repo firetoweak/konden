@@ -115,6 +115,11 @@ class TopicTitleEdit(BaseModel):
         return clean
 
 
+class TopicPinEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    pinned: bool
+
+
 class Decision(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     owner: str
@@ -209,24 +214,24 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
     @app.get("/api/conversation")
     async def read(page: Annotated[Page, Depends()],
                    after: int | None = None, space: str | None = None,
-                   title_version: int | None = None):
+                   directory_version: int | None = None):
         cursors = (page.before, page.newer, page.around)
         if (page.offset < 0 or page.since < 0 or any(v is not None and v < 1 for v in cursors)
                 or sum(v is not None for v in (*cursors, page.target)) > 1
                 or (after is not None and (after < 0 or page != Page()))
-                or (title_version is not None and title_version < 0)
+                or (directory_version is not None and directory_version < 0)
                 or (page.index and any((*cursors, page.target)))
                 or any(v == "" for v in (page.topic, page.target))):
             raise HTTPException(422, "对话分页参数冲突。")
         signal = changed
         snapshot = await app.state.main.conversation(
-            space=space, after=after, page=page, title_version=title_version,
+            space=space, after=after, page=page, directory_version=directory_version,
         )
         if not page.index and "messages" not in snapshot and "topics" not in snapshot:
             with suppress(TimeoutError):
                 await asyncio.wait_for(signal.wait(), timeout=0.45 if snapshot["busy"] else 2)
             snapshot = await app.state.main.conversation(
-                space=space, after=after, title_version=title_version,
+                space=space, after=after, directory_version=directory_version,
             )
         if managed:
             snapshot["modelSettings"] = True
@@ -237,6 +242,12 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
         title = await app.state.main.rename_topic(topic_id, body.title)
         notify()
         return {"id": topic_id, "title": title}
+
+    @app.post("/api/topics/{topic_id}/pin")
+    async def pin_topic(topic_id: str, body: TopicPinEdit):
+        result = await app.state.main.pin_topic(topic_id, body.pinned)
+        notify()
+        return result
 
     @app.post("/api/internal/events")
     async def push_event(request: Request):

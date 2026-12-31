@@ -3,7 +3,8 @@ import type {Topic} from "./topics";
 
 type Messages = Record<string, Message>;
 export type Directory = {
-  sequence:number; active: string | null; latestUserTopic: string | null; head: string | null; topics: Topic[];
+  sequence:number; active: string | null; latestUserTopic: string | null; head: string | null;
+  topics: Topic[]; moreTopics?: boolean;
 };
 type Bounds = {topic:string|null; start:number; newer:boolean; info:Topic|null};
 export type Page = {window: Bounds; messages: Messages; revision:number; space:string};
