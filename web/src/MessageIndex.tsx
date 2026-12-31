@@ -1,8 +1,11 @@
 import {Modal, Tooltip} from "@mantine/core";
-import {useEffect, useRef, useState} from "react";
+import {useCallback, useEffect, useRef, useState} from "react";
 import {Virtuoso} from "react-virtuoso";
-import {IconSearch, IconPaperclip, IconArrowRight, IconPencil, IconCheck, IconX} from "@tabler/icons-react";
-import {historyPage, replyRange} from "./features/conversation/history";
+import {
+  IconSearch, IconPaperclip, IconPencil, IconCheck, IconX,
+  IconPin, IconPinFilled, IconPinnedOff, IconChevronDown, IconChevronUp,
+} from "@tabler/icons-react";
+import {historyPage, replyRange, topicsPage} from "./features/conversation/history";
 import type {Topic, Summary} from "./features/conversation/topics";
 import {excerpt} from "./ConversationRail";
 import {formatMessageTime} from "./index";
@@ -14,30 +17,93 @@ function topicTime(at:string) {
   return date.toDateString() === today.toDateString() ? "昨天" : `${date.getMonth()+1}/${date.getDate()}`;
 }
 
-export function QuickLinks({topics,openTopic,renameTopic,history,replies,current}:{
-  topics:Topic[]; current:string|null; replies:Summary[];
-  openTopic(id:string):void; renameTopic(id:string,title:string):Promise<void>; history(filter?:string):void;
+export function QuickLinks({
+  space, sequence, directoryVersion, topics, moreTopics, openTopic, renameTopic, pinTopic, history, replies, current,
+}:{
+  space:string; sequence:number; directoryVersion?:number;
+  topics:Topic[]; moreTopics:boolean; current:string|null; replies:Summary[];
+  openTopic(id:string):void;
+  renameTopic(id:string,title:string):Promise<{id:string; title:string|null}>;
+  pinTopic(id:string,pinned:boolean):Promise<void>;
+  history(filter?:string):void;
 }) {
-  const visible = topics.slice(0,5);
+  const pinnedTopics = topics.filter(t => t.pinned);
+  const recentTopics = topics.filter(t => !t.pinned).slice(0, 5);
+  const [expanded, setExpanded] = useState(false);
+  const [older, setOlder] = useState<Topic[]>([]);
+  const [moreOlder, setMoreOlder] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [olderError, setOlderError] = useState("");
+  const olderController = useRef<AbortController | null>(null);
   const [editing, setEditing] = useState<{id:string; original:string} | null>(null);
   const [draftTitle, setDraftTitle] = useState("");
   const [saving, setSaving] = useState(false);
-  const [editError, setEditError] = useState("");
+  const [pinningId, setPinningId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState("");
   const editInput = useRef<HTMLInputElement>(null);
   const canceling = useRef(false);
   const savingRef = useRef(false);
   const failedDraft = useRef<string | null>(null);
+
+  const loadOlder = useCallback((offset: number, append: boolean) => {
+    olderController.current?.abort();
+    const controller = new AbortController();
+    olderController.current = controller;
+    setLoadingOlder(true);
+    setOlderError("");
+    void topicsPage(offset, controller.signal).then(page => {
+      if (controller.signal.aborted || page.space !== space) return;
+      setOlder(prev => {
+        if (!append) return page.entries;
+        const seen = new Set(prev.map(item => item.id));
+        return [...prev, ...page.entries.filter(item => !seen.has(item.id))];
+      });
+      setMoreOlder(page.more);
+    }).catch(e => {
+      if (!controller.signal.aborted) setOlderError(e instanceof Error ? e.message : "加载历史话题失败，请重试。");
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoadingOlder(false);
+    });
+  }, [space]);
+
+  const collapseOlder = useCallback(() => {
+    olderController.current?.abort();
+    olderController.current = null;
+    setExpanded(false);
+    setOlder([]);
+    setMoreOlder(false);
+    setLoadingOlder(false);
+    setOlderError("");
+  }, []);
+
   useEffect(() => {
-    if (editing && !visible.some(t => t.id === editing.id)) {
-      setEditing(null);
-      setEditError("");
+    if (!expanded) return;
+    loadOlder(recentTopics.length, false);
+    return () => olderController.current?.abort();
+  }, [expanded, space, sequence, directoryVersion, recentTopics.length, loadOlder]);
+
+  const topIds = new Set([...pinnedTopics, ...recentTopics].map(t => t.id));
+  const visibleOlder = expanded ? older.filter(t => !topIds.has(t.id)) : [];
+  const allVisible = [...pinnedTopics, ...recentTopics, ...visibleOlder];
+
+  useEffect(() => {
+    if (expanded && !loadingOlder && !olderError && !moreTopics && !visibleOlder.length) {
+      collapseOlder();
     }
-  }, [editing, visible]);
+  }, [expanded, loadingOlder, olderError, moreTopics, visibleOlder.length, collapseOlder]);
+
+  useEffect(() => {
+    if (editing && !allVisible.some(t => t.id === editing.id)) {
+      setEditing(null);
+      setActionError("");
+    }
+  }, [editing, allVisible]);
+
   function startEdit(id: string, title?: string) {
     if (savingRef.current) return;
     canceling.current = false;
     failedDraft.current = null;
-    setEditError("");
+    setActionError("");
     setEditing({id, original: title ?? ""});
     setDraftTitle(title ?? "");
     requestAnimationFrame(() => {
@@ -49,7 +115,7 @@ export function QuickLinks({topics,openTopic,renameTopic,history,replies,current
     canceling.current = true;
     failedDraft.current = null;
     setEditing(null);
-    setEditError("");
+    setActionError("");
   }
   async function commitEdit(fromBlur = false) {
     if (!editing || savingRef.current) return;
@@ -57,76 +123,136 @@ export function QuickLinks({topics,openTopic,renameTopic,history,replies,current
     if (fromBlur && failedDraft.current === clean) return;
     if (clean === editing.original.trim()) {
       setEditing(null);
-      setEditError("");
+      setActionError("");
       return;
     }
     savingRef.current = true;
     setSaving(true);
-    setEditError("");
+    setActionError("");
     try {
-      await renameTopic(editing.id, clean);
+      const saved = await renameTopic(editing.id, clean);
+      setOlder(prev => prev.map(item => {
+        if (item.id !== saved.id) return item;
+        if (saved.title) return {...item, title: saved.title};
+        const rest = {...item};
+        delete rest.title;
+        return rest;
+      }));
       failedDraft.current = null;
       setEditing(null);
     } catch (e) {
       failedDraft.current = clean;
-      setEditError(e instanceof Error ? e.message : "保存话题名称失败，请重试。");
+      setActionError(e instanceof Error ? e.message : "保存话题名称失败，请重试。");
       requestAnimationFrame(() => editInput.current?.focus());
     } finally {
       savingRef.current = false;
       setSaving(false);
     }
   }
-  return <div className="quick-links" data-keep-recent role="region" aria-label="对话导航">
-    <button type="button" className="topic-search" onClick={()=>history()}><IconSearch/>搜索消息</button>
-    {replies.length>0 && <button type="button" className="quick-all has-update" onClick={()=>history("未读")}>{replies.length} 条未读回复</button>}
-    {!visible.length && <small>暂无话题</small>}
-    {visible.map(({id,prompt,reply,latest,title})=>{
-      const fallback = excerpt(prompt ?? latest);
-      const displayTitle = title || fallback;
-      const hasUpdate = replies.some(m=>m.topic===id);
-      if (editing?.id === id) {
-        return <div className="quick-row is-editing" key={id}>
-          <form className="quick-rename" onSubmit={e => { e.preventDefault(); void commitEdit(); }}>
-            <input ref={editInput} type="text" value={draftTitle} maxLength={80}
-              placeholder={fallback} aria-label="话题名称" disabled={saving}
-              onChange={e => setDraftTitle(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === "Enter" && (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)) {
-                  e.preventDefault();
-                } else if (e.key === "Escape" && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  cancelEdit();
-                }
-              }}
-              onBlur={() => { if (!canceling.current) void commitEdit(true); }}/>
-            <button type="submit" className="quick-rename-action" title="保存名称" aria-label="保存名称"
-              disabled={saving} onMouseDown={e => e.preventDefault()}><IconCheck/></button>
-            <button type="button" className="quick-rename-action" title="取消编辑" aria-label="取消编辑"
-              disabled={saving} onMouseDown={e => { e.preventDefault(); canceling.current = true; }}
-              onClick={cancelEdit}><IconX/></button>
-          </form>
-        </div>;
-      }
-      return <div className={"quick-row"+(current===id?" is-current":"")} key={id}>
-        <Tooltip position="left" offset={16} openDelay={350} multiline w={242}
-          events={{hover:true,focus:true,touch:false}} className="topic-preview"
-          label={<><time>{formatMessageTime(latest.at).full}</time><b>{displayTitle}</b>
-            {title && <span>{fallback}</span>}
-            {prompt && reply && <span>{excerpt(reply)}</span>}</>}>
-          <button type="button" className={"quick-link"+(hasUpdate?" has-update":"")}
-            aria-current={current===id} onClick={()=>openTopic(id)}
-            onDoubleClick={e=>{e.preventDefault();startEdit(id,title);}}>
-            <strong id={"topic-label-"+id}>{displayTitle}</strong><time dateTime={latest.at}>{topicTime(latest.at)}</time>
-          </button>
-        </Tooltip>
-        <button type="button" className="quick-edit" title="编辑话题名称"
-          aria-label="编辑话题名称" aria-describedby={"topic-label-"+id}
-          onClick={()=>startEdit(id,title)}><IconPencil/></button>
+  async function handlePin(id: string, nextPinned: boolean) {
+    if (pinningId) return;
+    setPinningId(id);
+    setActionError("");
+    try {
+      await pinTopic(id, nextPinned);
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "更新话题置顶失败，请重试。");
+    } finally {
+      setPinningId(null);
+    }
+  }
+
+  function renderRow({id, prompt, reply, latest, title, pinned}: Topic) {
+    const fallback = excerpt(prompt ?? latest);
+    const displayTitle = title || fallback;
+    const hasUpdate = replies.some(m => m.topic === id);
+    if (editing?.id === id) {
+      return <div className="quick-row is-editing" key={id}>
+        <form className="quick-rename" onSubmit={e => { e.preventDefault(); void commitEdit(); }}>
+          <input ref={editInput} type="text" value={draftTitle} maxLength={80}
+            placeholder={fallback} aria-label="话题名称" disabled={saving}
+            onChange={e => setDraftTitle(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === "Enter" && (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)) {
+                e.preventDefault();
+              } else if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                e.stopPropagation();
+                cancelEdit();
+              }
+            }}
+            onBlur={() => { if (!canceling.current) void commitEdit(true); }}/>
+          <button type="submit" className="quick-rename-action" title="保存名称" aria-label="保存名称"
+            disabled={saving} onMouseDown={e => e.preventDefault()}><IconCheck/></button>
+          <button type="button" className="quick-rename-action" title="取消编辑" aria-label="取消编辑"
+            disabled={saving} onMouseDown={e => { e.preventDefault(); canceling.current = true; }}
+            onClick={cancelEdit}><IconX/></button>
+        </form>
       </div>;
-    })}
-    {editError && <div className="quick-error" role="alert">{editError}</div>}
-    <button type="button" className="quick-all" onClick={()=>history()}>查看全部历史<IconArrowRight/></button>
+    }
+    return <div className={"quick-row" + (current === id ? " is-current" : "") + (pinned ? " is-pinned" : "")} key={id}>
+      <Tooltip position="left" offset={16} openDelay={350} multiline w={242}
+        events={{hover:true,focus:true,touch:false}} className="topic-preview"
+        label={<><time>{formatMessageTime(latest.at).full}</time><b>{displayTitle}</b>
+          {title && <span>{fallback}</span>}
+          {prompt && reply && <span>{excerpt(reply)}</span>}</>}>
+        <button type="button" className={"quick-link" + (hasUpdate ? " has-update" : "")}
+          aria-current={current === id} onClick={() => openTopic(id)}
+          onDoubleClick={e => { e.preventDefault(); startEdit(id, title); }}>
+          <span className="quick-title">
+            {pinned && <IconPinFilled className="quick-pin-mark" aria-hidden="true"/>}
+            <strong id={"topic-label-" + id}>{displayTitle}</strong>
+          </span>
+          <time dateTime={latest.at}>{topicTime(latest.at)}</time>
+        </button>
+      </Tooltip>
+      <div className="quick-row-actions">
+        <button type="button" className="quick-action quick-pin"
+          title={pinned ? "取消置顶" : "置顶话题"}
+          aria-label={pinned ? "取消置顶" : "置顶话题"}
+          aria-describedby={"topic-label-" + id}
+          disabled={pinningId === id}
+          onClick={() => void handlePin(id, !pinned)}>
+          {pinned ? <IconPinnedOff/> : <IconPin/>}
+        </button>
+        <button type="button" className="quick-action quick-edit" title="编辑话题名称"
+          aria-label="编辑话题名称" aria-describedby={"topic-label-" + id}
+          onClick={() => startEdit(id, title)}><IconPencil/></button>
+      </div>
+    </div>;
+  }
+
+  return <div className="quick-links" data-keep-recent role="region" aria-label="对话导航"
+    onScroll={e => {
+      if (!expanded || loadingOlder || !moreOlder || olderError) return;
+      const el = e.currentTarget;
+      if (el.scrollHeight - el.scrollTop - el.clientHeight < 48) {
+        loadOlder(recentTopics.length + older.length, true);
+      }
+    }}>
+    <button type="button" className="topic-search" onClick={() => history()}><IconSearch/>搜索消息</button>
+    {replies.length > 0 && <button type="button" className="quick-all has-update" onClick={() => history("未读")}>{replies.length} 条未读回复</button>}
+    {!allVisible.length && !loadingOlder && <small>暂无话题</small>}
+    {pinnedTopics.map(renderRow)}
+    {pinnedTopics.length > 0 && (recentTopics.length > 0 || visibleOlder.length > 0) &&
+      <div className="quick-divider" role="separator"/>}
+    {recentTopics.map(renderRow)}
+    {visibleOlder.map(renderRow)}
+    {expanded && loadingOlder && <small className="quick-older-status">正在加载更早话题…</small>}
+    {expanded && olderError && <div className="quick-error" role="alert">
+      {olderError}
+      <button type="button" className="quick-retry" onClick={() => loadOlder(recentTopics.length + older.length, older.length > 0)}>重试</button>
+    </div>}
+    {expanded && !loadingOlder && moreOlder && <button type="button" className="quick-more"
+      onClick={() => loadOlder(recentTopics.length + older.length, true)}>加载更多话题</button>}
+    {actionError && <div className="quick-error" role="alert">{actionError}</div>}
+    {(moreTopics || expanded) && <button type="button" className="quick-all" aria-expanded={expanded}
+      onClick={() => {
+        if (expanded) collapseOlder();
+        else setExpanded(true);
+      }}>
+      {expanded ? <>收起历史<IconChevronUp/></> : <>全部历史<IconChevronDown/></>}
+    </button>}
   </div>;
 }
 

@@ -883,8 +883,8 @@ test("桌面端最近话题点开后常驻悬浮不挡已读，并支持行内�
   await waitFor(() => expect(observedUnread).toBeGreaterThan(0));
   expect(localStorage.getItem("konden.read.pin.b")).toBe("1");
 
-  // Open history modal and close it: desktop recent topics stays open underneath.
-  fireEvent.click(within(nav()).getByRole("button", {name: /查看全部历史/}));
+  // Open history modal via 搜索消息 and close it: desktop recent topics stays open underneath.
+  fireEvent.click(within(nav()).getByRole("button", {name: /搜索消息/}));
   fireEvent.click(await screen.findByLabelText("关闭历史"));
   expect(toggle).toHaveAttribute("aria-expanded", "true");
 
@@ -980,5 +980,89 @@ test("窄屏端最近话题按页面切换收起，编辑名称时按 Esc 仅取
   } finally {
     window.matchMedia = originalMatchMedia;
   }
+});
+
+test("支持在浮层内下拉展开全部历史话题，并可置顶、取消置顶与行内改名", async () => {
+  mockViewport();
+  const messages = Object.fromEntries(Array.from({length: 8}, (_, i) => {
+    const id = `t${i + 1}`;
+    return [id, {
+      id, topic: id, sequence: i + 1, parent: null, user: true,
+      text: `主题${i + 1}`, at: "2026-12-30T10:00:00Z", keepTail: false, branch: false,
+    }];
+  }));
+  const titles: Record<string, string> = {};
+  let pins: string[] = [];
+  let directoryVersion = 0;
+  let failPin = false;
+  const currentView = () => ({space: "pins", revision: 8, directoryVersion, head: "t8", messages, titles, pins});
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url.startsWith("/api/topics/") && url.endsWith("/pin")) {
+      if (failPin) return Response.json({detail: "最多置顶 20 个话题。"}, {status: 409});
+      const id = decodeURIComponent(url.slice("/api/topics/".length, -"/pin".length));
+      const {pinned} = JSON.parse(String(init?.body)) as {pinned: boolean};
+      pins = pinned ? [id, ...pins.filter(p => p !== id)] : pins.filter(p => p !== id);
+      directoryVersion += 1;
+      const snap = await conversationResponse(currentView(), "/api/conversation").json();
+      return Response.json({id, pinned, directoryVersion, topics: snap.topics, moreTopics: snap.moreTopics});
+    }
+    if (url.startsWith("/api/topics/") && url.endsWith("/title")) {
+      const id = decodeURIComponent(url.slice("/api/topics/".length, -"/title".length));
+      const {title} = JSON.parse(String(init?.body)) as {title: string};
+      const clean = title.trim().replace(/\s+/g, " ");
+      if (clean) titles[id] = clean;
+      else delete titles[id];
+      directoryVersion += 1;
+      return Response.json({id, title: clean || null});
+    }
+    return conversationResponse(currentView(), url);
+  });
+
+  render(<VirtuosoMockContext.Provider value={{viewportHeight: 600, itemHeight: 100}}><App/></VirtuosoMockContext.Provider>);
+  fireEvent.click(await screen.findByLabelText("最近话题"));
+  const nav = () => within(screen.getByRole("region", {name: "对话导航"}));
+  const rowOf = (label: string) => nav().getByText(label, {selector: "strong"}).closest(".quick-row") as HTMLElement;
+  const order = () => Array.from(screen.getByRole("region", {name: "对话导航"}).querySelectorAll(".quick-link strong"))
+    .map(el => el.textContent);
+
+  // Initially shows latest 5 unpinned topics + 全部历史 dropdown button.
+  expect(order()).toEqual(["主题8", "主题7", "主题6", "主题5", "主题4"]);
+  const expandBtn = nav().getByRole("button", {name: "全部历史"});
+  expect(expandBtn).toHaveAttribute("aria-expanded", "false");
+
+  // Expand inline history dropdown to reveal older topics t3, t2, t1.
+  fireEvent.click(expandBtn);
+  expect(await nav().findByText("主题1", {selector: "strong"})).toBeVisible();
+  expect(order()).toEqual(["主题8", "主题7", "主题6", "主题5", "主题4", "主题3", "主题2", "主题1"]);
+
+  // Rename an older topic inline inside the expanded dropdown.
+  fireEvent.click(within(rowOf("主题2")).getByRole("button", {name: "编辑话题名称"}));
+  const renameInput = nav().getByLabelText("话题名称");
+  fireEvent.change(renameInput, {target: {value: "老项目预算"}});
+  fireEvent.submit(renameInput.closest("form")!);
+  expect(await nav().findByText("老项目预算", {selector: "strong"})).toBeVisible();
+
+  // Failed pin surfaces server error alert cleanly.
+  failPin = true;
+  fireEvent.click(within(rowOf("主题1")).getByRole("button", {name: "置顶话题"}));
+  expect(await nav().findByRole("alert")).toHaveTextContent("最多置顶 20 个话题。");
+
+  // Pin older topic 主题1 then 主题6: newest pinned stays on top, separated from unpinned topics, no duplicates.
+  failPin = false;
+  fireEvent.click(within(rowOf("主题1")).getByRole("button", {name: "置顶话题"}));
+  await waitFor(() => expect(order()[0]).toBe("主题1"));
+  fireEvent.click(within(rowOf("主题6")).getByRole("button", {name: "置顶话题"}));
+  await waitFor(() => expect(order().slice(0, 2)).toEqual(["主题6", "主题1"]));
+  expect(nav().getByRole("separator")).toBeVisible();
+  expect(order()).toEqual(["主题6", "主题1", "主题8", "主题7", "主题5", "主题4", "主题3", "老项目预算"]);
+
+  // Collapse history dropdown: pinned topics stay visible alongside latest 5 unpinned topics.
+  fireEvent.click(nav().getByRole("button", {name: "收起历史"}));
+  expect(order()).toEqual(["主题6", "主题1", "主题8", "主题7", "主题5", "主题4", "主题3"]);
+  expect(nav().queryByText("老项目预算")).toBeNull();
+
+  // Unpin 主题1: leaves pinned section cleanly.
+  fireEvent.click(within(rowOf("主题1")).getByRole("button", {name: "取消置顶"}));
+  await waitFor(() => expect(order()).toEqual(["主题6", "主题8", "主题7", "主题5", "主题4", "主题3"]));
 });
 

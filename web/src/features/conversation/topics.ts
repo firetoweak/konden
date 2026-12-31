@@ -10,6 +10,7 @@ export type Topic = {
   prompt: TimedReply | null;
   reply: Summary | null;
   title?: string;
+  pinned?: boolean;
 };
 
 export type SpeechTurn = {speaker: "user" | "bot"; text: string};

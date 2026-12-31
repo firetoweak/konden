@@ -7,8 +7,9 @@ import {applyDelta, insertPage, windowKey, type Windows, type Directory, type Pa
 type Status = Interactions & {
   modelSettings?:boolean;
   agents?: AgentActivity[];
-  space: string; revision: number; titleVersion?: number; busy: boolean; failure?: string;
+  space: string; revision: number; directoryVersion?: number; busy: boolean; failure?: string;
   topics?: Directory["topics"];
+  moreTopics?: boolean;
 };
 
 export type Snapshot = Status & Directory & {
@@ -32,7 +33,7 @@ export function useConversation() {
     setData(old => {
       if (!follow && old && old.space === next.space && old.revision === next.revision) {
         if (old.busy === next.busy && old.failure === next.failure &&
-            old.titleVersion === next.titleVersion &&
+            old.directoryVersion === next.directoryVersion &&
             !("topics" in next) &&
             JSON.stringify(old.agents) === JSON.stringify(next.agents) &&
             JSON.stringify(old.approvals) === JSON.stringify(next.approvals) &&
@@ -87,6 +88,29 @@ export function useConversation() {
       ));
       return {...old, topics: old.topics.map(apply), windows};
     });
+    return saved;
+  }, []);
+  const pinTopic = useCallback(async (id: string, pinned: boolean) => {
+    const response = await request("topics/" + encodeURIComponent(id) + "/pin", {pinned});
+    const saved: {
+      id: string; pinned: boolean; directoryVersion?: number;
+      topics?: Directory["topics"]; moreTopics?: boolean;
+    } = await response.json();
+    setData(old => {
+      if (!old) return old;
+      const nextTopics = saved.topics ?? old.topics;
+      const byId = new Map(nextTopics.map(t => [t.id, t]));
+      const windows = Object.fromEntries(Object.entries(old.windows).map(([key, view]) =>
+        [key, view.info && byId.has(view.info.id) ? {...view, info: byId.get(view.info.id)!} : view],
+      ));
+      return {
+        ...old,
+        topics: nextTopics,
+        ...(saved.moreTopics !== undefined ? {moreTopics: saved.moreTopics} : {}),
+        ...(saved.directoryVersion !== undefined ? {directoryVersion: saved.directoryVersion} : {}),
+        windows,
+      };
+    });
   }, []);
   useEffect(() => {
     let poll = new AbortController();
@@ -107,7 +131,7 @@ export function useConversation() {
         update(next, !!confirmed);
         setOffline(false);
         const params = new URLSearchParams({space: next.space, after: String(next.revision)});
-        if (next.titleVersion !== undefined) params.set("title_version", String(next.titleVersion));
+        if (next.directoryVersion !== undefined) params.set("directory_version", String(next.directoryVersion));
         cursor = "?" + params;
         confirmed?.();
         confirmed = undefined;
@@ -130,5 +154,5 @@ export function useConversation() {
     void refresh();
     return () => { poll.abort(); clearTimeout(timer); refreshTail.current = undefined; };
   }, []);
-  return {data,offline,load,reading,refreshTail: () => refreshTail.current?.(),renameTopic};
+  return {data,offline,load,reading,refreshTail: () => refreshTail.current?.(),renameTopic,pinTopic};
 }
