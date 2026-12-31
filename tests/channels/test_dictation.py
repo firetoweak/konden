@@ -1,4 +1,5 @@
 import asyncio
+from base64 import b64decode
 from contextlib import asynccontextmanager
 import gzip
 import json
@@ -225,7 +226,7 @@ def test_invalid_hotwords_preserve_saved_preferences(service, hotwords):
     url = "/api/dictation/settings"
     assert client.post(url, json={"hotwords": ["原词"]}).is_success
     assert client.post(url, json={"hotwords": hotwords}).status_code == 422
-    assert client.get(url).json() == {"recent": False, "hotwords": ["原词"]}
+    assert client.get(url).json() == {"model": "", "recent": False, "hotwords": ["原词"]}
 
 
 def test_cleared_hotwords_survive_new_app_and_omit_hints(service, tmp_path):
@@ -233,7 +234,7 @@ def test_cleared_hotwords_survive_new_app_and_omit_hints(service, tmp_path):
     url = "/api/dictation/settings"
     assert client.post(url, json={"hotwords": []}).is_success
     client = TestClient(create_app(KondenHome(tmp_path), None, tmp_path), base_url=ORIGIN)
-    assert client.get(url, headers={"X-Konden": "1"}).json() == {"recent": False, "hotwords": []}
+    assert client.get(url, headers={"X-Konden": "1"}).json() == {"model": "", "recent": False, "hotwords": []}
     with open_socket(client) as browser:
         browser.receive_json()
         browser.send_json({"dialog": []})
@@ -249,7 +250,7 @@ def test_full_fixed_budget_still_leaves_room_for_recent_dialog(service):
     word = "🌱" * 57
     url = "/api/dictation/settings"
     assert client.post(url, json={"hotwords": [" ASR ", "asr", "  ", word]}).is_success
-    assert client.post(url, json={"recent": True}).json() == {"recent": True, "hotwords": ["ASR", word]}
+    assert client.post(url, json={"recent": True}).json() == {"model": "", "recent": True, "hotwords": ["ASR", word]}
     dialog = [{"speaker": "bot", "text": "字" * 497 + "ABC"}]
     with open_socket(client) as browser:
         browser.receive_json()
@@ -274,3 +275,138 @@ def test_recent_terms_supplement_fixed_words_without_repeating_them():
     assert latest == dialog[-1]
     assert older["speaker"] == "bot" and set(older["text"]) == {"字"}
     assert sum(len(t["text"]) for t in context["context_data"]) + sum(len(h["word"]) for h in context["hotwords"]) == 80
+
+
+SETTINGS = "/api/dictation/settings"
+TRANSCRIPTION = "conversation.item.input_audio_transcription."
+
+
+class RealtimeCloud:
+    def __init__(self):
+        self.sessions = []
+        self.created = "session.created"
+        self.tail = []
+
+    @asynccontextmanager
+    async def connect(self, url, *, additional_headers, **options):
+        assert url == "wss://openspeech.bytedance.com/api/v3/speech-to-text/realtime"
+        assert additional_headers == {"X-Api-Key": "mock-key"}
+        assert options["proxy"] is None
+        self.replies = asyncio.Queue()
+        self.sessions.append([])
+        yield self
+
+    async def send(self, packet):
+        assert isinstance(packet, str)
+        event = json.loads(packet)
+        self.sessions[-1].append(event)
+        if event["type"] == "session.create":
+            self.replies.put_nowait({"type": self.created, "error": {"message": "mock-key"}})
+        elif event["type"] == "session.close":
+            for reply in self.tail:
+                self.replies.put_nowait(reply)
+            self.replies.put_nowait({"type": "session.closed"})
+        elif len(self.sessions[-1]) == 2:
+            for item in ("one", "two"):
+                self.replies.put_nowait({"type": "input_audio_buffer.speech_started", "item_id": item})
+            self.replies.put_nowait({"type": TRANSCRIPTION + "partial", "item_id": "one", "partial_transcript": "草"})
+            self.replies.put_nowait({"type": TRANSCRIPTION + "completed", "item_id": "two", "transcript": "第二句。"})
+
+    async def recv(self):
+        return json.dumps(await self.replies.get())
+
+
+@pytest.fixture
+def realtime(service, monkeypatch):
+    client, _ = service
+    client.headers.update({"Origin": ORIGIN})
+    cloud = RealtimeCloud()
+    monkeypatch.setattr(doubao, "_DirectConnection", cloud.connect)
+    return client, cloud
+
+
+def test_saved_model_drives_probe_and_next_dictation_after_restart(realtime, tmp_path):
+    client, cloud = realtime
+    old = {"recent": False, "hotwords": ["固定词"]}
+    write_json(tmp_path / "dictation.json", old)
+    assert client.get(SETTINGS).json() == {**old, "model": ""}
+    model = "future-asr-42.9-preview"
+    assert client.post(SETTINGS, json={"model": f" {model} "}).json() == {**old, "model": model}
+    for bad in ({"model": "x\ny"}, {"model": "a" * 257}, {"model": None}, {"model": "x", "url": "ws://other"}):
+        assert client.post(SETTINGS, json=bad).status_code == 422
+    assert client.post(SETTINGS, json={"recent": True}).is_success
+    assert client.post("/api/dictation/test", json={}).json() == {"connected": True}
+    create, close = cloud.sessions[0]
+    assert [create["type"], close["type"]] == ["session.create", "session.close"]
+    assert create["session"]["audio"]["input"]["transcription"]["model"] == model
+    assert "context" not in create["extension"]["request"]
+    assert "keywords" not in create["session"]["audio"]["input"]["transcription"]
+
+    client = TestClient(create_app(KondenHome(tmp_path), None, tmp_path), base_url=ORIGIN)
+    cloud.tail = [{"type": TRANSCRIPTION + "completed", "item_id": "one", "transcript": "第一句。",
+                   "words": [{"text": "第一句", "start_ms": 10, "end_ms": 99.5}]}]
+    with open_socket(client) as browser:
+        assert browser.receive_json()["recent"] is True
+        browser.send_json({"dialog": [{"speaker": "bot", "text": "项目"}, {"speaker": "user", "text": "Demo"}]})
+        assert browser.receive_json() == {"type": "ready"}
+        browser.send_bytes(bytes(6400))
+        assert browser.receive_json()["text"] == "草"
+        assert browser.receive_json()["text"] == "草第二句。"
+        browser.send_bytes(b"\x10\0")
+        update = browser.receive_json()
+        assert update == {"type": "partial", "text": "第一句。第二句。", "words": [{"text": "第一句", "start": 10, "end": 99.5}]}
+        assert browser.receive_json() == {**update, "type": "final"}
+    frames = cloud.sessions[1]
+    assert len({event["event_id"] for event in frames}) == len(frames)
+    assert [event["type"] for event in frames] == ["session.create", *["input_audio_buffer.append"] * 3, "session.close"]
+    assert b"".join(b64decode(frame["audio"]) for frame in frames[1:-1]) == bytes(6400) + b"\x10\0"
+    assert frames[0]["session"]["audio"]["input"] == {
+        "format": {"type": "pcm", "rate": 16000},
+        "transcription": {"model": model, "keywords": ["固定词", "Demo"], "delay": "high"},
+        "turn_detection": {"type": "server_vad", "silence_duration_ms": 800},
+    }
+    assert frames[0]["extension"]["request"] == {
+        "mode": "transcribe", "show_words_timestamps": True,
+        "context": [{"role": "assistant", "content": [{"type": "text", "text": "项目"}]},
+                    {"role": "user", "content": [{"type": "input_text", "text": "Demo"}]}],
+    }
+
+
+def test_rejected_model_never_becomes_ready_or_falls_back_and_can_be_replaced(realtime):
+    client, cloud = realtime
+    assert client.post(SETTINGS, json={"model": "unsupported"}).is_success
+    cloud.created = "error"
+    probe = client.post("/api/dictation/test", json={})
+    assert probe.status_code == 400 and "mock-key" not in probe.text
+    cloud.created = "session.failed"
+    with open_socket(client) as browser:
+        browser.receive_json()
+        browser.send_json({"dialog": []})
+        error = browser.receive_json()
+        assert error["type"] == "error" and "模型 ID" in error["message"] and "mock-key" not in error["message"]
+    assert client.get(SETTINGS).json()["model"] == "unsupported"
+    assert client.post(SETTINGS, json={"model": "replacement"}).is_success
+    cloud.created = "session.created"
+    with open_socket(client) as browser:
+        browser.receive_json()
+        browser.send_json({"dialog": []})
+        assert browser.receive_json()["type"] == "ready"
+        browser.send_bytes(b"")
+        assert browser.receive_json() == {"type": "final", "text": "", "words": []}
+    assert [s[0]["session"]["audio"]["input"]["transcription"]["model"] for s in cloud.sessions] == [
+        "unsupported", "unsupported", "replacement",
+    ]
+
+
+def test_incomplete_realtime_tail_cannot_finalize_provisional_text(realtime):
+    client, _ = realtime
+    assert client.post(SETTINGS, json={"model": "test"}).is_success
+    with open_socket(client) as browser:
+        browser.receive_json()
+        browser.send_json({"dialog": []})
+        browser.receive_json()
+        browser.send_bytes(bytes(6400))
+        browser.receive_json()
+        browser.receive_json()
+        browser.send_bytes(b"")
+        assert browser.receive_json()["type"] == "error"
