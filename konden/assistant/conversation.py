@@ -4,13 +4,50 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import islice, takewhile
+import json
+from pathlib import Path
 import re
 from typing import Literal
 
 from konden.assistant.inputs import InputConflict
+from konden.config import write_json
 
 PAGE = 48
+MAX_TOPIC_TITLE_LENGTH = 80
 QUOTE = re.compile(r"^> \[(?:我|Konden)\]\(#message-\d+\)\n(?:> [^\n]*\n)+\n")
+
+
+class TopicTitleStore:
+    """Single owner of user-assigned topic titles under KondenHome.state_root."""
+
+    def __init__(self, path: Path):
+        self._path = path
+        self._titles = self._load()
+        self.version = 0
+
+    def _load(self) -> dict[str, str]:
+        try:
+            raw = json.loads(self._path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        if not isinstance(raw, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in raw.items()):
+            raise ValueError("topic_titles.json 格式无效。")
+        return dict(raw)
+
+    def get(self, topic_id: str) -> str | None:
+        return self._titles.get(topic_id)
+
+    def set(self, topic_id: str, title: str) -> str | None:
+        updated = dict(self._titles)
+        if title:
+            updated[topic_id] = title
+        else:
+            updated.pop(topic_id, None)
+        if updated != self._titles:
+            write_json(self._path, updated)
+            self._titles = updated
+            self.version += 1
+        return title or None
 
 
 @dataclass(frozen=True)
@@ -49,13 +86,20 @@ def _summary(h, key):
             "files": [a["name"] for a in m["attachments"]]}
 
 
-def _topic(h, root):
+def _topic(h, root, titles: TopicTitleStore | None = None):
     m = h.messages[root]
     latest = h.rows[h.by_topic[root][-1]]
-    return {"id": root, "user": m["user"], "tail": h.topic_tails[root],
+    item = {"id": root, "user": m["user"], "tail": h.topic_tails[root],
             "latest": _preview(latest),
             "prompt": _preview(h.messages[h.last_user[root]]) if root in h.last_user else None,
             "reply": _summary(h, h.last_reply[root]) if root in h.last_reply else None}
+    if titles and (title := titles.get(root)):
+        item["title"] = title
+    return item
+
+
+def read_topics(h, titles: TopicTitleStore | None = None):
+    return deepcopy([_topic(h, k, titles) for k in islice(reversed(h.by_topic), 6)])
 
 
 def _sequences(h, topic):
@@ -126,7 +170,7 @@ def _index(h, q):
     return {"entries": entries, "more": False}
 
 
-def _window(h, q):
+def _window(h, q, titles: TopicTitleStore | None = None):
     target = q.target
     if q.around is not None:
         if q.around not in h.rows:
@@ -146,7 +190,7 @@ def _window(h, q):
         end = min(len(rows), max(PAGE, bisect_left(rows, center) + PAGE//2))
     start = bisect_right(rows, q.newer) if q.newer is not None else max(0, end-PAGE)
     return rows[start:end], {"topic": topic, "start": start, "newer": end < len(rows),
-                             "info": _topic(h, topic) if topic else None}
+                             "info": _topic(h, topic, titles) if topic else None}
 
 
 def _messages(h, sequences):
@@ -160,11 +204,11 @@ def _messages(h, sequences):
     return result
 
 
-def read_page(h, q, previous=None):
+def read_page(h, q, previous=None, *, titles: TopicTitleStore | None = None):
     if q.index:
         return _index(h, q)
     if previous is None:
-        sequences, window = _window(h, q)
+        sequences, window = _window(h, q, titles)
         view = {"window": window}
     else:
         sequence = previous
@@ -172,12 +216,12 @@ def read_page(h, q, previous=None):
         changed.update(s for s, edit in h.edits.items() if edit > sequence)
         sequences = sorted(changed)
         if len(sequences) > PAGE:
-            return read_page(h, q)
+            return read_page(h, q, titles=titles)
         view = {"delta": True, "since": sequence}
     messages = _messages(h, sequences)
     if previous is None and any(v is not None for v in (q.before, q.newer, q.around, q.target)):
         return deepcopy({**view, "messages": messages})
-    directory = {"topics": [_topic(h, k) for k in islice(reversed(h.by_topic), 6)]}
+    directory = {"topics": [_topic(h, k, titles) for k in islice(reversed(h.by_topic), 6)]}
     return deepcopy({**view, **directory, "messages": messages, "sequence": next(reversed(h.rows), 0),
                      "latestUserTopic": h.latest_user_topic,
                      "head": h.head, "active": h.head and h.messages[h.head]["topic"], "note": h.note})

@@ -83,7 +83,7 @@ test("浏览和草稿不分叉，发言后原草稿留在原来的位置", async
     return conversationResponse(posts.length ? after : before,_url);
   });
   const open = (name: string) => {
-    fireEvent.click(screen.getByLabelText("最近话题"));
+    if (!screen.queryByRole("region", {name: "对话导航"})) fireEvent.click(screen.getByLabelText("最近话题"));
     fireEvent.click(screen.getByText(name, {selector: "strong"}));
   };
   render(<App/>);
@@ -830,3 +830,155 @@ test("常用入口按顺序排列在顶栏，主题只在设置里切换并随�
   await screen.findByRole("banner");
   expect(document.documentElement.dataset.mantineColorScheme).toBe("dark");
 });
+
+test("桌面端最近话题点开后常驻悬浮不挡已读，并支持行内编辑、清空与失败重试", async () => {
+  mockViewport();
+  // Verify unread observation continues while recent topics is pinned open on desktop.
+  let observedUnread = 0;
+  vi.stubGlobal("IntersectionObserver", class {
+    private cb: IntersectionObserverCallback;
+    constructor(cb: IntersectionObserverCallback) { this.cb = cb; }
+    observe(target: Element) {
+      observedUnread += 1;
+      this.cb([{isIntersecting: true, intersectionRatio: 1, target} as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+    }
+    disconnect() {}
+    unobserve() {}
+  });
+  const base = {at: "2026-12-29T10:00:00Z", branch: false, keepTail: false};
+  const a = {...base, id: "a", topic: "a", sequence: 1, parent: null, user: true, text: "只读排查一下"};
+  const b = {...base, id: "b", topic: "a", sequence: 2, parent: "a", user: false, text: "未发现重复执行"};
+  const c = {...base, id: "c", topic: "c", sequence: 3, parent: null, user: true, text: "暂时不用"};
+  const titles: Record<string, string> = {};
+  let failRename = false;
+  const renamePosts: Array<[string, {title: string}]> = [];
+  let view = {space: "pin", revision: 3, head: "c", messages: {a, b, c} as Record<string, typeof a>, titles};
+  localStorage.setItem("konden.readThrough.pin", "1");
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url.startsWith("/api/topics/") && url.endsWith("/title")) {
+      const payload = JSON.parse(String(init?.body)) as {title: string};
+      renamePosts.push([url, payload]);
+      if (failRename) return Response.json({detail: "保存失败"}, {status: 500});
+      const id = decodeURIComponent(url.slice("/api/topics/".length, -"/title".length));
+      const clean = payload.title.trim().replace(/\s+/g, " ");
+      if (clean) titles[id] = clean;
+      else delete titles[id];
+      return Response.json({id, title: clean || null});
+    }
+    return conversationResponse(view, url);
+  });
+  render(<VirtuosoMockContext.Provider value={{viewportHeight: 600, itemHeight: 100}}><App/></VirtuosoMockContext.Provider>);
+  const toggle = await screen.findByLabelText("最近话题");
+  fireEvent.click(toggle);
+  const nav = () => screen.getByRole("region", {name: "对话导航"});
+  expect(nav()).toBeVisible();
+
+  // Outside pointerdown, Escape, switching topics, and opening/closing history keep it pinned on desktop.
+  fireEvent.pointerDown(screen.getByLabelText("消息"));
+  fireEvent.keyDown(document, {key: "Escape"});
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  fireEvent.click(within(nav()).getByText("只读排查一下", {selector: "strong"}));
+  await waitFor(() => expect(screen.getByText("未发现重复执行", {selector: ".message p"})).toBeVisible());
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await waitFor(() => expect(observedUnread).toBeGreaterThan(0));
+  expect(localStorage.getItem("konden.read.pin.b")).toBe("1");
+
+  // Open history modal and close it: desktop recent topics stays open underneath.
+  fireEvent.click(within(nav()).getByRole("button", {name: /查看全部历史/}));
+  fireEvent.click(await screen.findByLabelText("关闭历史"));
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+
+  const editButton = (label: string) =>
+    within(within(nav()).getByText(label, {selector: "strong"}).closest(".quick-row") as HTMLElement)
+      .getByRole("button", {name: "编辑话题名称"});
+
+  // Rename topic via edit button + Enter; Esc cancels without sending.
+  fireEvent.click(editButton("只读排查一下"));
+  const field = within(nav()).getByLabelText("话题名称");
+  fireEvent.change(field, {target: {value: "临时取消"}});
+  fireEvent.keyDown(field, {key: "Escape"});
+  expect(within(nav()).queryByLabelText("话题名称")).toBeNull();
+  expect(renamePosts).toHaveLength(0);
+
+  // Failed rename keeps the draft input open and shows an alert so the user can retry.
+  failRename = true;
+  fireEvent.click(editButton("只读排查一下"));
+  const retryField = within(nav()).getByLabelText("话题名称");
+  fireEvent.change(retryField, {target: {value: "补送排查"}});
+  fireEvent.submit(retryField.closest("form")!);
+  expect(await within(nav()).findByRole("alert")).toHaveTextContent("保存失败");
+  expect(within(nav()).getByLabelText("话题名称")).toHaveValue("补送排查");
+
+  failRename = false;
+  fireEvent.submit(within(nav()).getByLabelText("话题名称").closest("form")!);
+  await waitFor(() => expect(within(nav()).queryByLabelText("话题名称")).toBeNull());
+  expect(within(nav()).getByText("补送排查", {selector: "strong"})).toBeVisible();
+
+  // Follow-up message in the same topic keeps the custom title; tooltip still shows latest prompt & reply.
+  const d = {...base, id: "d", topic: "a", sequence: 4, parent: "b", user: true, text: "好的知道了"};
+  view = {...view, revision: 4, head: "d", messages: {...view.messages, d}};
+  await waitFor(() => expect(screen.getByText("好的知道了", {selector: ".message p"})).toBeVisible());
+  const renamedButton = within(nav()).getByText("补送排查", {selector: "strong"}).closest("button")!;
+  fireEvent.focus(renamedButton);
+  const tip = await screen.findByRole("tooltip");
+  expect(tip).toHaveTextContent("补送排查");
+  expect(tip).toHaveTextContent("好的知道了");
+  expect(tip).toHaveTextContent("未发现重复执行");
+
+  // Clearing the custom title restores the default message excerpt.
+  fireEvent.click(editButton("补送排查"));
+  const clearField = within(nav()).getByLabelText("话题名称");
+  fireEvent.change(clearField, {target: {value: "   "}});
+  fireEvent.submit(clearField.closest("form")!);
+  await waitFor(() => expect(within(nav()).getByText("好的知道了", {selector: "strong"})).toBeVisible());
+
+  // Only clicking 最近话题 again collapses the pinned floating panel on desktop.
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("region", {name: "对话导航"})).toBeNull();
+});
+
+test("窄屏端最近话题按页面切换收起，编辑名称时按 Esc 仅取消编辑", async () => {
+  mockViewport();
+  const originalMatchMedia = window.matchMedia;
+  window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+    matches: query === "(max-width: 600px)",
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }));
+  try {
+    const base = {at: "2026-12-29T10:00:00Z", branch: false, keepTail: false};
+    const a = {...base, id: "a", topic: "a", sequence: 1, parent: null, user: true, text: "话题甲"};
+    const b = {...base, id: "b", topic: "b", sequence: 2, parent: null, user: true, text: "话题乙"};
+    vi.stubGlobal("fetch", async (url: string) => conversationResponse({space: "mob", revision: 2, head: "b", messages: {a, b}}, url));
+    render(<VirtuosoMockContext.Provider value={{viewportHeight: 600, itemHeight: 100}}><App/></VirtuosoMockContext.Provider>);
+    const toggle = await screen.findByLabelText("最近话题");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+
+    // Pressing Escape while renaming cancels edit without closing the mobile overlay.
+    const rowA = screen.getByText("话题甲", {selector: "strong"}).closest(".quick-row") as HTMLElement;
+    fireEvent.click(within(rowA).getByRole("button", {name: "编辑话题名称"}));
+    const input = screen.getByLabelText("话题名称");
+    fireEvent.keyDown(input, {key: "Escape"});
+    expect(screen.queryByLabelText("话题名称")).toBeNull();
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+
+    // Selecting a topic collapses the mobile overlay like page switching.
+    fireEvent.click(screen.getByText("话题甲", {selector: "strong"}));
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    // Reopen and tap outside: collapses on mobile.
+    fireEvent.click(toggle);
+    fireEvent.pointerDown(screen.getByLabelText("消息"));
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+  } finally {
+    window.matchMedia = originalMatchMedia;
+  }
+});
+

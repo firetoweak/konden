@@ -43,14 +43,15 @@ function ThreadFooter() {
 }
 
 export function App() {
-  const {data,offline,load,reading,refreshTail} = useConversation();
-  return data ? <Conversation key={data.space} data={data} load={load} reading={reading} refreshTail={refreshTail} offline={offline}/>
+  const {data,offline,load,reading,refreshTail,renameTopic} = useConversation();
+  return data ? <Conversation key={data.space} data={data} load={load} reading={reading} refreshTail={refreshTail} renameTopic={renameTopic} offline={offline}/>
     : offline ? <p className="loading">本地服务未连接，正在重试…</p> : null;
 }
 
-function Conversation({data, load, reading, refreshTail, offline}: {
+function Conversation({data, load, reading, refreshTail, renameTopic, offline}: {
   data: Snapshot; reading: React.RefObject<string|null>; load: Load; offline: boolean;
   refreshTail: () => Promise<void> | undefined;
+  renameTopic: (id: string, title: string) => Promise<void>;
 }) {
   const {space, head, note, windows} = data;
   const reviewItems = useMemo(() => (data.questions ?? []).filter(q => q.in_inbox), [data.questions]);
@@ -167,23 +168,24 @@ function Conversation({data, load, reading, refreshTail, offline}: {
   const models = useModelSettingsState(!!data.modelSettings, setSection);
   const mobile = useMediaQuery("(max-width: 600px)");
   useEffect(() => {
-    if (!recentOpen) return;
+    if (!recentOpen || !mobile) return;
     const outside = (event:PointerEvent) => {
       if (event.target instanceof Element && !event.target.closest("[data-keep-recent]")) setRecentOpen(false);
     };
     const dismiss = (event:KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing || document.querySelector('[role="dialog"],dialog[open]')) return;
+      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented || document.querySelector('[role="dialog"],dialog[open]')) return;
+      if (event.target instanceof HTMLInputElement && event.target.closest(".quick-links")) return;
       event.preventDefault();
       setRecentOpen(false);
       recentButton.current?.focus();
     };
     document.addEventListener("pointerdown", outside);
-    document.addEventListener("keydown", dismiss, true);
+    document.addEventListener("keydown", dismiss);
     return () => {
       document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("keydown", dismiss, true);
+      document.removeEventListener("keydown", dismiss);
     };
-  },[recentOpen]);
+  },[recentOpen, mobile]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const canGreet = data.firstVisit && (!data.modelSettings || models.ready);
@@ -432,10 +434,10 @@ function Conversation({data, load, reading, refreshTail, offline}: {
     }),
   );
   const [historyView,setHistoryView] = useState<{filter:string;open:boolean;key:number}>();
-  const covered = !!(historyView?.open || section || recentOpen);
+  const covered = !!(historyView?.open || section || (mobile && recentOpen));
   const {unread,replies,readError,retryRead} = useUnreadMessages(space,viewport,path,data.sequence,covered);
   function history(filter="") {
-    setRecentOpen(false);
+    if (mobile) setRecentOpen(false);
     setHistoryView(previous=>({filter,open:true,key:(previous?.key??0)+1}));
   }
   useEffect(()=>{
@@ -502,7 +504,7 @@ function Conversation({data, load, reading, refreshTail, offline}: {
   }
   function navigate(next:TopicDraft|null) {
     if (sending) return;
-    setRecentOpen(false);
+    if (mobile) setRecentOpen(false);
     setTopicDraft(next);
     setNoteOpen(false);
     setSection(null);
@@ -520,7 +522,7 @@ function Conversation({data, load, reading, refreshTail, offline}: {
   }
   function locate(id:string, sequence=messages?.[id]?.sequence, original=false) {
     if (sending) return;
-    setRecentOpen(false);
+    if (mobile) setRecentOpen(false);
     const index = original && messages?.[id]?.topic!==current ? -1 : path.findIndex(row=>row.sequence===sequence);
     if (index<0) {
       void fetchPage(sequence===undefined ? {target:id} : {around:String(sequence)}).then(page=>{
@@ -666,7 +668,7 @@ function Conversation({data, load, reading, refreshTail, offline}: {
         <button aria-label="设置" title="设置" onClick={()=>{setNoteOpen(false);setInboxOpen(false);setSection("models");}}><IconAdjustments/></button>
       </div>
       {recentOpen && <QuickLinks topics={data.topics} replies={replies} openTopic={openTopic}
-        history={history} current={start ? null : current}/>}
+        renameTopic={renameTopic} history={history} current={start ? null : current}/>}
     </header>
     {realtime.panel}
     {reviewItems.length > 0 && inboxOpen && <ReviewInbox mic={mic} items={reviewItems} space={space}

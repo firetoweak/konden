@@ -9,6 +9,7 @@ export type Topic = {
   latest: TimedReply;
   prompt: TimedReply | null;
   reply: Summary | null;
+  title?: string;
 };
 
 export type SpeechTurn = {speaker: "user" | "bot"; text: string};

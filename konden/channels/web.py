@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from konden.assistant.attachments import (
@@ -17,7 +17,7 @@ from konden.assistant.attachments import (
     is_image_attachment_id,
     is_valid_attachment_id,
 )
-from konden.assistant.conversation import Page
+from konden.assistant.conversation import MAX_TOPIC_TITLE_LENGTH, Page
 from konden.assistant.inputs import InputConflict
 from konden.assistant.main import open_main_session
 from konden.channels.connections import mount_connections
@@ -100,6 +100,19 @@ class Send(Delivery):
     artifact_refs: list[str] = Field(default_factory=list)
     reply_to: str | None = None
     new_conversation: bool = False
+
+
+class TopicTitleEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    title: str
+
+    @field_validator("title")
+    @classmethod
+    def normalize_title(cls, value: str) -> str:
+        clean = " ".join(value.split())
+        if len(clean) > MAX_TOPIC_TITLE_LENGTH:
+            raise ValueError(f"话题名称不能超过 {MAX_TOPIC_TITLE_LENGTH} 个字符。")
+        return clean
 
 
 class Decision(BaseModel):
@@ -195,23 +208,35 @@ def create_app(home: KondenHome, config: AssistantConfig, assets: Path, *,
 
     @app.get("/api/conversation")
     async def read(page: Annotated[Page, Depends()],
-                   after: int | None = None, space: str | None = None):
+                   after: int | None = None, space: str | None = None,
+                   title_version: int | None = None):
         cursors = (page.before, page.newer, page.around)
         if (page.offset < 0 or page.since < 0 or any(v is not None and v < 1 for v in cursors)
                 or sum(v is not None for v in (*cursors, page.target)) > 1
                 or (after is not None and (after < 0 or page != Page()))
+                or (title_version is not None and title_version < 0)
                 or (page.index and any((*cursors, page.target)))
                 or any(v == "" for v in (page.topic, page.target))):
             raise HTTPException(422, "对话分页参数冲突。")
         signal = changed
-        snapshot = await app.state.main.conversation(space=space, after=after, page=page)
-        if not page.index and "messages" not in snapshot:
+        snapshot = await app.state.main.conversation(
+            space=space, after=after, page=page, title_version=title_version,
+        )
+        if not page.index and "messages" not in snapshot and "topics" not in snapshot:
             with suppress(TimeoutError):
                 await asyncio.wait_for(signal.wait(), timeout=0.45 if snapshot["busy"] else 2)
-            snapshot = await app.state.main.conversation(space=space, after=after)
+            snapshot = await app.state.main.conversation(
+                space=space, after=after, title_version=title_version,
+            )
         if managed:
             snapshot["modelSettings"] = True
         return JSONResponse(snapshot)
+
+    @app.post("/api/topics/{topic_id}/title")
+    async def rename_topic(topic_id: str, body: TopicTitleEdit):
+        title = await app.state.main.rename_topic(topic_id, body.title)
+        notify()
+        return {"id": topic_id, "title": title}
 
     @app.post("/api/internal/events")
     async def push_event(request: Request):
