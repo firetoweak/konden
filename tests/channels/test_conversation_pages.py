@@ -116,3 +116,71 @@ def test_page_cursors_and_revisions_do_not_resend_history(tmp_path):
     answer, _ = read(space=before["space"], after=before["revision"])
     assert list(answer["messages"]) == [card]
     assert answer["messages"][card]["question"]["answer"] == "周日"
+
+
+def test_topic_title_persists_syncs_and_validates(tmp_path):
+    """Protect server-owned topic naming: validation, persistence across restarts, and multi-tab poll sync."""
+    events = []
+    host = Mock(home=KondenHome(tmp_path), failures={})
+    host.workers.live = {}
+    host.inbox.list_pending.return_value = []
+    host.external.approvals = AsyncMock(return_value=[])
+    host.interactions.view = AsyncMock(return_value={})
+    host.store.journal.return_value.snapshot = AsyncMock(side_effect=lambda _: tuple(events))
+    app = create_app(None, None, tmp_path)
+    app.state.main = MainSession(host)
+    client = TestClient(app, base_url="http://localhost", headers={"X-Konden": "1"})
+
+    def add(payload, parent=None):
+        seq = len(events) + 1
+        key = f"t{seq:03}"
+        events.append(Event(key, "main", seq, payload, datetime(2026, 1, 1, tzinfo=UTC),
+                            parent, None, EVENT_SCHEMA_VERSION, (), DeliveryIdentity("main", key)))
+        return key
+
+    first = add(UserMessageReceived("原问题"))
+    second = add(UserMessageReceived("第二个话题", new_conversation=True))
+
+    initial = client.get("/api/conversation").json()
+    assert initial["titleVersion"] == 0
+    assert all("title" not in topic for topic in initial["topics"])
+
+    # Invalid inputs and unknown topics fail cleanly at the boundary without mutating state.
+    assert client.post("/api/topics/missing/title", json={"title": "不存在"}).status_code == 409
+    assert client.post(f"/api/topics/{first}/title", json={"title": "长" * 81}).status_code == 422
+    assert client.get("/api/conversation?title_version=-1").status_code == 422
+
+    # Rename normalizes whitespace and bumps titleVersion so another polling client sees topics immediately.
+    renamed = client.post(f"/api/topics/{first}/title", json={"title": "  听写\n开发  "})
+    assert renamed.status_code == 200
+    assert renamed.json() == {"id": first, "title": "听写 开发"}
+
+    poll = client.get("/api/conversation", params={
+        "space": initial["space"], "after": initial["revision"], "title_version": initial["titleVersion"],
+    }).json()
+    assert poll["titleVersion"] == 1
+    assert "messages" not in poll
+    by_id = {t["id"]: t for t in poll["topics"]}
+    assert by_id[first]["title"] == "听写 开发"
+    assert "title" not in by_id[second]
+
+    # Follow-up messages in the same topic must not overwrite the custom title.
+    add(UserMessageReceived("暂时不用"), parent=first)
+    after_followup = client.get("/api/conversation").json()
+    assert after_followup["topics"][0]["id"] == first
+    assert after_followup["topics"][0]["title"] == "听写 开发"
+    assert after_followup["topics"][0]["prompt"]["text"] == "暂时不用"
+
+    # Restarting MainSession on the same KondenHome preserves the custom title from disk.
+    app.state.main = MainSession(host)
+    restarted = client.get("/api/conversation").json()
+    assert restarted["topics"][0]["title"] == "听写 开发"
+    assert restarted["window"]["info"]["title"] == "听写 开发"
+
+    # Blank title clears the custom override and reverts to default excerpt.
+    cleared = client.post(f"/api/topics/{first}/title", json={"title": "   "})
+    assert cleared.status_code == 200
+    assert cleared.json() == {"id": first, "title": None}
+    after_clear = client.get("/api/conversation").json()
+    assert "title" not in after_clear["topics"][0]
+

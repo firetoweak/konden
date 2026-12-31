@@ -7,7 +7,8 @@ import {applyDelta, insertPage, windowKey, type Windows, type Directory, type Pa
 type Status = Interactions & {
   modelSettings?:boolean;
   agents?: AgentActivity[];
-  space: string; revision: number; busy: boolean; failure?: string;
+  space: string; revision: number; titleVersion?: number; busy: boolean; failure?: string;
+  topics?: Directory["topics"];
 };
 
 export type Snapshot = Status & Directory & {
@@ -31,6 +32,8 @@ export function useConversation() {
     setData(old => {
       if (!follow && old && old.space === next.space && old.revision === next.revision) {
         if (old.busy === next.busy && old.failure === next.failure &&
+            old.titleVersion === next.titleVersion &&
+            !("topics" in next) &&
             JSON.stringify(old.agents) === JSON.stringify(next.agents) &&
             JSON.stringify(old.approvals) === JSON.stringify(next.approvals) &&
             JSON.stringify(old.controls) === JSON.stringify(next.controls) &&
@@ -67,6 +70,24 @@ export function useConversation() {
       return page;
     }
   },[]);
+  const renameTopic = useCallback(async (id: string, title: string) => {
+    const response = await request("topics/" + encodeURIComponent(id) + "/title", {title});
+    const saved: {id: string; title: string | null} = await response.json();
+    setData(old => {
+      if (!old) return old;
+      const apply = (topic: Directory["topics"][number]) => {
+        if (topic.id !== saved.id) return topic;
+        if (saved.title) return {...topic, title: saved.title};
+        const rest = {...topic};
+        delete rest.title;
+        return rest;
+      };
+      const windows = Object.fromEntries(Object.entries(old.windows).map(([key, view]) =>
+        [key, view.info?.id === saved.id ? {...view, info: apply(view.info)} : view],
+      ));
+      return {...old, topics: old.topics.map(apply), windows};
+    });
+  }, []);
   useEffect(() => {
     let poll = new AbortController();
     let confirmed: (() => void) | undefined;
@@ -85,7 +106,9 @@ export function useConversation() {
         if ("messages" in next) localStorage.setItem("konden.lastSpace",next.space);
         update(next, !!confirmed);
         setOffline(false);
-        cursor = "?" + new URLSearchParams({space: next.space, after: String(next.revision)});
+        const params = new URLSearchParams({space: next.space, after: String(next.revision)});
+        if (next.titleVersion !== undefined) params.set("title_version", String(next.titleVersion));
+        cursor = "?" + params;
         confirmed?.();
         confirmed = undefined;
       } catch {
@@ -107,5 +130,5 @@ export function useConversation() {
     void refresh();
     return () => { poll.abort(); clearTimeout(timer); refreshTail.current = undefined; };
   }, []);
-  return {data,offline,load,reading,refreshTail: () => refreshTail.current?.()};
+  return {data,offline,load,reading,refreshTail: () => refreshTail.current?.(),renameTopic};
 }

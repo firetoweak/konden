@@ -12,7 +12,7 @@ from konden.assistant.control import (
     pending_approval_views,
     project_control_message,
 )
-from konden.assistant.conversation import Page, read_page
+from konden.assistant.conversation import Page, TopicTitleStore, read_page, read_topics
 from konden.assistant.delivery import DeliverySink
 from konden.assistant.external_execution import source_task
 from konden.assistant.file_attachments import is_file_attachment_id
@@ -47,11 +47,14 @@ class MainSession:
         self.attachments = host.attachments.for_session(MAIN_SESSION_ID)
         self._file_names = {}
         self._conversation = ConversationProjection()
+        self._titles = TopicTitleStore(host.home.state_root / "topic_titles.json")
+        self._title_lock = asyncio.Lock()
         self._cursors = {}
         self._input_lock = asyncio.Lock()
         self._external = host.external
 
-    async def conversation(self, *, space: str | None = None, after: int | None = None, page: Page | None = None):
+    async def conversation(self, *, space: str | None = None, after: int | None = None,
+                           page: Page | None = None, title_version: int | None = None):
         page = page or Page()
         host = self._host
         host.workers.require_open(MAIN_SESSION_ID)
@@ -62,12 +65,16 @@ class MainSession:
         approvals = await self._external.approvals()
         status = {
             "space": events[0].event_id, "revision": len(events),
+            "titleVersion": self._titles.version,
             "busy": worker is not None and worker.busy, "failure": failure,
             "approvals": approvals,
             **interactions,
         }
         if space == status["space"] and after == status["revision"]:
-            return status
+            if title_version is None or title_version == self._titles.version:
+                return status
+            self._conversation.update(events)
+            return {**status, "topics": read_topics(self._conversation.history, self._titles)}
         if space and space != status["space"]:
             page = Page()
         self._conversation.update(events)
@@ -82,7 +89,7 @@ class MainSession:
                 items = await self._attachments(refs)
                 history.messages[key]["attachments"] = items
                 history.uploads.pop(key, None)
-        view = read_page(history, page, previous)
+        view = read_page(history, page, previous, titles=self._titles)
         if "head" in view and not view["head"]:
             view["firstVisit"] = not any(
                 isinstance(e.payload, DomainFactCommitted) and e.payload.fact_type == FIRST_VISIT for e in events
@@ -96,6 +103,15 @@ class MainSession:
         if "head" not in view:
             return {**view, "space": status["space"], "revision": status["revision"]}
         return {**view, **status}
+
+    async def rename_topic(self, topic_id: str, title: str) -> str | None:
+        self._host.workers.require_open(MAIN_SESSION_ID)
+        async with self._title_lock:
+            events = await self._host.store.journal(MAIN_SESSION_ID).snapshot(MAIN_SESSION_ID)
+            self._conversation.update(events)
+            if topic_id not in self._conversation.history.by_topic:
+                raise InputConflict("找不到这个话题。")
+            return await asyncio.to_thread(self._titles.set, topic_id, title)
 
     async def _attachments(self, refs):
         items = []

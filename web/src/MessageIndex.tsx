@@ -1,7 +1,7 @@
 import {Modal, Tooltip} from "@mantine/core";
 import {useEffect, useRef, useState} from "react";
 import {Virtuoso} from "react-virtuoso";
-import {IconSearch, IconPaperclip, IconArrowRight} from "@tabler/icons-react";
+import {IconSearch, IconPaperclip, IconArrowRight, IconPencil, IconCheck, IconX} from "@tabler/icons-react";
 import {historyPage, replyRange} from "./features/conversation/history";
 import type {Topic, Summary} from "./features/conversation/topics";
 import {excerpt} from "./ConversationRail";
@@ -14,27 +14,119 @@ function topicTime(at:string) {
   return date.toDateString() === today.toDateString() ? "昨天" : `${date.getMonth()+1}/${date.getDate()}`;
 }
 
-export function QuickLinks({topics,openTopic,history,replies,current}:{
+export function QuickLinks({topics,openTopic,renameTopic,history,replies,current}:{
   topics:Topic[]; current:string|null; replies:Summary[];
-  openTopic(id:string):void; history(filter?:string):void;
+  openTopic(id:string):void; renameTopic(id:string,title:string):Promise<void>; history(filter?:string):void;
 }) {
+  const visible = topics.slice(0,5);
+  const [editing, setEditing] = useState<{id:string; original:string} | null>(null);
+  const [draftTitle, setDraftTitle] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [editError, setEditError] = useState("");
+  const editInput = useRef<HTMLInputElement>(null);
+  const canceling = useRef(false);
+  const savingRef = useRef(false);
+  const failedDraft = useRef<string | null>(null);
+  useEffect(() => {
+    if (editing && !visible.some(t => t.id === editing.id)) {
+      setEditing(null);
+      setEditError("");
+    }
+  }, [editing, visible]);
+  function startEdit(id: string, title?: string) {
+    if (savingRef.current) return;
+    canceling.current = false;
+    failedDraft.current = null;
+    setEditError("");
+    setEditing({id, original: title ?? ""});
+    setDraftTitle(title ?? "");
+    requestAnimationFrame(() => {
+      editInput.current?.focus();
+      editInput.current?.select();
+    });
+  }
+  function cancelEdit() {
+    canceling.current = true;
+    failedDraft.current = null;
+    setEditing(null);
+    setEditError("");
+  }
+  async function commitEdit(fromBlur = false) {
+    if (!editing || savingRef.current) return;
+    const clean = draftTitle.trim().replace(/\s+/g, " ");
+    if (fromBlur && failedDraft.current === clean) return;
+    if (clean === editing.original.trim()) {
+      setEditing(null);
+      setEditError("");
+      return;
+    }
+    savingRef.current = true;
+    setSaving(true);
+    setEditError("");
+    try {
+      await renameTopic(editing.id, clean);
+      failedDraft.current = null;
+      setEditing(null);
+    } catch (e) {
+      failedDraft.current = clean;
+      setEditError(e instanceof Error ? e.message : "保存话题名称失败，请重试。");
+      requestAnimationFrame(() => editInput.current?.focus());
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  }
   return <div className="quick-links" data-keep-recent role="region" aria-label="对话导航">
-    <button className="topic-search" onClick={()=>history()}><IconSearch/>搜索消息</button>
-    {replies.length>0 && <button className="quick-all has-update" onClick={()=>history("未读")}>{replies.length} 条未读回复</button>}
-    {!topics.length && <small>暂无话题</small>}
-    {topics.slice(0,5).map(({id,prompt,reply,latest})=>{
-      const title = excerpt(prompt ?? latest);
-      return <Tooltip key={id} position="left" offset={16} openDelay={350} multiline w={242}
-        events={{hover:true,focus:true,touch:false}} className="topic-preview"
-        label={<><time>{formatMessageTime(latest.at).full}</time><b>{title}</b>
-          {prompt && reply && <span>{excerpt(reply)}</span>}</>}>
-        <button className={"quick-link"+(replies.some(m=>m.topic===id)?" has-update":"")}
-          aria-current={current===id} onClick={()=>openTopic(id)}>
-          <strong>{title}</strong><time dateTime={latest.at}>{topicTime(latest.at)}</time>
-        </button>
-      </Tooltip>;
+    <button type="button" className="topic-search" onClick={()=>history()}><IconSearch/>搜索消息</button>
+    {replies.length>0 && <button type="button" className="quick-all has-update" onClick={()=>history("未读")}>{replies.length} 条未读回复</button>}
+    {!visible.length && <small>暂无话题</small>}
+    {visible.map(({id,prompt,reply,latest,title})=>{
+      const fallback = excerpt(prompt ?? latest);
+      const displayTitle = title || fallback;
+      const hasUpdate = replies.some(m=>m.topic===id);
+      if (editing?.id === id) {
+        return <div className="quick-row is-editing" key={id}>
+          <form className="quick-rename" onSubmit={e => { e.preventDefault(); void commitEdit(); }}>
+            <input ref={editInput} type="text" value={draftTitle} maxLength={80}
+              placeholder={fallback} aria-label="话题名称" disabled={saving}
+              onChange={e => setDraftTitle(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === "Enter" && (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)) {
+                  e.preventDefault();
+                } else if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  cancelEdit();
+                }
+              }}
+              onBlur={() => { if (!canceling.current) void commitEdit(true); }}/>
+            <button type="submit" className="quick-rename-action" title="保存名称" aria-label="保存名称"
+              disabled={saving} onMouseDown={e => e.preventDefault()}><IconCheck/></button>
+            <button type="button" className="quick-rename-action" title="取消编辑" aria-label="取消编辑"
+              disabled={saving} onMouseDown={e => { e.preventDefault(); canceling.current = true; }}
+              onClick={cancelEdit}><IconX/></button>
+          </form>
+        </div>;
+      }
+      return <div className={"quick-row"+(current===id?" is-current":"")} key={id}>
+        <Tooltip position="left" offset={16} openDelay={350} multiline w={242}
+          events={{hover:true,focus:true,touch:false}} className="topic-preview"
+          label={<><time>{formatMessageTime(latest.at).full}</time><b>{displayTitle}</b>
+            {title && <span>{fallback}</span>}
+            {prompt && reply && <span>{excerpt(reply)}</span>}</>}>
+          <button type="button" className={"quick-link"+(hasUpdate?" has-update":"")}
+            aria-current={current===id} onClick={()=>openTopic(id)}
+            onDoubleClick={e=>{e.preventDefault();startEdit(id,title);}}>
+            <strong id={"topic-label-"+id}>{displayTitle}</strong><time dateTime={latest.at}>{topicTime(latest.at)}</time>
+          </button>
+        </Tooltip>
+        <button type="button" className="quick-edit" title="编辑话题名称"
+          aria-label="编辑话题名称" aria-describedby={"topic-label-"+id}
+          onClick={()=>startEdit(id,title)}><IconPencil/></button>
+      </div>;
     })}
-    <button className="quick-all" onClick={()=>history()}>查看全部历史<IconArrowRight/></button>
+    {editError && <div className="quick-error" role="alert">{editError}</div>}
+    <button type="button" className="quick-all" onClick={()=>history()}>查看全部历史<IconArrowRight/></button>
   </div>;
 }
 

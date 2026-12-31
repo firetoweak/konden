@@ -40,7 +40,7 @@ def test_note_survives_restart_without_becoming_a_reply(tmp_path):
             cursor = {"space": view["space"], "after": view["revision"]}
             status = await main.conversation(**cursor)
             assert set(status) == {
-                "space", "revision", "busy", "failure", "agents",
+                "space", "revision", "titleVersion", "busy", "failure", "agents",
                 "approvals", "controls", "authorizations", "questions",
             }
             assert not status["busy"]

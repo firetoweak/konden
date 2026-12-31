@@ -4,14 +4,16 @@ import type {Topic} from "../src/features/conversation/topics";
 // Small complete fixture histories for the composer and navigation scenarios.
 export function conversationResponse(value:unknown,url="") {
   if (!value || typeof value!=="object" || !("messages" in value)) return Response.json(value);
-  const {head,messages} = value as {head:string;messages:Record<string,Message>};
+  const {head,messages,titles} = value as {head:string;messages:Record<string,Message>;titles?:Record<string,string>};
   const topics = new Map<string,Topic>();
   const params = new URL(url,"http://localhost").searchParams;
   const rows=Object.values(messages);
   for (const m of rows) {
     const old=topics.get(m.topic);
+    const title = titles?.[m.topic];
     topics.set(m.topic,{id:m.topic,user:messages[m.topic].user,tail:m.keepTail ? old!.tail : m.id,latest:m,
-      prompt:m.user?m:old?.prompt??null,reply:m.user?old?.reply??null:{...m,files:[]}});
+      prompt:m.user?m:old?.prompt??null,reply:m.user?old?.reply??null:{...m,files:[]},
+      ...(title ? {title} : {})});
   }
   if (params.get("index")) {
     const entries=rows.reverse().filter(m=>m.sequence>Number(params.get("since")) &&

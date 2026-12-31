@@ -74,8 +74,8 @@ footer{padding:8px 0 max(24px,env(safe-area-inset-bottom));position:relative}
 .bottom-anchor{position:relative;z-index:1;height:0}
 .bottom-anchor .bottom{position:absolute;left:50%;bottom:4px;transform:translateX(-50%);width:38px;height:38px;padding:0;border-radius:50%;border:1px solid var(--line);background:var(--surface);box-shadow:var(--shadow)}
 .composer-actions .quote-return{width:34px;height:34px;padding:7px;border-radius:50%;color:var(--accent)}
-.shell form:not(.credentials):not(:where(.doc-pane *)){border-radius:21px;border:1px solid var(--line);padding:10px 12px 10px 20px;gap:10px;align-items:flex-end;background:var(--surface);box-shadow:var(--shadow)}
-.shell form:not(.credentials):not(:where(.doc-pane *)):focus-within{border-color:var(--accent);box-shadow:0 0 0 2px var(--pale)}
+.shell form:not(.credentials):not(.quick-rename):not(:where(.doc-pane *)){border-radius:21px;border:1px solid var(--line);padding:10px 12px 10px 20px;gap:10px;align-items:flex-end;background:var(--surface);box-shadow:var(--shadow)}
+.shell form:not(.credentials):not(.quick-rename):not(:where(.doc-pane *)):focus-within{border-color:var(--accent);box-shadow:0 0 0 2px var(--pale)}
 textarea::placeholder{color:var(--muted);opacity:1}
 textarea{flex:1;resize:none;padding:7px 0;line-height:26px;min-width:0;max-height:27vh;outline:0;border:0;background:none}
 .send{background:var(--accent);color:white;width:40px;height:40px;border-radius:13px}
