@@ -4,7 +4,7 @@
 
 ## 范围与对应
 
-[StepRunner](../../konden/runtime/step.py) 为每个调用记录是否需要根据结果继续判断。[交付工具](../../konden/assistant/delivery.py) 只在有明确证据表明未送达时返回 `REJECTED`。[StateProjector](../../konden/runtime/state.py) 通过 `_parallel_decision_group_closed` 判断相关结果是否收齐，`_requests_decision` 决定哪些结果可续步。状态归约沿原命令身份处理，判断是否重试仍由助手负责。
+[StepRunner](../../konden/runtime/step.py) 为每个调用记录是否需要根据结果继续判断。[交付工具](../../konden/assistant/delivery.py) 只在有明确证据表明未送达时返回 `REJECTED`。[StateProjector](../../konden/runtime/state.py) 通过 `_continuation` 中的 `open_groups` 判断相关结果是否收齐，`_requests_decision` 决定哪些结果可续步。状态归约沿原命令身份处理，判断是否重试仍由助手负责。
 
 - `DispatchGroup` 发出三个调用，其中两个会影响下一次判断。`resting` 区分等待结果与同批休息。`Output` 保留部分输出，`Receive` 按调用身份接纳成功、失败、未知或明确拒绝。
 - 相关结果收齐后，普通批次只续一步。已休息的批次需存在明确拒绝才有一次纠正机会。以最后一个符合条件的结果为依据，最后到达的也可能是不触发续步的成功回执。`Stop` 代表上级叫停，此后旧工作只记结果。

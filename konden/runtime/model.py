@@ -188,6 +188,11 @@ class Step:
     observed_journal_position: int
     decision: ModelDecision
     commands: tuple[Command, ...]
+    observed_notice_ids: tuple[str, ...] = ()
+
+    @property
+    def consumed_event_ids(self) -> tuple[str, ...]:
+        return self.trigger_event_ids + self.observed_notice_ids
 
     @property
     def trigger_event_id(self) -> str:
@@ -196,7 +201,9 @@ class Step:
 
     def __post_init__(self) -> None:
         _require_str(self.step_id, "step id")
+        _require_str_tuple(self.observed_notice_ids, "observed notices")
         _require_event_ids(self.trigger_event_ids)
+        _require_event_ids(self.consumed_event_ids)
         _require_str(self.basis_state_version, "basis state version")
         if type(self.decision_cursor) is not int or self.decision_cursor < 1:
             raise ValueError("decision cursor must be positive")

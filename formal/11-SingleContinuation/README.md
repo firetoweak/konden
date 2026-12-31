@@ -4,7 +4,7 @@
 
 ## 范围与对应
 
-- [StateProjector](../../konden/runtime/state.py) 的 `_requires_decision` 决定一条结果是否单独续步，对应 `Continues(i)`：没有未处理的输入，没有判断看过它，也没有更新的判断仍在等自己的结果。
+- [StateProjector](../../konden/runtime/state.py) 的 `_continuation` 决定一条结果是否单独续步，对应 `Continues(i)`：没有未处理的输入，没有判断看过它，也没有更新的判断仍在等自己的结果。
 - `Freeze` 取得当时已有的全部结果，`Commit` 提交判断并可再发出一件工作，对应 [StepRunner](../../konden/runtime/step.py) 冻结和提交的观察位置。`Interject` 代表用户发言或紧急事实，不等在途工作，并撤回尚未提交的判断。`Arrive` 允许结果以任意次序到达。
 - `ContinuesFromLatestWork`：由结果引起的判断必须已看到最近一次发出的工作的结果。`ContinuesOnlyWithNews`：这类判断至少带来一条没看过的结果。`EveryResultIsSeen`：每条结果最终都被某次判断看到。
 

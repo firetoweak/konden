@@ -122,6 +122,7 @@ def _step_to_data(step: Step) -> dict[str, object]:
     return {
         "step_id": step.step_id,
         "trigger_event_ids": list(step.trigger_event_ids),
+        "observed_notice_ids": list(step.observed_notice_ids),
         "decision_cursor": step.decision_cursor,
         "basis_state_version": step.basis_state_version,
         "observed_journal_position": step.observed_journal_position,
@@ -134,6 +135,7 @@ def _step_from_data(data: dict[str, object]) -> Step:
     return Step(
         step_id=data["step_id"],
         trigger_event_ids=_event_ids_from_data(data["trigger_event_ids"]),
+        observed_notice_ids=_event_ids_from_data(data.get("observed_notice_ids", [])),
         decision_cursor=data["decision_cursor"],
         basis_state_version=data["basis_state_version"],
         observed_journal_position=data["observed_journal_position"],
