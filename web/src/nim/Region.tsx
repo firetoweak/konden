@@ -256,8 +256,8 @@ export function Region({ src, initialRect, badge, submitLabel = "引用", elemen
           onSubmit={e => { e.preventDefault(); void confirm(); }}>
           <textarea ref={input} aria-label={elementField ?? "区域批注"} {...voice.field} rows={1} placeholder="添加批注…"
             title="Enter 引用，Shift + Enter 换行"
-            onCompositionStart={e => { voice.field.onCompositionStart?.(e); composing.current = true; }}
-            onCompositionEnd={e => { voice.field.onCompositionEnd?.(e); composing.current = false; }}
+            onCompositionStart={() => { composing.current = true; }}
+            onCompositionEnd={() => { composing.current = false; }}
             onBlur={() => { composing.current = false; }}
             disabled={busy} />
           {voice.controls}

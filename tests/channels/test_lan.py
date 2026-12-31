@@ -27,7 +27,7 @@ def test_lan_browser_requires_login_and_keeps_local_boundaries(tmp_path):
     assert client.get("/api/connections").status_code == 403
     assert client.post("/api/internal/events").status_code == 403
     with pytest.raises(WebSocketDisconnect), client.websocket_connect(
-        "ws://192.168.1.20:8765/api/dictation", subprotocols=["konden.dictation.v3"],
+        "ws://192.168.1.20:8765/api/dictation", subprotocols=["konden.dictation.v4"],
     ):
         pytest.fail("remote browser reached dictation")
 
@@ -46,7 +46,7 @@ def test_lan_dictation_requires_authenticated_same_origin_wss(tmp_path, monkeypa
 
     def connect(source):
         return client.websocket_connect("wss://192.168.1.20/api/dictation", headers={"origin": source},
-                                        subprotocols=["konden.dictation.v3"])
+                                        subprotocols=["konden.dictation.v4"])
 
     with pytest.raises(WebSocketDisconnect), connect(origin):
         pytest.fail("anonymous dictation")

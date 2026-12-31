@@ -79,8 +79,8 @@ async function setup(mode?: "inline" | "inbox" | "history" | "models", preferenc
   });
   const socket = {close: vi.fn(), send: vi.fn(), onmessage: (_: unknown) => {}};
   vi.stubGlobal("WebSocket", class {constructor() {return socket;}});
-  const emit = (type: string, text = "", words:object[] = []) => act(() => {
-    socket.onmessage({data: JSON.stringify({type, text, words, recent:preferences.recent})});
+  const emit = (type: string, text = "") => act(() => {
+    socket.onmessage({data: JSON.stringify({type, text, recent:preferences.recent})});
   });
   if (withQuestion) mockViewport();
   const {unmount} = render(withQuestion ? <VirtuosoMockContext.Provider value={{viewportHeight:600,itemHeight:100}}><App/></VirtuosoMockContext.Provider> : <App/>);
@@ -195,6 +195,7 @@ test("旧语音配置留空；模型校验、失败重试和清空均不覆盖�
     fireEvent.change(input, {target:{value}});
     expect(save).toBeDisabled();
   }
+  expect(screen.getByLabelText(/智能整理/)).toBeDisabled();
   const model = "new-asr-model";
   fireEvent.change(input, {target:{value:` ${model} `}});
   const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({detail:"拒绝保存"}, {status:400}));
@@ -213,6 +214,18 @@ test("旧语音配置留空；模型校验、失败重试和清空均不覆盖�
   fireEvent.click(screen.getByRole("button", {name:"保存模型"}));
   await screen.findByText("已恢复默认识别服务");
   expect(preferences).toEqual({recent:false, hotwords:["Konden"], model:""});
+});
+
+test("智能整理独立保存，重开后保持开启", async () => {
+  const {panel} = await setupHotwords();
+  fireEvent.change(screen.getByLabelText("语音识别模型 ID"), {target:{value:"smart-asr"}});
+  fireEvent.click(screen.getByRole("button", {name:"保存模型"}));
+  await screen.findByText(/模型已保存/);
+  fireEvent.click(screen.getByLabelText(/智能整理/));
+  await waitFor(()=>expect(screen.getByLabelText(/智能整理/)).toBeChecked());
+  panel.unmount();
+  renderSpeech();
+  expect(await screen.findByLabelText(/智能整理/)).toBeChecked();
 });
 
 test("保存被拒绝时保留热词编辑，不把未提交的修改显示为已保存", async () => {
@@ -329,7 +342,8 @@ test("中间结果整段替换，停止后仅插入一次原文，光标跟随�
   emit("partial", "康登");
   expect(input).toHaveValue("前康登后");
   expect(input.selectionStart).toBe(3);
-  expect(input.readOnly).toBe(false);
+  expect(input.readOnly).toBe(true);
+  input.setSelectionRange(0, 0);
   fireEvent.keyDown(input, {key: "Enter", isComposing:true});
   fireEvent.keyDown(input, {key: "Enter", keyCode:229});
   fireEvent.keyDown(input, {key: "Enter", shiftKey:true});
@@ -337,7 +351,9 @@ test("中间结果整段替换，停止后仅插入一次原文，光标跟随�
   fireEvent.click(screen.getByLabelText("停止听写"));
   expect(track.stop).toHaveBeenCalledOnce();
   expect(screen.getByLabelText("发送")).toBeDisabled();
+  expect(input.readOnly).toBe(true);
   emit("final", " Konden！ ");
+  expect(input.readOnly).toBe(false);
   emit("final", "重复");
   expect(input).toHaveValue("前 Konden！ 后");
   expect(input.selectionStart).toBe("前 Konden！ ".length);
@@ -404,7 +420,7 @@ test.each(["取消", "断线"])("发送等待终稿时%s不发送已有草稿，
     else socket.onmessage({data:JSON.stringify({type:"error",message:"连接中断"})});
   });
   emit("final", "迟到");
-  expect(input).toHaveValue("前后");
+  expect(input).toHaveValue(reason === "取消" ? "前后" : "前预览后");
   expect(input.readOnly).toBe(false);
   expect(writes).toEqual([]);
 });
@@ -490,107 +506,20 @@ test("拒绝权限时提示恢复方式并保留草稿", async () => {
   expect(input).toHaveValue("前后");
 });
 
-test.each(["关闭页面", "识别失败", "卸载"])("%s 释放录音和连接，丢弃预览", async reason => {
+test.each(["关闭页面", "卸载"])("%s 释放录音和连接，丢弃预览", async reason => {
   const {start, emit, socket, track, closeAudio, unmount, input} = await setup();
   start();
   await waitFor(() => expect(socket.send).toHaveBeenCalled());
   emit("ready");
   emit("partial", "不应写入");
   if (reason === "关闭页面") fireEvent(window, new Event("pagehide"));
-  else if (reason === "卸载") unmount();
-  else emit("error");
+  else unmount();
   expect(track.stop).toHaveBeenCalledOnce();
   expect(closeAudio).toHaveBeenCalledOnce();
   expect(socket.close).toHaveBeenCalledOnce();
   if (reason !== "卸载") expect(input).toHaveValue("前后");
   expect(JSON.stringify(localStorage)).not.toContain("不应写入");
 });
-
-test("修改识别文字后整段修订不能回写已编辑的词，取消只撤销当前片段", async () => {
-  const {input, start, socket, emit, track, getUserMedia} = await setup();
-  start();
-  await waitFor(()=>expect(socket.send).toHaveBeenCalled());
-  emit("ready");
-  emit("partial", "旧字", [{text:"旧字", start:100, end:320}]);
-  fireEvent.change(input, {target:{value:"前改后", selectionStart:2, selectionEnd:2}});
-  emit("partial", "旧字。", [{text:"旧字", start:100, end:320}]);
-  expect(input).toHaveValue("前改后");
-  expect(track.stop).not.toHaveBeenCalled();
-  expect(socket.close).not.toHaveBeenCalled();
-  expect(getUserMedia).toHaveBeenCalledOnce();
-  emit("partial", "纠正，下一句", [
-    {text:"纠正", start:120, end:350}, {text:"下一句", start:400, end:720},
-  ]);
-  expect(input).toHaveValue("前改下一句后");
-  fireEvent.click(screen.getByRole("button",{name:"取消听写"}));
-  expect(input).toHaveValue("前改后");
-});
-
-test("移动光标后从新位置听写，收尾时键盘修改优先于迟到终稿", async () => {
-  const {input, start, socket, emit, writes} = await setup();
-  start();
-  await waitFor(()=>expect(socket.send).toHaveBeenCalled());
-  emit("ready");
-  emit("partial", "一");
-  input.setSelectionRange(0,0);
-  fireEvent.select(input);
-  emit("partial", "一，二");
-  expect(input).toHaveValue("二前一后");
-  fireEvent.click(screen.getByLabelText("停止听写"));
-  fireEvent.change(input,{target:{value:"修改前一后"}});
-  emit("final", "一，二。");
-  expect(input).toHaveValue("修改前一后");
-  expect(writes).toEqual([]);
-});
-
-test("中文输入法选词时暂缓显示语音，选词结束后继续插入", async () => {
-  const {input,start,socket,emit} = await setup();
-  start();
-  await waitFor(()=>expect(socket.send).toHaveBeenCalled());
-  emit("ready");
-  fireEvent.compositionStart(input);
-  fireEvent.change(input,{target:{value:"前ni后",selectionStart:3,selectionEnd:3}});
-  emit("partial","好");
-  expect(input).toHaveValue("前ni后");
-  fireEvent.change(input,{target:{value:"前你后",selectionStart:2,selectionEnd:2}});
-  fireEvent.compositionEnd(input);
-  expect(input).toHaveValue("前你好后");
-  fireEvent.click(screen.getByLabelText("停止听写"));
-  emit("final","好！");
-  expect(input).toHaveValue("前你好！后");
-});
-
-test("改字后同一条流继续返回前文和尾音，修订与终稿不能重复插入", async () => {
-  const {input,start,socket,emit} = await setup();
-  start();
-  await waitFor(()=>expect(socket.send).toHaveBeenCalled());
-  emit("ready");
-  emit("partial","今天天气");
-  fireEvent.change(input,{target:{value:"前明天天气后",selectionStart:5,selectionEnd:5}});
-  emit("partial","今天天气很好");
-  emit("partial","今天天气很好，去公园");
-  expect(input).toHaveValue("前明天天气很好，去公园后");
-  fireEvent.click(screen.getByLabelText("停止听写"));
-  emit("final","今天天气很好。去公园。");
-  expect(input).toHaveValue("前明天天气很好。去公园。后");
-});
-
-test("选中识别文字等待替换时，新的整段结果不能抢走选区", async () => {
-  const {input,start,socket,emit} = await setup();
-  start();
-  await waitFor(()=>expect(socket.send).toHaveBeenCalled());
-  emit("ready");
-  emit("partial","今天");
-  input.setSelectionRange(1,3);
-  fireEvent.select(input);
-  emit("partial","今天天气");
-  emit("partial","今天天气很好");
-  expect(input).toHaveValue("前今天后");
-  expect([input.selectionStart,input.selectionEnd]).toEqual([1,3]);
-  fireEvent.change(input,{target:{value:"前明天后",selectionStart:3,selectionEnd:3}});
-  expect(input).toHaveValue("前明天天气很好后");
-});
-
 
 test("终稿后可改字并继续听写，更新后的草稿也只用于插入", async () => {
   const {input, start, socket, emit} = await setup();

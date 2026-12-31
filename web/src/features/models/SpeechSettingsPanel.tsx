@@ -4,7 +4,7 @@ import {useEffect, useState} from "react";
 import {hotwordLimit, normalizeHotwords} from "../conversation/hotwords";
 import {request} from "../../request";
 
-type Preferences = {model?:string; recent:boolean; hotwords:string[]};
+type Preferences = {model:string; smart:boolean; recent:boolean; hotwords:string[]};
 const endpoint = "dictation/settings";
 
 export function SpeechSettingsPanel({configure}: {configure(provider:string):void}) {
@@ -19,7 +19,7 @@ export function SpeechSettingsPanel({configure}: {configure(provider:string):voi
     return ()=>controller.abort();
   }, []);
 
-  async function save(change: {model:string} | {recent:boolean} | {hotwords:string[]}) {
+  async function save(change: {model:string} | {smart:boolean} | {recent:boolean} | {hotwords:string[]}) {
     setSaving(true);
     setError("");
     try {
@@ -42,6 +42,9 @@ export function SpeechSettingsPanel({configure}: {configure(provider:string):voi
       {error && <Text role="alert" c="red">{error}</Text>}
       {settings && <>
         <SpeechModel baseline={settings.model ?? ""} saving={saving} save={save}/>
+        <Switch label="智能整理" checked={settings.smart ?? false} disabled={saving || !settings.model}
+          description="按口述修正、删改或整理成列表。需先保存支持此功能的模型（如 Realtime 2.5），更换模型后自动关闭。"
+          onChange={e=>void save({smart:e.currentTarget.checked})}/>
         <Switch label="使用近期对话辅助识别" description="从当前话题最近 500 字中提取双方对话片段和热词，发给豆包。"
           checked={settings.recent} disabled={saving}
           onChange={e=>void save({recent:e.currentTarget.checked})}/>
@@ -69,7 +72,7 @@ function SpeechModel({baseline, saving, save}: {
   }
   return <Stack gap={6}>
     <TextInput label="语音识别模型 ID" placeholder="例如 seed-asr-realtime-2.5-261225"
-      description={<>填写豆包 Realtime 标准转写模型 ID，留空使用默认识别服务。<Anchor size="xs"
+      description={<>填写豆包 Realtime 模型 ID，留空使用默认识别服务。<Anchor size="xs"
         href="https://docs.volcengine.com/docs/doubao-voice/real-time-speech-recognition?lang=zh" target="_blank" rel="noreferrer">查看官方接口文档</Anchor>（展开 session → audio → input → transcription → model）</>}
       value={value} disabled={saving} error={error} autoComplete="off" spellCheck={false}
       onChange={e=>{setDraft(e.currentTarget.value); setSaved(false);}}/>
