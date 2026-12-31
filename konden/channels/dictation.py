@@ -12,6 +12,7 @@ from konden.channels.local_browser import require_local_browser
 from konden.config import write_json
 from konden.media import doubao
 from konden.media.doubao import RecognitionError
+from konden.media.doubao_realtime import Realtime
 from konden.paths import KondenHome
 
 PROTOCOL = "konden.dictation.v3"
@@ -46,8 +47,21 @@ class RecentContext(BaseModel):
     recent: bool
 
 
-class SpeechSettings(Hotwords, RecentContext):
-    pass
+class SpeechModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    model: str
+
+    @field_validator("model")
+    @classmethod
+    def normalize_model(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) > 256 or not value.isprintable() or " " in value:
+            raise ValueError("invalid model ID")
+        return value
+
+
+class SpeechSettings(Hotwords, RecentContext, SpeechModel):
+    model: str = ""
 
 
 def read_settings(home: KondenHome) -> SpeechSettings:
@@ -77,12 +91,14 @@ async def _receive(browser: WebSocket):
     return message
 
 
-async def _relay(browser: WebSocket, key: str, start: Start, hotwords: list[str]):
+async def _relay(browser: WebSocket, key: str, start: Start, settings: SpeechSettings):
     async with asyncio.TaskGroup() as group:
         # Keep listening for cancellation even during the upstream handshake and final drain.
         audio = group.create_task(_receive(browser))
-        async with doubao.connection(key) as cloud:
-            await cloud.send(doubao.start_frame([turn.model_dump() for turn in start.dialog], hotwords))
+        async with doubao.connection(key, settings.model) as cloud:
+            dialog = [turn.model_dump() for turn in start.dialog]
+            session = Realtime(cloud, settings.model) if settings.model else doubao.Sauc(cloud)
+            await session.start(dialog, settings.hotwords)
             await browser.send_json({"type": "ready"})
             stopping = False
             reply = group.create_task(cloud.recv())
@@ -98,10 +114,14 @@ async def _relay(browser: WebSocket, key: str, start: Start, hotwords: list[str]
                         raise RecognitionError("听写音频格式异常。")
                     # A short (possibly empty) packet flushes the last worklet buffer.
                     stopping = len(data) < doubao.FRAME_BYTES
-                    await cloud.send(doubao.audio_frame(data, last=stopping))
+                    await session.audio(data, last=stopping)
                     audio = group.create_task(_receive(browser))
                 if reply in done:
-                    text, words, final = doubao.transcript(reply.result())
+                    result = session.transcript(reply.result())
+                    if result is None:
+                        reply = group.create_task(cloud.recv())
+                        continue
+                    text, words, final = result
                     if final:
                         if not stopping:
                             raise RecognitionError("豆包提前结束了识别，请重试。")
@@ -122,7 +142,7 @@ async def _dictate(browser: WebSocket, home: KondenHome, settings: SpeechSetting
         raise RecognitionError("听写上下文格式错误或超过 500 字。") from error
     if start.dialog and not settings.recent:
         raise RecognitionError("近期对话辅助识别已关闭。")
-    await _relay(browser, key, start, settings.hotwords)
+    await _relay(browser, key, start, settings)
 
 
 def mount_dictation(app: FastAPI, home: KondenHome):
@@ -131,7 +151,7 @@ def mount_dictation(app: FastAPI, home: KondenHome):
         return read_settings(home)
 
     @app.post("/api/dictation/settings")
-    async def save_settings(change: Hotwords | RecentContext):
+    async def save_settings(change: Hotwords | RecentContext | SpeechModel):
         updated = read_settings(home).model_copy(update=change.model_dump())
         write_json(home.root / "dictation.json", updated.model_dump())
         return updated
@@ -140,7 +160,10 @@ def mount_dictation(app: FastAPI, home: KondenHome):
     async def test_connection(request: Request):
         require_local_browser(request)
         try:
-            async with doubao.connection(doubao.api_key(home.connections_path)):
+            prefs = read_settings(home)
+            async with doubao.connection(doubao.api_key(home.connections_path), prefs.model) as cloud:
+                if prefs.model:
+                    await Realtime(cloud, prefs.model).probe()
                 return {"connected": True}
         except RecognitionError as error:
             raise HTTPException(400, str(error)) from error

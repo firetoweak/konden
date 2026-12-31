@@ -104,7 +104,7 @@ test("定位旧消息仍取话题末尾，即使旧开关打开也不发送草�
 });
 
 test("语音识别与模型目录来回切换保留两边的编辑，跳转连接不重复展示，模型保存不写入热词", async () => {
-  const {start, socket, writes, preferences} = await setup("models", {recent:true, hotwords:["保留词"]});
+  const {start, socket, writes, preferences, getUserMedia} = await setup("models", {recent:true, hotwords:["保留词"]});
   HTMLElement.prototype.scrollIntoView = vi.fn();
   fireEvent.click(screen.getByRole("button", {name:"设置"}));
   fireEvent.click(await screen.findByRole("button", {name:"模型配置"}));
@@ -129,15 +129,22 @@ test("语音识别与模型目录来回切换保留两边的编辑，跳转连�
   fireEvent.click(speech);
   expect(screen.getByText("未保存")).toBeVisible();
   expect(screen.getByLabelText("固定热词 1")).toHaveValue("未保存词");
+  fireEvent.change(screen.getByLabelText("语音识别模型 ID"), {target:{value:"unsaved-model"}});
   fireEvent.click(screen.getByRole("button", {name:"前往供应商连接"}));
   const provider = within(await screen.findByRole("region", {name:"豆包语音识别"}));
   expect(provider.getByLabelText("API Key")).toBeVisible();
-  expect(provider.getByRole("button", {name:"测试连接"})).toBeEnabled();
+  const probe = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({}));
+  fireEvent.click(provider.getByRole("button", {name:"测试连接"}));
+  await provider.findByText("豆包连接成功。");
+  expect(probe).toHaveBeenCalledWith("/api/dictation/test", expect.objectContaining({method:"POST", body:"{}"}));
+  expect(getUserMedia).not.toHaveBeenCalled();
+  expect(preferences).toEqual({recent:false,hotwords:["保留词"]});
   expect(provider.getByRole("button", {name:"移除连接"})).toBeEnabled();
   expect(provider.queryByText("使用近期对话辅助识别")).toBeNull();
   expect(provider.queryByText("固定热词")).toBeNull();
   fireEvent.click(screen.getByRole("button", {name:"返回模型配置"}));
   expect(speech).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByLabelText("语音识别模型 ID")).toHaveValue("unsaved-model");
   expect(screen.getByLabelText("固定热词 1")).toHaveValue("未保存词");
   fireEvent.click(catalog);
   fireEvent.click(screen.getByRole("button", {name:"保存并返回"}));
@@ -177,6 +184,36 @@ async function setupHotwords(hotwords = ["Konden"]) {
   const toggle = await screen.findByRole("button", {name:/固定热词/});
   return {...session, toggle, panel};
 }
+
+test("旧语音配置留空；模型校验、失败重试和清空均不覆盖其他听写偏好", async () => {
+  const {preferences, panel} = await setupHotwords();
+  const input = screen.getByLabelText("语音识别模型 ID");
+  const save = screen.getByRole("button", {name:"保存模型"});
+  expect(input).toHaveValue("");
+  expect(save).toBeDisabled();
+  for (const value of ["bad model", "bad\u007fmodel", "a".repeat(257)]) {
+    fireEvent.change(input, {target:{value}});
+    expect(save).toBeDisabled();
+  }
+  const model = "new-asr-model";
+  fireEvent.change(input, {target:{value:` ${model} `}});
+  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({detail:"拒绝保存"}, {status:400}));
+  fireEvent.click(save);
+  await screen.findByText(/拒绝保存/);
+  expect(input).toHaveValue(` ${model} `);
+  fireEvent.click(save);
+  await screen.findByText(/模型已保存/);
+  expect(fetch).toHaveBeenCalledWith("/api/dictation/settings", expect.objectContaining({method:"POST", body:JSON.stringify({model})}));
+  expect(preferences).toEqual({recent:false, hotwords:["Konden"], model});
+  panel.unmount();
+  renderSpeech();
+  const restored = await screen.findByLabelText("语音识别模型 ID");
+  expect(restored).toHaveValue(model);
+  fireEvent.change(restored, {target:{value:""}});
+  fireEvent.click(screen.getByRole("button", {name:"保存模型"}));
+  await screen.findByText("已恢复默认识别服务");
+  expect(preferences).toEqual({recent:false, hotwords:["Konden"], model:""});
+});
 
 test("保存被拒绝时保留热词编辑，不把未提交的修改显示为已保存", async () => {
   const {toggle, preferences} = await setupHotwords();

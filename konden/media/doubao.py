@@ -1,4 +1,4 @@
-"""豆包流式识别 2.0。每个响应携带当前完整转写。"""
+"""豆包语音连接、共用提示与 SAUC 二进制协议。"""
 import gzip
 import json
 from pathlib import Path
@@ -11,6 +11,7 @@ from websockets.asyncio.client import connect
 
 from konden.llm.config import load_connections, valid_api_key
 
+REALTIME_URL = "wss://openspeech.bytedance.com/api/v3/speech-to-text/realtime"
 URL = "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel"
 FRAME_BYTES = 6400  # 200 ms × 16 kHz × 2 bytes
 
@@ -39,14 +40,15 @@ class _DirectConnection(connect):
         return exc
 
 
-def connection(key: str):
-    headers = {
-        "X-Api-Key": key,
-        "X-Api-Resource-Id": "volc.seedasr.sauc.duration",
-        "X-Api-Request-Id": str(uuid.uuid4()),
-        "X-Api-Connect-Id": str(uuid.uuid4()),
-    }
-    return _DirectConnection(URL, additional_headers=headers, open_timeout=8,
+def connection(key: str, model: str):
+    headers = {"X-Api-Key": key}
+    if not model:
+        headers.update({
+            "X-Api-Resource-Id": "volc.seedasr.sauc.duration",
+            "X-Api-Request-Id": str(uuid.uuid4()),
+            "X-Api-Connect-Id": str(uuid.uuid4()),
+        })
+    return _DirectConnection(REALTIME_URL if model else URL, additional_headers=headers, open_timeout=8,
                              close_timeout=2, compression=None, proxy=None)
 
 
@@ -58,7 +60,7 @@ def _frame(kind: int, encoding: int, data: bytes) -> bytes:
 _TERM = re.compile(r"(?<![a-zA-Z0-9_-])[a-zA-Z][a-zA-Z0-9_-]{1,19}(?![a-zA-Z0-9_-])|《[一-龥]{2,8}》|「[一-龥]{2,8}」")
 
 
-def _context(dialog: list[dict[str, str]], hotwords: list[str]) -> dict:
+def hints(dialog: list[dict[str, str]], hotwords: list[str]) -> tuple[list[str], list[dict[str, str]]]:
     # Fixed words may exceed the usual 28-character term budget, but leave at least 20 for dialog.
     terms = {word.lower(): word for word in hotwords}
     term_size = sum(map(len, hotwords))
@@ -68,9 +70,6 @@ def _context(dialog: list[dict[str, str]], hotwords: list[str]) -> dict:
             if len(terms) - len(hotwords) < 5 and term_size + len(word) <= 28 and word.lower() not in terms:
                 terms[word.lower()] = word
                 term_size += len(word)
-    context: dict = {}
-    if terms:
-        context["hotwords"] = [{"word": word} for word in terms.values()]
     recent = []
     remaining = 80 - term_size
     for turn in reversed(dialog):
@@ -79,14 +78,18 @@ def _context(dialog: list[dict[str, str]], hotwords: list[str]) -> dict:
         remaining -= len(text)
         if not remaining:
             break
-    if recent:
-        context.update(context_type="dialog_ctx", context_data=recent[::-1])
-    return context
+    return list(terms.values()), recent[::-1]
 
 
 def start_frame(dialog: list[dict[str, str]], hotwords: list[str]) -> bytes:
     request = {"model_name": "bigmodel", "result_type": "full", "show_utterances": True}
-    if context := _context(dialog, hotwords):
+    terms, recent = hints(dialog, hotwords)
+    context: dict = {}
+    if terms:
+        context["hotwords"] = [{"word": word} for word in terms]
+    if recent:
+        context.update(context_type="dialog_ctx", context_data=recent)
+    if context:
         request["corpus"] = {"context": json.dumps(context, ensure_ascii=False)}
     body = {
         "user": {"uid": "konden"},
@@ -142,3 +145,16 @@ def transcript(packet: bytes | str) -> tuple[str, list[dict], bool]:
                 case _:
                     raise invalid
     return result.get("text", ""), words, bool(packet[1] & 2)
+
+
+class Sauc:
+    def __init__(self, cloud):
+        self.cloud = cloud
+
+    async def start(self, dialog: list[dict[str, str]], hotwords: list[str]):
+        await self.cloud.send(start_frame(dialog, hotwords))
+
+    async def audio(self, data: bytes, *, last: bool):
+        await self.cloud.send(audio_frame(data, last=last))
+
+    transcript = staticmethod(transcript)

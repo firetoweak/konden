@@ -41,7 +41,7 @@ export function Connections({target, chatGPT, refresh, back}: {
         const selected = open===value;
         const login = state.chatgpt;
         const caption = login ? "ChatGPT 登录" : state.base_url!==undefined ? "本地服务"
-          : value===speech ? "流式听写 2.0" : "API Key";
+          : value===speech ? "流式听写" : "API Key";
         return <section key={value} aria-label={label}>
           <button className="connection-row" aria-expanded={selected}
             onClick={()=>expand(selected ? undefined : value)}>
@@ -95,7 +95,7 @@ function Editor({name, state, readonly, auth, saved}: {
     finally {setBusy("");}
   }
   return <div className="connection-editor" ref={panel}>
-    {name===speech && <p>音频发往豆包，按时长计费。测试连接不录音。听写偏好请在「模型配置 → 语音识别」中设置。</p>}
+    {name===speech && <p>听写音频发往豆包，按时长计费。测试连接使用已保存的模型和密钥，不录音、不发送音频。请在「模型配置 → 语音识别」中设置模型和听写偏好。</p>}
     {local && <TextInput label="服务地址" placeholder="http://127.0.0.1:8000/v1" value={address}
       disabled={!!busy || confirm} readOnly={readonly} onChange={e=>{setAddress(e.currentTarget.value); clear();}}/>}
     {editable && <TextInput label={local ? "API Key（可选）" : "API Key"} type="password" autoComplete="new-password"

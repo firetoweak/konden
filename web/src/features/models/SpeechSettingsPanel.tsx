@@ -1,10 +1,10 @@
-import {ActionIcon, Button, Group, Stack, Switch, Text, TextInput} from "@mantine/core";
+import {ActionIcon, Anchor, Button, Group, Stack, Switch, Text, TextInput} from "@mantine/core";
 import {IconChevronDown, IconPlus, IconTrash} from "@tabler/icons-react";
 import {useEffect, useState} from "react";
 import {hotwordLimit, normalizeHotwords} from "../conversation/hotwords";
 import {request} from "../../request";
 
-type Preferences = {recent:boolean; hotwords:string[]};
+type Preferences = {model?:string; recent:boolean; hotwords:string[]};
 const endpoint = "dictation/settings";
 
 export function SpeechSettingsPanel({configure}: {configure(provider:string):void}) {
@@ -19,7 +19,7 @@ export function SpeechSettingsPanel({configure}: {configure(provider:string):voi
     return ()=>controller.abort();
   }, []);
 
-  async function save(change: {recent:boolean} | {hotwords:string[]}) {
+  async function save(change: {model:string} | {recent:boolean} | {hotwords:string[]}) {
     setSaving(true);
     setError("");
     try {
@@ -41,6 +41,7 @@ export function SpeechSettingsPanel({configure}: {configure(provider:string):voi
       <Text component="div" size="sm" c="dimmed">听写音频发往豆包，按时长计费。使用同一数据目录的桌面端和网页端共享以下设置。</Text>
       {error && <Text role="alert" c="red">{error}</Text>}
       {settings && <>
+        <SpeechModel baseline={settings.model ?? ""} saving={saving} save={save}/>
         <Switch label="使用近期对话辅助识别" description="从当前话题最近 500 字中提取双方对话片段和热词，发给豆包。"
           checked={settings.recent} disabled={saving}
           onChange={e=>void save({recent:e.currentTarget.checked})}/>
@@ -48,6 +49,36 @@ export function SpeechSettingsPanel({configure}: {configure(provider:string):voi
       </>}
     </Stack>
   </div>;
+}
+
+function SpeechModel({baseline, saving, save}: {
+  baseline:string; saving:boolean; save(change:{model:string}):Promise<Preferences|undefined>;
+}) {
+  const [draft, setDraft] = useState<string>();
+  const [saved, setSaved] = useState(false);
+  const value = draft ?? baseline;
+  const model = value.trim();
+  const dirty = model !== baseline;
+  const error = /[\s\p{Cc}]/u.test(model) ? "模型 ID 不能包含空白或控制字符。"
+    : Array.from(model).length > 256 ? "模型 ID 不能超过 256 个字符。" : undefined;
+  async function submit() {
+    if (await save({model})) {
+      setDraft(undefined);
+      setSaved(true);
+    }
+  }
+  return <Stack gap={6}>
+    <TextInput label="语音识别模型 ID" placeholder="例如 seed-asr-realtime-2.5-261225"
+      description={<>填写豆包 Realtime 标准转写模型 ID，留空使用默认识别服务。<Anchor size="xs"
+        href="https://docs.volcengine.com/docs/doubao-voice/real-time-speech-recognition?lang=zh" target="_blank" rel="noreferrer">查看官方接口文档</Anchor>（展开 session → audio → input → transcription → model）</>}
+      value={value} disabled={saving} error={error} autoComplete="off" spellCheck={false}
+      onChange={e=>{setDraft(e.currentTarget.value); setSaved(false);}}/>
+    <Group gap="xs">
+      <Button size="xs" variant="light" disabled={saving || !!error || !dirty} onClick={submit}>保存模型</Button>
+      {dirty && <Text size="xs" c="dimmed">模型未保存</Text>}
+      {saved && <span role="status">{baseline ? "模型已保存，下次听写生效" : "已恢复默认识别服务"}</span>}
+    </Group>
+  </Stack>;
 }
 
 function Hotwords({words:baseline, saving, save}: {
