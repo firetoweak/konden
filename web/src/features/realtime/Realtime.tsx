@@ -40,7 +40,8 @@ export function useRealtime(options: Options) {
   });
   const scene = useRef(empty()),
     read = useRef(0),
-    speaking = useRef(0);
+    speaking = useRef(0),
+    locked = useRef(0);
   const player = useRef<ReturnType<typeof speaker> | null>(null);
   const outbox = useRef(Promise.resolve());
   const watchSession = useRef(0);
@@ -105,7 +106,7 @@ export function useRealtime(options: Options) {
         clearTimeout(timer);
         const send = () => {
           if (!pending || closed) return;
-          if (speaking.current) {
+          if (locked.current) {
             timer = window.setTimeout(send, 200);
             return;
           }
@@ -114,7 +115,7 @@ export function useRealtime(options: Options) {
           setLast(value.change + " · " + value.title);
           notify("change", value);
         };
-        if (s.change.startsWith("滚动")) timer = window.setTimeout(send, 240);
+        if (s.change.startsWith("滚动")) timer = window.setTimeout(send, 600);
         else send();
       },
       () => setError("暂时无法读取当前页面")
@@ -133,22 +134,25 @@ export function useRealtime(options: Options) {
     if (!on || !mic) return;
     setStatus("连接麦克风");
     let closed = false;
-    const frames: { snapshot: Promise<Scene>; session: number }[] = [];
-    const hold = (value: boolean) => void window.workBrowser!.hold(value).catch(() => setError("工作区连接已中断"));
+    const frames: { snapshot: Promise<Scene>; session: number; held: boolean }[] = [];
+    const hold = (value: boolean, reason?: string) =>
+      void window.workBrowser!.hold(value, reason).catch(() => setError("工作区连接已中断"));
     const stop = listen(
       () => current.current.context(),
       () => {
+        // Stop TTS immediately on sound, but defer locking page actions until real speech text arrives.
         player.current?.stop();
-        frames.push({ snapshot: capture(scene.current), session: watchSession.current });
+        frames.push({ snapshot: capture(scene.current), session: watchSession.current, held: false });
         speaking.current++;
-        hold(true);
         setError("");
       },
       setStatus,
       (text, problem) => {
-        const { snapshot, session } = frames.shift()!;
+        const entry = frames.shift()!;
+        const { snapshot, session } = entry;
         enqueue(async () => {
           if (closed) return;
+          let sent = false;
           try {
             if (problem || !text.trim()) {
               setError(problem || "没听清，请再说一次");
@@ -156,13 +160,16 @@ export function useRealtime(options: Options) {
             }
             const frame = await snapshot;
             if (!closed && session === watchSession.current && frame.tab) await post("voice", frame);
-            if (!closed) await current.current.send(text);
+            if (!closed) {
+              await current.current.send(text);
+              sent = true;
+            }
           } catch (e) {
             setError("语音未确认送达 · " + text + " · " + (e as Error).message);
           } finally {
-            if (!closed && --speaking.current === 0) {
-              hold(false);
-              setStatus("正在聆听");
+            if (!closed) {
+              if (entry.held && --locked.current === 0) hold(false, sent ? "speech" : "noise");
+              if (--speaking.current === 0) setStatus("正在聆听");
             }
           }
         });
@@ -170,13 +177,20 @@ export function useRealtime(options: Options) {
       (reason) => {
         setError(reason);
         setMic(false);
+      },
+      () => {
+        const active = frames.at(-1);
+        if (!active || active.held || closed) return;
+        active.held = true;
+        if (++locked.current === 1) hold(true);
       }
     );
     return () => {
       closed = true;
       stop();
       speaking.current = 0;
-      hold(false);
+      locked.current = 0;
+      hold(false, "reset");
       setStatus("");
     };
   }, [on, mic]);

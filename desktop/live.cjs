@@ -5,14 +5,24 @@ const { spawn } = require('node:child_process')
 function sample() {
   let info = globalThis.__liveScene
   if (!info) {
-    info = globalThis.__liveScene = { gesture: '', at: 0, pointer: '' }
+    info = globalThis.__liveScene = {
+      gesture: '',
+      at: 0,
+      pointer: '',
+      dragging: false,
+      composing: false,
+      typingAt: 0,
+      selectingAt: 0,
+      formFocusAt: 0,
+    }
     const controller = new AbortController()
     info.stop = () => {
       controller.abort()
       delete globalThis.__liveScene
     }
+    const isEditable = (el) => !!el?.closest?.('input,textarea,select,[contenteditable],[role=textbox]')
     const label = (el) => {
-      if (el?.closest?.('input,textarea,select,[contenteditable],[role=textbox]')) return '表单'
+      if (isEditable(el)) return '表单'
       const node =
         el?.closest?.('a,button,[role=button],label,summary,[title],[aria-label],input,textarea,select') || el
       return (
@@ -32,6 +42,43 @@ function sample() {
         },
         { capture: true, signal: controller.signal }
       )
+    listen('pointerdown', (e) => {
+      if (e.button === 0) info.dragging = true
+      if (isEditable(e.target)) info.formFocusAt = Date.now()
+    })
+    listen('pointerup', () => {
+      info.dragging = false
+      const sel = getSelection?.()
+      if (sel && !sel.isCollapsed) info.selectingAt = Date.now()
+    })
+    listen('pointercancel', () => {
+      info.dragging = false
+    })
+    listen('keydown', (e) => {
+      info.typingAt = Date.now()
+      if (isEditable(e.target)) info.formFocusAt = Date.now()
+    })
+    listen('input', () => {
+      info.typingAt = Date.now()
+      info.formFocusAt = Date.now()
+    })
+    listen('compositionstart', () => {
+      info.composing = true
+      info.typingAt = Date.now()
+    })
+    listen('compositionend', () => {
+      info.composing = false
+      info.typingAt = Date.now()
+    })
+    document.addEventListener(
+      'selectionchange',
+      () => {
+        if (info.injecting) return
+        const sel = getSelection?.()
+        if (sel && !sel.isCollapsed) info.selectingAt = Date.now()
+      },
+      { capture: true, signal: controller.signal }
+    )
     listen('pointermove', (e) => {
       info.pointer = label(e.target) || '(' + e.clientX + ',' + e.clientY + ')'
     })
@@ -47,38 +94,112 @@ function sample() {
       ['dragend', '拖动结束'],
     ]) {
       listen(event, (e) => {
+        if (event === 'click' && isEditable(e.target)) {
+          info.formFocusAt = Date.now()
+          return
+        }
         info.gesture = name + ' ' + label(e.target)
         info.at = Date.now()
       })
     }
   }
   const text = (document.body?.innerText || '').replace(/[ \t]+/g, ' ').trim()
+  let h1 = 0x811c9dc5,
+    h2 = 0x9e3779b9
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    h1 = Math.imul(h1 ^ code, 0x01000193)
+    h2 = Math.imul(h2 ^ (code + i), 0x85ebca6b)
+  }
+  const now = Date.now()
+  const activeEditable = !!document.activeElement?.matches?.(
+    'textarea, input:not([type=button]):not([type=submit]):not([type=reset]):not([type=checkbox]):not([type=radio]), [contenteditable=""], [contenteditable="true"], [role=textbox]'
+  )
+  const userActive =
+    info.dragging ||
+    info.composing ||
+    now - info.typingAt < 2500 ||
+    now - info.selectingAt < 1800 ||
+    (activeEditable && now - info.formFocusAt < 4000)
   const { gesture, at, pointer } = info
   return {
     gesture,
     at,
     pointer,
-    signature: text.slice(0, 4500),
+    userActive,
+    signature: text.length + ':' + (h1 >>> 0).toString(36) + ':' + (h2 >>> 0).toString(36),
     url: location.href.slice(0, 500),
     title: document.title,
   }
 }
 
-function jpeg(image) {
+const HOLD_WAIT_MS = 1500
+const VISUAL_POLL_MS = 900
+const VISUAL_DIFF_THRESHOLD = 8
+const VISUAL_CELL_THRESHOLD = 14
+
+function frameLumaGrid(image) {
+  const small = image.resize({ width: 16, height: 12, quality: 'good' })
+  const bitmap = small.toBitmap()
+  const grid = new Uint8Array(16 * 12)
+  for (let i = 0, p = 0; i < grid.length && p + 2 < bitmap.length; i++, p += 4) {
+    // Electron toBitmap() returns BGRA on Windows/Linux/macOS.
+    grid[i] = (bitmap[p] * 29 + bitmap[p + 1] * 150 + bitmap[p + 2] * 77) >> 8
+  }
+  return grid
+}
+
+function visualChanged(prev, next) {
+  if (!prev || prev.length !== next.length) return { changed: false, diff: 0 }
+  let sum = 0,
+    cells = 0
+  for (let i = 0; i < next.length; i++) {
+    const delta = Math.abs(next[i] - prev[i])
+    sum += delta
+    if (delta >= 18) cells++
+  }
+  const diff = sum / next.length
+  return { changed: diff >= VISUAL_DIFF_THRESHOLD || cells >= VISUAL_CELL_THRESHOLD, diff }
+}
+
+function jpeg(image, maxEdge = 896, quality = 72) {
   if (image.isEmpty()) throw Error('当前标签尚无可见画面')
   const { width, height } = image.getSize()
-  if (Math.max(width, height) > 1120) image = image.resize(width > height ? { width: 1120 } : { height: 1120 })
-  return image.toJPEG(78).toString('base64')
+  if (Math.max(width, height) > maxEdge) image = image.resize(width > height ? { width: maxEdge } : { height: maxEdge })
+  return image.toJPEG(quality).toString('base64')
 }
 
 const code = '(' + sample.toString() + ')()'
-function liveWorkspace(host, tabs, captureSelection) {
+function liveWorkspace(host, tabs, captureSelection, isCapturing = () => false) {
   let serial = 0,
     paused = false,
-    watching
+    watching,
+    visualState = { key: '', at: 0, epoch: 0, grid: null }
+  const holdWaiters = new Set()
+  function releaseWaiters(reason) {
+    for (const resolve of holdWaiters) resolve(reason)
+    holdWaiters.clear()
+  }
+  function waitHoldRelease(signal) {
+    return new Promise((resolve) => {
+      if (!paused) return resolve('released')
+      const done = (outcome) => {
+        clearTimeout(timer)
+        holdWaiters.delete(onRelease)
+        signal.removeEventListener('abort', onAbort)
+        resolve(outcome)
+      }
+      const onRelease = (reason) => done(reason === 'speech' ? 'speech' : 'released')
+      const onAbort = () => done('aborted')
+      const timer = setTimeout(() => done('timeout'), HOLD_WAIT_MS)
+      holdWaiters.add(onRelease)
+      signal.addEventListener('abort', onAbort, { once: true })
+    })
+  }
   function unwatch() {
     const old = watching
     watching = undefined
+    visualState = { key: '', at: 0, epoch: 0, grid: null }
     if (old && !old.frame.isDestroyed()) void old.run('globalThis.__liveScene?.stop()').catch(() => {})
   }
   const running = new Set()
@@ -89,7 +210,12 @@ function liveWorkspace(host, tabs, captureSelection) {
     return async (command, controller) => {
       if (!['act', 'open', 'close', 'panel', 'view', 'present', 'files'].includes(command.action))
         return run(command, controller)
-      if (paused) return { error: '用户正在说话，请等这次发言结束后再操作。' }
+      if (paused) {
+        const outcome = await waitHoldRelease(controller.signal)
+        if (outcome === 'aborted') return { error: '协作已中断，后续动作已取消。' }
+        if (outcome === 'speech') return { error: '用户发出了新要求，本次操作已取消。' }
+        if (outcome === 'timeout' || paused) return { error: '用户正在说话，请等这次发言结束后再操作。' }
+      }
       running.add(controller)
       serial++
       try {
@@ -118,6 +244,35 @@ function liveWorkspace(host, tabs, captureSelection) {
         }
         const value = await watching.run(code)
         if (epoch !== serial) return { busy: true, serial }
+        if (kind === 'web') {
+          const wc = tabs.get(key)?.view.webContents
+          const now = Date.now()
+          if (visualState.key !== key) visualState = { key, at: 0, epoch: 0, grid: null }
+          if (isCapturing() || value.userActive) {
+            // Never capture or bump visual epoch while captureSelection hides inputs or the user is selecting/typing.
+            visualState.grid = null
+            visualState.at = now
+          } else if (wc && !wc.isDestroyed() && !wc.isLoadingMainFrame() && now - visualState.at >= VISUAL_POLL_MS) {
+            visualState.at = now
+            try {
+              const image = await wc.capturePage()
+              if (epoch !== serial || isCapturing()) {
+                visualState.grid = null
+                return { busy: true, serial }
+              }
+              if (!image.isEmpty()) {
+                const grid = frameLumaGrid(image)
+                const result = visualChanged(visualState.grid, grid)
+                if (result.changed) visualState.epoch++
+                visualState.grid = grid
+                value.visualDiff = Math.round(result.diff * 10) / 10
+              }
+            } catch {
+              // Keep text-hash observation alive if a transient frame capture fails.
+            }
+          }
+          value.signature = `${value.signature}|v${visualState.epoch}`
+        }
         Object.assign(data, value)
       } catch {
         return { busy: true, serial }
@@ -134,6 +289,11 @@ function liveWorkspace(host, tabs, captureSelection) {
       kind === 'web' ? webpage(tab, captureSelection) : kind === 'html' ? await localPage(host, key) : null
     const version = tab?.version
     const { image, ...details } = page ? await describePage(page, jpeg) : {}
+    // Reset visual baseline after captureSelection removes its temporary input-hiding CSS.
+    if (visualState.key === key) {
+      visualState.grid = null
+      visualState.at = Date.now()
+    }
     if (image) details.screenshot = image
     else if (!page && rect) details.screenshot = jpeg(await host.webContents.capturePage(rect))
     if (epoch !== serial || (tab && (tabs.get(key) !== tab || tab.version !== version))) return { busy: true }
@@ -148,6 +308,7 @@ function liveWorkspace(host, tabs, captureSelection) {
   watchInput(host.webContents)
   function reset() {
     paused = false
+    releaseWaiters('reset')
     unwatch()
     interrupt()
   }
@@ -165,9 +326,11 @@ function liveWorkspace(host, tabs, captureSelection) {
       interrupt()
     },
     paused: () => paused,
-    hold(value) {
-      paused = value === true
+    hold(value, reason = '') {
+      const next = value === true
+      paused = next
       if (paused) interrupt()
+      else releaseWaiters(reason)
     },
   }
 }

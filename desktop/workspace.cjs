@@ -78,7 +78,17 @@ const screenshot = z
   .boolean()
   .optional()
   .describe('设为 true 附上当前画面。网页和运行中的 HTML 默认返回文字和交互元素。')
-const target = z.union([z.number().int().positive(), z.object({ x: z.number(), y: z.number() }).strict()])
+const coord = z.number().min(0).max(1000)
+const crop = z
+  .object({
+    x: coord,
+    y: coord,
+    width: z.number().positive().max(1000),
+    height: z.number().positive().max(1000),
+  })
+  .strict()
+  .refine((r) => r.x + r.width <= 1000 && r.y + r.height <= 1000, '裁剪区域必须位于视口内。')
+const target = z.union([z.number().int().positive(), z.object({ x: coord, y: coord }).strict()])
 const step = z.union([
   z.object({ click: target }).strict(),
   z.object({ type: z.string(), element: z.number().int().positive().optional() }).strict(),
@@ -88,6 +98,11 @@ const step = z.union([
     })
     .strict(),
   z.object({ scroll: z.number().int() }).strict(),
+  z
+    .object({
+      wait: z.number().int().min(100).max(5000).describe('等待页面异步响应的毫秒数（100–5000），可被用户新发言中断。'),
+    })
+    .strict(),
   z.object({ navigate: url }).strict(),
   z
     .object({
@@ -102,7 +117,7 @@ const step = z.union([
     .strict(),
   z.object({ history: z.enum(['back', 'forward', 'reload']) }).strict(),
   z
-    .object({ drag: z.object({ x: z.number(), y: z.number(), toX: z.number(), toY: z.number() }).strict() })
+    .object({ drag: z.object({ x: coord, y: coord, toX: coord, toY: coord }).strict() })
     .strict(),
 ])
 const actions = {
@@ -160,7 +175,7 @@ const actions = {
       .min(1)
       .max(12)
       .describe(
-        '按顺序执行，click 用元素编号或页面坐标，type 追加文字，scroll 按像素上下滚动，正值向下。跳转后按新画面再决定。'
+        '按顺序执行。click 用元素编号或 0..1000 归一化视口坐标（左上角 0,0，右下角 1000,1000）；drag 同用 0..1000；type 追加文字；wait 等待 100–5000 毫秒；scroll 按像素上下滚动，正值向下。跳转后按新画面再决定。'
       ),
     screenshot,
   },
@@ -169,6 +184,9 @@ const actions = {
     path: workspacePath.optional().describe('工作目录里的相对路径。看正在运行的 HTML 请用 tab。'),
     version: expectedVersion,
     ...placement,
+    crop: crop
+      .optional()
+      .describe('仅网页和运行中 HTML。用 0..1000 归一化视口坐标指定局部高清放大区域，会自动附带局部高清截图。'),
     snapshot: snapshot
       .optional()
       .describe('仅非 HTML 文档可查看历史结果，原样传入批注或交付中的 path、version、snapshot 和已有的 task。'),

@@ -11,9 +11,10 @@ _NOTICES = {
     "stop": "实时协作已结束。停止依据此前的现场继续操作。",
     "voice": "这是用户说话时的现场，供理解接下来的语音使用。",
     "change": (
-        "实时协作现场。按当前任务决定是否操作。可直接用 tab 和 elements 的 id 操作，无需再查看。"
-        "若操作后只等用户，请同批调用 workspace_act 和 rest。如需表达意图，可同批 send_message。"
-        "不要提前宣称操作成功。需确认结果时先不休息。无需行动时直接 rest。"
+        "实时协作现场。可直接用 tab、elements 的 id 或 0..1000 归一化坐标操作，无需重复查看。"
+        "需要短暂等待页面响应时在同一次 workspace_act 的 actions 中使用 wait，不要用 Shell 睡眠。"
+        "操作后若只需等用户或页面后续更新，同批调用 workspace_act 和 rest（如需说明意图可同批 send_message）。"
+        "纯回复用户且无需继续操作时，同批调用 send_message 和 rest。无需行动时直接 rest。"
     ),
 }
 

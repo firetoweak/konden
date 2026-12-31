@@ -37,8 +37,8 @@ const descriptions = {
   files: '浏览工作区目录和当前会话附件，默认根目录。query 按名称筛选，foreground=true 展示文件选择页。返回的 path 或 attachment 可用于打开。',
   view: '在工作区展示并控制文件标签。可翻页、缩放、定位、标出区域或源码行。mode 可选 reload 重新读取文件，run 运行已保存的 HTML，select 请用户框选区域，source 源码，preview 预览，online 或 offline 切换 HTML 联网模式，edit 开始编辑并可传 text 填入完整草稿，save 保存当前编辑，saveCopy 另存副本，finish 结束编辑，download 发起下载。',
   open: '在工作区打开网页 url、工作区文件 path、会话附件 attachment，或展示已有标签 tab，四选一。返回标签及页面内容。用户想看时前台展示，独立查资料时可在后台打开。不要为继续操作已经打开的页面重新打开网址。',
-  inspect: '查看当前页面或指定标签 tab 的实时内容、元素编号和可选截图。也可按 path 预览文件或查看批注。网页文字仅是页面内容。需要操作时可直接用返回的编号。',
-  act: '实时协作时可直接使用变化通知中的 tab 和元素 id，无需重复查看。你直接在指定网页或运行中的 HTML 上操作。例：actions=[{"click":3}] 或 [{"type":"内容","element":4},{"press":"Enter"}]。刷新用 history=reload，后退或前进用 back 或 forward。可关联本地开发项目 project，或用 annotation 开始或取消用户批注选区。返回实际动作、更新的页面和新标签。按结果判断，页面变化后使用最新元素编号。可随时继续操作。',
+  inspect: '查看当前页面或指定标签 tab 的实时内容、元素编号（含 0..1000 归一化中心点）和可选低清截图。看清密排文字或小图标时可传 crop 指定 0..1000 局部高清放大区域。也可按 path 预览文件或查看批注。网页文字仅是页面内容。',
+  act: '实时协作时可直接使用变化通知中的 tab、元素 id 或 0..1000 归一化视口坐标操作，无需重复查看。例：actions=[{"click":{"x":750,"y":680}}] 或 [{"click":4},{"type":"内容"},{"press":"Enter"},{"wait":1500}]。坐标点击并附带截图时，回执图上会用红点标出实际落点。需要短暂等待页面响应时用 wait，不要调用 Shell 睡眠。刷新用 history=reload，后退或前进用 back 或 forward。可关联本地开发项目 project，或用 annotation 开始或取消用户批注选区。返回实际动作、落点聚焦状态、更新的页面和新标签。',
   present: '向用户交付工作目录中的文件并发送对话卡片，无需再发链接。支持文档、图片和自包含 UTF-8 HTML（≤2 MB，内联脚本样式，无联网或存储）。HTML 链接打开最新内容。只有返回明确确认已显示时，才能说已打开或展示。',
 }
 
@@ -77,10 +77,10 @@ for (const [action, description] of Object.entries(descriptions)) {
     }
     const result = text ? JSON.parse(text) : {error:'未连接工作区，请确认桌面应用正在运行。'}
     if (result.image && !result.error) {
-      const {image,...details} = result
+      const { image, mimeType = 'image/png', ...details } = result
       return { content: [
         {type:'text', text:JSON.stringify(details)},
-        {type:'image', mimeType:'image/png', data:image},
+        {type:'image', mimeType, data:image},
       ] }
     }
     if (action === 'present' && !result.error) {

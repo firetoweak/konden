@@ -29,7 +29,7 @@ declare global {
       snapshot(key:string,kind:string,bounds?:Bounds): Promise<import("../features/realtime/observe").Snapshot>;
       scene(key:string,kind:string): Promise<import("../features/realtime/observe").Sample>;
       interrupt(): Promise<void>;
-      hold(value:boolean): Promise<void>;
+      hold(value:boolean, reason?:string): Promise<void>;
       speak(text:string): Promise<Uint8Array>;
       onDocument(handler: (command: DocumentCommand) => Promise<DocumentResult | PanelState>): () => void;
       chooseFiles(path?: string): Promise<{name:string; type:string; lastModified:number; bytes:Uint8Array<ArrayBuffer>}[]>;

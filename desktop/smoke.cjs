@@ -280,8 +280,13 @@ async function check() {
   assert.deepEqual(center(await guest.capturePage()),[0,0,255,255])
   const observed = await screenshot()
   assert.deepEqual(observed.content.map(part => part.type),['text','image'])
-  assert.equal(observed.content[1].mimeType,'image/png')
-  assert.deepEqual(center(nativeImage.createFromBuffer(Buffer.from(observed.content[1].data,'base64'))),[0,255,0,255])
+  assert.equal(observed.content[1].mimeType,'image/jpeg')
+  const observedCenter = center(nativeImage.createFromBuffer(Buffer.from(observed.content[1].data,'base64')))
+  assert.ok(observedCenter[1] > 230 && observedCenter[0] < 20 && observedCenter[2] < 20, 'unexpected web screenshot center: ' + observedCenter)
+  const cropped = await client.callTool({name:'workspace_inspect',arguments:{crop:{x:200,y:200,width:600,height:600}}})
+  assert.equal(cropped.content[1].mimeType,'image/jpeg')
+  assert.deepEqual(JSON.parse(cropped.content[0].text).crop,{x:200,y:200,width:600,height:600})
+  await invalid('inspect',{path:'notes/test.pdf',crop:{x:0,y:0,width:500,height:500}})
   const snapshot = JSON.parse(observed.content[0].text)
   assert.deepEqual(snapshot,JSON.parse(plain.content[0].text))
   assert.equal(snapshot.tab,'a')
@@ -401,9 +406,38 @@ async function check() {
   assert.equal(background.displayed,false)
   await run('api.hold(true)')
   await invalid('act',{tab:background.tab,actions:[{click:background.elements[0].id}]})
-  await run('api.hold(false)')
-  const clicked=await tool('act',{tab:background.tab,actions:[{click:background.elements[0].id}]})
+  // Soft hold: noise release lets waiting action proceed seamlessly; speech release cancels it explicitly.
+  const waitingNoise = tool('act',{tab:background.tab,actions:[{wait:120},{click:background.elements[0].id}]})
+  await wait(120)
+  await run("api.hold(false, 'noise')")
+  const clicked = await waitingNoise
   assert.match(clicked.text,/Done/)
+  await run('api.hold(true)')
+  const waitingSpeech = tool('act',{tab:background.tab,actions:[{click:background.elements[0].id}]})
+  await wait(120)
+  await run("api.hold(false, 'speech')")
+  assert.match((await waitingSpeech).error, /新要求/)
+  // Verify cursor:pointer div button discovery with normalized center + coordinate click + marker screenshot.
+  await guest.executeJavaScript(`
+    document.body.insertAdjacentHTML('beforeend', '<div id="custom-btn" style="position:fixed;left:45%;top:45%;width:90px;height:36px;cursor:pointer;background:#eee">发送</div>')
+    document.getElementById('custom-btn').addEventListener('click', function(){ this.innerText = '已发送' })
+    void 0
+  `)
+  const customView = await tool('inspect', { tab: 'a' })
+  const customBtn = customView.elements.find((el) => el.label === '发送')
+  assert.ok(customBtn && Array.isArray(customBtn.center) && customBtn.center.length === 2, 'cursor:pointer button missing')
+  const coordReply = await client.callTool({
+    name: 'workspace_act',
+    arguments: { tab: 'a', actions: [{ click: { x: customBtn.center[0], y: customBtn.center[1] } }], screenshot: true },
+  })
+  assert.equal(coordReply.content[1].mimeType, 'image/jpeg')
+  assert.match(JSON.parse(coordReply.content[0].text).text, /已发送/)
+  // Virtual agent cursor is visible to the user, non-blocking, and contributes zero text.
+  const cursorInfo = await guest.executeJavaScript(`(() => {
+    const el = document.getElementById('__konden_agent_cursor')
+    return el ? { pointerEvents: getComputedStyle(el).pointerEvents, text: el.innerText } : null
+  })()`)
+  assert.deepEqual(cursorInfo, { pointerEvents: 'none', text: '' })
   const reload=await tool('act',{tab:background.tab,actions:[{history:'reload'}]})
   assert.match(reload.text,/Test/)
   assert.notEqual(reload.elements[0].id,background.elements[0].id)

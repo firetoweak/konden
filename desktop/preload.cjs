@@ -43,7 +43,7 @@ contextBridge.exposeInMainWorld('workBrowser', agent ? { onDocument } : {
   snapshot: (key,kind,bounds) => ipcRenderer.invoke('workspace', 'snapshot', key, kind, bounds),
   scene: (key,kind) => ipcRenderer.invoke('workspace', 'scene', key, kind),
   interrupt: () => ipcRenderer.invoke('workspace', 'interrupt', ''),
-  hold: value => ipcRenderer.invoke('workspace', 'hold', '', value),
+  hold: (value, reason) => ipcRenderer.invoke('workspace', 'hold', '', value, reason),
   speak: text => ipcRenderer.invoke('workspace', 'speak', '', text),
   chooseFiles: path => ipcRenderer.invoke('workspace', 'choose-files', '', path),
   openExternal: url => ipcRenderer.invoke('workspace', 'open-external', '', url),

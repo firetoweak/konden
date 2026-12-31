@@ -10,7 +10,7 @@ from konden.assistant.artifacts import (
     ArtifactNotFoundError,
     is_valid_artifact_id,
 )
-from konden.assistant.attachments import is_valid_attachment_id
+from konden.assistant.attachments import is_image_attachment_id, is_valid_attachment_id
 from konden.assistant.content import (
     READ_CONTENT,
     READ_CONTENT_SCHEMA,
@@ -55,9 +55,13 @@ FIND_HISTORY = "find_history"
 SUBMIT = "_accept_handoff"
 HISTORY_PREVIEW_CHARS = 400
 MAX_HISTORY_RECORDS = 50
+IMAGE_TOKEN_ESTIMATE = 1200
+REALTIME_VISUAL_COMPACT_COUNT = 24
+REALTIME_STOP_COMPACT_MIN_IMAGES = 6
+MAX_RETAINED_HANDOFF_IMAGES = 4
 PURPOSE = """现在只为接手者整理此前的工作。前面的请求、工具调用和结果都是历史材料。不要继续执行业务或联系用户。已有信息不足时，只用 find_history 定位原消息、read_content 读取已经给出的引用。
 
-按事项写一份可以据此接续的简短交接。保留仍有效的要求、纠正、偏好、授权与叫停范围，说明做过什么、依据和结果、未决事项及下一步。保留关键文件路径、执行环境、命令、验收结果和可核对的消息序号。问题卡保留 question_id 和已有的 reply_to，往来要写明谁在等谁、对方地址及待确认内容。不要抄录整段代码、凭据或工具清单。
+按事项写一份可以据此接续的简短交接。保留仍有效的要求、纠正、偏好、授权与叫停范围，说明做过什么、依据和结果、未决事项及下一步。保留关键文件路径、执行环境、命令、验收结果和可核对的消息序号。问题卡保留 question_id 和已有的 reply_to，往来要写明谁在等谁、对方地址及待确认内容。若历史包含实时协作网页操作和截图，压缩为已完成的页面操作、当前停留位置与未完事项，无需逐帧复述过程画面。不要抄录整段代码、凭据或工具清单。
 
 区分计划、尝试与已核实的结果。没有结果或只有部分输出时，写明继续前须核对什么，不能推定操作未生效。旧摘要只供定位，以后来确认的事实为准。没有待办时如实写明。
 最后只输出一个 <summary>...</summary> 文字块。"""
@@ -573,6 +577,35 @@ def window_preamble(summary, upto, catalog, assignment, memories, controls, *, t
     return before
 
 
+def message_image_count(message):
+    content = message.get("content")
+    if type(content) is not list:
+        return 0
+    return sum(1 for part in content if type(part) is dict and part.get("type") == "image")
+
+
+def realtime_pressure(events):
+    """Trigger background compaction when the active window accumulates heavy realtime frames or stops."""
+    image_observations = 0
+    last_kind = None
+    for event in reversed(events):
+        payload = event.payload
+        if not isinstance(payload, DomainFactCommitted):
+            continue
+        if payload.fact_type == WINDOW:
+            break
+        if payload.fact_type == "workspace.observation":
+            kind = payload.data.get("kind")
+            if last_kind is None:
+                last_kind = kind
+            if any(is_image_attachment_id(ref) for ref in event.artifact_refs):
+                image_observations += 1
+    return (
+        image_observations >= REALTIME_VISUAL_COMPACT_COUNT
+        or (last_kind == "stop" and image_observations >= REALTIME_STOP_COMPACT_MIN_IMAGES)
+    )
+
+
 def projected_tail(records, p, q, target):
     """Keep a continuous suffix at Q, including everything not covered by P."""
     rows = [r for r in records if 0 < r["sequence"] <= q]
@@ -580,16 +613,25 @@ def projected_tail(records, p, q, target):
     # the first mandatory message, even if a lower sequence follows it.
     required = next((i for i, r in enumerate(rows) if r["sequence"] > p), len(rows))
     start = len(rows)
+    retained_covered_images = 0
     while start and target > 0:
         end = start
         sequence = rows[end - 1]["sequence"]
+        event_images = 0
         # One event owns the timestamp and input, or the whole parallel tool batch.
         while start and rows[start - 1]["sequence"] == sequence:
             start -= 1
             message = rows[start]["message"]
+            images = message_image_count(message)
+            event_images += images
             target -= token_count(json.dumps(message, ensure_ascii=False, separators=(",", ":")))
+            target -= images * IMAGE_TOKEN_ESTIMATE
             if target < 0:
                 return rows[min(end, required):]
+        if sequence <= p and event_images:
+            if retained_covered_images + event_images > MAX_RETAINED_HANDOFF_IMAGES:
+                return rows[min(end, required):]
+            retained_covered_images += event_images
     return rows[min(start, required):]
 
 
@@ -687,10 +729,11 @@ class CompactBoundary:
         if state.waiting_command_ids:
             return True
         used = latest_input_tokens(events)
+        threshold = self.current_config().compact_threshold_tokens
         response = await self.transport(
             "compact_boundary",
             sid,
-            {"pressure": used is not None and used >= self.current_config().compact_threshold_tokens},
+            {"pressure": used is not None and (used >= threshold or realtime_pressure(events))},
         )
         if response == "wait":
             return False

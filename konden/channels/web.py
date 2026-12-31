@@ -45,6 +45,7 @@ class SceneElement(BaseModel):
     outside: bool = False
     checked: bool | None = None
     filled: bool | None = None
+    center: list[Annotated[int, Field(ge=0, le=1000)]] | None = Field(default=None, min_length=2, max_length=2)
 
 
 class Scene(Delivery):

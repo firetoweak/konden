@@ -61,10 +61,28 @@ test("工具刚完成时的人手操作仍送达，工具自己的结果不唤�
   sample.signature = "D";
   await vi.advanceTimersByTimeAsync(2000);
   expect(changes).toEqual(["点击", "页面可见内容更新"]);
+  // Multi-stage async updates (e.g. "thinking..." -> final answer) must trigger again after cooldown.
+  await vi.advanceTimersByTimeAsync(4100);
+  sample.signature = "E";
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(changes).toEqual(["点击", "页面可见内容更新", "页面可见内容更新"]);
+  // While the user is actively selecting text or typing, never push automatic content updates or flash inputs.
+  await vi.advanceTimersByTimeAsync(4100);
+  sample.userActive = true;
+  sample.signature = "TYPING_1";
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(changes).toHaveLength(3);
+  sample.userActive = false;
+  // Rapid ticks (< 1100ms) never spam updates.
+  for (const sig of ["F1", "F2", "F3"]) {
+    sample.signature = sig;
+    await vi.advanceTimersByTimeAsync(600);
+  }
+  expect(changes).toHaveLength(3);
   stop();
   sample.at = Date.now();
   await vi.advanceTimersByTimeAsync(2000);
-  expect(changes).toHaveLength(2);
+  expect(changes).toHaveLength(3);
 });
 
 test("只发送当前标签的截图、可操作编号和对应文字，异步切换不串页", async () => {

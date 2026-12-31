@@ -82,11 +82,15 @@ function associate(tab, {origin,path}) {
   tab.emit()
 }
 
+let activeCaptures = 0
+let lastCaptureEndedAt = 0
+
 async function captureSelection(wc,encode) {
-  // Do not ship form contents or embedded page pixels with a crop.
+  // Do not ship form contents or embedded page pixels with a crop, and hide the virtual cursor during capture.
+  activeCaptures++
   const mask = await wc.insertCSS(`
     input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role=textbox],
-    iframe, object, embed { opacity:0!important; transition:none!important; animation:none!important }
+    iframe, object, embed, #__konden_agent_cursor { opacity:0!important; transition:none!important; animation:none!important }
   `, {cssOrigin:'user'})
   try {
     await wc.executeJavaScriptInIsolatedWorld(101,[{
@@ -95,7 +99,13 @@ async function captureSelection(wc,encode) {
     return await capture(wc,undefined,encode)
   } finally {
     if (!wc.isDestroyed()) await wc.removeInsertedCSS(mask)
+    activeCaptures = Math.max(0, activeCaptures - 1)
+    lastCaptureEndedAt = Date.now()
   }
+}
+
+function isCapturing() {
+  return activeCaptures > 0 || Date.now() - lastCaptureEndedAt < 350
 }
 
 function valid(url) {
@@ -112,7 +122,7 @@ function mount(host, origin, listen) {
   let active = null
   const documents = require('./documents.cjs').mountDocuments(host, origin)
   const park = parkTabs(host)
-  const live = require('./live.cjs').liveWorkspace(host,tabs,captureSelection)
+  const live = require('./live.cjs').liveWorkspace(host,tabs,captureSelection,isCapturing)
   const dispose = listen(live.wrap(createPanel({host,held:live.paused, documents, tabs, create, close, navigate, park,
     foreground: () => active, captureSelection, associate, chooseProject, pick, cancel})))
 
@@ -295,7 +305,7 @@ function mount(host, origin, listen) {
     if (operation === 'snapshot') return live.snapshot(key,arg,bounds && visibleRect(host,bounds))
     if (operation === 'scene') return live.read(key,arg)
     if (operation === 'interrupt') return live.interrupt()
-    if (operation === 'hold') return live.hold(arg)
+    if (operation === 'hold') return live.hold(arg, typeof bounds === 'string' ? bounds : '')
     if (operation === 'speak') return require('./live.cjs').speech(arg)
     if (operation === 'choose-files') return chooseFiles(host, arg)
     if (operation === 'open-external') {
