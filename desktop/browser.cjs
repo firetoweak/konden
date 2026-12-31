@@ -295,7 +295,7 @@ function mount(host, origin, listen) {
     if (operation === 'snapshot') return live.snapshot(key,arg,bounds && visibleRect(host,bounds))
     if (operation === 'scene') return live.read(key,arg)
     if (operation === 'interrupt') return live.interrupt()
-    if (operation === 'hold') return live.hold(arg)
+    if (operation === 'hold') return live.hold(arg, typeof bounds === 'string' ? bounds : '')
     if (operation === 'speak') return require('./live.cjs').speech(arg)
     if (operation === 'choose-files') return chooseFiles(host, arg)
     if (operation === 'open-external') {

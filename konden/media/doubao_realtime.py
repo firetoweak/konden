@@ -47,7 +47,9 @@ class Realtime:
         transcription = {"model": self.model, "delay": "high"}
         if terms:
             transcription["keywords"] = terms
-        request = {"mode": "smart"} if self.smart else {}
+        request = {"noise_suppression": 1}
+        if self.smart:
+            request["mode"] = "smart"
         if recent:
             request["context"] = [{
                 "role": "user" if turn["speaker"] == "user" else "assistant",

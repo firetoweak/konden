@@ -175,6 +175,8 @@ class MainSession:
                 if previous == "stop" or (previous == "pause" and kind != "stop"):
                     return
             await realtime.publish(self._host, MAIN_SESSION_ID, delivery_id, kind, scene, artifact_refs)
+        if kind == "stop":
+            await self._host.wake(MAIN_SESSION_ID)
 
     async def greet(self, space: str):
         """A first visit and the first user message compete for the same opening."""

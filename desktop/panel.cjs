@@ -1,6 +1,6 @@
 // BrowserSessionService.ts (Nimbalyst 534f67f) input and background rendering adapted for Konden.
 // Copyright (c) 2024-2026 Nimbalyst Inc. (MIT, see Nimbalyst.LICENSE).
-const { BrowserWindow } = require('electron')
+const { BrowserWindow, nativeImage } = require('electron')
 const { randomUUID } = require('node:crypto')
 const { setTimeout: delay } = require('node:timers/promises')
 const { readPage, locate, clickBackgroundHtml } = require('./page.cjs')
@@ -41,7 +41,57 @@ async function waitFor(fn, timeout) {
   } while (Date.now() < end)
 }
 
-const png = (image) => image.toPNG().toString('base64')
+function drawMarkers(image, markers) {
+  if (!markers?.length) return image
+  const { width, height } = image.getSize()
+  if (width < 4 || height < 4) return image
+  const bitmap = Buffer.from(image.toBitmap())
+  const plot = (px, py, b, g, r) => {
+    if (px < 0 || px >= width || py < 0 || py >= height) return
+    const idx = (py * width + px) * 4
+    bitmap[idx] = b
+    bitmap[idx + 1] = g
+    bitmap[idx + 2] = r
+    bitmap[idx + 3] = 255
+  }
+  for (const point of markers) {
+    const cx = Math.round((Math.max(0, Math.min(1000, point.x)) / 1000) * (width - 1))
+    const cy = Math.round((Math.max(0, Math.min(1000, point.y)) / 1000) * (height - 1))
+    for (let dy = -10; dy <= 10; dy++) {
+      for (let dx = -10; dx <= 10; dx++) {
+        const dist = Math.hypot(dx, dy)
+        if (dist <= 2.2) plot(cx + dx, cy + dy, 48, 48, 245)
+        else if (dist >= 6.4 && dist <= 8.4) plot(cx + dx, cy + dy, 48, 48, 245)
+        else if (dist > 8.4 && dist <= 9.6) plot(cx + dx, cy + dy, 255, 255, 255)
+      }
+    }
+  }
+  return nativeImage.createFromBitmap(bitmap, { width, height })
+}
+
+function encodeWebImage(image, { crop, markers } = {}) {
+  if (image.isEmpty()) throw Error('当前标签尚无可见画面')
+  let target = image
+  if (crop) {
+    const { width, height } = target.getSize()
+    const x = Math.max(0, Math.min(width - 1, Math.floor((crop.x / 1000) * width)))
+    const y = Math.max(0, Math.min(height - 1, Math.floor((crop.y / 1000) * height)))
+    const right = Math.max(x + 1, Math.min(width, Math.ceil(((crop.x + crop.width) / 1000) * width)))
+    const bottom = Math.max(y + 1, Math.min(height, Math.ceil(((crop.y + crop.height) / 1000) * height)))
+    target = target.crop({ x, y, width: right - x, height: bottom - y })
+    const size = target.getSize()
+    if (Math.max(size.width, size.height) > 1120) {
+      target = target.resize(size.width > size.height ? { width: 1120 } : { height: 1120 })
+    }
+    return target.toJPEG(85).toString('base64')
+  }
+  const { width, height } = target.getSize()
+  if (Math.max(width, height) > 896) {
+    target = target.resize(width > height ? { width: 896 } : { height: 896 })
+  }
+  target = drawMarkers(target, markers)
+  return target.toJPEG(72).toString('base64')
+}
 
 function webpage(tab, captureSelection) {
   const wc = tab.view.webContents
@@ -117,6 +167,15 @@ async function paint(page) {
 
 async function input(page, step, check) {
   const { wc, run, tab } = page
+  if ('wait' in step) {
+    const deadline = Date.now() + step.wait
+    while (Date.now() < deadline) {
+      check()
+      await delay(Math.min(50, Math.max(1, deadline - Date.now())))
+    }
+    check()
+    return { wait: step.wait }
+  }
   const offset = await page.bounds()
   if (!tab && (!offset.width || !offset.height)) {
     if (typeof step.click !== 'number') throw Error('请先展示此 HTML 页面，或按元素编号点击。')
@@ -125,11 +184,15 @@ async function input(page, step, check) {
     if (result.error) throw Error(result.error)
     return result
   }
+  let dragPixels
   if (step.drag) {
     const { x, y, toX, toY } = step.drag
+    if (Math.min(x, y, toX, toY) < 0 || Math.max(x, y, toX, toY) > 1000)
+      throw Error('拖动起点和终点必须在 0 到 1000 的视口比例范围内。')
     const [width, height] = await run('[innerWidth,innerHeight]')
-    if (Math.min(x, y, toX, toY) < 0 || Math.max(x, toX) >= width || Math.max(y, toY) >= height)
-      throw Error('拖动起点和终点必须位于页面内。')
+    const mapX = (v) => Math.round((v / 1000) * Math.max(0, width - 1))
+    const mapY = (v) => Math.round((v / 1000) * Math.max(0, height - 1))
+    dragPixels = { x: mapX(x), y: mapY(y), toX: mapX(toX), toY: mapY(toY) }
   }
   const dbg = wc.debugger
   if (!dbg.isAttached()) dbg.attach('1.3')
@@ -146,11 +209,18 @@ async function input(page, step, check) {
   if (ref !== undefined) {
     const point = await run('(' + locate.toString() + ')(' + JSON.stringify(ref) + ')')
     if (point.error) throw Error(point.error)
-    const { x, y, label } = point
+    const { x, y, label, tag } = point
     done.label = label
+    if (typeof ref === 'object' && tag) done.tag = tag
     await mouse('mouseMoved', x, y)
     await mouse('mousePressed', x, y, { ...left, buttons: 1 })
     await mouse('mouseReleased', x, y, { ...left, buttons: 0 })
+    if (typeof ref === 'object') {
+      const focused = await run(
+        '!!document.activeElement?.matches("textarea, input:not([type=password]):not([autocomplete=one-time-code]), [contenteditable=true], [contenteditable=\\"\\"]")'
+      )
+      if (focused) done.focused = true
+    }
   }
   if (!tab && (step.press || 'type' in step) && !(await run('document.hasFocus()')))
     throw Error('请先点击 HTML 页面中的目标再输入。')
@@ -178,8 +248,8 @@ async function input(page, step, check) {
     const props = { key, code: key, windowsVirtualKeyCode: code }
     await send('dispatchKeyEvent', { ...props, type: 'keyDown', text: key === 'Enter' ? '\r' : '' })
     await send('dispatchKeyEvent', { ...props, type: 'keyUp' })
-  } else if (step.drag) {
-    const { x, y, toX, toY } = step.drag
+  } else if (dragPixels) {
+    const { x, y, toX, toY } = dragPixels
     await mouse('mouseMoved', x, y)
     await mouse('mousePressed', x, y, { ...left, buttons: 1 })
     for (let i = 1; i <= 8; i++)
@@ -226,7 +296,7 @@ function createPanel({
       displayed: foreground() === t,
     }
   }
-  async function observe(page, entry, screenshot) {
+  async function observe(page, entry, screenshot, options = {}) {
     const { wc, tab } = page
     if (tab) {
       await waitFor(() => wc.isDestroyed() || tab.error || (wc.getURL() && !wc.isLoadingMainFrame()), 9000)
@@ -234,16 +304,26 @@ function createPanel({
       if (tab.error || wc.isLoadingMainFrame()) return meta(entry)
     }
     const version = tab?.version
-    const result = await describePage(page, screenshot ? png : undefined)
+    const wantImage = Boolean(screenshot || options.crop)
+    const encode = wantImage ? (img) => encodeWebImage(img, options) : undefined
+    const result = await describePage(page, encode)
     if (tab && (tab.version !== version || wc.isDestroyed())) throw Error('页面已变化，请重新查看。')
-    return { ...meta(entry), ...result }
+    return {
+      ...meta(entry),
+      ...result,
+      ...(result.image && { mimeType: 'image/jpeg' }),
+      ...(options.crop && { crop: options.crop }),
+    }
   }
   return async (command, controller) => {
-    const { action, tab, path, url, attachment, foreground: focus = true, screenshot, actions } = command
-    if (action === 'present' || (action === 'inspect' && path && !tab))
+    const { action, tab, path, url, attachment, foreground: focus = true, screenshot, actions, crop } = command
+    if (action === 'present' || (action === 'inspect' && path && !tab)) {
+      if (crop) return { error: '局部放大仅适用于网页或运行中的 HTML。' }
       return documents({ screenshot: true, ...command })
+    }
     if (action === 'inspect' && path && tab) return { error: '请在文件路径和标签之间选择一项。' }
     const sent = []
+    const markers = []
     try {
       let state
       if (['close', 'panel', 'files', 'view', 'realtime'].includes(action)) {
@@ -273,7 +353,7 @@ function createPanel({
       if (
         action === 'inspect' &&
         entry.kind !== 'document' &&
-        Object.keys(command).some((k) => !['action', 'tab', 'screenshot'].includes(k))
+        Object.keys(command).some((k) => !['action', 'tab', 'screenshot', 'crop'].includes(k))
       ) {
         return { error: '请用 path 定位文件版本、页码或批注。' }
       }
@@ -283,6 +363,7 @@ function createPanel({
       }
       if (entry.kind === 'document') {
         if (action === 'act') return { error: '此标签不是网页或运行中的 HTML。' }
+        if (crop) return { error: '局部放大仅适用于网页或运行中的 HTML。' }
         if (action === 'open') return { ...entry, active: state.active }
         if (key !== state.active && !entry.path) return { error: '请先展示该文档。' }
         const args = { ...command, screenshot: screenshot ?? true }
@@ -352,7 +433,10 @@ function createPanel({
             // for a page to settle is a new observation, even before the reply.
             const observing = await page.run('!!globalThis.__liveScene && (__liveScene.injecting=true)')
             try {
-              sent.push(await input(page, step, check))
+              const executed = await input(page, step, check)
+              sent.push(executed)
+              if (typeof step.click === 'object') markers.push(step.click)
+              else if (step.drag) markers.push({ x: step.drag.toX, y: step.drag.toY })
             } finally {
               if (observing)
                 await page.run('globalThis.__liveScene && (__liveScene.injecting=false)').catch(() => {})
@@ -367,7 +451,10 @@ function createPanel({
       if (action === 'act' && notice && !sent.length)
         return { error: notice, tab: key, sent, remaining: actions.length }
       if (action !== 'inspect' && !(screenshot && !t)) await paint(page)
-      const current = await observe(page, entry, screenshot)
+      const current = await observe(page, entry, screenshot, {
+        crop: action === 'inspect' ? crop : undefined,
+        markers: action === 'act' ? markers : undefined,
+      })
       const children = opened().map((x) => meta({ tab: x.key, opener: key, kind: 'web' }))
       return {
         ...current,

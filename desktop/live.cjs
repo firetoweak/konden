@@ -53,32 +53,91 @@ function sample() {
     }
   }
   const text = (document.body?.innerText || '').replace(/[ \t]+/g, ' ').trim()
+  let h1 = 0x811c9dc5,
+    h2 = 0x9e3779b9
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    h1 = Math.imul(h1 ^ code, 0x01000193)
+    h2 = Math.imul(h2 ^ (code + i), 0x85ebca6b)
+  }
   const { gesture, at, pointer } = info
   return {
     gesture,
     at,
     pointer,
-    signature: text.slice(0, 4500),
+    signature: text.length + ':' + (h1 >>> 0).toString(36) + ':' + (h2 >>> 0).toString(36),
     url: location.href.slice(0, 500),
     title: document.title,
   }
 }
 
-function jpeg(image) {
+const HOLD_WAIT_MS = 1500
+const VISUAL_POLL_MS = 600
+const VISUAL_DIFF_THRESHOLD = 4
+const VISUAL_CELL_THRESHOLD = 6
+
+function frameLumaGrid(image) {
+  const small = image.resize({ width: 16, height: 12, quality: 'good' })
+  const bitmap = small.toBitmap()
+  const grid = new Uint8Array(16 * 12)
+  for (let i = 0, p = 0; i < grid.length && p + 2 < bitmap.length; i++, p += 4) {
+    // Electron toBitmap() returns BGRA on Windows/Linux/macOS.
+    grid[i] = (bitmap[p] * 29 + bitmap[p + 1] * 150 + bitmap[p + 2] * 77) >> 8
+  }
+  return grid
+}
+
+function visualChanged(prev, next) {
+  if (!prev || prev.length !== next.length) return { changed: false, diff: 0 }
+  let sum = 0,
+    cells = 0
+  for (let i = 0; i < next.length; i++) {
+    const delta = Math.abs(next[i] - prev[i])
+    sum += delta
+    if (delta >= 18) cells++
+  }
+  const diff = sum / next.length
+  return { changed: diff >= VISUAL_DIFF_THRESHOLD || cells >= VISUAL_CELL_THRESHOLD, diff }
+}
+
+function jpeg(image, maxEdge = 896, quality = 72) {
   if (image.isEmpty()) throw Error('当前标签尚无可见画面')
   const { width, height } = image.getSize()
-  if (Math.max(width, height) > 1120) image = image.resize(width > height ? { width: 1120 } : { height: 1120 })
-  return image.toJPEG(78).toString('base64')
+  if (Math.max(width, height) > maxEdge) image = image.resize(width > height ? { width: maxEdge } : { height: maxEdge })
+  return image.toJPEG(quality).toString('base64')
 }
 
 const code = '(' + sample.toString() + ')()'
 function liveWorkspace(host, tabs, captureSelection) {
   let serial = 0,
     paused = false,
-    watching
+    watching,
+    visualState = { key: '', at: 0, epoch: 0, grid: null }
+  const holdWaiters = new Set()
+  function releaseWaiters(reason) {
+    for (const resolve of holdWaiters) resolve(reason)
+    holdWaiters.clear()
+  }
+  function waitHoldRelease(signal) {
+    return new Promise((resolve) => {
+      if (!paused) return resolve('released')
+      const done = (outcome) => {
+        clearTimeout(timer)
+        holdWaiters.delete(onRelease)
+        signal.removeEventListener('abort', onAbort)
+        resolve(outcome)
+      }
+      const onRelease = (reason) => done(reason === 'speech' ? 'speech' : 'released')
+      const onAbort = () => done('aborted')
+      const timer = setTimeout(() => done('timeout'), HOLD_WAIT_MS)
+      holdWaiters.add(onRelease)
+      signal.addEventListener('abort', onAbort, { once: true })
+    })
+  }
   function unwatch() {
     const old = watching
     watching = undefined
+    visualState = { key: '', at: 0, epoch: 0, grid: null }
     if (old && !old.frame.isDestroyed()) void old.run('globalThis.__liveScene?.stop()').catch(() => {})
   }
   const running = new Set()
@@ -89,7 +148,12 @@ function liveWorkspace(host, tabs, captureSelection) {
     return async (command, controller) => {
       if (!['act', 'open', 'close', 'panel', 'view', 'present', 'files'].includes(command.action))
         return run(command, controller)
-      if (paused) return { error: '用户正在说话，请等这次发言结束后再操作。' }
+      if (paused) {
+        const outcome = await waitHoldRelease(controller.signal)
+        if (outcome === 'aborted') return { error: '协作已中断，后续动作已取消。' }
+        if (outcome === 'speech') return { error: '用户发出了新要求，本次操作已取消。' }
+        if (outcome === 'timeout' || paused) return { error: '用户正在说话，请等这次发言结束后再操作。' }
+      }
       running.add(controller)
       serial++
       try {
@@ -118,6 +182,28 @@ function liveWorkspace(host, tabs, captureSelection) {
         }
         const value = await watching.run(code)
         if (epoch !== serial) return { busy: true, serial }
+        if (kind === 'web') {
+          const wc = tabs.get(key)?.view.webContents
+          const now = Date.now()
+          if (visualState.key !== key) visualState = { key, at: 0, epoch: 0, grid: null }
+          if (wc && !wc.isDestroyed() && !wc.isLoadingMainFrame() && now - visualState.at >= VISUAL_POLL_MS) {
+            visualState.at = now
+            try {
+              const image = await wc.capturePage()
+              if (epoch !== serial) return { busy: true, serial }
+              if (!image.isEmpty()) {
+                const grid = frameLumaGrid(image)
+                const result = visualChanged(visualState.grid, grid)
+                if (result.changed) visualState.epoch++
+                visualState.grid = grid
+                value.visualDiff = Math.round(result.diff * 10) / 10
+              }
+            } catch {
+              // Keep text-hash observation alive if a transient frame capture fails.
+            }
+          }
+          value.signature = `${value.signature}|v${visualState.epoch}`
+        }
         Object.assign(data, value)
       } catch {
         return { busy: true, serial }
@@ -148,6 +234,7 @@ function liveWorkspace(host, tabs, captureSelection) {
   watchInput(host.webContents)
   function reset() {
     paused = false
+    releaseWaiters('reset')
     unwatch()
     interrupt()
   }
@@ -165,9 +252,11 @@ function liveWorkspace(host, tabs, captureSelection) {
       interrupt()
     },
     paused: () => paused,
-    hold(value) {
-      paused = value === true
+    hold(value, reason = '') {
+      const next = value === true
+      paused = next
       if (paused) interrupt()
+      else releaseWaiters(reason)
     },
   }
 }

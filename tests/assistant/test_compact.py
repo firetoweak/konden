@@ -6,9 +6,14 @@ import pytest
 
 from konden.assistant.artifacts import FileArtifactGateway
 from konden.assistant.compact.core import (
+    IMAGE_TOKEN_ESTIMATE,
+    MAX_RETAINED_HANDOFF_IMAGES,
     PURPOSE,
+    REALTIME_STOP_COMPACT_MIN_IMAGES,
+    REALTIME_VISUAL_COMPACT_COUNT,
     load_document,
     projected_tail,
+    realtime_pressure,
     window_fact,
     window_preamble,
 )
@@ -61,6 +66,55 @@ def test_recent_suffix_counts_new_messages_and_never_splits_an_event(monkeypatch
     assert projected_tail(records, 3, 3, 6) == records[3:]
     assert projected_tail(records, 3, 3, 100) == records[1:]
     assert projected_tail(records, 3, 3, 1) == []
+
+
+def test_recent_suffix_counts_image_tokens_and_caps_covered_screenshots(monkeypatch):
+    # Protects against visual frames blowing past the tail budget or carrying dozens of stale screenshots across rollover.
+    monkeypatch.setattr("konden.assistant.compact.core.token_count", lambda text: 1)
+
+    def img_record(seq):
+        return {
+            "sequence": seq,
+            "message": {"role": "user", "content": [{"type": "text", "text": f"frame-{seq}"},
+                                                    {"type": "image", "id": f"att_img_{seq:032x}", "mime": "image/jpeg"}]},
+        }
+
+    records = [img_record(seq) for seq in range(1, 9)]
+    # Even with a generous token budget, at most MAX_RETAINED_HANDOFF_IMAGES covered frames (<= p=6) are kept,
+    # while every new frame (> p=6) stays mandatory.
+    kept = projected_tail(records, p=6, q=8, target=IMAGE_TOKEN_ESTIMATE * 50)
+    assert [r["sequence"] for r in kept] == [*range(7 - MAX_RETAINED_HANDOFF_IMAGES, 7), 7, 8]
+    # A tight token budget accounts for IMAGE_TOKEN_ESTIMATE per image, still keeping mandatory frames (> p).
+    tight = projected_tail(records, p=6, q=8, target=IMAGE_TOKEN_ESTIMATE * 2 + 5)
+    assert [r["sequence"] for r in tight] == [7, 8]
+
+
+def test_realtime_pressure_triggers_on_visual_count_or_stop_and_resets_after_rollover():
+    from types import SimpleNamespace
+
+    from konden.runtime import DomainFactCommitted
+
+    def obs(kind, with_img=True):
+        return SimpleNamespace(
+            payload=DomainFactCommitted(fact_type="workspace.observation", data={"kind": kind}),
+            artifact_refs=("sha256:" + "a" * 64,) if with_img else (),
+        )
+
+    def rollover():
+        return SimpleNamespace(
+            payload=DomainFactCommitted(fact_type="compact.window_rolled_over", data={"id": "w1"}),
+            artifact_refs=(),
+        )
+
+    few = [obs("change") for _ in range(REALTIME_STOP_COMPACT_MIN_IMAGES - 1)]
+    assert not realtime_pressure(few)
+    assert not realtime_pressure([*few, obs("stop", with_img=False)])
+    stop_ready = [*few, obs("change"), obs("stop", with_img=False)]
+    assert realtime_pressure(stop_ready)
+    assert not realtime_pressure([*stop_ready, rollover()])
+    many = [obs("change") for _ in range(REALTIME_VISUAL_COMPACT_COUNT)]
+    assert realtime_pressure(many)
+    assert not realtime_pressure([*many, rollover(), obs("change")])
 
 
 @pytest.mark.parametrize("threshold", [100, 20000])

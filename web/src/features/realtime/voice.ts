@@ -52,7 +52,8 @@ export function listen(
   start: () => void,
   status: (text: string) => void,
   final: (text: string, error: string) => void,
-  failed: (error: string) => void
+  failed: (error: string) => void,
+  speech?: () => void
 ) {
   let stopped = false,
     stream: MediaStream | undefined,
@@ -69,10 +70,17 @@ export function listen(
     const turn: (typeof turns)[number] = {};
     turns.push(turn);
     let cancel = () => {};
+    let recognized = false;
     const session = startDictation(
       context,
       (_, text) => {
-        if (text && !stopped) status(text);
+        if (text && !stopped) {
+          if (!recognized && text.trim()) {
+            recognized = true;
+            speech?.();
+          }
+          status(text);
+        }
       },
       (text, error) => {
         if (stopped) return;

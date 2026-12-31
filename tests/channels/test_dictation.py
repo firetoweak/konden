@@ -365,6 +365,7 @@ def test_saved_model_drives_probe_and_next_dictation_after_restart(realtime, tmp
         "turn_detection": {"type": "server_vad", "silence_duration_ms": 800},
     }
     assert frames[0]["extension"]["request"] == {
+        "noise_suppression": 1,
         "context": [{"role": "assistant", "content": [{"type": "text", "text": "项目"}]},
                     {"role": "user", "content": [{"type": "input_text", "text": "Demo"}]}],
     }
@@ -435,5 +436,5 @@ def test_smart_edit_replaces_multiple_originals_and_never_sends_unedited_tail(re
             assert browser.receive_json() == {"type": "final", "text": "合并稿。"}
         else:
             assert browser.receive_json()["type"] == "error"
-    assert all(s[0]["extension"]["request"] == {"mode": "smart"} for s in cloud.sessions)
+    assert all(s[0]["extension"]["request"] == {"noise_suppression": 1, "mode": "smart"} for s in cloud.sessions)
     assert not client.post(SETTINGS, json={"model": ""}).json()["smart"]

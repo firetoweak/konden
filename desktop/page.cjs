@@ -53,23 +53,63 @@ function readPage(first = 1) {
     const r = el.getBoundingClientRect()
     return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth
   }
-  const elements = [...document.querySelectorAll(sel)].filter(isVisible)
+  const nativeElements = [...document.querySelectorAll(sel)].filter(isVisible)
+  const nativeSet = new Set(nativeElements)
+  const pointerCandidates = []
+  if (!noLayout) {
+    const maxArea = innerWidth * innerHeight * 0.35
+    const extraSel = 'div, span, li, svg, img, i, p, section, article, label, a:not([href])'
+    for (const el of document.querySelectorAll(extraSel)) {
+      if (nativeSet.has(el) || !visible(el) || !isVisible(el)) continue
+      if (getComputedStyle(el).cursor !== 'pointer') continue
+      const r = el.getBoundingClientRect()
+      if (r.width * r.height > maxArea || (r.width > innerWidth * 0.85 && r.height > innerHeight * 0.45)) continue
+      const text = (el.innerText || '').trim()
+      const meta = (attr(el, 'aria-label') || attr(el, 'title')).trim()
+      const hasIcon = !!(el.matches('svg, img') || el.querySelector('svg, img'))
+      if (!text && !meta && !(hasIcon && r.width >= 12 && r.width <= 120 && r.height >= 12 && r.height <= 120)) continue
+      if (text.length > 160) continue
+      pointerCandidates.push({ el, area: r.width * r.height })
+    }
+    pointerCandidates.sort((a, b) => a.area - b.area)
+  }
+  const selectedPointer = []
+  for (const { el } of pointerCandidates) {
+    // Skip wrappers that contain an already-selected interactive element, or children inside a native control.
+    if (nativeElements.some((n) => el.contains(n) || n.contains(el))) continue
+    if (selectedPointer.some((p) => el.contains(p))) continue
+    selectedPointer.push(el)
+  }
+  const elements = nativeElements.concat(selectedPointer)
   const sorted = elements.filter(visible).concat(elements.filter((el) => !visible(el)))
   // References address the same DOM node until the page replaces it.
   const state = (globalThis.__kondenTargets ??= { ids: new WeakMap(), next: first })
   state.nodes = new Map()
+  const norm = (value, limit) => Math.max(0, Math.min(1000, Math.round((value / Math.max(1, limit)) * 1000)))
   const items = sorted.slice(0, 90).map((el) => {
     if (!state.ids.has(el)) state.ids.set(el, state.next++)
     const id = state.ids.get(el)
     const tag = el.tagName.toLowerCase(),
       type = (el.type || '').toLowerCase()
-    const label = labelFor(el, tag, type).replace(/\s+/g, ' ').slice(0, 100)
+    const rawLabel = labelFor(el, tag, type).replace(/\s+/g, ' ').slice(0, 100)
+    const label = rawLabel || (el.matches('svg, img') || el.querySelector('svg, img') ? 'icon' : '')
     state.nodes.set(id, { el, label })
-    const item = { id, role: (attr(el, 'role') || (tag === 'a' ? 'link' : tag)).slice(0, 80), label }
+    const role = (attr(el, 'role') || (tag === 'a' ? 'link' : nativeSet.has(el) ? tag : 'button')).slice(0, 80)
+    const item = { id, role, label }
     if (['checkbox', 'radio'].includes(type)) item.checked = el.checked
     else if (tag === 'textarea' || (tag === 'input' && !isCaptionInput(tag, type))) item.filled = !!el.value
     if (el.matches(':disabled, [aria-disabled=true]')) item.disabled = true
-    if (!noLayout && !visible(el)) item.outside = true
+    if (!noLayout) {
+      if (!visible(el)) item.outside = true
+      else {
+        const r = el.getBoundingClientRect()
+        const left = Math.max(r.left, 0),
+          right = Math.min(r.right, innerWidth)
+        const top = Math.max(r.top, 0),
+          bottom = Math.min(r.bottom, innerHeight)
+        if (right > left && bottom > top) item.center = [norm((left + right) / 2, innerWidth), norm((top + bottom) / 2, innerHeight)]
+      }
+    }
     return item
   })
   const walker = document.createTreeWalker(document.body ?? document.documentElement, NodeFilter.SHOW_TEXT)
@@ -171,15 +211,16 @@ function locate(ref) {
       if (!pick()) return { error: '当前未能定位到可点击的位置。请查看画面或滚动后重试。' }
     }
   } else {
-    x = ref.x
-    y = ref.y
+    if (ref.x < 0 || ref.x > 1000 || ref.y < 0 || ref.y > 1000) return { error: '坐标必须在 0 到 1000 的视口比例范围内。' }
+    x = Math.round((ref.x / 1000) * Math.max(0, innerWidth - 1))
+    y = Math.round((ref.y / 1000) * Math.max(0, innerHeight - 1))
     el = document.elementFromPoint(x, y)
     if (!el) return { error: '目标在页面范围之外。' }
-    label = (el.innerText || el.getAttribute('aria-label') || el.localName).slice(0, 100)
+    label = (el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || el.localName).trim().slice(0, 100)
   }
   if (el.matches('input[type=password],input[autocomplete=one-time-code]'))
     return { error: '请由用户填写登录信息。' }
-  return { x, y, label }
+  return { x, y, label, tag: el.localName }
 }
 
 function clickBackgroundHtml(id) {
